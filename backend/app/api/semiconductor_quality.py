@@ -270,6 +270,7 @@ async def add_reliability_observation(study_id: int, payload: ReliabilityObserva
                 f"测量数据={item.measurements}。请执行风险评估、遏制和原因分析。"
             ),
             source="ic_reliability_observation",
+            reliability_observation_id=item.id,
             created_by=actor.id,
         )
         db.add(nc)
