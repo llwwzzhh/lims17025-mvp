@@ -27,6 +27,15 @@ class LotReleaseRequest(BaseModel):
     reason: str = Field(min_length=5, max_length=2000)
 
 
+def _validate_lot_hold_release(*, lot_status: str, hold_nc_id: int | None, nc_status: str | None, nc_closed_by: int | None, actor_id: int, nc_created_by: int) -> None:
+    if lot_status != "hold" or hold_nc_id is None:
+        raise HTTPException(409, "Lot is not on a controlled quality hold")
+    if nc_status != "closed" or nc_closed_by is None:
+        raise HTTPException(409, "The linked nonconformity must be formally closed before lot release")
+    if nc_created_by == actor_id or nc_closed_by == actor_id:
+        raise HTTPException(403, "The nonconformity creator and closer cannot authorize lot release")
+
+
 router = APIRouter(prefix="/api/ic", tags=["semiconductor IC"])
 
 
@@ -110,13 +119,15 @@ async def release_lot_hold(
     lot = await db.get(ICLot, lot_id)
     if lot is None:
         raise HTTPException(404, "IC lot not found")
-    if lot.status != "hold" or lot.hold_nc_id is None:
-        raise HTTPException(409, "Lot is not on a controlled quality hold")
-    nc = await db.get(Nonconformity, lot.hold_nc_id)
-    if nc is None or nc.status != "closed" or nc.closed_by is None:
-        raise HTTPException(409, "The linked nonconformity must be formally closed before lot release")
-    if nc.created_by == actor.id or nc.closed_by == actor.id:
-        raise HTTPException(403, "The nonconformity creator and closer cannot authorize lot release")
+    nc = await db.get(Nonconformity, lot.hold_nc_id) if lot.hold_nc_id is not None else None
+    _validate_lot_hold_release(
+        lot_status=lot.status,
+        hold_nc_id=lot.hold_nc_id,
+        nc_status=nc.status if nc else None,
+        nc_closed_by=nc.closed_by if nc else None,
+        actor_id=actor.id,
+        nc_created_by=nc.created_by if nc else -1,
+    )
     previous_status = lot.hold_previous_status
     if previous_status not in {"received", "in_testing", "tested", "released"}:
         raise HTTPException(409, "The lot's pre-hold status is invalid; quality administrator review is required")
@@ -269,12 +280,12 @@ async def complete_test_run(run_id: int, actor: Annotated[User, Depends(require_
         raise HTTPException(409, "Only in-progress test runs can be completed")
     if run.tested_quantity <= 0:
         raise HTTPException(409, "At least one unit result is required before completion")
-    run.yield_percent = round(run.pass_quantity * 100.0 / run.tested_quantity, 4)
-    run.status = "completed"
-    run.completed_at = datetime.now(timezone.utc)
     lot = await db.get(ICLot, run.lot_id)
     if lot.status == "hold":
         raise HTTPException(409, "The lot was placed on quality hold during testing; resolve the hold before completing the run")
+    run.yield_percent = round(run.pass_quantity * 100.0 / run.tested_quantity, 4)
+    run.status = "completed"
+    run.completed_at = datetime.now(timezone.utc)
     lot.status = "tested"
     await write_audit(db, actor_user_id=actor.id, action="ic.test_run.complete", entity_type="ic_test_run", entity_id=str(run.id), details={"tested_quantity": run.tested_quantity, "pass_quantity": run.pass_quantity, "fail_quantity": run.fail_quantity, "yield_percent": run.yield_percent})
     await db.commit()
