@@ -16,6 +16,7 @@ from app.models.core import ControlledDocument, Equipment
 from app.models.identity import User
 from app.models.semiconductor import ICProduct, ICLot, ICTestRun
 from app.models.optocoupler import ICOptocouplerSpecification
+from app.models.quality import Nonconformity
 from app.models.semiconductor_quality import ICFailureAnalysisEvent
 from app.models.semiconductor_quality import ICReliabilityStudy, ICReliabilityObservation, ICElectricalMeasurement, ICPackageInspection, ICFailureAnalysisCase
 
@@ -137,6 +138,21 @@ class FailureCaseUpdate(BaseModel):
         return cleaned
 
 
+def _apply_reliability_failure_hold(*, lot: ICLot, nonconformity: Nonconformity, actor_id: int, held_at: datetime) -> bool:
+    """Atomically hold a lot after a failed reliability observation without overwriting prior hold evidence."""
+    if lot.status == "hold":
+        return False
+    if lot.status not in {"received", "in_testing", "tested", "released"}:
+        raise HTTPException(409, f"Lot status {lot.status} cannot enter reliability quality hold")
+    lot.hold_previous_status = lot.status
+    lot.hold_reason = f"可靠性试验 FAIL 自动隔离：{nonconformity.nc_code}"
+    lot.hold_nc_id = nonconformity.id
+    lot.held_by = actor_id
+    lot.held_at = held_at
+    lot.status = "hold"
+    return True
+
+
 def _validate_failure_case_closure(case: Any, actor_user_id: int) -> None:
     if case.status == "closed":
         raise HTTPException(409, "FA case is already closed")
@@ -241,7 +257,37 @@ async def add_reliability_observation(study_id: int, payload: ReliabilityObserva
         raise HTTPException(422, "Unit identifier is required")
     item = ICReliabilityObservation(study_id=study.id, recorded_by=actor.id, **payload.model_dump())
     db.add(item)
-    await write_audit(db, actor_user_id=actor.id, action="ic.reliability.observation", entity_type="ic_reliability_observation", entity_id=str(study.id), details={"unit": item.unit_identifier, "result": item.result})
+    await db.flush()
+    await write_audit(db, actor_user_id=actor.id, action="ic.reliability.observation", entity_type="ic_reliability_observation", entity_id=str(item.id), details={"study_id": study.id, "unit": item.unit_identifier, "result": item.result})
+    if item.result == "fail":
+        nc = Nonconformity(
+            nc_code=f"REL-NC-{item.id:08d}",
+            title=f"可靠性试验不合格：{study.study_number} / {item.unit_identifier}",
+            description=(
+                f"可靠性观察记录 #{item.id} 触发 FAIL。试验编号={study.study_number}，"
+                f"标准={study.test_standard}，试验类型={study.test_type}，"
+                f"样品={item.unit_identifier}，观察时间={item.observation_time_hours} h，"
+                f"测量数据={item.measurements}。请执行风险评估、遏制和原因分析。"
+            ),
+            source="ic_reliability_observation",
+            created_by=actor.id,
+        )
+        db.add(nc)
+        await db.flush()
+        hold_created = _apply_reliability_failure_hold(
+            lot=lot, nonconformity=nc, actor_id=actor.id, held_at=datetime.now(timezone.utc),
+        )
+        await write_audit(
+            db, actor_user_id=actor.id, action="ic.reliability.nonconformity.auto_create",
+            entity_type="nonconformity", entity_id=str(nc.id),
+            details={"nc_code": nc.nc_code, "observation_id": item.id, "study_id": study.id},
+        )
+        if hold_created:
+            await write_audit(
+                db, actor_user_id=actor.id, action="ic.lot.reliability_quality_hold",
+                entity_type="ic_lot", entity_id=str(lot.id),
+                details={"nonconformity_id": nc.id, "study_id": study.id, "observation_id": item.id, "previous_status": lot.hold_previous_status},
+            )
     await db.commit()
     await db.refresh(item)
     return item
