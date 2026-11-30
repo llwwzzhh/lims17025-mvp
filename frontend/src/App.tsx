@@ -166,6 +166,7 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec }: 
   const [spec, setSpec] = useState({ product_id: '', specification_revision: 'A', acceptance_limits: '{}' });
   const [test, setTest] = useState({ product_id: '', lot_id: '', unit_identifier: '', parameter_code: 'CTR', measured_value: '', unit: '%', specification_revision: 'A', method_document_id: '', method_version: '', equipment_id: '' });
   const [ctrConditions, setCtrConditions] = useState({ led_forward_current_ma: '', collector_emitter_voltage_v: '', ambient_temperature_c: '' });
+  const [batchText, setBatchText] = useState('');
   const [tab, setTab] = useState<'overview' | 'product' | 'lot' | 'spec' | 'test' | 'reliability' | 'fa'>('overview');
   const [studyForm, setStudyForm] = useState({study_number:'',product_id:'',lot_id:'',test_standard:'',test_type:'temperature_cycle',sample_quantity:'1',planned_duration_hours:'100',stress_conditions:'{}',equipment_id:'',method_document_id:'',method_version:''});
   const [observation, setObservation] = useState({study_id:'',observation_time_hours:'',unit_identifier:'',result:'pass',measurements:'{}',notes:''});
@@ -183,6 +184,50 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec }: 
     setProducts(results[0].filter(x => x.device_family.toLowerCase().includes("opto"))); setLots(results[1]); setRecords(results[2]); setStudies(results[3]); setFaCases(results[4]);
   }
   useEffect(() => { load().catch(e => setError(e instanceof Error ? e.message : '加载光耦数据失败')); }, [token]);
+
+  async function submitBatchTests() {
+    const rows = batchText.split(/\\r?\\n/).map(line => line.trim()).filter(Boolean);
+    if (!rows.length) { setError('请至少输入一行单颗编号和实测值'); return; }
+    const parsed = rows.map((line, index) => {
+      const parts = line.split(/[，,\\t;]/).map(value => value.trim());
+      if (parts.length !== 2 || !parts[0] || !Number.isFinite(Number(parts[1]))) {
+        throw new Error(`第 ${index + 1} 行格式错误，应为：单颗编号,实测值`);
+      }
+      return { unit_identifier: parts[0], measured_value: Number(parts[1]) };
+    });
+    if (new Set(parsed.map(row => row.unit_identifier)).size !== parsed.length) {
+      setError('批量数据中存在重复单颗编号，请检查后再提交'); return;
+    }
+    setBusy(true); setError('');
+    let saved = 0;
+    try {
+      for (const row of parsed) {
+        await api('/api/ic/optocouplers/test-records', token, {
+          method: 'POST',
+          body: JSON.stringify({
+            product_id: Number(test.product_id), lot_id: Number(test.lot_id),
+            unit_identifier: row.unit_identifier, parameter_code: test.parameter_code,
+            measured_value: row.measured_value, unit: test.unit,
+            specification_revision: test.specification_revision,
+            method_document_id: Number(test.method_document_id), method_version: test.method_version,
+            equipment_id: test.equipment_id ? Number(test.equipment_id) : null,
+            test_conditions: test.parameter_code === 'CTR' ? {
+              led_forward_current_ma: Number(ctrConditions.led_forward_current_ma),
+              collector_emitter_voltage_v: Number(ctrConditions.collector_emitter_voltage_v),
+              ambient_temperature_c: Number(ctrConditions.ambient_temperature_c),
+            } : {},
+          }),
+        });
+        saved += 1;
+      }
+      setBatchText('');
+      await load();
+      setError(`批量录入完成：成功保存 ${saved} 条检测记录。每颗样品均独立保存和审计。`);
+    } catch (e) {
+      setError(`批量录入中断：已成功保存 ${saved}/${parsed.length} 条。请检查失败原因后，仅补录未成功的样品。原因：${e instanceof Error ? e.message : '未知错误'}`);
+      await load().catch(() => undefined);
+    } finally { setBusy(false); }
+  }
 
   async function exportTests() {
     setBusy(true); setError('');
@@ -227,7 +272,7 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec }: 
     {tab === 'spec' && <article className="panel opto-form"><h2>产品规格版本</h2><p className="muted">规格版本一经创建不可覆盖。请按已批准的产品规格、客户要求和受控方法录入判定限值；不要直接套用示例值。</p><div className="form-grid"><label>产品型号<select value={spec.product_id} onChange={e=>setSpec({...spec,product_id:e.target.value})}><option value="">请选择产品</option>{products.map(x=><option key={x.id} value={x.id}>{x.product_code}</option>)}</select></label><label>规格修订号<input value={spec.specification_revision} onChange={e=>setSpec({...spec,specification_revision:e.target.value})}/></label><label className="wide">判定限值 JSON<textarea rows={5} value={spec.acceptance_limits} onChange={e=>setSpec({...spec,acceptance_limits:e.target.value})}/></label></div><button className="primary" disabled={!canManage || busy || !spec.product_id} onClick={()=>{try{submit('/api/ic/optocouplers/'+spec.product_id+'/specification',{specification_revision:spec.specification_revision,acceptance_limits:JSON.parse(spec.acceptance_limits)},'PUT');}catch{setError('判定限值 JSON 格式错误');}}}>创建规格修订版</button><button className="secondary" disabled={!canApproveSpec || busy || !spec.product_id || !spec.specification_revision} onClick={()=>submit('/api/ic/optocouplers/'+spec.product_id+'/specification/'+encodeURIComponent(spec.specification_revision)+'/approve',{})}>质量负责人批准该版本</button>{!canApproveSpec && <p className="muted">需由具有规格批准权限的质量负责人完成批准。</p>}</article>}
     {tab === 'test' && <article className="panel opto-form"><h2>光耦单颗检测录入</h2><p className="muted">系统根据指定产品规格版本自动取得限值并判定，检测人员不能自行修改限值。</p><div className="form-grid">
       <label>产品型号<select value={test.product_id} onChange={e=>setTest({...test,product_id:e.target.value,lot_id:''})}><option value="">请选择产品</option>{products.map(x=><option key={x.id} value={x.id}>{x.product_code}</option>)}</select></label><label>批次<select value={test.lot_id} onChange={e=>setTest({...test,lot_id:e.target.value})}><option value="">请选择批次</option>{lots.filter(x=>x.product_id===Number(test.product_id)).map(x=><option key={x.id} value={x.id}>{x.lot_number}</option>)}</select></label><label>单颗编号<input value={test.unit_identifier} onChange={e=>setTest({...test,unit_identifier:e.target.value})}/></label><label>检测参数<select value={test.parameter_code} onChange={e=>setTest({...test,parameter_code:e.target.value,unit:e.target.value==='CTR'?'%':e.target.value==='VF'?'V':e.target.value==='ICEO'?'µA':e.target.value==='VCE_SAT'?'V':e.target.value==='TR'||e.target.value==='TF'?'µs':''})}><option value="CTR">CTR 电流传输比</option><option value="VF">VF 正向电压</option><option value="ICEO">ICEO 暗电流</option><option value="VCE_SAT">VCE(sat) 饱和电压</option><option value="TR">TR 上升时间</option><option value="TF">TF 下降时间</option><option value="CMTI">CMTI 共模瞬态抗扰度</option><option value="IR_ISO">绝缘电阻</option><option value="CIO">输入输出电容</option></select></label><label>实测值<input type="number" step="any" value={test.measured_value} onChange={e=>setTest({...test,measured_value:e.target.value})}/></label><label>单位<input value={test.unit} onChange={e=>setTest({...test,unit:e.target.value})}/></label><label>规格修订号<input value={test.specification_revision} onChange={e=>setTest({...test,specification_revision:e.target.value})}/></label><label>受控方法文件 ID<input type="number" value={test.method_document_id} onChange={e=>setTest({...test,method_document_id:e.target.value})}/></label><label>方法版本<input value={test.method_version} onChange={e=>setTest({...test,method_version:e.target.value})}/></label><label>设备 ID（可选）<input type="number" value={test.equipment_id} onChange={e=>setTest({...test,equipment_id:e.target.value})}/></label>
-    </div>{test.parameter_code==='CTR' && <section className="wide"><h3>CTR 测试条件（必填）</h3><p className="muted">请按已批准检测方法填写，不要直接使用默认值作为实际条件。</p><div className="form-grid"><label>LED 正向电流 IF（mA）<input type="number" min="0.000001" step="any" value={ctrConditions.led_forward_current_ma} onChange={e=>setCtrConditions({...ctrConditions,led_forward_current_ma:e.target.value})}/></label><label>集电极-发射极电压 VCE（V）<input type="number" min="0.000001" step="any" value={ctrConditions.collector_emitter_voltage_v} onChange={e=>setCtrConditions({...ctrConditions,collector_emitter_voltage_v:e.target.value})}/></label><label>环境温度（°C）<input type="number" step="any" value={ctrConditions.ambient_temperature_c} onChange={e=>setCtrConditions({...ctrConditions,ambient_temperature_c:e.target.value})}/></label></div></section>}<button className="primary" disabled={!canExecute || busy || !test.product_id || !test.lot_id || !test.unit_identifier || !test.method_document_id || !test.method_version || !test.measured_value || (test.parameter_code==='CTR' && Object.values(ctrConditions).some(v=>v.trim()==='' || !Number.isFinite(Number(v))))} onClick={()=>submit('/api/ic/optocouplers/test-records',{product_id:Number(test.product_id),lot_id:Number(test.lot_id),unit_identifier:test.unit_identifier,parameter_code:test.parameter_code,measured_value:Number(test.measured_value),unit:test.unit,specification_revision:test.specification_revision,method_document_id:Number(test.method_document_id),method_version:test.method_version,equipment_id:test.equipment_id?Number(test.equipment_id):null,test_conditions:test.parameter_code==='CTR'?{led_forward_current_ma:Number(ctrConditions.led_forward_current_ma),collector_emitter_voltage_v:Number(ctrConditions.collector_emitter_voltage_v),ambient_temperature_c:Number(ctrConditions.ambient_temperature_c)}:{}})}>提交检测结果</button><button type="button" className="secondary" disabled={busy} onClick={exportTests}>导出检测 CSV</button></article>}
+    </div>{test.parameter_code==='CTR' && <section className="wide"><h3>CTR 测试条件（必填）</h3><p className="muted">请按已批准检测方法填写，不要直接使用默认值作为实际条件。</p><div className="form-grid"><label>LED 正向电流 IF（mA）<input type="number" min="0.000001" step="any" value={ctrConditions.led_forward_current_ma} onChange={e=>setCtrConditions({...ctrConditions,led_forward_current_ma:e.target.value})}/></label><label>集电极-发射极电压 VCE（V）<input type="number" min="0.000001" step="any" value={ctrConditions.collector_emitter_voltage_v} onChange={e=>setCtrConditions({...ctrConditions,collector_emitter_voltage_v:e.target.value})}/></label><label>环境温度（°C）<input type="number" step="any" value={ctrConditions.ambient_temperature_c} onChange={e=>setCtrConditions({...ctrConditions,ambient_temperature_c:e.target.value})}/></label></div></section>}<section className="wide batch-entry"><h3>批量录入（每行：单颗编号,实测值）</h3><p className="muted">使用当前产品、批次、参数、单位、规格版本、方法和设备设置；每颗样品分别提交，若中途失败会显示已保存数量。</p><textarea rows={5} placeholder={'U001,102.5\\nU002,98.7\\nU003,105.1'} value={batchText} onChange={e=>setBatchText(e.target.value)} /><button type="button" className="secondary" disabled={!canExecute || busy || !test.product_id || !test.lot_id || !test.method_document_id || !test.method_version || !test.specification_revision || (test.parameter_code==='CTR' && Object.values(ctrConditions).some(v=>v.trim()==='' || !Number.isFinite(Number(v))))} onClick={()=>{try{submitBatchTests();}catch(e){setError(e instanceof Error ? e.message : '批量数据格式错误');}}}>批量提交检测数据</button></section><button className="primary" disabled={!canExecute || busy || !test.product_id || !test.lot_id || !test.unit_identifier || !test.method_document_id || !test.method_version || !test.measured_value || (test.parameter_code==='CTR' && Object.values(ctrConditions).some(v=>v.trim()==='' || !Number.isFinite(Number(v))))} onClick={()=>submit('/api/ic/optocouplers/test-records',{product_id:Number(test.product_id),lot_id:Number(test.lot_id),unit_identifier:test.unit_identifier,parameter_code:test.parameter_code,measured_value:Number(test.measured_value),unit:test.unit,specification_revision:test.specification_revision,method_document_id:Number(test.method_document_id),method_version:test.method_version,equipment_id:test.equipment_id?Number(test.equipment_id):null,test_conditions:test.parameter_code==='CTR'?{led_forward_current_ma:Number(ctrConditions.led_forward_current_ma),collector_emitter_voltage_v:Number(ctrConditions.collector_emitter_voltage_v),ambient_temperature_c:Number(ctrConditions.ambient_temperature_c)}:{}})}>提交检测结果</button><button type="button" className="secondary" disabled={busy} onClick={exportTests}>导出检测 CSV</button></article>}
 
     {tab === 'reliability' && <>
       <article className="panel opto-form"><h2>新建可靠性试验</h2><p className="muted">记录受控标准、样品数量、应力条件、计划时长及试验设备。开始试验前系统校验人员授权、方法版本和设备状态。</p><div className="form-grid">
