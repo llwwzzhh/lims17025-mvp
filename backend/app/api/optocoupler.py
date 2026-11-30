@@ -21,6 +21,7 @@ from app.models.identity import User
 from app.models.quality import Nonconformity
 from app.models.semiconductor import ICProduct, ICLot
 from app.models.optocoupler import ICOptocouplerSpecification, ICOptocouplerTestRecord, ICOptocouplerRetest, ICOptocouplerReport
+from app.models.semiconductor_quality import ICReliabilityStudy, ICReliabilityObservation, ICFailureAnalysisCase, ICFailureAnalysisEvent
 
 router = APIRouter(prefix="/api/ic/optocouplers", tags=["optocouplers"])
 
@@ -759,6 +760,72 @@ async def _build_optocoupler_report_snapshot(
         "created_at": item.created_at.isoformat() if item.created_at else None,
     } for item in retest_links]
 
+    reliability_studies = list((await db.scalars(
+        select(ICReliabilityStudy).where(ICReliabilityStudy.lot_id == lot.id).order_by(ICReliabilityStudy.created_at, ICReliabilityStudy.id)
+    )).all())
+    reliability_snapshot = []
+    for study in reliability_studies:
+        observations_for_study = list((await db.scalars(
+            select(ICReliabilityObservation)
+            .where(ICReliabilityObservation.study_id == study.id)
+            .order_by(ICReliabilityObservation.observation_time_hours, ICReliabilityObservation.id)
+        )).all())
+        reliability_snapshot.append({
+            "study_number": study.study_number,
+            "test_standard": study.test_standard,
+            "test_type": study.test_type,
+            "sample_quantity": study.sample_quantity,
+            "stress_conditions": study.stress_conditions or {},
+            "planned_duration_hours": study.planned_duration_hours,
+            "status": study.status,
+            "started_at": study.started_at.isoformat() if study.started_at else None,
+            "completed_at": study.completed_at.isoformat() if study.completed_at else None,
+            "method_document_id": study.method_document_id,
+            "method_version": study.method_version,
+            "equipment_id": study.equipment_id,
+            "observations": [{
+                "observation_time_hours": obs.observation_time_hours,
+                "unit_identifier": obs.unit_identifier,
+                "result": obs.result,
+                "measurements": obs.measurements or {},
+                "observed_at": obs.observed_at.isoformat() if obs.observed_at else None,
+                "recorded_by": obs.recorded_by,
+                "notes": obs.notes,
+            } for obs in observations_for_study],
+        })
+
+    fa_cases = list((await db.scalars(
+        select(ICFailureAnalysisCase)
+        .where(ICFailureAnalysisCase.lot_id == lot.id)
+        .order_by(ICFailureAnalysisCase.created_at, ICFailureAnalysisCase.id)
+    )).all())
+    fa_snapshot = []
+    for fa_case in fa_cases:
+        events = list((await db.scalars(
+            select(ICFailureAnalysisEvent)
+            .where(ICFailureAnalysisEvent.case_id == fa_case.id)
+            .order_by(ICFailureAnalysisEvent.created_at, ICFailureAnalysisEvent.id)
+        )).all())
+        fa_snapshot.append({
+            "case_number": fa_case.case_number,
+            "unit_identifier": fa_case.unit_identifier,
+            "failure_symptom": fa_case.failure_symptom,
+            "failure_mode": fa_case.failure_mode,
+            "analysis_method": fa_case.analysis_method,
+            "root_cause": fa_case.root_cause,
+            "corrective_action": fa_case.corrective_action,
+            "evidence_references": fa_case.evidence_references or [],
+            "status": fa_case.status,
+            "created_at": fa_case.created_at.isoformat() if fa_case.created_at else None,
+            "closed_at": fa_case.closed_at.isoformat() if fa_case.closed_at else None,
+            "events": [{
+                "event_type": event.event_type,
+                "event_data": event.event_data or {},
+                "actor_user_id": event.actor_user_id,
+                "created_at": event.created_at.isoformat() if event.created_at else None,
+            } for event in events],
+        })
+
     verdict_counts = {
         "total": len(records),
         "pass": sum(1 for r in records if r.verdict == "pass"),
@@ -793,6 +860,8 @@ async def _build_optocoupler_report_snapshot(
         "summary": verdict_counts,
         "observations": observations,
         "retests": retests,
+        "reliability_studies": reliability_snapshot,
+        "failure_analysis_cases": fa_snapshot,
         "limitations": [
             "This report snapshot contains the recorded measurements supplied to the LIMS.",
             "Sampling-plan coverage is not a substitute for customer-specific sampling approval or product qualification.",
@@ -1004,7 +1073,35 @@ async def download_optocoupler_report_pdf(
     author = await db.get(User, item.created_by)
     reviewer = await db.get(User, item.technical_reviewed_by) if item.technical_reviewed_by else None
     approver = await db.get(User, item.approved_by) if item.approved_by else None
-    story.append(Paragraph("五、审批记录", heading_style))
+    story.append(Paragraph("五、可靠性试验记录", heading_style))
+    if not data.get("reliability_studies"):
+        story.append(Paragraph("本批次未关联可靠性试验记录。", body_style))
+    for study in data.get("reliability_studies", []):
+        story.append(Paragraph(
+            escape(f"{study.get('study_number')}｜{study.get('test_standard')}｜{study.get('test_type')}｜状态：{study.get('status')}｜计划时长：{study.get('planned_duration_hours')} h"),
+            body_style,
+        ))
+        story.append(Paragraph(escape(f"应力条件：{study.get('stress_conditions')}"), body_style))
+        for observation in study.get("observations", []):
+            story.append(Paragraph(
+                escape(f"{observation.get('observation_time_hours')} h｜{observation.get('unit_identifier')}｜{observation.get('result')}｜测量：{observation.get('measurements')}｜备注：{observation.get('notes') or ''}"),
+                body_style,
+            ))
+    story.append(Paragraph("六、失效分析记录", heading_style))
+    if not data.get("failure_analysis_cases"):
+        story.append(Paragraph("本批次未关联 FA 案件。", body_style))
+    for fa_case in data.get("failure_analysis_cases", []):
+        story.append(Paragraph(
+            escape(f"{fa_case.get('case_number')}｜单颗：{fa_case.get('unit_identifier')}｜状态：{fa_case.get('status')}｜失效现象：{fa_case.get('failure_symptom')}"),
+            body_style,
+        ))
+        story.append(Paragraph(
+            escape(f"失效模式：{fa_case.get('failure_mode') or '未确定'}；分析方法：{fa_case.get('analysis_method') or '未记录'}；根因：{fa_case.get('root_cause') or '未确认'}；纠正措施：{fa_case.get('corrective_action') or '未记录'}"),
+            body_style,
+        ))
+        for event in fa_case.get("events", []):
+            story.append(Paragraph(escape(f"调查事件 {event.get('event_type')}：{event.get('event_data')}"), body_style))
+    story.append(Paragraph("七、审批记录", heading_style))
     story.append(Paragraph(
         f"编制人：{escape(author.full_name if author else str(item.created_by))}；"
         f"技术审核人：{escape(reviewer.full_name if reviewer else '待审核')}；"
