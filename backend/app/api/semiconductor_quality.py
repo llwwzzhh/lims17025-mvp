@@ -196,6 +196,7 @@ async def add_electrical_measurement(payload: ElectricalMeasurementCreate, actor
         verdict = "fail"
     item = ICElectricalMeasurement(**payload.model_dump(), verdict=verdict, recorded_by=actor.id)
     db.add(item)
+    await db.flush()
     await write_audit(db, actor_user_id=actor.id, action="ic.electrical.record", entity_type="ic_electrical_measurement", entity_id=str(item.id), details={"parameter": item.parameter_code, "verdict": verdict})
     await db.commit()
     await db.refresh(item)
@@ -217,6 +218,7 @@ async def add_package_inspection(payload: PackageInspectionCreate, actor: Annota
         raise HTTPException(422, "Inspection product and lot must match")
     item = ICPackageInspection(**payload.model_dump(), inspected_by=actor.id)
     db.add(item)
+    await db.flush()
     await write_audit(db, actor_user_id=actor.id, action="ic.package.inspect", entity_type="ic_package_inspection", entity_id=str(item.id), details={"unit": item.unit_identifier, "result": item.result})
     await db.commit()
     await db.refresh(item)
@@ -246,6 +248,7 @@ async def create_failure_case(payload: FailureCaseCreate, actor: Annotated[User,
             raise HTTPException(422, "Source test run does not match failure case lot")
     item = ICFailureAnalysisCase(**payload.model_dump(), created_by=actor.id, status="open")
     db.add(item)
+    await db.flush()
     await write_audit(db, actor_user_id=actor.id, action="ic.fa.create", entity_type="ic_failure_analysis_case", entity_id=payload.case_number)
     await db.commit()
     await db.refresh(item)
