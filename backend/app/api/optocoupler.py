@@ -354,8 +354,6 @@ async def complete_optocoupler_manual_testing(
         required_sample_quantity=spec.required_sample_quantity,
         unit_parameter_codes=coverage,
     )
-    if lot.status == "tested":
-        raise HTTPException(409, "This lot has already been marked as tested")
     lot.status = "tested"
     await write_audit(
         db, actor_user_id=actor.id, action="ic.optocoupler.manual_testing.complete",
