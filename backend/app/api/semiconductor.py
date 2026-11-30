@@ -61,6 +61,29 @@ def _validate_lot_hold_release(*, lot_status: str, hold_nc_id: int | None, nc_st
         raise HTTPException(403, "The nonconformity creator and closer cannot authorize lot release")
 
 
+def _validate_lot_quality_release(
+    *,
+    lot_status: str,
+    has_test_data: bool,
+    untracked_failure_id: int | None,
+    open_issue_id: int | None,
+    issue_actors: list[tuple[int, int | None]],
+    actor_id: int,
+) -> None:
+    if lot_status == "hold":
+        raise HTTPException(409, "A lot on quality hold cannot be released")
+    if lot_status != "tested":
+        raise HTTPException(409, "Only a completed and tested lot can enter final quality release")
+    if not has_test_data:
+        raise HTTPException(409, "At least one optocoupler test record is required before quality release")
+    if untracked_failure_id is not None:
+        raise HTTPException(409, f"Failed measurement #{untracked_failure_id} has no linked quality nonconformity")
+    if open_issue_id is not None:
+        raise HTTPException(409, f"Open quality nonconformity #{open_issue_id} prevents lot release")
+    if any(creator_id == actor_id or closer_id == actor_id for creator_id, closer_id in issue_actors):
+        raise HTTPException(403, "Final quality release must be approved by a person independent of every linked issue creator and closer")
+
+
 router = APIRouter(prefix="/api/ic", tags=["semiconductor IC"])
 
 
@@ -188,17 +211,9 @@ async def quality_release_lot(
     lot = await db.get(ICLot, lot_id)
     if lot is None:
         raise HTTPException(404, "IC lot not found")
-    if lot.status == "hold":
-        raise HTTPException(409, "A lot on quality hold cannot be released")
-    if lot.status != "tested":
-        raise HTTPException(409, "Only a completed and tested lot can enter final quality release")
-
     has_test_data = await db.scalar(
         select(ICOptocouplerTestRecord.id).where(ICOptocouplerTestRecord.lot_id == lot.id).limit(1)
     )
-    if has_test_data is None:
-        raise HTTPException(409, "At least one optocoupler test record is required before quality release")
-
     untracked_failure = await db.scalar(
         select(ICOptocouplerTestRecord.id)
         .outerjoin(Nonconformity, Nonconformity.optocoupler_test_record_id == ICOptocouplerTestRecord.id)
@@ -209,25 +224,25 @@ async def quality_release_lot(
         )
         .limit(1)
     )
-    if untracked_failure is not None:
-        raise HTTPException(409, f"Failed measurement #{untracked_failure} has no linked quality nonconformity")
-
     open_issue = await db.scalar(
         select(Nonconformity.id)
         .join(ICOptocouplerTestRecord, Nonconformity.optocoupler_test_record_id == ICOptocouplerTestRecord.id)
         .where(ICOptocouplerTestRecord.lot_id == lot.id, Nonconformity.status != "closed")
         .limit(1)
     )
-    if open_issue is not None:
-        raise HTTPException(409, f"Open quality nonconformity #{open_issue} prevents lot release")
-
     issues = list((await db.scalars(
         select(Nonconformity)
         .join(ICOptocouplerTestRecord, Nonconformity.optocoupler_test_record_id == ICOptocouplerTestRecord.id)
         .where(ICOptocouplerTestRecord.lot_id == lot.id)
     )).all())
-    if any(issue.created_by == actor.id or issue.closed_by == actor.id for issue in issues):
-        raise HTTPException(403, "Final quality release must be approved by a person independent of every linked issue creator and closer")
+    _validate_lot_quality_release(
+        lot_status=lot.status,
+        has_test_data=has_test_data is not None,
+        untracked_failure_id=untracked_failure,
+        open_issue_id=open_issue,
+        issue_actors=[(issue.created_by, issue.closed_by) for issue in issues],
+        actor_id=actor.id,
+    )
 
     lot.status = "released"
     lot.quality_release_reason = payload.reason.strip()
