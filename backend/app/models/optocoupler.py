@@ -69,3 +69,18 @@ class ICOptocouplerTestRecord(Base):
     specification_revision: Mapped[str] = mapped_column(String(40))
     recorded_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     measured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ICOptocouplerRetest(Base):
+    """Immutable link from a failed original observation to a separately recorded retest."""
+    __tablename__ = "ic_optocoupler_retests"
+    __table_args__ = (
+        UniqueConstraint("retest_test_record_id", name="uq_ic_opto_retest_record"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    original_test_record_id: Mapped[int] = mapped_column(ForeignKey("ic_optocoupler_test_records.id"), index=True)
+    retest_test_record_id: Mapped[int] = mapped_column(ForeignKey("ic_optocoupler_test_records.id"), index=True)
+    reason: Mapped[str] = mapped_column(String(1000))
+    initiated_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
