@@ -114,6 +114,7 @@ class NonconformityView(ORMModel):
     task_id: int | None
     sample_id: int | None
     report_id: int | None
+    optocoupler_test_record_id: int | None
     immediate_action: str | None
     root_cause: str | None
     corrective_action: str | None
