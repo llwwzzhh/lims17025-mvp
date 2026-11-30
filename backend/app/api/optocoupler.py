@@ -622,6 +622,7 @@ async def export_optocoupler_tests(
 
 class OptocouplerReportCreate(BaseModel):
     report_code: str = Field(min_length=3, max_length=80)
+    lot_id: int = Field(gt=0)
     specification_revision: str = Field(min_length=1, max_length=40)
 
 
@@ -790,7 +791,7 @@ async def create_optocoupler_report(
     if existing is not None:
         raise HTTPException(409, "Report code already exists; use the revision endpoint for an existing report")
     lot, product, spec, snapshot = await _build_optocoupler_report_snapshot(
-        db, lot_id=payload.lot_id if hasattr(payload, "lot_id") else 0,
+        db, lot_id=payload.lot_id,
         specification_revision=payload.specification_revision,
     )
     item = ICOptocouplerReport(
