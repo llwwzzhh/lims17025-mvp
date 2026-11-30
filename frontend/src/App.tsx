@@ -177,7 +177,6 @@ function OptocouplerWorkspace({ token, canManage, canExecute }: { token: string;
     catch (e) { setError(e instanceof Error ? e.message : '提交失败'); }
     finally { setBusy(false); }
   }
-  const selectedProduct = (id: string) => products.find(x => x.id === Number(id));
   return <div className="opto-workspace">
     <div className="opto-tabs">
       {(['overview','product','lot','spec','test'] as const).map(key => <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>{({overview:'业务总览',product:'产品建档',lot:'批次登记',spec:'规格版本',test:'单颗检测'})[key]}</button>)}
