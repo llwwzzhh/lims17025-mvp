@@ -58,6 +58,7 @@ def upgrade() -> None:
         sa.Column("unit", sa.String(40), nullable=False),
         sa.Column("lower_limit", sa.Float()),
         sa.Column("upper_limit", sa.Float()),
+        sa.Column("specification_revision", sa.String(40), nullable=False, server_default="legacy-uncontrolled"),
         sa.Column("verdict", sa.String(20), nullable=False),
         sa.Column("test_conditions", sa.JSON(), nullable=False),
         sa.Column("equipment_id", sa.Integer(), sa.ForeignKey("equipment.id")),
@@ -112,8 +113,21 @@ def upgrade() -> None:
     op.create_index("ix_ic_failure_analysis_cases_failure_mode", "ic_failure_analysis_cases", ["failure_mode"])
     op.create_index("ix_ic_failure_analysis_cases_status", "ic_failure_analysis_cases", ["status"])
 
+    op.create_table("ic_failure_analysis_events",
+        sa.Column("id", sa.Integer(), primary_key=True),
+        sa.Column("case_id", sa.Integer(), sa.ForeignKey("ic_failure_analysis_cases.id"), nullable=False),
+        sa.Column("event_type", sa.String(40), nullable=False),
+        sa.Column("event_data", sa.JSON(), nullable=False),
+        sa.Column("actor_user_id", sa.Integer(), sa.ForeignKey("users.id"), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False))
+    op.create_index("ix_ic_failure_analysis_events_case_id", "ic_failure_analysis_events", ["case_id"])
+    op.create_index("ix_ic_failure_analysis_events_event_type", "ic_failure_analysis_events", ["event_type"])
+
 
 def downgrade() -> None:
+    op.drop_index("ix_ic_failure_analysis_events_event_type", table_name="ic_failure_analysis_events")
+    op.drop_index("ix_ic_failure_analysis_events_case_id", table_name="ic_failure_analysis_events")
+    op.drop_table("ic_failure_analysis_events")
     for table, cols in [
         ("ic_failure_analysis_cases", ["status", "failure_mode", "unit_identifier", "lot_id", "product_id", "case_number"]),
         ("ic_package_inspections", ["result", "unit_identifier", "lot_id", "product_id"]),
