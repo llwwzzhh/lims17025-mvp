@@ -134,11 +134,7 @@ async def record_optocoupler_test(payload: OptocouplerTestCreate, actor: Annotat
         spec = await db.scalar(select(ICOptocouplerSpecification).where(ICOptocouplerSpecification.product_id == product.id))
         field_map = {
             "CTR": ("ctr_min_percent", "ctr_max_percent", "%"),
-            "VISO": (None, "isolation_voltage_vrms", "Vrms"),
-            "IF": (None, "led_forward_current_ma", "mA"),
             "VF": (None, "led_forward_voltage_max_v", "V"),
-            "VCEO": (None, "collector_emitter_voltage_max_v", "V"),
-            "IC": (None, "collector_current_max_ma", "mA"),
             "VCE_SAT": (None, "collector_emitter_saturation_voltage_max_v", "V"),
             "ICEO": (None, "dark_current_max_ua", "uA"),
             "TR": (None, "rise_time_max_us", "us"),
