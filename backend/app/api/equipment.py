@@ -54,8 +54,6 @@ async def add_calibration(
     db.add(item)
     if payload.result == "pass":
         equipment.calibration_due_at = payload.valid_until
-        if equipment.status == "out_of_service":
-            equipment.status = "available"
     else:
         equipment.status = "out_of_service"
     await db.flush()
