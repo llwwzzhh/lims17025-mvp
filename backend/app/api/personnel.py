@@ -15,6 +15,29 @@ from app.schemas_personnel import AuthorizationCreate, AuthorizationView
 
 router = APIRouter(prefix="/api/personnel-authorizations", tags=["personnel competence"])
 
+async def require_current_authorization(db: AsyncSession, *, user_id: int, test_type: str, method_code: str, at: datetime | None = None) -> PersonnelAuthorization:
+    """Return a matching, currently effective authorization or raise 403."""
+    now = at or datetime.now(timezone.utc)
+    rows = await db.scalars(
+        select(PersonnelAuthorization).where(
+            PersonnelAuthorization.user_id == user_id,
+            PersonnelAuthorization.test_type == test_type,
+            PersonnelAuthorization.method_code == method_code,
+            PersonnelAuthorization.status == "active",
+            PersonnelAuthorization.valid_from <= now,
+        ).order_by(PersonnelAuthorization.valid_from.desc())
+    )
+    for authorization in rows:
+        valid_until = authorization.valid_until
+        if valid_until is not None:
+            if valid_until.tzinfo is None:
+                valid_until = valid_until.replace(tzinfo=timezone.utc)
+            if valid_until < now:
+                continue
+        return authorization
+    raise HTTPException(status_code=403, detail="No current personnel authorization for this test type and method")
+
+
 
 @router.post("", response_model=AuthorizationView, status_code=201)
 async def create_authorization(
