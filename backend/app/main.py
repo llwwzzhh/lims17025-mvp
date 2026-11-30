@@ -10,13 +10,14 @@ from app.db import SessionLocal, engine
 from app.models.identity import Role
 from app.api.personnel import router as personnel_router
 from app.api.equipment import router as equipment_router
+from app.api.semiconductor import router as semiconductor_router
 
 DEFAULT_ROLES = [
     ("admin", "系统管理员", ["*"]),
-    ("quality_manager", "质量负责人", ["personnel.read", "personnel.manage", "users.read", "documents.manage", "documents.read", "documents.approve", "nonconformities.manage", "nonconformities.read", "audit.read", "contracts.read", "contracts.review", "samples.read", "equipment.read", "equipment.manage", "templates.read", "templates.manage", "tasks.read", "system_validation.manage", "system_validation.read", "system_validation.approve", "data.read"]),
+    ("quality_manager", "质量负责人", ["personnel.read", "personnel.manage", "users.read", "documents.manage", "documents.read", "documents.approve", "nonconformities.manage", "nonconformities.read", "audit.read", "contracts.read", "contracts.review", "samples.read", "equipment.read", "equipment.manage", "templates.read", "templates.manage", "tasks.read", "system_validation.manage", "system_validation.read", "system_validation.approve", "data.read", "ic.read", "ic.manage", "ic.execute"]),
     ("technical_reviewer", "技术审核人", ["users.read", "tasks.review", "reports.review", "reports.read", "contracts.read", "samples.read", "documents.read", "equipment.read", "templates.read", "tasks.read", "data.read"]),
     ("report_approver", "报告批准人", ["reports.approve", "reports.read"]),
-    ("technician", "检测人员", ["samples.read", "tasks.execute", "tasks.read", "data.record", "contracts.read", "documents.read", "equipment.read", "templates.read"]),
+    ("technician", "检测人员", ["samples.read", "tasks.execute", "tasks.read", "data.record", "contracts.read", "documents.read", "equipment.read", "templates.read", "ic.read", "ic.execute"]),
     ("sample_manager", "样品管理员", ["samples.manage", "samples.read", "contracts.read"]),
 ]
 
@@ -46,6 +47,7 @@ app.include_router(core_router)
 app.include_router(quality_router)
 app.include_router(personnel_router)
 app.include_router(equipment_router)
+app.include_router(semiconductor_router)
 
 
 @app.get("/health/live", tags=["health"])
