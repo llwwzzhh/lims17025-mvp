@@ -4,7 +4,7 @@ import unittest
 from pydantic import ValidationError
 from fastapi import HTTPException
 
-from app.api.optocoupler import OptocouplerSpecificationCreate, OptocouplerTestCreate, OptocouplerRetestLinkCreate, _validate_manual_test_coverage, _csv_safe
+from app.api.optocoupler import OptocouplerSpecificationCreate, OptocouplerTestCreate, OptocouplerRetestLinkCreate, _validate_manual_test_coverage, _validate_opto_report_technical_review, _validate_opto_report_approval, _csv_safe
 
 
 class OptocouplerSpecificationValidationTests(unittest.TestCase):
@@ -84,6 +84,30 @@ class OptocouplerSpecificationValidationTests(unittest.TestCase):
                 required_sample_quantity=2,
                 unit_parameter_codes={"U001": {"CTR", "VF"}, "U002": {"CTR"}},
             )
+
+    def test_report_author_cannot_technically_review_own_report(self):
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_opto_report_technical_review(status="draft", created_by=7, actor_id=7)
+        self.assertEqual(ctx.exception.status_code, 403)
+
+    def test_only_draft_report_can_enter_technical_review(self):
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_opto_report_technical_review(status="approved", created_by=7, actor_id=8)
+        self.assertEqual(ctx.exception.status_code, 409)
+
+    def test_final_report_approval_requires_technical_review(self):
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_opto_report_approval(status="draft", created_by=7, technical_reviewed_by=None, actor_id=9)
+        self.assertEqual(ctx.exception.status_code, 409)
+
+    def test_report_author_and_technical_reviewer_cannot_finally_approve(self):
+        for actor_id in (7, 8):
+            with self.assertRaises(HTTPException) as ctx:
+                _validate_opto_report_approval(status="technical_reviewed", created_by=7, technical_reviewed_by=8, actor_id=actor_id)
+            self.assertEqual(ctx.exception.status_code, 403)
+
+    def test_independent_report_approver_is_allowed(self):
+        _validate_opto_report_approval(status="technical_reviewed", created_by=7, technical_reviewed_by=8, actor_id=9)
 
     def test_csv_export_neutralizes_spreadsheet_formulas(self):
         self.assertEqual(_csv_safe("=1+1"), "'=1+1")
