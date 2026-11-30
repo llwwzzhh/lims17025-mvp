@@ -12,6 +12,7 @@ from app.api.personnel import router as personnel_router
 from app.api.equipment import router as equipment_router
 from app.api.semiconductor import router as semiconductor_router
 from app.api.semiconductor_quality import router as semiconductor_quality_router
+from app.api.optocoupler import router as optocoupler_router
 
 DEFAULT_ROLES = [
     ("admin", "系统管理员", ["*"]),
@@ -50,6 +51,7 @@ app.include_router(personnel_router)
 app.include_router(equipment_router)
 app.include_router(semiconductor_router)
 app.include_router(semiconductor_quality_router)
+app.include_router(optocoupler_router)
 
 
 @app.get("/health/live", tags=["health"])
