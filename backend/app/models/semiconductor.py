@@ -44,7 +44,7 @@ class ICLot(Base):
     traceability_data: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     hold_previous_status: Mapped[str | None] = mapped_column(String(30))
     hold_reason: Mapped[str | None] = mapped_column(Text)
-    hold_nc_id: Mapped[int | None] = mapped_column(ForeignKey("nonconformities.id"))
+    hold_nc_id: Mapped[int | None] = mapped_column(ForeignKey("nonconformities.id"), index=True)
     held_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     held_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     release_reason: Mapped[str | None] = mapped_column(Text)
