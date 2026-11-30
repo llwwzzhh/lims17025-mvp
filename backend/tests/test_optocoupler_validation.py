@@ -2,6 +2,7 @@
 import unittest
 
 from pydantic import ValidationError
+from fastapi import HTTPException
 
 from app.api.optocoupler import OptocouplerSpecificationCreate, OptocouplerTestCreate, OptocouplerRetestLinkCreate, _validate_manual_test_coverage, _csv_safe
 
@@ -67,7 +68,7 @@ class OptocouplerSpecificationValidationTests(unittest.TestCase):
         self.assertEqual(completed, 2)
 
     def test_manual_test_coverage_rejects_incomplete_sample_set(self):
-        with self.assertRaises(Exception):
+        with self.assertRaises(HTTPException):
             _validate_manual_test_coverage(
                 required_parameters=["CTR", "VF"],
                 required_sample_quantity=2,
