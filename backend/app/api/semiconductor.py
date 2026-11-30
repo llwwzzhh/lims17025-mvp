@@ -147,13 +147,44 @@ async def add_test_result(run_id: int, payload: ICTestResultCreate, actor: Annot
         raise HTTPException(404, "Test run not found")
     if run.status != "in_progress":
         raise HTTPException(409, "Results can only be recorded for an in-progress test run")
+    existing = await db.scalar(select(ICTestResult).where(
+        ICTestResult.test_run_id == run.id,
+        ICTestResult.unit_identifier == payload.unit_identifier,
+    ))
+    if existing is not None:
+        raise HTTPException(409, "This unit already has a result in the current test run")
     item = ICTestResult(test_run_id=run.id, **payload.model_dump())
     db.add(item)
+    run.tested_quantity += 1
+    if payload.overall_result == "pass":
+        run.pass_quantity += 1
+    elif payload.overall_result == "fail":
+        run.fail_quantity += 1
     await db.flush()
     await write_audit(db, actor_user_id=actor.id, action="ic.test_result.record", entity_type="ic_test_result", entity_id=str(item.id), details={"run_id": run.id, "unit_identifier": item.unit_identifier, "result": item.overall_result})
     await db.commit()
     await db.refresh(item)
     return item
+
+
+@router.post("/test-runs/{run_id}/complete")
+async def complete_test_run(run_id: int, actor: Annotated[User, Depends(require_permission("ic.execute"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    run = await db.get(ICTestRun, run_id)
+    if run is None:
+        raise HTTPException(404, "Test run not found")
+    if run.status != "in_progress":
+        raise HTTPException(409, "Only in-progress test runs can be completed")
+    if run.tested_quantity <= 0:
+        raise HTTPException(409, "At least one unit result is required before completion")
+    run.yield_percent = round(run.pass_quantity * 100.0 / run.tested_quantity, 4)
+    run.status = "completed"
+    run.completed_at = datetime.now(timezone.utc)
+    lot = await db.get(ICLot, run.lot_id)
+    lot.status = "tested"
+    await write_audit(db, actor_user_id=actor.id, action="ic.test_run.complete", entity_type="ic_test_run", entity_id=str(run.id), details={"tested_quantity": run.tested_quantity, "pass_quantity": run.pass_quantity, "fail_quantity": run.fail_quantity, "yield_percent": run.yield_percent})
+    await db.commit()
+    await db.refresh(run)
+    return run
 
 
 @router.get("/test-runs/{run_id}/results")
