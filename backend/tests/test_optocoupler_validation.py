@@ -21,6 +21,21 @@ class OptocouplerSpecificationValidationTests(unittest.TestCase):
                 acceptance_limits={"CTR": {"unit": "%", "lower": 80, "upper": 50}},
             )
 
+
+    def test_acceptance_limits_reject_missing_bounds(self):
+        with self.assertRaises(ValidationError):
+            OptocouplerSpecificationCreate(
+                specification_revision="A",
+                acceptance_limits={"CTR": {"unit": "%", "lower": None, "upper": None}},
+            )
+
+    def test_acceptance_limits_reject_non_numeric_bounds(self):
+        with self.assertRaises(ValidationError):
+            OptocouplerSpecificationCreate(
+                specification_revision="A",
+                acceptance_limits={"CTR": {"unit": "%", "lower": "high"}},
+            )
+
     def test_valid_ctr_specification(self):
         spec = OptocouplerSpecificationCreate(
             specification_revision="A",
