@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from app.models.quality import Nonconformity
 from app.models.optocoupler import ICOptocouplerTestRecord
@@ -22,9 +22,23 @@ class LotHoldRequest(BaseModel):
     nonconformity_id: int = Field(gt=0)
     reason: str = Field(min_length=5, max_length=2000)
 
+    @field_validator("reason")
+    @classmethod
+    def validate_reason(cls, value: str) -> str:
+        if len(value.strip()) < 5:
+            raise ValueError("A meaningful hold reason is required")
+        return value
+
 
 class LotReleaseRequest(BaseModel):
     reason: str = Field(min_length=5, max_length=2000)
+
+    @field_validator("reason")
+    @classmethod
+    def validate_reason(cls, value: str) -> str:
+        if len(value.strip()) < 5:
+            raise ValueError("A meaningful release reason is required")
+        return value
 
 
 def _validate_lot_hold_release(*, lot_status: str, hold_nc_id: int | None, nc_status: str | None, nc_closed_by: int | None, actor_id: int, nc_created_by: int) -> None:
