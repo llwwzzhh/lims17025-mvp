@@ -4,7 +4,14 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
 
-from app.api.equipment import _validate_equipment_return_to_service
+from pydantic import ValidationError
+
+from app.api.equipment import (
+    CalibrationCreate,
+    CheckCreate,
+    MaintenanceCreate,
+    _validate_equipment_return_to_service,
+)
 
 
 class EquipmentReturnToServiceTests(unittest.TestCase):
@@ -54,6 +61,48 @@ class EquipmentReturnToServiceTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as ctx:
             _validate_equipment_return_to_service(**args)
         self.assertEqual(ctx.exception.status_code, 409)
+
+    def test_calibration_date_cannot_be_in_future(self):
+        with self.assertRaises(ValidationError):
+            CalibrationCreate(
+                certificate_number="CAL-001",
+                calibrated_at=self.now + timedelta(days=1),
+                valid_until=self.now + timedelta(days=30),
+                result="pass",
+            )
+
+    def test_calibration_validity_must_follow_calibration_date(self):
+        with self.assertRaises(ValidationError):
+            CalibrationCreate(
+                certificate_number="CAL-002",
+                calibrated_at=self.now - timedelta(days=2),
+                valid_until=self.now - timedelta(days=3),
+                result="pass",
+            )
+
+    def test_check_and_maintenance_dates_cannot_be_in_future(self):
+        with self.assertRaises(ValidationError):
+            CheckCreate(
+                check_type="daily",
+                checked_at=self.now + timedelta(days=1),
+                result="pass",
+                observations="Normal",
+            )
+        with self.assertRaises(ValidationError):
+            MaintenanceCreate(
+                maintenance_type="repair",
+                description="Repair completed",
+                performed_at=self.now + timedelta(days=1),
+            )
+
+    def test_next_maintenance_due_must_follow_performance(self):
+        with self.assertRaises(ValidationError):
+            MaintenanceCreate(
+                maintenance_type="preventive",
+                description="Routine maintenance",
+                performed_at=self.now - timedelta(days=1),
+                next_due_at=self.now - timedelta(days=2),
+            )
 
 
 if __name__ == "__main__":
