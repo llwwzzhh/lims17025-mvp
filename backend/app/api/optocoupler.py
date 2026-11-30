@@ -51,6 +51,8 @@ class OptocouplerSpecificationCreate(BaseModel):
     clearance_distance_min_mm: float | None = Field(default=None, ge=0)
     specification_revision: str = Field(min_length=1, max_length=40)
     acceptance_limits: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    required_test_parameters: list[str] = Field(default_factory=list)
+    required_sample_quantity: int = Field(default=0, ge=0)
     notes: str | None = None
 
     @model_validator(mode="after")
@@ -59,6 +61,15 @@ class OptocouplerSpecificationCreate(BaseModel):
             raise ValueError("CTR minimum cannot exceed CTR maximum")
         if self.operating_temperature_min_c is not None and self.operating_temperature_max_c is not None and self.operating_temperature_min_c > self.operating_temperature_max_c:
             raise ValueError("Minimum operating temperature cannot exceed maximum")
+        normalized_parameters = [code.strip().upper() for code in self.required_test_parameters]
+        if len(normalized_parameters) != len(set(normalized_parameters)):
+            raise ValueError("Required test parameters must be unique")
+        if any(not code for code in normalized_parameters):
+            raise ValueError("Required test parameter codes cannot be blank")
+        limit_codes = {code.strip().upper() for code in self.acceptance_limits}
+        if any(code not in limit_codes for code in normalized_parameters):
+            raise ValueError("Every required test parameter must have an acceptance limit in this specification revision")
+        self.required_test_parameters = normalized_parameters
         for code, limit in self.acceptance_limits.items():
             if not isinstance(limit, dict) or not isinstance(limit.get("unit"), str) or not limit["unit"].strip():
                 raise ValueError(f"Acceptance limit for {code} must include a unit")
@@ -154,6 +165,11 @@ async def approve_specification_revision(product_id: int, revision: str, actor: 
         raise HTTPException(409, "The specification author cannot approve their own revision; independent review is required")
     if not item.acceptance_limits:
         raise HTTPException(409, "At least one explicit approved acceptance limit is required before approval")
+    if not item.required_test_parameters or item.required_sample_quantity < 1:
+        raise HTTPException(409, "Define required test parameters and a positive sample quantity from the approved sampling plan before approval")
+    limit_codes = {code.strip().upper() for code in item.acceptance_limits}
+    if any(code not in limit_codes for code in item.required_test_parameters):
+        raise HTTPException(409, "Every required test parameter must have an acceptance limit")
     previous = await db.scalars(select(ICOptocouplerSpecification).where(
         ICOptocouplerSpecification.product_id == product_id,
         ICOptocouplerSpecification.status == "approved",
