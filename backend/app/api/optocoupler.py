@@ -8,7 +8,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.personnel import require_current_authorization
@@ -242,6 +242,50 @@ async def list_optocoupler_tests(_: Annotated[User, Depends(require_permission("
     if product_id is not None:
         query = query.where(ICOptocouplerTestRecord.product_id == product_id)
     return list((await db.scalars(query)).all())
+
+
+@router.get("/test-records/statistics")
+async def optocoupler_test_statistics(
+    _: Annotated[User, Depends(require_permission("ic.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    lot_id: int | None = None,
+    product_id: int | None = None,
+):
+    query = select(
+        ICOptocouplerTestRecord.product_id.label("product_id"),
+        ICOptocouplerTestRecord.lot_id.label("lot_id"),
+        ICOptocouplerTestRecord.parameter_code.label("parameter_code"),
+        ICOptocouplerTestRecord.specification_revision.label("specification_revision"),
+        ICOptocouplerTestRecord.unit.label("unit"),
+        func.count(ICOptocouplerTestRecord.id).label("total_count"),
+        func.sum(case((ICOptocouplerTestRecord.verdict == "pass", 1), else_=0)).label("pass_count"),
+        func.sum(case((ICOptocouplerTestRecord.verdict == "fail", 1), else_=0)).label("fail_count"),
+        func.avg(ICOptocouplerTestRecord.measured_value).label("mean_value"),
+        func.min(ICOptocouplerTestRecord.measured_value).label("min_value"),
+        func.max(ICOptocouplerTestRecord.measured_value).label("max_value"),
+    ).group_by(
+        ICOptocouplerTestRecord.product_id,
+        ICOptocouplerTestRecord.lot_id,
+        ICOptocouplerTestRecord.parameter_code,
+        ICOptocouplerTestRecord.specification_revision,
+        ICOptocouplerTestRecord.unit,
+    ).order_by(
+        ICOptocouplerTestRecord.lot_id,
+        ICOptocouplerTestRecord.parameter_code,
+        ICOptocouplerTestRecord.specification_revision,
+    )
+    if lot_id is not None:
+        query = query.where(ICOptocouplerTestRecord.lot_id == lot_id)
+    if product_id is not None:
+        query = query.where(ICOptocouplerTestRecord.product_id == product_id)
+    rows = (await db.execute(query)).mappings().all()
+    return [
+        {
+            **dict(row),
+            "yield_percent": round((row["pass_count"] or 0) * 100 / row["total_count"], 4) if row["total_count"] else 0,
+        }
+        for row in rows
+    ]
 
 
 def _csv_safe(value: Any) -> str:
