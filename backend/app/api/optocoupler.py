@@ -35,6 +35,10 @@ class OptocouplerSpecificationCreate(BaseModel):
     fall_time_max_us: float | None = Field(default=None, gt=0)
     propagation_delay_max_us: float | None = Field(default=None, gt=0)
     cmti_min_kv_per_us: float | None = Field(default=None, ge=0)
+    isolation_resistance_min_gohm: float | None = Field(default=None, ge=0)
+    input_output_capacitance_max_pf: float | None = Field(default=None, ge=0)
+    led_reverse_voltage_max_v: float | None = Field(default=None, gt=0)
+    collector_emitter_breakdown_min_v: float | None = Field(default=None, gt=0)
     operating_temperature_min_c: float | None = None
     operating_temperature_max_c: float | None = None
     creepage_distance_min_mm: float | None = Field(default=None, ge=0)
@@ -140,6 +144,10 @@ async def record_optocoupler_test(payload: OptocouplerTestCreate, actor: Annotat
             "TR": (None, "rise_time_max_us", "us"),
             "TF": (None, "fall_time_max_us", "us"),
             "CMTI": ("cmti_min_kv_per_us", None, "kV/us"),
+            "IR_ISO": ("isolation_resistance_min_gohm", None, "Gohm"),
+            "CIO": (None, "input_output_capacitance_max_pf", "pF"),
+            "VR_LED": (None, "led_reverse_voltage_max_v", "V"),
+            "BVCEO": ("collector_emitter_breakdown_min_v", None, "V"),
         }
         definition = field_map.get(payload.parameter_code.upper())
         if spec is None or definition is None or payload.unit != definition[2]:
