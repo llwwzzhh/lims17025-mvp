@@ -177,12 +177,12 @@ async def complete_reliability_study(study_id: int, actor: Annotated[User, Depen
     item = await db.get(ICReliabilityStudy, study_id)
     if item is None or item.status != "in_progress":
         raise HTTPException(409, "An in-progress reliability study is required")
-    observations = list((await db.scalars(select(ICReliabilityObservation).where(ICReliabilityObservation.study_id == study.id))).all())
+    observations = list((await db.scalars(select(ICReliabilityObservation).where(ICReliabilityObservation.study_id == item.id))).all())
     covered_units = {o.unit_identifier for o in observations}
-    if len(covered_units) < study.sample_quantity:
-        raise HTTPException(409, f"Cannot complete: {len(covered_units)} distinct units observed, {study.sample_quantity} required")
+    if len(covered_units) < item.sample_quantity:
+        raise HTTPException(409, f"Cannot complete: {len(covered_units)} distinct units observed, {item.sample_quantity} required")
     last_time_by_unit = {unit: max(o.observation_time_hours for o in observations if o.unit_identifier == unit) for unit in covered_units}
-    if any(last_time < study.planned_duration_hours for last_time in last_time_by_unit.values()):
+    if any(last_time < item.planned_duration_hours for last_time in last_time_by_unit.values()):
         raise HTTPException(409, "Cannot complete before every sample reaches the planned duration")
     item.status, item.completed_at = "completed", datetime.now(timezone.utc)
     await write_audit(db, actor_user_id=actor.id, action="ic.reliability.complete", entity_type="ic_reliability_study", entity_id=str(item.id))
@@ -283,6 +283,7 @@ async def create_failure_case(payload: FailureCaseCreate, actor: Annotated[User,
     item = ICFailureAnalysisCase(**payload.model_dump(), created_by=actor.id, status="open")
     db.add(item)
     await db.flush()
+    db.add(ICFailureAnalysisEvent(case_id=item.id, event_type="created", event_data={"symptom": item.failure_symptom}, actor_user_id=actor.id))
     await write_audit(db, actor_user_id=actor.id, action="ic.fa.create", entity_type="ic_failure_analysis_case", entity_id=payload.case_number)
     await db.commit()
     await db.refresh(item)
@@ -294,8 +295,13 @@ async def update_failure_case(case_id: int, payload: FailureCaseUpdate, actor: A
     item = await db.get(ICFailureAnalysisCase, case_id)
     if item is None:
         raise HTTPException(404, "Failure case not found")
-    for key, value in payload.model_dump(exclude_unset=True).items():
+    if item.status == "closed":
+        raise HTTPException(409, "Closed FA cases are immutable")
+    changes = payload.model_dump(exclude_unset=True)
+    for key, value in changes.items():
         setattr(item, key, value)
+    if changes:
+        db.add(ICFailureAnalysisEvent(case_id=item.id, event_type="investigation_updated", event_data=changes, actor_user_id=actor.id))
     await write_audit(db, actor_user_id=actor.id, action="ic.fa.update", entity_type="ic_failure_analysis_case", entity_id=item.case_number)
     await db.commit()
     await db.refresh(item)
