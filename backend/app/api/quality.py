@@ -29,6 +29,8 @@ async def record_raw_data(payload: RawDataCreate, actor: Annotated[User, Depends
     task = await db.get(TestTask, payload.task_id)
     if task is None:
         raise HTTPException(404, "Task not found")
+    if task.assigned_to is not None and task.assigned_to != actor.id:
+        raise HTTPException(403, "Only the assigned technician may record raw data for this task")
     if task.status not in {"in_progress", "completed"}:
         raise HTTPException(409, "Raw data can only be recorded for an active or completed task")
     template = await db.get(TestTemplate, task.template_id)
