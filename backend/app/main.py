@@ -7,7 +7,6 @@ from sqlalchemy import select, text
 
 from app.core.config import settings
 from app.db import SessionLocal, engine
-from app.models import Base
 from app.models.identity import Role
 
 DEFAULT_ROLES = [
