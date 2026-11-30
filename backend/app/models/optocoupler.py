@@ -1,7 +1,7 @@
 """Optocoupler-specific product specifications and test observations."""
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, Float, ForeignKey, Integer, JSON, String
+from sqlalchemy import DateTime, Float, ForeignKey, Integer, JSON, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -13,6 +13,7 @@ def utcnow() -> datetime:
 
 class ICOptocouplerSpecification(Base):
     __tablename__ = "ic_optocoupler_specifications"
+    __table_args__ = (UniqueConstraint("product_id", "specification_revision", name="uq_ic_opto_product_spec_revision"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     product_id: Mapped[int] = mapped_column(ForeignKey("ic_products.id"), unique=True, index=True)
@@ -40,6 +41,7 @@ class ICOptocouplerSpecification(Base):
     creepage_distance_min_mm: Mapped[float | None] = mapped_column(Float)
     clearance_distance_min_mm: Mapped[float | None] = mapped_column(Float)
     specification_revision: Mapped[str] = mapped_column(String(40))
+    acceptance_limits: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     notes: Mapped[str | None] = mapped_column(String(1000))
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -61,5 +63,6 @@ class ICOptocouplerTestRecord(Base):
     equipment_id: Mapped[int | None] = mapped_column(ForeignKey("equipment.id"))
     method_document_id: Mapped[int] = mapped_column(ForeignKey("controlled_documents.id"))
     method_version: Mapped[str] = mapped_column(String(40))
+    specification_revision: Mapped[str] = mapped_column(String(40))
     recorded_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     measured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
