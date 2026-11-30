@@ -1,7 +1,7 @@
 """Optocoupler-specific product specifications and test observations."""
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, Float, ForeignKey, Integer, JSON, String, UniqueConstraint
+from sqlalchemy import DateTime, Float, ForeignKey, Integer, JSON, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -43,10 +43,6 @@ class ICOptocouplerSpecification(Base):
 
 class ICOptocouplerTestRecord(Base):
     __tablename__ = "ic_optocoupler_test_records"
-    __table_args__ = (
-        UniqueConstraint("lot_id", "unit_identifier", "parameter_code", "method_version", name="uq_ic_opto_unit_parameter_method"),
-    )
-
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     product_id: Mapped[int] = mapped_column(ForeignKey("ic_products.id"), index=True)
     lot_id: Mapped[int] = mapped_column(ForeignKey("ic_lots.id"), index=True)
