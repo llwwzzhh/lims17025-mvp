@@ -16,7 +16,7 @@ class ICOptocouplerSpecification(Base):
     __table_args__ = (UniqueConstraint("product_id", "specification_revision", name="uq_ic_opto_product_spec_revision"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    product_id: Mapped[int] = mapped_column(ForeignKey("ic_products.id"), unique=True, index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("ic_products.id"), index=True)
     channel_count: Mapped[int | None] = mapped_column(Integer)
     output_topology: Mapped[str | None] = mapped_column(String(40))
     isolation_voltage_vrms: Mapped[float | None] = mapped_column(Float)
