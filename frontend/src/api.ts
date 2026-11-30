@@ -19,7 +19,7 @@ export async function api<T>(path: string, token: string, init: RequestInit = {}
   return response.json() as Promise<T>;
 }
 
-export type User = { id: number; username: string; full_name: string; is_active: boolean; roles: string[] };
+export type User = { id: number; username: string; full_name: string; is_active: boolean; roles: string[]; permissions: string[] };
 export type Customer = { id: number; customer_code: string; name: string; contact_name?: string | null; email?: string | null; phone?: string | null; address?: string | null; created_at: string };
 export type Contract = { id: number; contract_code: string; customer_id: number; scope: string; review_status: string; created_at: string };
 export type Sample = { id: number; sample_code: string; customer_id: number; contract_id: number; model: string; quantity: number; status: string; received_at: string };
