@@ -84,6 +84,31 @@ class OptocouplerSpecificationCreate(BaseModel):
         return self
 
 
+class ManualTestCompletionRequest(BaseModel):
+    specification_revision: str = Field(min_length=1, max_length=40)
+
+
+def _validate_manual_test_coverage(
+    *,
+    required_parameters: list[str],
+    required_sample_quantity: int,
+    unit_parameter_codes: dict[str, set[str]],
+) -> int:
+    if not required_parameters or required_sample_quantity < 1:
+        raise HTTPException(409, "The approved specification has no valid sampling plan")
+    required = {code.strip().upper() for code in required_parameters}
+    complete_units = [
+        unit for unit, codes in unit_parameter_codes.items()
+        if required.issubset({code.strip().upper() for code in codes})
+    ]
+    if len(complete_units) < required_sample_quantity:
+        raise HTTPException(
+            409,
+            f"Manual test coverage incomplete: {len(complete_units)} complete units; {required_sample_quantity} required",
+        )
+    return len(complete_units)
+
+
 class OptocouplerRetestLinkCreate(BaseModel):
     retest_test_record_id: int = Field(gt=0)
     reason: str = Field(min_length=3, max_length=1000)
@@ -283,6 +308,68 @@ async def record_optocoupler_test(payload: OptocouplerTestCreate, actor: Annotat
     await db.commit()
     await db.refresh(item)
     return item
+
+
+@router.post("/lots/{lot_id}/complete-manual-testing")
+async def complete_optocoupler_manual_testing(
+    lot_id: int,
+    payload: ManualTestCompletionRequest,
+    actor: Annotated[User, Depends(require_permission("ic.execute"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    lot = await db.get(ICLot, lot_id)
+    if lot is None:
+        raise HTTPException(404, "IC lot not found")
+    if lot.status == "hold":
+        raise HTTPException(409, "A lot on quality hold cannot complete testing")
+    if lot.status == "released":
+        raise HTTPException(409, "A quality-released lot is locked")
+    spec = await db.scalar(select(ICOptocouplerSpecification).where(
+        ICOptocouplerSpecification.product_id == lot.product_id,
+        ICOptocouplerSpecification.specification_revision == payload.specification_revision,
+    ))
+    if spec is None or spec.status != "approved":
+        raise HTTPException(409, "An approved specification revision is required to complete manual testing")
+    measurements = (await db.execute(
+        select(ICOptocouplerTestRecord.unit_identifier, ICOptocouplerTestRecord.parameter_code)
+        .where(
+            ICOptocouplerTestRecord.lot_id == lot.id,
+            ICOptocouplerTestRecord.specification_revision == spec.specification_revision,
+        )
+    )).all()
+    coverage: dict[str, set[str]] = {}
+    for unit_identifier, parameter_code in measurements:
+        coverage.setdefault(unit_identifier, set()).add(parameter_code.upper())
+    completed_sample_quantity = _validate_manual_test_coverage(
+        required_parameters=spec.required_test_parameters,
+        required_sample_quantity=spec.required_sample_quantity,
+        unit_parameter_codes=coverage,
+    )
+    if lot.status == "tested":
+        raise HTTPException(409, "This lot has already been marked as tested")
+    lot.status = "tested"
+    await write_audit(
+        db, actor_user_id=actor.id, action="ic.optocoupler.manual_testing.complete",
+        entity_type="ic_lot", entity_id=str(lot.id),
+        details={
+            "lot_number": lot.lot_number,
+            "specification_revision": spec.specification_revision,
+            "required_parameters": spec.required_test_parameters,
+            "required_sample_quantity": spec.required_sample_quantity,
+            "completed_sample_quantity": completed_sample_quantity,
+        },
+    )
+    await db.commit()
+    await db.refresh(lot)
+    return {
+        "lot_id": lot.id,
+        "lot_number": lot.lot_number,
+        "status": lot.status,
+        "specification_revision": spec.specification_revision,
+        "required_parameters": spec.required_test_parameters,
+        "required_sample_quantity": spec.required_sample_quantity,
+        "completed_sample_quantity": completed_sample_quantity,
+    }
 
 
 @router.get("/test-records")
