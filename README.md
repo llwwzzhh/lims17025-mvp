@@ -32,3 +32,19 @@ cd ../backend && pip install -r requirements.txt && python -m compileall -q app
 ```
 
 Current tests are a small initial smoke-test foundation. Backend integration tests, CI, durable raw-file storage, report rendering, backup/restore drills, production security hardening, and full intended-use validation are still required. Do not treat this development MVP as a validated production LIMS.
+
+
+## IC optocoupler laboratory workflow
+
+The semiconductor modules are being tailored to optocoupler products (including transistor-output and other product families). Current domain areas include product/lot traceability, controlled test-program revisions, manual electrical characterization, reliability studies, package inspection, and failure-analysis cases.
+
+Optocoupler-specific endpoints are exposed under `/api/ic/optocouplers`:
+
+- `PUT /{product_id}/specification` and `GET /{product_id}/specification`: maintain the product-specific specification revision and characteristic limits.
+- `POST /test-records` and `GET /test-records`: record and query unit-level measurements with equipment, method-version, personnel-authorization, and audit references.
+- Supported specification-driven parameter codes include `CTR`, `VF`, `VCE_SAT`, `ICEO`, `TR`, `TF`, `CMTI`, `IR_ISO`, `CIO`, `VR_LED`, and `BVCEO`. Units must match the API parameter map. Parameters without an unambiguous built-in limit mapping must supply explicit lower/upper acceptance limits.
+- Absolute maximum ratings are not automatically treated as production acceptance limits. Configure acceptance criteria from the approved product datasheet, customer specification, and controlled test method.
+
+No ATE interface is assumed in this phase: test values are entered manually. Automated instrument/ATE file ingestion should be added only after the actual equipment vendors, file formats, and measurement workflow are confirmed.
+
+Before use, configure controlled methods, approved product specifications, authorized personnel, and calibrated equipment. Reliability conditions and qualification criteria must be selected from the applicable customer requirements and controlled standards; the software does not prescribe test severities or durations.
