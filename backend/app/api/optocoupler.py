@@ -1,5 +1,6 @@
 """Optocoupler-specific product specification and manual test endpoints."""
 from datetime import datetime, timezone
+import math
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -54,9 +55,15 @@ class OptocouplerSpecificationCreate(BaseModel):
         if self.operating_temperature_min_c is not None and self.operating_temperature_max_c is not None and self.operating_temperature_min_c > self.operating_temperature_max_c:
             raise ValueError("Minimum operating temperature cannot exceed maximum")
         for code, limit in self.acceptance_limits.items():
-            if not isinstance(limit, dict) or "unit" not in limit or ("lower" not in limit and "upper" not in limit):
-                raise ValueError(f"Acceptance limit for {code} must include unit and lower or upper")
-            if limit.get("lower") is not None and limit.get("upper") is not None and limit["lower"] > limit["upper"]:
+            if not isinstance(limit, dict) or not isinstance(limit.get("unit"), str) or not limit["unit"].strip():
+                raise ValueError(f"Acceptance limit for {code} must include a unit")
+            lower, upper = limit.get("lower"), limit.get("upper")
+            if lower is None and upper is None:
+                raise ValueError(f"Acceptance limit for {code} must include at least one numeric bound")
+            for bound in (lower, upper):
+                if bound is not None and (isinstance(bound, bool) or not isinstance(bound, (int, float)) or not math.isfinite(bound)):
+                    raise ValueError(f"Acceptance limit bounds for {code} must be finite numbers")
+            if lower is not None and upper is not None and lower > upper:
                 raise ValueError(f"Lower limit cannot exceed upper limit for {code}")
         return self
 
