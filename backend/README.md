@@ -37,8 +37,9 @@ This is a development MVP, not production-ready or validated software. Alembic m
 
 - Create the IC product and lot through `/api/ic/products` and `/api/ic/lots`.
 - Create an immutable product specification revision with `PUT /api/ic/optocouplers/{product_id}/specification`. A product may have multiple revisions; reusing an existing revision identifier returns HTTP 409. Configure approved test limits in `acceptance_limits`, keyed by parameter code, with `unit` and `lower` and/or `upper` values.
+- Newly created revisions start in `draft` state. A quality manager with `ic.specifications.approve` approves via `POST /api/ic/optocouplers/{product_id}/specification/{revision}/approve`; approving a new revision supersedes the previously approved revision.
 - List revisions at `GET /api/ic/optocouplers/{product_id}/specifications`; the singular `/specification` endpoint returns the latest revision.
-- Record an individual measurement at `POST /api/ic/optocouplers/test-records`. The request must identify the exact `specification_revision`, controlled method and method version. Acceptance limits are loaded from that immutable revision; callers cannot override them in the test request.
+- Record an individual measurement at `POST /api/ic/optocouplers/test-records`. Only an approved specification revision can be referenced. The request must identify the exact `specification_revision`, controlled method and method version. Acceptance limits are loaded from that immutable revision; callers cannot override them in the test request.
 - Each measurement stores the applicable limits, specification revision, method version, equipment reference, operator and result. The verdict is calculated by the API against the stored limits.
 
 Only enter acceptance criteria approved for the specific product, customer and controlled test method. The application does not supply normative test conditions or substitute for laboratory technical review.
