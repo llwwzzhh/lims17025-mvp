@@ -406,7 +406,7 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
         <button className="primary" disabled={!canManageQuality || busy || !holdForm.lot_id || !holdForm.nonconformity_id || holdForm.reason.trim().length<5} onClick={placeLotHold}>执行批次 HOLD</button>
         {!canManageQuality && <p className="muted">需要质量异常管理权限才能冻结或解冻批次。</p>}
         <h3>批次状态与解冻</h3>
-        <DataTable columns={['批次号','状态','冻结关联异常','冻结原因','冻结时间','解冻操作']} rows={lots.map(x=>[x.lot_number,label(x.status),x.status==='hold' ? (qualityNcs.find(n=>n.id===Number(x.hold_nc_id))?.nc_code ?? '已关联异常') : '—',x.status==='hold' ? (x.hold_reason ?? '—') : '—',x.status==='hold' && x.held_at ? new Date((x as any).held_at).toLocaleString() : '—',x.status==='hold' ? '需完成异常关闭后在下方输入依据' : '—'])} empty="暂无批次"/>
+        <DataTable columns={['批次号','状态','冻结关联异常','冻结原因','冻结时间','解冻操作']} rows={lots.map(x=>[x.lot_number,label(x.status),x.status==='hold' ? (qualityNcs.find(n=>n.id===Number(x.hold_nc_id))?.nc_code ?? '已关联异常') : '—',x.status==='hold' ? (x.hold_reason ?? '—') : '—',x.status==='hold' && x.held_at ? new Date(x.held_at).toLocaleString() : '—',x.status==='hold' ? '需完成异常关闭后在下方输入依据' : '—'])} empty="暂无批次"/>
         {lots.filter(x=>x.status==='hold').map(x=><div className="form-grid" key={x.id} style={{marginTop:12}}><label>解冻批次 {x.lot_number}<input value={releaseReason} onChange={e=>setReleaseReason(e.target.value)} placeholder="填写质量审核依据"/></label><button className="secondary" disabled={!canManageQuality || busy || releaseReason.trim().length<5} onClick={()=>releaseLotHold(x.id)}>审核解冻</button></div>)}
       </article>
     </div>}
