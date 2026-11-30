@@ -30,6 +30,17 @@ class LotHoldRequest(BaseModel):
         return value
 
 
+class LotQualityReleaseRequest(BaseModel):
+    reason: str = Field(min_length=5, max_length=2000)
+
+    @field_validator("reason")
+    @classmethod
+    def validate_reason(cls, value: str) -> str:
+        if len(value.strip()) < 5:
+            raise ValueError("A meaningful quality release reason is required")
+        return value
+
+
 class LotReleaseRequest(BaseModel):
     reason: str = Field(min_length=5, max_length=2000)
 
@@ -167,6 +178,71 @@ async def release_lot_hold(
     return lot
 
 
+@router.post("/lots/{lot_id}/quality-release")
+async def quality_release_lot(
+    lot_id: int,
+    payload: LotQualityReleaseRequest,
+    actor: Annotated[User, Depends(require_permission("nonconformities.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    lot = await db.get(ICLot, lot_id)
+    if lot is None:
+        raise HTTPException(404, "IC lot not found")
+    if lot.status == "hold":
+        raise HTTPException(409, "A lot on quality hold cannot be released")
+    if lot.status != "tested":
+        raise HTTPException(409, "Only a completed and tested lot can enter final quality release")
+
+    has_test_data = await db.scalar(
+        select(ICOptocouplerTestRecord.id).where(ICOptocouplerTestRecord.lot_id == lot.id).limit(1)
+    )
+    if has_test_data is None:
+        raise HTTPException(409, "At least one optocoupler test record is required before quality release")
+
+    untracked_failure = await db.scalar(
+        select(ICOptocouplerTestRecord.id)
+        .outerjoin(Nonconformity, Nonconformity.optocoupler_test_record_id == ICOptocouplerTestRecord.id)
+        .where(
+            ICOptocouplerTestRecord.lot_id == lot.id,
+            ICOptocouplerTestRecord.verdict == "fail",
+            Nonconformity.id.is_(None),
+        )
+        .limit(1)
+    )
+    if untracked_failure is not None:
+        raise HTTPException(409, f"Failed measurement #{untracked_failure} has no linked quality nonconformity")
+
+    open_issue = await db.scalar(
+        select(Nonconformity.id)
+        .join(ICOptocouplerTestRecord, Nonconformity.optocoupler_test_record_id == ICOptocouplerTestRecord.id)
+        .where(ICOptocouplerTestRecord.lot_id == lot.id, Nonconformity.status != "closed")
+        .limit(1)
+    )
+    if open_issue is not None:
+        raise HTTPException(409, f"Open quality nonconformity #{open_issue} prevents lot release")
+
+    issues = list((await db.scalars(
+        select(Nonconformity)
+        .join(ICOptocouplerTestRecord, Nonconformity.optocoupler_test_record_id == ICOptocouplerTestRecord.id)
+        .where(ICOptocouplerTestRecord.lot_id == lot.id)
+    )).all())
+    if any(issue.created_by == actor.id or issue.closed_by == actor.id for issue in issues):
+        raise HTTPException(403, "Final quality release must be approved by a person independent of every linked issue creator and closer")
+
+    lot.status = "released"
+    lot.quality_release_reason = payload.reason.strip()
+    lot.quality_released_by = actor.id
+    lot.quality_released_at = datetime.now(timezone.utc)
+    await write_audit(
+        db, actor_user_id=actor.id, action="ic.lot.quality_release",
+        entity_type="ic_lot", entity_id=str(lot.id),
+        details={"lot_number": lot.lot_number, "reason": lot.quality_release_reason, "linked_nonconformity_ids": [issue.id for issue in issues]},
+    )
+    await db.commit()
+    await db.refresh(lot)
+    return lot
+
+
 @router.post("/test-programs", status_code=201)
 async def create_test_program(payload: ICTestProgramCreate, actor: Annotated[User, Depends(require_permission("ic.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
     if await db.get(ICProduct, payload.product_id) is None:
@@ -209,8 +285,8 @@ async def create_test_run(payload: ICTestRunCreate, actor: Annotated[User, Depen
     program = await db.get(ICTestProgram, payload.program_id)
     if lot is None or program is None or lot.product_id != program.product_id:
         raise HTTPException(422, "Lot and test program must exist and belong to the same IC product")
-    if lot.status not in {"received", "in_testing", "released"}:
-        raise HTTPException(409, "Lot is not eligible for testing")
+    if lot.status not in {"received", "in_testing", "tested"}:
+        raise HTTPException(409, "Lot is not eligible for testing; final-released or held lots are locked")
     if program.status != "active":
         raise HTTPException(409, "An active test program is required")
     method = await db.get(ControlledDocument, program.method_document_id)
@@ -243,6 +319,9 @@ async def start_test_run(run_id: int, actor: Annotated[User, Depends(require_per
     method = await db.get(ControlledDocument, program.method_document_id) if program else None
     if program is None or program.status != "active" or method is None or method.status != "active" or method.current_version != program.method_version:
         raise HTTPException(409, "Active test program and controlled method version are required")
+    lot = await db.get(ICLot, item.lot_id)
+    if lot is None or lot.status not in {"received", "in_testing", "tested"}:
+        raise HTTPException(409, "Lot is on hold or already quality-released; test run cannot start")
     await require_current_authorization(db, user_id=actor.id, test_type=program.test_stage, method_code=method.document_code)
     for equipment_id in {item.tester_equipment_id, item.handler_or_prober_id, item.loadboard_or_probecard_id} - {None}:
         equipment = await db.get(Equipment, equipment_id)
