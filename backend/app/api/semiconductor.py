@@ -129,6 +129,17 @@ async def start_test_run(run_id: int, actor: Annotated[User, Depends(require_per
     if program is None or program.status != "active" or method is None or method.status != "active" or method.current_version != program.method_version:
         raise HTTPException(409, "Active test program and controlled method version are required")
     await require_current_authorization(db, user_id=actor.id, test_type=program.test_stage, method_code=method.document_code)
+    for equipment_id in {item.tester_equipment_id, item.handler_or_prober_id, item.loadboard_or_probecard_id} - {None}:
+        equipment = await db.get(Equipment, equipment_id)
+        now = datetime.now(timezone.utc)
+        due = equipment.calibration_due_at if equipment else None
+        maintenance = equipment.maintenance_due_at if equipment else None
+        if due is not None and due.tzinfo is None:
+            due = due.replace(tzinfo=timezone.utc)
+        if maintenance is not None and maintenance.tzinfo is None:
+            maintenance = maintenance.replace(tzinfo=timezone.utc)
+        if equipment is None or equipment.status != "available" or due is None or due < now or (maintenance and maintenance < now):
+            raise HTTPException(409, f"Equipment {equipment_id} became unavailable, uncalibrated or overdue")
     item.operator_user_id = actor.id
     item.status = "in_progress"
     item.started_at = datetime.now(timezone.utc)
