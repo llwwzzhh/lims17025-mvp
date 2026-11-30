@@ -16,7 +16,7 @@ from app.db import get_db
 from app.models.core import ControlledDocument, Equipment
 from app.models.identity import User
 from app.models.semiconductor import ICProduct, ICLot, ICTestProgram, ICTestRun, ICTestResult
-from app.models.semiconductor_quality import ICReliabilityObservation
+from app.models.semiconductor_quality import ICReliabilityObservation, ICReliabilityStudy
 from app.schemas_semiconductor import ICProductCreate, ICLotCreate, ICTestProgramCreate, ICTestRunCreate, ICTestResultCreate
 
 class LotHoldRequest(BaseModel):
