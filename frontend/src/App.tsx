@@ -486,7 +486,7 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
           {canReviewReport && x.status==='draft' && <button className="secondary" disabled={busy} onClick={()=>actOnOptoReport(x.id,'technical-review')}>技术审核</button>}
           {canApproveReport && x.status==='technical_reviewed' && <button className="primary" disabled={busy} onClick={()=>actOnOptoReport(x.id,'approve')}>最终批准</button>}
           {canCreateReport && x.status==='approved' && <button className="secondary" disabled={busy} onClick={()=>reviseOptoReport(x.id)}>创建修订版</button>}
-          <button className="secondary" disabled={busy} onClick={()=>downloadOptoReport(x.id,x.report_code,x.version)}>导出 PDF</button>
+          <button className="secondary" disabled={busy || x.status!=='approved'} onClick={()=>downloadOptoReport(x.id,x.report_code,x.version)}>{x.status==='approved'?'导出正式 PDF':'批准后导出 PDF'}</button>
         </div>)}
       </div>
     </article>}
