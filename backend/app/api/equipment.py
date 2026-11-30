@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, ValidationInfo, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,19 +23,80 @@ class CalibrationCreate(BaseModel):
     result: str = Field(pattern="^(pass|fail|limited)$")
     certificate_reference: str | None = Field(default=None, max_length=500)
 
+    @field_validator("certificate_number")
+    @classmethod
+    def clean_certificate_number(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Certificate number is required")
+        return value
+
+    @field_validator("calibrated_at")
+    @classmethod
+    def calibration_not_in_future(cls, value: datetime) -> datetime:
+        if _as_utc(value) > datetime.now(timezone.utc):
+            raise ValueError("Calibration date cannot be in the future")
+        return value
+
+    @field_validator("valid_until")
+    @classmethod
+    def validity_after_calibration(cls, value: datetime, info: ValidationInfo) -> datetime:
+        calibrated_at = info.data.get("calibrated_at")
+        if calibrated_at is not None and _as_utc(value) <= _as_utc(calibrated_at):
+            raise ValueError("Calibration validity must end after calibration date")
+        return value
+
 
 class CheckCreate(BaseModel):
     check_type: str = Field(min_length=1, max_length=60)
     checked_at: datetime | None = None
     result: str = Field(pattern="^(pass|fail|conditional)$")
-    observations: str = Field(min_length=1)
+    observations: str = Field(min_length=1, max_length=4000)
+
+    @field_validator("checked_at")
+    @classmethod
+    def check_not_in_future(cls, value: datetime | None) -> datetime | None:
+        if value is not None and _as_utc(value) > datetime.now(timezone.utc):
+            raise ValueError("Check date cannot be in the future")
+        return value
+
+    @field_validator("check_type", "observations")
+    @classmethod
+    def clean_required_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("A non-empty value is required")
+        return value
 
 
 class MaintenanceCreate(BaseModel):
     maintenance_type: str = Field(min_length=1, max_length=60)
-    description: str = Field(min_length=1)
+    description: str = Field(min_length=1, max_length=4000)
     performed_at: datetime
     next_due_at: datetime | None = None
+
+    @field_validator("performed_at")
+    @classmethod
+    def maintenance_not_in_future(cls, value: datetime) -> datetime:
+        if _as_utc(value) > datetime.now(timezone.utc):
+            raise ValueError("Maintenance date cannot be in the future")
+        return value
+
+    @field_validator("next_due_at")
+    @classmethod
+    def next_due_after_performance(cls, value: datetime | None, info: ValidationInfo) -> datetime | None:
+        performed_at = info.data.get("performed_at")
+        if value is not None and performed_at is not None and _as_utc(value) <= _as_utc(performed_at):
+            raise ValueError("Next maintenance due date must be after performed date")
+        return value
+
+    @field_validator("maintenance_type", "description")
+    @classmethod
+    def clean_required_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("A non-empty value is required")
+        return value
 
 
 
@@ -47,7 +108,7 @@ class ReturnToServiceRequest(BaseModel):
     def validate_reason(cls, value: str) -> str:
         if len(value.strip()) < 5:
             raise ValueError("A meaningful return-to-service reason is required")
-        return value
+        return value.strip()
 
 
 def _as_utc(value: datetime | None) -> datetime | None:
