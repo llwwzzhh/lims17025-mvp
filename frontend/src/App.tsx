@@ -116,7 +116,7 @@ function App() {
         {section === 'tasks' && <DataTable columns={['任务编号', '样品 ID', '模板 ID', '状态', '创建时间']} rows={tasks.map(x => [x.task_code, String(x.sample_id), String(x.template_id), label(x.status), new Date(x.created_at).toLocaleDateString()])} empty="暂无试验任务" />}
         {section === 'equipment' && <DataTable columns={['设备编号', '设备名称', '状态', '校准到期']} rows={equipment.map(x => [x.equipment_code, x.name, label(x.status), x.calibration_due_at ? new Date(x.calibration_due_at).toLocaleDateString() : '未设置'])} empty="暂无设备" />}
         {section === 'reports' && <DataTable columns={['报告编号', '任务 ID', '版本', '状态', '创建时间']} rows={reports.map(x => [x.report_code, String(x.task_id), `v${x.version}`, label(x.status), new Date(x.created_at).toLocaleDateString()])} empty="暂无报告" />}
-        {section === 'optocouplers' && <OptocouplerWorkspace token={token} canManage={can('ic.manage')} canExecute={can('ic.execute')} canApproveSpec={can('ic.specifications.approve')} />}
+        {section === 'optocouplers' && <OptocouplerWorkspace token={token} canManage={can('ic.manage')} canExecute={can('ic.execute')} canApproveSpec={can('ic.specifications.approve')} canManageQuality={can('nonconformities.manage')} />}
         {section === 'quality' && <div className="dashboard-grid">
           <article className="panel">
             <div className="panel-head"><div><h2>不符合项与光耦异常</h2><p>检测 FAIL 自动生成质量异常；处置记录按阶段留痕</p></div></div>
@@ -187,9 +187,12 @@ type ReliabilityStudyRow = { id: number; study_number: string; product_id: numbe
 type FailureCaseRow = { id: number; case_number: string; product_id: number; lot_id?: number | null; unit_identifier: string; failure_symptom: string; failure_mode?: string | null; root_cause?: string | null; corrective_action?: string | null; status: string };
 type FAEventRow = { id: number; event_type: string; event_data: Record<string, unknown>; actor_user_id: number; created_at: string };
 
-function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec }: { token: string; canManage: boolean; canExecute: boolean; canApproveSpec: boolean }) {
+function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, canManageQuality }: { token: string; canManage: boolean; canExecute: boolean; canApproveSpec: boolean; canManageQuality: boolean }) {
   const [products, setProducts] = useState<ICProductRow[]>([]);
   const [lots, setLots] = useState<ICLotRow[]>([]);
+  const [qualityNcs, setQualityNcs] = useState<Nonconformity[]>([]);
+  const [holdForm, setHoldForm] = useState({ lot_id: '', nonconformity_id: '', reason: '' });
+  const [releaseReason, setReleaseReason] = useState('');
   const [records, setRecords] = useState<OptoTestRow[]>([]);
   const [statistics, setStatistics] = useState<OptoStatisticRow[]>([]);
   const [issueStatistics, setIssueStatistics] = useState<OptoIssueStatisticRow[]>([]);
@@ -223,6 +226,8 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec }: 
       api<FailureCaseRow[]>('/api/ic/quality/failure-cases', token),
     ]);
     setProducts(results[0].filter(x => x.device_family.toLowerCase().includes("opto"))); setLots(results[1]); setRecords(results[2]); setStatistics(results[3]); setIssueStatistics(results[4]); setStudies(results[5]); setFaCases(results[6]);
+    const ncRows = await api<Nonconformity[]>('/api/nonconformities', token).catch(() => []);
+    setQualityNcs(ncRows);
   }
   useEffect(() => { load().catch(e => setError(e instanceof Error ? e.message : '加载光耦数据失败')); }, [token]);
 
@@ -330,6 +335,30 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec }: 
     finally { setBusy(false); }
   }
 
+  async function placeLotHold() {
+    if (!holdForm.lot_id || !holdForm.nonconformity_id || holdForm.reason.trim().length < 5) { setError('请选择批次、关联未关闭异常，并填写至少 5 个字符的冻结原因'); return; }
+    setBusy(true); setError('');
+    try {
+      await api(`/api/ic/lots/${holdForm.lot_id}/hold`, token, { method: 'POST', body: JSON.stringify({ nonconformity_id: Number(holdForm.nonconformity_id), reason: holdForm.reason.trim() }) });
+      setError('批次已进入质量 HOLD，检测录入和测试流程将被阻止。');
+      setHoldForm({ lot_id: '', nonconformity_id: '', reason: '' });
+      await load();
+    } catch (e) { setError(e instanceof Error ? e.message : '批次冻结失败'); }
+    finally { setBusy(false); }
+  }
+
+  async function releaseLotHold(lotId: number) {
+    if (releaseReason.trim().length < 5) { setError('请填写至少 5 个字符的解冻审核依据'); return; }
+    setBusy(true); setError('');
+    try {
+      await api(`/api/ic/lots/${lotId}/release-hold`, token, { method: 'POST', body: JSON.stringify({ reason: releaseReason.trim() }) });
+      setReleaseReason('');
+      setError('批次 HOLD 已解除，已恢复冻结前的批次状态。');
+      await load();
+    } catch (e) { setError(e instanceof Error ? e.message : '批次解冻失败'); }
+    finally { setBusy(false); }
+  }
+
   async function submit(path: string, body: Record<string, unknown>, method = 'POST') {
     setBusy(true); setError('');
     try { await api(path, token, { method, body: JSON.stringify(body) }); await load(); setTab('overview'); }
@@ -364,9 +393,23 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec }: 
     {tab === 'product' && <article className="panel opto-form"><h2>光耦产品建档</h2><p className="muted">先建立产品型号，再登记生产批次和规格版本。</p><div className="form-grid">
       <label>产品型号编码<input value={product.product_code} onChange={e=>setProduct({...product,product_code:e.target.value})}/></label><label>产品名称<input value={product.product_name} onChange={e=>setProduct({...product,product_name:e.target.value})}/></label><label>产品族<input value={product.device_family} onChange={e=>setProduct({...product,device_family:e.target.value})}/></label><label>封装类型<input value={product.package_type} onChange={e=>setProduct({...product,package_type:e.target.value})}/></label>
     </div><button className="primary" disabled={!canManage || busy || !product.product_code || !product.product_name} onClick={()=>submit('/api/ic/products',{...product,lifecycle_status:'production'})}>保存产品</button>{!canManage && <p className="muted">当前账号没有产品管理权限。</p>}</article>}
-    {tab === 'lot' && <article className="panel opto-form"><h2>光耦批次登记</h2><div className="form-grid">
-      <label>产品型号<select value={lot.product_id} onChange={e=>setLot({...lot,product_id:e.target.value})}><option value="">请选择产品</option>{products.map(x=><option key={x.id} value={x.id}>{x.product_code} — {x.product_name}</option>)}</select></label><label>批次号<input value={lot.lot_number} onChange={e=>setLot({...lot,lot_number:e.target.value})}/></label><label>数量<input type="number" min="1" value={lot.quantity} onChange={e=>setLot({...lot,quantity:e.target.value})}/></label><label>样品阶段<select value={lot.sample_stage} onChange={e=>setLot({...lot,sample_stage:e.target.value})}><option value="package">封装成品</option><option value="engineering_sample">工程样品</option><option value="production_sample">量产样品</option><option value="wafer">晶圆</option></select></label>
-    </div><button className="primary" disabled={!canManage || busy || !lot.product_id || !lot.lot_number} onClick={()=>submit('/api/ic/lots',{...lot,product_id:Number(lot.product_id),quantity:Number(lot.quantity),traceability_data:{}})}>登记批次</button></article>}
+    {tab === 'lot' && <div className="dashboard-grid">
+      <article className="panel opto-form"><h2>光耦批次登记</h2><div className="form-grid">
+        <label>产品型号<select value={lot.product_id} onChange={e=>setLot({...lot,product_id:e.target.value})}><option value="">请选择产品</option>{products.map(x=><option key={x.id} value={x.id}>{x.product_code} — {x.product_name}</option>)}</select></label><label>批次号<input value={lot.lot_number} onChange={e=>setLot({...lot,lot_number:e.target.value})}/></label><label>数量<input type="number" min="1" value={lot.quantity} onChange={e=>setLot({...lot,quantity:e.target.value})}/></label><label>样品阶段<select value={lot.sample_stage} onChange={e=>setLot({...lot,sample_stage:e.target.value})}><option value="package">封装成品</option><option value="engineering_sample">工程样品</option><option value="production_sample">量产样品</option><option value="wafer">晶圆</option></select></label>
+      </div><button className="primary" disabled={!canManage || busy || !lot.product_id || !lot.lot_number} onClick={()=>submit('/api/ic/lots',{...lot,product_id:Number(lot.product_id),quantity:Number(lot.quantity),traceability_data:{}})}>登记批次</button></article>
+      <article className="panel opto-form"><h2>批次质量冻结 / 解冻</h2><p className="muted">冻结必须关联本批次未关闭的光耦质量异常。解冻必须先关闭关联异常，并由不同于异常创建人和关闭人的质量负责人批准。</p>
+        <div className="form-grid">
+          <label>待冻结批次<select value={holdForm.lot_id} onChange={e=>setHoldForm({...holdForm,lot_id:e.target.value,nonconformity_id:''})}><option value="">请选择批次</option>{lots.filter(x=>x.status!=='hold').map(x=><option key={x.id} value={x.id}>{x.lot_number} · {label(x.status)}</option>)}</select></label>
+          <label>关联未关闭异常<select value={holdForm.nonconformity_id} onChange={e=>setHoldForm({...holdForm,nonconformity_id:e.target.value})}><option value="">请选择异常单</option>{qualityNcs.filter(n=>n.status!=='closed' && n.optocoupler_test_record_id && records.some(r=>r.id===n.optocoupler_test_record_id && r.lot_id===Number(holdForm.lot_id))).map(n=><option key={n.id} value={n.id}>{n.nc_code} · {n.title}</option>)}</select></label>
+          <label className="wide">冻结原因<textarea rows={2} value={holdForm.reason} onChange={e=>setHoldForm({...holdForm,reason:e.target.value})} placeholder="说明风险、隔离范围、批次数量和影响评估"/></label>
+        </div>
+        <button className="primary" disabled={!canManageQuality || busy || !holdForm.lot_id || !holdForm.nonconformity_id || holdForm.reason.trim().length<5} onClick={placeLotHold}>执行批次 HOLD</button>
+        {!canManageQuality && <p className="muted">需要质量异常管理权限才能冻结或解冻批次。</p>}
+        <h3>批次状态与解冻</h3>
+        <DataTable columns={['批次号','状态','冻结关联异常','冻结原因','冻结时间','解冻操作']} rows={lots.map(x=>[x.lot_number,label(x.status),x.status==='hold' ? (qualityNcs.find(n=>n.id===Number((x as any).hold_nc_id))?.nc_code ?? '已关联异常') : '—',x.status==='hold' ? ((x as any).hold_reason ?? '—') : '—',x.status==='hold' && (x as any).held_at ? new Date((x as any).held_at).toLocaleString() : '—',x.status==='hold' ? '需完成异常关闭后在下方输入依据' : '—'])} empty="暂无批次"/>
+        {lots.filter(x=>x.status==='hold').map(x=><div className="form-grid" key={x.id} style={{marginTop:12}}><label>解冻批次 {x.lot_number}<input value={releaseReason} onChange={e=>setReleaseReason(e.target.value)} placeholder="填写质量审核依据"/></label><button className="secondary" disabled={!canManageQuality || busy || releaseReason.trim().length<5} onClick={()=>releaseLotHold(x.id)}>审核解冻</button></div>)}
+      </article>
+    </div>}
     {tab === 'spec' && <article className="panel opto-form"><h2>产品规格版本</h2><p className="muted">规格版本一经创建不可覆盖。请按已批准的产品规格、客户要求和受控方法录入判定限值；不要直接套用示例值。</p><div className="form-grid"><label>产品型号<select value={spec.product_id} onChange={e=>setSpec({...spec,product_id:e.target.value})}><option value="">请选择产品</option>{products.map(x=><option key={x.id} value={x.id}>{x.product_code}</option>)}</select></label><label>规格修订号<input value={spec.specification_revision} onChange={e=>setSpec({...spec,specification_revision:e.target.value})}/></label><label className="wide">判定限值 JSON<textarea rows={5} value={spec.acceptance_limits} onChange={e=>setSpec({...spec,acceptance_limits:e.target.value})}/></label></div><button className="primary" disabled={!canManage || busy || !spec.product_id} onClick={()=>{try{submit('/api/ic/optocouplers/'+spec.product_id+'/specification',{specification_revision:spec.specification_revision,acceptance_limits:JSON.parse(spec.acceptance_limits)},'PUT');}catch{setError('判定限值 JSON 格式错误');}}}>创建规格修订版</button><button className="secondary" disabled={!canApproveSpec || busy || !spec.product_id || !spec.specification_revision} onClick={()=>submit('/api/ic/optocouplers/'+spec.product_id+'/specification/'+encodeURIComponent(spec.specification_revision)+'/approve',{})}>质量负责人批准该版本</button>{!canApproveSpec && <p className="muted">需由具有规格批准权限的质量负责人完成批准。</p>}</article>}
     {tab === 'test' && <article className="panel opto-form"><h2>光耦单颗检测录入</h2><p className="muted">系统根据指定产品规格版本自动取得限值并判定，检测人员不能自行修改限值。</p><div className="form-grid">
       <label>产品型号<select value={test.product_id} onChange={e=>setTest({...test,product_id:e.target.value,lot_id:''})}><option value="">请选择产品</option>{products.map(x=><option key={x.id} value={x.id}>{x.product_code}</option>)}</select></label><label>批次<select value={test.lot_id} onChange={e=>setTest({...test,lot_id:e.target.value})}><option value="">请选择批次</option>{lots.filter(x=>x.product_id===Number(test.product_id)).map(x=><option key={x.id} value={x.id}>{x.lot_number}</option>)}</select></label><label>单颗编号<input value={test.unit_identifier} onChange={e=>setTest({...test,unit_identifier:e.target.value})}/></label><label>检测参数<select value={test.parameter_code} onChange={e=>setTest({...test,parameter_code:e.target.value,unit:e.target.value==='CTR'?'%':e.target.value==='VF'?'V':e.target.value==='ICEO'?'µA':e.target.value==='VCE_SAT'?'V':e.target.value==='TR'||e.target.value==='TF'?'µs':''})}><option value="CTR">CTR 电流传输比</option><option value="VF">VF 正向电压</option><option value="ICEO">ICEO 暗电流</option><option value="VCE_SAT">VCE(sat) 饱和电压</option><option value="TR">TR 上升时间</option><option value="TF">TF 下降时间</option><option value="CMTI">CMTI 共模瞬态抗扰度</option><option value="IR_ISO">绝缘电阻</option><option value="CIO">输入输出电容</option></select></label><label>实测值<input type="number" step="any" value={test.measured_value} onChange={e=>setTest({...test,measured_value:e.target.value})}/></label><label>单位<input value={test.unit} onChange={e=>setTest({...test,unit:e.target.value})}/></label><label>规格修订号<input value={test.specification_revision} onChange={e=>setTest({...test,specification_revision:e.target.value})}/></label><label>受控方法文件 ID<input type="number" value={test.method_document_id} onChange={e=>setTest({...test,method_document_id:e.target.value})}/></label><label>方法版本<input value={test.method_version} onChange={e=>setTest({...test,method_version:e.target.value})}/></label><label>设备 ID（可选）<input type="number" value={test.equipment_id} onChange={e=>setTest({...test,equipment_id:e.target.value})}/></label>
