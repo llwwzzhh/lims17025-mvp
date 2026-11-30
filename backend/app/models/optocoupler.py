@@ -1,0 +1,65 @@
+"""Optocoupler-specific product specifications and test observations."""
+from datetime import datetime, timezone
+
+from sqlalchemy import DateTime, Float, ForeignKey, Integer, JSON, String, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.models.base import Base
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class ICOptocouplerSpecification(Base):
+    __tablename__ = "ic_optocoupler_specifications"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("ic_products.id"), unique=True, index=True)
+    channel_count: Mapped[int | None] = mapped_column(Integer)
+    output_topology: Mapped[str | None] = mapped_column(String(40))
+    isolation_voltage_vrms: Mapped[float | None] = mapped_column(Float)
+    ctr_min_percent: Mapped[float | None] = mapped_column(Float)
+    ctr_max_percent: Mapped[float | None] = mapped_column(Float)
+    led_forward_current_ma: Mapped[float | None] = mapped_column(Float)
+    led_forward_voltage_max_v: Mapped[float | None] = mapped_column(Float)
+    collector_emitter_voltage_max_v: Mapped[float | None] = mapped_column(Float)
+    collector_current_max_ma: Mapped[float | None] = mapped_column(Float)
+    collector_emitter_saturation_voltage_max_v: Mapped[float | None] = mapped_column(Float)
+    dark_current_max_ua: Mapped[float | None] = mapped_column(Float)
+    rise_time_max_us: Mapped[float | None] = mapped_column(Float)
+    fall_time_max_us: Mapped[float | None] = mapped_column(Float)
+    propagation_delay_max_us: Mapped[float | None] = mapped_column(Float)
+    cmti_min_kv_per_us: Mapped[float | None] = mapped_column(Float)
+    operating_temperature_min_c: Mapped[float | None] = mapped_column(Float)
+    operating_temperature_max_c: Mapped[float | None] = mapped_column(Float)
+    creepage_distance_min_mm: Mapped[float | None] = mapped_column(Float)
+    clearance_distance_min_mm: Mapped[float | None] = mapped_column(Float)
+    specification_revision: Mapped[str] = mapped_column(String(40))
+    notes: Mapped[str | None] = mapped_column(String(1000))
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ICOptocouplerTestRecord(Base):
+    __tablename__ = "ic_optocoupler_test_records"
+    __table_args__ = (
+        UniqueConstraint("lot_id", "unit_identifier", "parameter_code", "method_version", name="uq_ic_opto_unit_parameter_method"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("ic_products.id"), index=True)
+    lot_id: Mapped[int] = mapped_column(ForeignKey("ic_lots.id"), index=True)
+    unit_identifier: Mapped[str] = mapped_column(String(120), index=True)
+    parameter_code: Mapped[str] = mapped_column(String(60), index=True)
+    measured_value: Mapped[float] = mapped_column(Float)
+    unit: Mapped[str] = mapped_column(String(30))
+    lower_limit: Mapped[float | None] = mapped_column(Float)
+    upper_limit: Mapped[float | None] = mapped_column(Float)
+    verdict: Mapped[str] = mapped_column(String(20), index=True)
+    test_conditions: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    equipment_id: Mapped[int | None] = mapped_column(ForeignKey("equipment.id"))
+    method_document_id: Mapped[int] = mapped_column(ForeignKey("controlled_documents.id"))
+    method_version: Mapped[str] = mapped_column(String(40))
+    recorded_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    measured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
