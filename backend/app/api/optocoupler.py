@@ -84,6 +84,22 @@ class OptocouplerTestCreate(BaseModel):
     method_version: str
     specification_revision: str = Field(min_length=1, max_length=40)
 
+    @model_validator(mode="after")
+    def validate_parameter_conditions(self):
+        code = self.parameter_code.strip().upper()
+        if code == "CTR":
+            required = ("led_forward_current_ma", "collector_emitter_voltage_v", "ambient_temperature_c")
+            missing = [key for key in required if key not in self.test_conditions]
+            if missing:
+                raise ValueError("CTR requires explicit test conditions: " + ", ".join(missing))
+            for key in required:
+                value = self.test_conditions[key]
+                if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+                    raise ValueError(f"CTR condition {key} must be a finite numeric value")
+                if key != "ambient_temperature_c" and value <= 0:
+                    raise ValueError(f"CTR condition {key} must be greater than zero")
+        return self
+
 
 async def _active_method(db: AsyncSession, document_id: int, version: str) -> ControlledDocument:
     method = await db.get(ControlledDocument, document_id)
