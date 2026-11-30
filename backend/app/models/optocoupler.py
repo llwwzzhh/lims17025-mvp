@@ -1,7 +1,7 @@
 """Optocoupler-specific product specifications and test observations."""
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, Float, ForeignKey, Integer, JSON, String, UniqueConstraint
+from sqlalchemy import DateTime, Float, ForeignKey, Integer, JSON, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -85,4 +85,28 @@ class ICOptocouplerRetest(Base):
     retest_test_record_id: Mapped[int] = mapped_column(ForeignKey("ic_optocoupler_test_records.id"), index=True)
     reason: Mapped[str] = mapped_column(String(1000))
     initiated_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ICOptocouplerReport(Base):
+    """Versioned, immutable snapshot of an optocoupler lot test report."""
+    __tablename__ = "ic_optocoupler_reports"
+    __table_args__ = (
+        UniqueConstraint("report_code", "version", name="uq_ic_opto_report_code_version"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    report_code: Mapped[str] = mapped_column(String(80), index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    product_id: Mapped[int] = mapped_column(ForeignKey("ic_products.id"), index=True)
+    lot_id: Mapped[int] = mapped_column(ForeignKey("ic_lots.id"), index=True)
+    specification_revision: Mapped[str] = mapped_column(String(40))
+    status: Mapped[str] = mapped_column(String(30), default="draft", index=True)
+    content: Mapped[dict] = mapped_column(JSON, nullable=False)
+    revision_reason: Mapped[str | None] = mapped_column(Text)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    technical_reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    technical_reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
