@@ -621,6 +621,15 @@ async def export_optocoupler_tests(
     )
 
 
+def _validate_opto_report_revision(
+    *, original_status: str, original_id: int, latest_id: int | None, latest_status: str | None
+) -> None:
+    if original_status != "approved":
+        raise HTTPException(409, "Only approved reports can be revised")
+    if latest_id != original_id or latest_status != "approved":
+        raise HTTPException(409, "A revision can only be created from the latest approved report version")
+
+
 def _validate_opto_report_pdf_export(*, status: str) -> None:
     if status != "approved":
         raise HTTPException(409, "Only finally approved reports may be exported as formal PDF reports")
@@ -982,16 +991,16 @@ async def revise_optocoupler_report(
     original = await db.get(ICOptocouplerReport, report_id)
     if original is None:
         raise HTTPException(404, "Optocoupler report not found")
-    if original.status != "approved":
-        raise HTTPException(409, "Only approved reports can be revised")
     latest = await db.scalar(
         select(ICOptocouplerReport)
         .where(ICOptocouplerReport.report_code == original.report_code)
         .order_by(ICOptocouplerReport.version.desc())
         .limit(1)
     )
-    if latest is None or latest.id != original.id or latest.status != "approved":
-        raise HTTPException(409, "A revision can only be created from the latest approved report version")
+    _validate_opto_report_revision(
+        original_status=original.status, original_id=original.id,
+        latest_id=latest.id if latest else None, latest_status=latest.status if latest else None,
+    )
     _, _, spec, snapshot = await _build_optocoupler_report_snapshot(
         db, lot_id=original.lot_id, specification_revision=original.specification_revision,
     )
