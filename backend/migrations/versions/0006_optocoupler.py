@@ -57,7 +57,6 @@ def upgrade() -> None:
         sa.Column("method_version", sa.String(40), nullable=False),
         sa.Column("recorded_by", sa.Integer(), sa.ForeignKey("users.id"), nullable=False),
         sa.Column("measured_at", sa.DateTime(timezone=True), nullable=False),
-        sa.UniqueConstraint("lot_id", "unit_identifier", "parameter_code", "method_version", name="uq_ic_opto_unit_parameter_method"),
     )
     for col in ["product_id", "lot_id", "unit_identifier", "parameter_code", "verdict"]:
         op.create_index(f"ix_ic_optocoupler_test_records_{col}", "ic_optocoupler_test_records", [col])
