@@ -3,7 +3,7 @@ import unittest
 
 from pydantic import ValidationError
 
-from app.api.optocoupler import OptocouplerSpecificationCreate, OptocouplerTestCreate, _csv_safe
+from app.api.optocoupler import OptocouplerSpecificationCreate, OptocouplerTestCreate, OptocouplerRetestLinkCreate, _csv_safe
 
 
 class OptocouplerSpecificationValidationTests(unittest.TestCase):
@@ -89,6 +89,18 @@ class OptocouplerSpecificationValidationTests(unittest.TestCase):
                     "ambient_temperature_c": 25,
                 },
             )
+
+    def test_retest_link_requires_reason(self):
+        with self.assertRaises(ValidationError):
+            OptocouplerRetestLinkCreate(retest_test_record_id=12, reason="  ")
+
+    def test_retest_link_requires_valid_record_id_and_reason(self):
+        link = OptocouplerRetestLinkCreate(
+            retest_test_record_id=12,
+            reason="Repeat measurement after fixture inspection",
+        )
+        self.assertEqual(link.retest_test_record_id, 12)
+        self.assertIn("fixture inspection", link.reason)
 
     def test_test_record_requires_specification_revision(self):
         with self.assertRaises(ValidationError):
