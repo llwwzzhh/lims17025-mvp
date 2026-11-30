@@ -263,7 +263,6 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec }: 
       x.unit_identifier === original.unit_identifier &&
       x.parameter_code === original.parameter_code &&
       x.unit === original.unit &&
-      x.specification_revision === original.specification_revision &&
       new Date(x.measured_at).getTime() >= new Date(original.measured_at).getTime()
     );
   }
@@ -309,16 +308,16 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec }: 
     {error && <div className="error-banner" role="alert">{error}<button onClick={() => setError('')}>关闭</button></div>}
     {tab === 'retest' && <article className="panel opto-form">
       <h2>异常复测管理</h2>
-      <p className="muted">先在「单颗检测」中按原产品、批次、单颗编号、参数和规格版本录入一条新的复测测量记录，再在这里关联。原始不合格记录不会被覆盖。</p>
+      <p className="muted">先在「单颗检测」中按原产品、批次、单颗编号、参数和规格版本录入一条新的复测测量记录，再在这里关联。原始不合格记录不会被覆盖；若产品规格已换版，复测可使用当前批准版本，系统保留两个版本供审核比较。</p>
       <div className="form-grid">
         <label className="wide">初测不合格记录<select value={retestForm.original_record_id} onChange={e=>loadRetests(e.target.value)}><option value="">请选择不合格记录</option>{records.filter(x=>x.verdict==='fail').map(x=><option key={x.id} value={x.id}>记录 #{x.id} · 批次 {x.lot_id} · {x.unit_identifier} · {x.parameter_code} · {x.measured_value} {x.unit} · 规格 {x.specification_revision}</option>)}</select></label>
-        <label>复测测量记录<select value={retestForm.retest_test_record_id} onChange={e=>setRetestForm({...retestForm,retest_test_record_id:e.target.value})}><option value="">请选择已录入的复测记录</option>{eligibleRetestRecords().map(x=><option key={x.id} value={x.id}>记录 #{x.id} · {x.measured_at ? new Date(x.measured_at).toLocaleString() : ''} · {x.measured_value} {x.unit} · {x.verdict.toUpperCase()}</option>)}</select></label>
+        <label>复测测量记录<select value={retestForm.retest_test_record_id} onChange={e=>setRetestForm({...retestForm,retest_test_record_id:e.target.value})}><option value="">请选择已录入的复测记录</option>{eligibleRetestRecords().map(x=><option key={x.id} value={x.id}>记录 #{x.id} · {x.measured_at ? new Date(x.measured_at).toLocaleString() : ''} · {x.measured_value} {x.unit} · 规格 {x.specification_revision} · {x.verdict.toUpperCase()}</option>)}</select></label>
         <label className="wide">复测原因<textarea rows={3} value={retestForm.reason} onChange={e=>setRetestForm({...retestForm,reason:e.target.value})} placeholder="例如：设备/夹具检查后按受控方法重新测量，记录偏差调查依据"/></label>
       </div>
       <button className="primary" disabled={!canExecute || busy || !retestForm.original_record_id || !retestForm.retest_test_record_id || retestForm.reason.trim().length<3} onClick={submitRetestLink}>保存复测关联</button>
       {!canExecute && <p className="muted">当前账号没有检测执行权限，不能建立复测关联。</p>}
       <h3>复测历史</h3>
-      <DataTable columns={['关联 ID','复测记录 ID','复测判定','复测值','复测原因','关联时间']} rows={retests.map(x => { const r=records.find(v=>v.id===x.retest_test_record_id); return [String(x.id),String(x.retest_test_record_id),r?.verdict ? label(r.verdict) : '记录待刷新',r ? String(r.measured_value)+' '+r.unit : '—',x.reason,new Date(x.created_at).toLocaleString()]; })} empty="请选择一条初测不合格记录查看复测历史" />
+      <DataTable columns={['关联 ID','复测记录 ID','复测判定','复测值','规格版本','复测原因','关联时间']} rows={retests.map(x => { const r=records.find(v=>v.id===x.retest_test_record_id); return [String(x.id),String(x.retest_test_record_id),r?.verdict ? label(r.verdict) : '记录待刷新',r ? String(r.measured_value)+' '+r.unit : '—',r?.specification_revision ?? '—',x.reason,new Date(x.created_at).toLocaleString()]; })} empty="请选择一条初测不合格记录查看复测历史" />
     </article>}
     {tab === 'overview' && <>
       <div className="stats-grid opto-stats"><article className="stat-card"><p>光耦型号</p><strong>{products.length}</strong></article><article className="stat-card"><p>检测批次</p><strong>{lots.length}</strong></article><article className="stat-card"><p>单颗检测记录</p><strong>{records.length}</strong></article><article className="stat-card"><p>检测不合格</p><strong>{records.filter(x => x.verdict === 'fail').length}</strong></article></div>
