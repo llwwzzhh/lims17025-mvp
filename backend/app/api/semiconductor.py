@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from app.models.quality import Nonconformity
-from app.models.optocoupler import ICOptocouplerTestRecord
+from app.models.optocoupler import ICOptocouplerSpecification, ICOptocouplerTestRecord
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.personnel import require_current_authorization
@@ -211,6 +211,39 @@ async def quality_release_lot(
     lot = await db.get(ICLot, lot_id)
     if lot is None:
         raise HTTPException(404, "IC lot not found")
+    approved_spec = await db.scalar(
+        select(ICOptocouplerSpecification)
+        .where(
+            ICOptocouplerSpecification.product_id == lot.product_id,
+            ICOptocouplerSpecification.status == "approved",
+        )
+        .order_by(ICOptocouplerSpecification.approved_at.desc(), ICOptocouplerSpecification.id.desc())
+    )
+    if approved_spec is None or not approved_spec.required_test_parameters or approved_spec.required_sample_quantity < 1:
+        raise HTTPException(409, "A current approved optocoupler sampling plan is required before final release")
+    if approved_spec.required_sample_quantity > lot.quantity:
+        raise HTTPException(409, "The approved sample quantity exceeds the lot quantity")
+    coverage_rows = (await db.execute(
+        select(ICOptocouplerTestRecord.unit_identifier, ICOptocouplerTestRecord.parameter_code)
+        .where(
+            ICOptocouplerTestRecord.lot_id == lot.id,
+            ICOptocouplerTestRecord.specification_revision == approved_spec.specification_revision,
+        )
+    )).all()
+    coverage: dict[str, set[str]] = {}
+    for unit_identifier, parameter_code in coverage_rows:
+        coverage.setdefault(unit_identifier, set()).add(parameter_code.strip().upper())
+    required_parameters = {code.strip().upper() for code in approved_spec.required_test_parameters}
+    completed_units = [
+        unit for unit, codes in coverage.items()
+        if required_parameters.issubset(codes)
+    ]
+    if len(completed_units) < approved_spec.required_sample_quantity:
+        raise HTTPException(
+            409,
+            f"Approved sampling plan incomplete: {len(completed_units)} complete units; {approved_spec.required_sample_quantity} required",
+        )
+
     has_test_data = await db.scalar(
         select(ICOptocouplerTestRecord.id).where(ICOptocouplerTestRecord.lot_id == lot.id).limit(1)
     )
