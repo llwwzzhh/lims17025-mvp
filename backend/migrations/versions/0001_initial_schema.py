@@ -18,6 +18,11 @@ POST_BASELINE_TABLES = {
     "equipment_calibrations",
     "equipment_checks",
     "equipment_maintenance",
+    "ic_products",
+    "ic_lots",
+    "ic_test_programs",
+    "ic_test_runs",
+    "ic_test_results",
 }
 
 
