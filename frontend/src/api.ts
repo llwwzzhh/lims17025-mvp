@@ -38,7 +38,7 @@ export type Nonconformity = {
 
 export const statusLabel: Record<string, string> = {
   pending: '待评审', accepted: '已通过', rejected: '已拒绝', needs_clarification: '需澄清', received: '已接收',
-  planned: '待执行', in_progress: '进行中', completed: '已完成', reviewed: '已审核', approved: '已批准', draft: '草稿',
+  planned: '待执行', in_progress: '进行中', completed: '已完成', reviewed: '已审核', technical_reviewed: '技术审核通过', approved: '已批准', draft: '草稿',
   open: '开放', investigating: '调查中', action_pending: '待采取措施', effectiveness_check: '效果确认', closed: '已关闭',
   available: '可用', in_use: '使用中', out_of_service: '停用', retired: '退役',
 };
