@@ -116,7 +116,7 @@ function App() {
         {section === 'tasks' && <DataTable columns={['任务编号', '样品 ID', '模板 ID', '状态', '创建时间']} rows={tasks.map(x => [x.task_code, String(x.sample_id), String(x.template_id), label(x.status), new Date(x.created_at).toLocaleDateString()])} empty="暂无试验任务" />}
         {section === 'equipment' && <DataTable columns={['设备编号', '设备名称', '状态', '校准到期']} rows={equipment.map(x => [x.equipment_code, x.name, label(x.status), x.calibration_due_at ? new Date(x.calibration_due_at).toLocaleDateString() : '未设置'])} empty="暂无设备" />}
         {section === 'reports' && <DataTable columns={['报告编号', '任务 ID', '版本', '状态', '创建时间']} rows={reports.map(x => [x.report_code, String(x.task_id), `v${x.version}`, label(x.status), new Date(x.created_at).toLocaleDateString()])} empty="暂无报告" />}
-        {section === 'optocouplers' && <OptocouplerWorkspace token={token} canManage={can('ic.manage')} canExecute={can('ic.execute')} canApproveSpec={can('ic.specifications.approve')} canManageQuality={can('nonconformities.manage')} />}
+        {section === 'optocouplers' && <OptocouplerWorkspace token={token} canManage={can('ic.manage')} canExecute={can('ic.execute')} canApproveSpec={can('ic.specifications.approve')} canManageQuality={can('nonconformities.manage')} canCreateReport={can('reports.create')} canReviewReport={can('reports.review')} canApproveReport={can('reports.approve')} />}
         {section === 'quality' && <div className="dashboard-grid">
           <article className="panel">
             <div className="panel-head"><div><h2>不符合项与光耦异常</h2><p>检测 FAIL 自动生成质量异常；处置记录按阶段留痕</p></div></div>
@@ -182,12 +182,13 @@ type ICLotRow = { id: number; lot_number: string; product_id: number; quantity: 
 type OptoTestRow = { id: number; product_id: number; lot_id: number; unit_identifier: string; parameter_code: string; measured_value: number; unit: string; lower_limit?: number | null; upper_limit?: number | null; verdict: string; specification_revision: string; measured_at: string };
 type OptoRetestRow = { id: number; original_test_record_id: number; retest_test_record_id: number; reason: string; initiated_by: number; created_at: string };
 type OptoStatisticRow = { product_id: number; lot_id: number; parameter_code: string; specification_revision: string; unit: string; total_count: number; pass_count: number; fail_count: number; below_limit_count: number; within_limit_count: number; above_limit_count: number; mean_value: number; min_value: number; max_value: number; yield_percent: number };
+type OptoReportRow = { id: number; report_code: string; version: number; product_id: number; lot_id: number; specification_revision: string; status: string; content: { summary?: { total?: number; pass?: number; fail?: number }; lot?: { lot_number?: string }; product?: { product_code?: string } }; revision_reason?: string | null; created_by: number; technical_reviewed_by?: number | null; approved_by?: number | null; created_at: string };
 type OptoIssueStatisticRow = { product_id: number; lot_id: number; parameter_code: string; total_count: number; fail_count: number; issue_count: number; open_issue_count: number; retest_count: number; retest_pass_count: number; retest_pass_rate: number | null };
 type ReliabilityStudyRow = { id: number; study_number: string; product_id: number; lot_id: number; test_type: string; sample_quantity: number; planned_duration_hours: number; status: string };
 type FailureCaseRow = { id: number; case_number: string; product_id: number; lot_id?: number | null; unit_identifier: string; failure_symptom: string; failure_mode?: string | null; root_cause?: string | null; corrective_action?: string | null; status: string };
 type FAEventRow = { id: number; event_type: string; event_data: Record<string, unknown>; actor_user_id: number; created_at: string };
 
-function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, canManageQuality }: { token: string; canManage: boolean; canExecute: boolean; canApproveSpec: boolean; canManageQuality: boolean }) {
+function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, canManageQuality, canCreateReport, canReviewReport, canApproveReport }: { token: string; canManage: boolean; canExecute: boolean; canApproveSpec: boolean; canManageQuality: boolean; canCreateReport: boolean; canReviewReport: boolean; canApproveReport: boolean }) {
   const [products, setProducts] = useState<ICProductRow[]>([]);
   const [lots, setLots] = useState<ICLotRow[]>([]);
   const [qualityNcs, setQualityNcs] = useState<Nonconformity[]>([]);
@@ -202,6 +203,8 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
   const [studies, setStudies] = useState<ReliabilityStudyRow[]>([]);
   const [faCases, setFaCases] = useState<FailureCaseRow[]>([]);
   const [faEvents, setFaEvents] = useState<FAEventRow[]>([]);
+  const [optoReports, setOptoReports] = useState<OptoReportRow[]>([]);
+  const [reportForm, setReportForm] = useState({ report_code: '', lot_id: '', specification_revision: '' });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [product, setProduct] = useState({ product_code: '', product_name: '', device_family: 'optocoupler', package_type: 'DIP-4' });
@@ -211,7 +214,7 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
   const [test, setTest] = useState({ product_id: '', lot_id: '', unit_identifier: '', parameter_code: 'CTR', measured_value: '', unit: '%', specification_revision: 'A', method_document_id: '', method_version: '', equipment_id: '' });
   const [ctrConditions, setCtrConditions] = useState({ led_forward_current_ma: '', collector_emitter_voltage_v: '', ambient_temperature_c: '' });
   const [batchText, setBatchText] = useState('');
-  const [tab, setTab] = useState<'overview' | 'retest' | 'product' | 'lot' | 'spec' | 'test' | 'reliability' | 'fa'>('overview');
+  const [tab, setTab] = useState<'overview' | 'retest' | 'product' | 'lot' | 'spec' | 'test' | 'reliability' | 'fa' | 'reports'>('overview');
   const [studyForm, setStudyForm] = useState({study_number:'',product_id:'',lot_id:'',test_standard:'',test_type:'temperature_cycle',sample_quantity:'1',planned_duration_hours:'100',stress_conditions:'{}',equipment_id:'',method_document_id:'',method_version:''});
   const [observation, setObservation] = useState({study_id:'',observation_time_hours:'',unit_identifier:'',result:'pass',measurements:'{}',notes:''});
   const [faForm, setFaForm] = useState({case_number:'',product_id:'',lot_id:'',unit_identifier:'',failure_symptom:''});
@@ -230,6 +233,8 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
     setProducts(results[0].filter(x => x.device_family.toLowerCase().includes("opto"))); setLots(results[1]); setRecords(results[2]); setStatistics(results[3]); setIssueStatistics(results[4]); setStudies(results[5]); setFaCases(results[6]);
     const ncRows = await api<Nonconformity[]>('/api/nonconformities', token).catch(() => []);
     setQualityNcs(ncRows);
+    const reportRows = await api<OptoReportRow[]>('/api/ic/optocouplers/reports', token).catch(() => []);
+    setOptoReports(reportRows);
   }
   useEffect(() => { load().catch(e => setError(e instanceof Error ? e.message : '加载光耦数据失败')); }, [token]);
 
@@ -388,6 +393,72 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
     finally { setBusy(false); }
   }
 
+  async function createOptoReport() {
+    if (!reportForm.report_code.trim() || !reportForm.lot_id || !reportForm.specification_revision.trim()) {
+      setError('请填写报告编号、批次和已批准规格版本'); return;
+    }
+    setBusy(true); setError('');
+    try {
+      await api('/api/ic/optocouplers/reports', token, {
+        method: 'POST',
+        body: JSON.stringify({
+          report_code: reportForm.report_code.trim(),
+          lot_id: Number(reportForm.lot_id),
+          specification_revision: reportForm.specification_revision.trim(),
+        }),
+      });
+      setReportForm({ report_code: '', lot_id: '', specification_revision: '' });
+      await load();
+      setError('报告快照已创建，等待独立技术审核和最终批准。');
+    } catch (e) { setError(e instanceof Error ? e.message : '创建光耦检测报告失败'); }
+    finally { setBusy(false); }
+  }
+
+  async function actOnOptoReport(reportId: number, action: 'technical-review' | 'approve') {
+    setBusy(true); setError('');
+    try {
+      await api(`/api/ic/optocouplers/reports/${reportId}/${action}`, token, { method: 'POST' });
+      await load();
+      setError(action === 'approve' ? '报告已正式批准。' : '技术审核已完成，等待独立批准。');
+    } catch (e) { setError(e instanceof Error ? e.message : '报告流程操作失败'); }
+    finally { setBusy(false); }
+  }
+
+  async function downloadOptoReport(reportId: number, reportCode: string, version: number) {
+    setBusy(true); setError('');
+    try {
+      const response = await fetch(`/api/ic/optocouplers/reports/${reportId}/pdf`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.detail ?? `PDF 导出失败 (${response.status})`);
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `${reportCode}-v${version}.pdf`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+    } catch (e) { setError(e instanceof Error ? e.message : 'PDF 导出失败'); }
+    finally { setBusy(false); }
+  }
+
+  async function reviseOptoReport(reportId: number) {
+    const reason = window.prompt('请输入报告修订原因（至少 5 个字符）');
+    if (!reason || reason.trim().length < 5) return;
+    setBusy(true); setError('');
+    try {
+      await api(`/api/ic/optocouplers/reports/${reportId}/revisions`, token, {
+        method: 'POST', body: JSON.stringify({ revision_reason: reason.trim() }),
+      });
+      await load();
+      setError('已创建新的报告修订版，原已批准版本仍保留。');
+    } catch (e) { setError(e instanceof Error ? e.message : '创建报告修订版失败'); }
+    finally { setBusy(false); }
+  }
+
   async function submit(path: string, body: Record<string, unknown>, method = 'POST') {
     setBusy(true); setError('');
     try { await api(path, token, { method, body: JSON.stringify(body) }); await load(); setTab('overview'); }
@@ -396,9 +467,29 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
   }
   return <div className="opto-workspace">
     <div className="opto-tabs">
-      {(['overview','retest','product','lot','spec','test','reliability','fa'] as const).map(key => <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>{({overview:'业务总览',retest:'异常复测',product:'产品建档',lot:'批次登记',spec:'规格版本',test:'单颗检测',reliability:'可靠性试验',fa:'失效分析 FA'})[key]}</button>)}
+      {(['overview','retest','product','lot','spec','test','reliability','fa','reports'] as const).map(key => <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>{({overview:'业务总览',retest:'异常复测',product:'产品建档',lot:'批次登记',spec:'规格版本',test:'单颗检测',reliability:'可靠性试验',fa:'失效分析 FA',reports:'检测报告'})[key]}</button>)}
     </div>
     {error && <div className="error-banner" role="alert">{error}<button onClick={() => setError('')}>关闭</button></div>}
+    {tab === 'reports' && <article className="panel opto-form">
+      <h2>光耦正式检测报告</h2>
+      <p className="muted">报告内容以生成时的产品、批次、批准规格、单颗检测原始记录、CTR 条件、方法版本和设备信息形成快照。编制、技术审核和最终批准必须由不同人员完成。批准后如需修订，创建新版本，不覆盖旧报告。</p>
+      {canCreateReport && <><div className="form-grid">
+        <label>报告编号<input value={reportForm.report_code} onChange={e=>setReportForm({...reportForm,report_code:e.target.value})} placeholder="例如 OPTO-TR-2026-0001"/></label>
+        <label>检测批次<select value={reportForm.lot_id} onChange={e=>setReportForm({...reportForm,lot_id:e.target.value})}><option value="">请选择已完成检测批次</option>{lots.filter(x=>['tested','released'].includes(x.status)).map(x=><option key={x.id} value={x.id}>{x.lot_number} · {label(x.status)}</option>)}</select></label>
+        <label>批准规格版本<input value={reportForm.specification_revision} onChange={e=>setReportForm({...reportForm,specification_revision:e.target.value})} placeholder="例如 A"/></label>
+      </div><button className="primary" disabled={busy || !reportForm.report_code.trim() || !reportForm.lot_id || !reportForm.specification_revision.trim()} onClick={createOptoReport}>生成报告快照</button></>}
+      <h3 style={{marginTop:24}}>报告版本台账</h3>
+      <DataTable columns={['报告编号','版本','批次','规格版本','记录数','PASS / FAIL','状态','创建时间']} rows={optoReports.map(x=>[x.report_code,`v${x.version}`,x.content?.lot?.lot_number ?? String(x.lot_id),x.specification_revision,String(x.content?.summary?.total ?? 0),`${x.content?.summary?.pass ?? 0} / ${x.content?.summary?.fail ?? 0}`,label(x.status),new Date(x.created_at).toLocaleString()])} empty="暂无光耦检测报告"/>
+      <div className="stack-list" style={{marginTop:16}}>
+        {optoReports.map(x=><div className="form-grid" key={x.id} style={{alignItems:'center',padding:'10px 0',borderBottom:'1px solid var(--line)'}}>
+          <div><b>{x.report_code} · v{x.version}</b><div className="muted small">编制人 #{x.created_by} · 技术审核人 #{x.technical_reviewed_by ?? '—'} · 批准人 #{x.approved_by ?? '—'}</div>{x.revision_reason && <div className="muted small">修订原因：{x.revision_reason}</div>}</div>
+          {canReviewReport && x.status==='draft' && <button className="secondary" disabled={busy} onClick={()=>actOnOptoReport(x.id,'technical-review')}>技术审核</button>}
+          {canApproveReport && x.status==='technical_reviewed' && <button className="primary" disabled={busy} onClick={()=>actOnOptoReport(x.id,'approve')}>最终批准</button>}
+          {canCreateReport && x.status==='approved' && <button className="secondary" disabled={busy} onClick={()=>reviseOptoReport(x.id)}>创建修订版</button>}
+          <button className="secondary" disabled={busy} onClick={()=>downloadOptoReport(x.id,x.report_code,x.version)}>导出 PDF</button>
+        </div>)}
+      </div>
+    </article>}
     {tab === 'retest' && <article className="panel opto-form">
       <h2>异常复测管理</h2>
       <p className="muted">先在「单颗检测」中按原产品、批次、单颗编号、参数和规格版本录入一条新的复测测量记录，再在这里关联。原始不合格记录不会被覆盖；若产品规格已换版，复测可使用当前批准版本，系统保留两个版本供审核比较。</p>
