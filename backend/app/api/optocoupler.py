@@ -337,6 +337,8 @@ async def complete_optocoupler_manual_testing(
     ))
     if spec is None or spec.status != "approved":
         raise HTTPException(409, "An approved specification revision is required to complete manual testing")
+    if spec.required_sample_quantity > lot.quantity:
+        raise HTTPException(422, "The approved sample quantity cannot exceed the lot quantity")
     measurements = (await db.execute(
         select(ICOptocouplerTestRecord.unit_identifier, ICOptocouplerTestRecord.parameter_code)
         .where(
