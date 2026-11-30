@@ -31,6 +31,8 @@ POST_BASELINE_TABLES = {
     "ic_failure_analysis_events",
     "ic_optocoupler_specifications",
     "ic_optocoupler_test_records",
+    "ic_optocoupler_retests",
+    "nonconformities",
 }
 
 
