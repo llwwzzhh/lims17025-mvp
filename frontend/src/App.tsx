@@ -178,7 +178,7 @@ function CreateModal({ section, token, customers, contracts, samples, templates,
 
 
 type ICProductRow = { id: number; product_code: string; product_name: string; device_family: string; package_type?: string | null; lifecycle_status: string };
-type ICLotRow = { id: number; lot_number: string; product_id: number; quantity: number; sample_stage: string; status: string; hold_nc_id?: number | null; hold_reason?: string | null; held_at?: string | null; hold_previous_status?: string | null; release_reason?: string | null; released_at?: string | null };
+type ICLotRow = { id: number; lot_number: string; product_id: number; quantity: number; sample_stage: string; status: string; hold_nc_id?: number | null; hold_reason?: string | null; held_at?: string | null; hold_previous_status?: string | null; release_reason?: string | null; released_at?: string | null; quality_release_reason?: string | null; quality_released_at?: string | null; quality_released_by?: number | null };
 type OptoTestRow = { id: number; product_id: number; lot_id: number; unit_identifier: string; parameter_code: string; measured_value: number; unit: string; lower_limit?: number | null; upper_limit?: number | null; verdict: string; specification_revision: string; measured_at: string };
 type OptoRetestRow = { id: number; original_test_record_id: number; retest_test_record_id: number; reason: string; initiated_by: number; created_at: string };
 type OptoStatisticRow = { product_id: number; lot_id: number; parameter_code: string; specification_revision: string; unit: string; total_count: number; pass_count: number; fail_count: number; below_limit_count: number; within_limit_count: number; above_limit_count: number; mean_value: number; min_value: number; max_value: number; yield_percent: number };
@@ -193,6 +193,7 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
   const [qualityNcs, setQualityNcs] = useState<Nonconformity[]>([]);
   const [holdForm, setHoldForm] = useState({ lot_id: '', nonconformity_id: '', reason: '' });
   const [releaseReason, setReleaseReason] = useState('');
+  const [qualityReleaseReason, setQualityReleaseReason] = useState('');
   const [records, setRecords] = useState<OptoTestRow[]>([]);
   const [statistics, setStatistics] = useState<OptoStatisticRow[]>([]);
   const [issueStatistics, setIssueStatistics] = useState<OptoIssueStatisticRow[]>([]);
@@ -359,6 +360,18 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
     finally { setBusy(false); }
   }
 
+  async function qualityReleaseLot(lotId: number) {
+    if (qualityReleaseReason.trim().length < 5) { setError('请填写至少 5 个字符的最终质量放行依据'); return; }
+    setBusy(true); setError('');
+    try {
+      await api(`/api/ic/lots/${lotId}/quality-release`, token, { method: 'POST', body: JSON.stringify({ reason: qualityReleaseReason.trim() }) });
+      setQualityReleaseReason('');
+      setError('批次已完成最终质量放行，后续检测录入和测试启动将被锁定。');
+      await load();
+    } catch (e) { setError(e instanceof Error ? e.message : '最终质量放行失败'); }
+    finally { setBusy(false); }
+  }
+
   async function submit(path: string, body: Record<string, unknown>, method = 'POST') {
     setBusy(true); setError('');
     try { await api(path, token, { method, body: JSON.stringify(body) }); await load(); setTab('overview'); }
@@ -406,8 +419,11 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
         <button className="primary" disabled={!canManageQuality || busy || !holdForm.lot_id || !holdForm.nonconformity_id || holdForm.reason.trim().length<5} onClick={placeLotHold}>执行批次 HOLD</button>
         {!canManageQuality && <p className="muted">需要质量异常管理权限才能冻结或解冻批次。</p>}
         <h3>批次状态与解冻</h3>
-        <DataTable columns={['批次号','状态','冻结关联异常','冻结原因','冻结时间','解冻操作']} rows={lots.map(x=>[x.lot_number,label(x.status),x.status==='hold' ? (qualityNcs.find(n=>n.id===Number(x.hold_nc_id))?.nc_code ?? '已关联异常') : '—',x.status==='hold' ? (x.hold_reason ?? '—') : '—',x.status==='hold' && x.held_at ? new Date(x.held_at).toLocaleString() : '—',x.status==='hold' ? '需完成异常关闭后在下方输入依据' : '—'])} empty="暂无批次"/>
+        <DataTable columns={['批次号','状态','冻结关联异常','冻结原因','冻结时间','最终放行时间','最终放行依据']} rows={lots.map(x=>[x.lot_number,label(x.status),x.status==='hold' ? (qualityNcs.find(n=>n.id===Number(x.hold_nc_id))?.nc_code ?? '已关联异常') : '—',x.status==='hold' ? (x.hold_reason ?? '—') : '—',x.status==='hold' && x.held_at ? new Date(x.held_at).toLocaleString() : '—',x.quality_released_at ? new Date(x.quality_released_at).toLocaleString() : '—',x.quality_release_reason ?? '—'])} empty="暂无批次"/>
         {lots.filter(x=>x.status==='hold').map(x=><div className="form-grid" key={x.id} style={{marginTop:12}}><label>解冻批次 {x.lot_number}<input value={releaseReason} onChange={e=>setReleaseReason(e.target.value)} placeholder="填写质量审核依据"/></label><button className="secondary" disabled={!canManageQuality || busy || releaseReason.trim().length<5} onClick={()=>releaseLotHold(x.id)}>审核解冻</button></div>)}
+        <h3>最终质量放行</h3>
+        <p className="muted">仅允许已完成检测、无未关闭异常且所有 FAIL 均有已关闭异常记录的批次放行。审批人必须独立于关联异常的创建人和关闭人。</p>
+        {lots.filter(x=>x.status==='tested').map(x=><div className="form-grid" key={x.id} style={{marginTop:12}}><label>放行批次 {x.lot_number}<input value={qualityReleaseReason} onChange={e=>setQualityReleaseReason(e.target.value)} placeholder="填写最终放行依据、风险评估和授权信息"/></label><button className="primary" disabled={!canManageQuality || busy || qualityReleaseReason.trim().length<5} onClick={()=>qualityReleaseLot(x.id)}>最终质量放行</button></div>)}
       </article>
     </div>}
     {tab === 'spec' && <article className="panel opto-form"><h2>产品规格版本</h2><p className="muted">规格版本一经创建不可覆盖。请按已批准的产品规格、客户要求和受控方法录入判定限值；不要直接套用示例值。</p><div className="form-grid"><label>产品型号<select value={spec.product_id} onChange={e=>setSpec({...spec,product_id:e.target.value})}><option value="">请选择产品</option>{products.map(x=><option key={x.id} value={x.id}>{x.product_code}</option>)}</select></label><label>规格修订号<input value={spec.specification_revision} onChange={e=>setSpec({...spec,specification_revision:e.target.value})}/></label><label className="wide">判定限值 JSON<textarea rows={5} value={spec.acceptance_limits} onChange={e=>setSpec({...spec,acceptance_limits:e.target.value})}/></label></div><button className="primary" disabled={!canManage || busy || !spec.product_id} onClick={()=>{try{submit('/api/ic/optocouplers/'+spec.product_id+'/specification',{specification_revision:spec.specification_revision,acceptance_limits:JSON.parse(spec.acceptance_limits)},'PUT');}catch{setError('判定限值 JSON 格式错误');}}}>创建规格修订版</button><button className="secondary" disabled={!canApproveSpec || busy || !spec.product_id || !spec.specification_revision} onClick={()=>submit('/api/ic/optocouplers/'+spec.product_id+'/specification/'+encodeURIComponent(spec.specification_revision)+'/approve',{})}>质量负责人批准该版本</button>{!canApproveSpec && <p className="muted">需由具有规格批准权限的质量负责人完成批准。</p>}</article>}
