@@ -3,7 +3,7 @@ import unittest
 
 from pydantic import ValidationError
 
-from app.api.optocoupler import OptocouplerSpecificationCreate, OptocouplerTestCreate, OptocouplerRetestLinkCreate, _csv_safe
+from app.api.optocoupler import OptocouplerSpecificationCreate, OptocouplerTestCreate, OptocouplerRetestLinkCreate, _validate_manual_test_coverage, _csv_safe
 
 
 class OptocouplerSpecificationValidationTests(unittest.TestCase):
@@ -34,6 +34,44 @@ class OptocouplerSpecificationValidationTests(unittest.TestCase):
             OptocouplerSpecificationCreate(
                 specification_revision="A",
                 acceptance_limits={"CTR": {"unit": "%", "lower": "high"}},
+            )
+
+    def test_required_test_parameters_must_have_acceptance_limits(self):
+        with self.assertRaises(ValidationError):
+            OptocouplerSpecificationCreate(
+                specification_revision="A",
+                acceptance_limits={"CTR": {"unit": "%", "lower": 50}},
+                required_test_parameters=["CTR", "VF"],
+                required_sample_quantity=3,
+            )
+
+    def test_required_test_parameters_must_be_unique(self):
+        with self.assertRaises(ValidationError):
+            OptocouplerSpecificationCreate(
+                specification_revision="A",
+                acceptance_limits={"CTR": {"unit": "%", "lower": 50}},
+                required_test_parameters=["CTR", "ctr"],
+                required_sample_quantity=3,
+            )
+
+    def test_manual_test_coverage_requires_every_parameter_for_minimum_units(self):
+        completed = _validate_manual_test_coverage(
+            required_parameters=["CTR", "VF"],
+            required_sample_quantity=2,
+            unit_parameter_codes={
+                "U001": {"CTR", "VF"},
+                "U002": {"CTR", "VF"},
+                "U003": {"CTR"},
+            },
+        )
+        self.assertEqual(completed, 2)
+
+    def test_manual_test_coverage_rejects_incomplete_sample_set(self):
+        with self.assertRaises(Exception):
+            _validate_manual_test_coverage(
+                required_parameters=["CTR", "VF"],
+                required_sample_quantity=2,
+                unit_parameter_codes={"U001": {"CTR", "VF"}, "U002": {"CTR"}},
             )
 
     def test_csv_export_neutralizes_spreadsheet_formulas(self):
