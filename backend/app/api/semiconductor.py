@@ -3,7 +3,10 @@ from datetime import datetime, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 from sqlalchemy import select
+from app.models.quality import Nonconformity
+from app.models.optocoupler import ICOptocouplerTestRecord
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.personnel import require_current_authorization
@@ -14,6 +17,15 @@ from app.models.core import ControlledDocument, Equipment
 from app.models.identity import User
 from app.models.semiconductor import ICProduct, ICLot, ICTestProgram, ICTestRun, ICTestResult
 from app.schemas_semiconductor import ICProductCreate, ICLotCreate, ICTestProgramCreate, ICTestRunCreate, ICTestResultCreate
+
+class LotHoldRequest(BaseModel):
+    nonconformity_id: int = Field(gt=0)
+    reason: str = Field(min_length=5, max_length=2000)
+
+
+class LotReleaseRequest(BaseModel):
+    reason: str = Field(min_length=5, max_length=2000)
+
 
 router = APIRouter(prefix="/api/ic", tags=["semiconductor IC"])
 
@@ -50,6 +62,76 @@ async def create_lot(payload: ICLotCreate, actor: Annotated[User, Depends(requir
 @router.get("/lots")
 async def list_lots(_: Annotated[User, Depends(require_permission("ic.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
     return list((await db.scalars(select(ICLot).order_by(ICLot.id.desc()))).all())
+
+
+@router.post("/lots/{lot_id}/hold")
+async def hold_lot(
+    lot_id: int,
+    payload: LotHoldRequest,
+    actor: Annotated[User, Depends(require_permission("nonconformities.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    lot = await db.get(ICLot, lot_id)
+    if lot is None:
+        raise HTTPException(404, "IC lot not found")
+    if lot.status == "hold":
+        raise HTTPException(409, "Lot is already on quality hold")
+    if lot.status not in {"received", "in_testing", "tested", "released"}:
+        raise HTTPException(409, f"Lot status {lot.status} cannot be put on hold")
+    nc = await db.get(Nonconformity, payload.nonconformity_id)
+    if nc is None or nc.status == "closed" or nc.optocoupler_test_record_id is None:
+        raise HTTPException(422, "An open optocoupler nonconformity is required to hold this lot")
+    test_record = await db.get(ICOptocouplerTestRecord, nc.optocoupler_test_record_id)
+    if test_record is None or test_record.lot_id != lot.id:
+        raise HTTPException(422, "The selected nonconformity must belong to this lot")
+    lot.hold_previous_status = lot.status
+    lot.hold_reason = payload.reason.strip()
+    lot.hold_nc_id = nc.id
+    lot.held_by = actor.id
+    lot.held_at = datetime.now(timezone.utc)
+    lot.status = "hold"
+    await write_audit(
+        db, actor_user_id=actor.id, action="ic.lot.hold",
+        entity_type="ic_lot", entity_id=str(lot.id),
+        details={"lot_number": lot.lot_number, "nonconformity_id": nc.id, "reason": lot.hold_reason, "previous_status": lot.hold_previous_status},
+    )
+    await db.commit()
+    await db.refresh(lot)
+    return lot
+
+
+@router.post("/lots/{lot_id}/release-hold")
+async def release_lot_hold(
+    lot_id: int,
+    payload: LotReleaseRequest,
+    actor: Annotated[User, Depends(require_permission("nonconformities.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    lot = await db.get(ICLot, lot_id)
+    if lot is None:
+        raise HTTPException(404, "IC lot not found")
+    if lot.status != "hold" or lot.hold_nc_id is None:
+        raise HTTPException(409, "Lot is not on a controlled quality hold")
+    nc = await db.get(Nonconformity, lot.hold_nc_id)
+    if nc is None or nc.status != "closed" or nc.closed_by is None:
+        raise HTTPException(409, "The linked nonconformity must be formally closed before lot release")
+    if nc.created_by == actor.id or nc.closed_by == actor.id:
+        raise HTTPException(403, "The nonconformity creator and closer cannot authorize lot release")
+    previous_status = lot.hold_previous_status
+    if previous_status not in {"received", "in_testing", "tested", "released"}:
+        raise HTTPException(409, "The lot's pre-hold status is invalid; quality administrator review is required")
+    lot.status = previous_status
+    lot.release_reason = payload.reason.strip()
+    lot.released_by = actor.id
+    lot.released_at = datetime.now(timezone.utc)
+    await write_audit(
+        db, actor_user_id=actor.id, action="ic.lot.release_hold",
+        entity_type="ic_lot", entity_id=str(lot.id),
+        details={"lot_number": lot.lot_number, "nonconformity_id": nc.id, "reason": lot.release_reason, "restored_status": previous_status},
+    )
+    await db.commit()
+    await db.refresh(lot)
+    return lot
 
 
 @router.post("/test-programs", status_code=201)
@@ -191,6 +273,8 @@ async def complete_test_run(run_id: int, actor: Annotated[User, Depends(require_
     run.status = "completed"
     run.completed_at = datetime.now(timezone.utc)
     lot = await db.get(ICLot, run.lot_id)
+    if lot.status == "hold":
+        raise HTTPException(409, "The lot was placed on quality hold during testing; resolve the hold before completing the run")
     lot.status = "tested"
     await write_audit(db, actor_user_id=actor.id, action="ic.test_run.complete", entity_type="ic_test_run", entity_id=str(run.id), details={"tested_quantity": run.tested_quantity, "pass_quantity": run.pass_quantity, "fail_quantity": run.fail_quantity, "yield_percent": run.yield_percent})
     await db.commit()
