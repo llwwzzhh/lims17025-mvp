@@ -12,6 +12,7 @@ from app.api.semiconductor_quality import (
     PackageInspectionCreate,
     ReliabilityObservationCreate,
     ReliabilityStudyCreate,
+    _apply_reliability_failure_hold,
     _validate_failure_case_closure,
 )
 
@@ -84,6 +85,22 @@ class SemiconductorQualityValidationTests(unittest.TestCase):
         )
         with self.assertRaises(HTTPException):
             _validate_failure_case_closure(case, 8)
+
+    def test_reliability_failure_places_lot_on_hold_and_preserves_existing_hold(self):
+        lot = SimpleNamespace(
+            status="in_testing", hold_previous_status=None, hold_reason=None,
+            hold_nc_id=None, held_by=None, held_at=None,
+        )
+        nc = SimpleNamespace(nc_code="REL-NC-00000001")
+        self.assertTrue(_apply_reliability_failure_hold(lot=lot, nonconformity=nc, actor_id=11, held_at=object()))
+        self.assertEqual(lot.status, "hold")
+        self.assertEqual(lot.hold_previous_status, "in_testing")
+        self.assertEqual(lot.hold_nc_id, None)  # the helper requires the persisted NC id
+        lot.hold_nc_id = 123
+        original_reason = lot.hold_reason
+        self.assertFalse(_apply_reliability_failure_hold(lot=lot, nonconformity=nc, actor_id=12, held_at=object()))
+        self.assertEqual(lot.hold_reason, original_reason)
+        self.assertEqual(lot.held_by, 11)
 
 
 if __name__ == "__main__":
