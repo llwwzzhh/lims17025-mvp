@@ -60,6 +60,7 @@ class ICElectricalMeasurement(Base):
     unit: Mapped[str] = mapped_column(String(40))
     lower_limit: Mapped[float | None] = mapped_column(Float)
     upper_limit: Mapped[float | None] = mapped_column(Float)
+    specification_revision: Mapped[str] = mapped_column(String(40))
     verdict: Mapped[str] = mapped_column(String(20), index=True)
     test_conditions: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     equipment_id: Mapped[int | None] = mapped_column(ForeignKey("equipment.id"))
@@ -107,3 +108,16 @@ class ICFailureAnalysisCase(Base):
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ICFailureAnalysisEvent(Base):
+    """Append-only timeline for FA case investigations and disposition changes."""
+
+    __tablename__ = "ic_failure_analysis_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    case_id: Mapped[int] = mapped_column(ForeignKey("ic_failure_analysis_cases.id"), index=True)
+    event_type: Mapped[str] = mapped_column(String(40), index=True)
+    event_data: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    actor_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
