@@ -155,7 +155,10 @@ type FAEventRow = { id: number; event_type: string; event_data: Record<string, u
 function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec }: { token: string; canManage: boolean; canExecute: boolean; canApproveSpec: boolean }) {
   const [products, setProducts] = useState<ICProductRow[]>([]);
   const [lots, setLots] = useState<ICLotRow[]>([]);
-  const [records, setRecords] = useState<OptoTestRow[]>([]);\n  const [studies, setStudies] = useState<ReliabilityStudyRow[]>([]);\n  const [faCases, setFaCases] = useState<FailureCaseRow[]>([]);\n  const [faEvents, setFaEvents] = useState<FAEventRow[]>([]);
+  const [records, setRecords] = useState<OptoTestRow[]>([]);
+  const [studies, setStudies] = useState<ReliabilityStudyRow[]>([]);
+  const [faCases, setFaCases] = useState<FailureCaseRow[]>([]);
+  const [faEvents, setFaEvents] = useState<FAEventRow[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [product, setProduct] = useState({ product_code: '', product_name: '', device_family: 'optocoupler', package_type: 'DIP-4' });
@@ -172,7 +175,9 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec }: 
     const results = await Promise.all([
       api<ICProductRow[]>('/api/ic/products', token),
       api<ICLotRow[]>('/api/ic/lots', token),
-      api<OptoTestRow[]>('/api/ic/optocouplers/test-records', token),\n      api<ReliabilityStudyRow[]>('/api/ic/quality/reliability-studies', token),\n      api<FailureCaseRow[]>('/api/ic/quality/failure-cases', token),
+      api<OptoTestRow[]>('/api/ic/optocouplers/test-records', token),
+      api<ReliabilityStudyRow[]>('/api/ic/quality/reliability-studies', token),
+      api<FailureCaseRow[]>('/api/ic/quality/failure-cases', token),
     ]);
     setProducts(results[0].filter(x => x.device_family.toLowerCase().includes("opto"))); setLots(results[1]); setRecords(results[2]); setStudies(results[3]); setFaCases(results[4]);
   }
