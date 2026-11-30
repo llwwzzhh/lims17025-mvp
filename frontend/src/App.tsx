@@ -148,6 +148,7 @@ function CreateModal({ section, token, customers, contracts, samples, templates,
 type ICProductRow = { id: number; product_code: string; product_name: string; device_family: string; package_type?: string | null; lifecycle_status: string };
 type ICLotRow = { id: number; lot_number: string; product_id: number; quantity: number; sample_stage: string; status: string };
 type OptoTestRow = { id: number; product_id: number; lot_id: number; unit_identifier: string; parameter_code: string; measured_value: number; unit: string; lower_limit?: number | null; upper_limit?: number | null; verdict: string; specification_revision: string; measured_at: string };
+type OptoRetestRow = { id: number; original_test_record_id: number; retest_test_record_id: number; reason: string; initiated_by: number; created_at: string };
 type OptoStatisticRow = { product_id: number; lot_id: number; parameter_code: string; specification_revision: string; unit: string; total_count: number; pass_count: number; fail_count: number; below_limit_count: number; within_limit_count: number; above_limit_count: number; mean_value: number; min_value: number; max_value: number; yield_percent: number };
 type ReliabilityStudyRow = { id: number; study_number: string; product_id: number; lot_id: number; test_type: string; sample_quantity: number; planned_duration_hours: number; status: string };
 type FailureCaseRow = { id: number; case_number: string; product_id: number; lot_id?: number | null; unit_identifier: string; failure_symptom: string; failure_mode?: string | null; root_cause?: string | null; corrective_action?: string | null; status: string };
@@ -158,6 +159,8 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec }: 
   const [lots, setLots] = useState<ICLotRow[]>([]);
   const [records, setRecords] = useState<OptoTestRow[]>([]);
   const [statistics, setStatistics] = useState<OptoStatisticRow[]>([]);
+  const [retests, setRetests] = useState<OptoRetestRow[]>([]);
+  const [retestForm, setRetestForm] = useState({ original_record_id: '', retest_test_record_id: '', reason: '' });
   const [studies, setStudies] = useState<ReliabilityStudyRow[]>([]);
   const [faCases, setFaCases] = useState<FailureCaseRow[]>([]);
   const [faEvents, setFaEvents] = useState<FAEventRow[]>([]);
@@ -169,7 +172,7 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec }: 
   const [test, setTest] = useState({ product_id: '', lot_id: '', unit_identifier: '', parameter_code: 'CTR', measured_value: '', unit: '%', specification_revision: 'A', method_document_id: '', method_version: '', equipment_id: '' });
   const [ctrConditions, setCtrConditions] = useState({ led_forward_current_ma: '', collector_emitter_voltage_v: '', ambient_temperature_c: '' });
   const [batchText, setBatchText] = useState('');
-  const [tab, setTab] = useState<'overview' | 'product' | 'lot' | 'spec' | 'test' | 'reliability' | 'fa'>('overview');
+  const [tab, setTab] = useState<'overview' | 'retest' | 'product' | 'lot' | 'spec' | 'test' | 'reliability' | 'fa'>('overview');
   const [studyForm, setStudyForm] = useState({study_number:'',product_id:'',lot_id:'',test_standard:'',test_type:'temperature_cycle',sample_quantity:'1',planned_duration_hours:'100',stress_conditions:'{}',equipment_id:'',method_document_id:'',method_version:''});
   const [observation, setObservation] = useState({study_id:'',observation_time_hours:'',unit_identifier:'',result:'pass',measurements:'{}',notes:''});
   const [faForm, setFaForm] = useState({case_number:'',product_id:'',lot_id:'',unit_identifier:'',failure_symptom:''});
@@ -250,6 +253,34 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec }: 
     finally { setBusy(false); }
   }
 
+  async function loadRetests(originalRecordId: string) {
+    setRetestForm(value => ({ ...value, original_record_id: originalRecordId }));
+    if (!originalRecordId) { setRetests([]); return; }
+    try {
+      const rows = await api<OptoRetestRow[]>(`/api/ic/optocouplers/test-records/${originalRecordId}/retests`, token);
+      setRetests(rows);
+    } catch (e) { setError(e instanceof Error ? e.message : '加载复测历史失败'); }
+  }
+
+  async function submitRetestLink() {
+    if (!retestForm.original_record_id || !retestForm.retest_test_record_id || !retestForm.reason.trim()) {
+      setError('请选择初测不合格记录，并填写复测记录 ID 和复测原因'); return;
+    }
+    setBusy(true); setError('');
+    try {
+      await api(`/api/ic/optocouplers/test-records/${retestForm.original_record_id}/retests`, token, {
+        method: 'POST',
+        body: JSON.stringify({ retest_test_record_id: Number(retestForm.retest_test_record_id), reason: retestForm.reason }),
+      });
+      const rows = await api<OptoRetestRow[]>(`/api/ic/optocouplers/test-records/${retestForm.original_record_id}/retests`, token);
+      setRetests(rows);
+      setRetestForm(value => ({ ...value, retest_test_record_id: '', reason: '' }));
+      setError('复测关联已保存，初测记录保持不变。');
+      await load();
+    } catch (e) { setError(e instanceof Error ? e.message : '复测关联失败'); }
+    finally { setBusy(false); }
+  }
+
   async function submit(path: string, body: Record<string, unknown>, method = 'POST') {
     setBusy(true); setError('');
     try { await api(path, token, { method, body: JSON.stringify(body) }); await load(); setTab('overview'); }
@@ -258,14 +289,27 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec }: 
   }
   return <div className="opto-workspace">
     <div className="opto-tabs">
-      {(['overview','product','lot','spec','test','reliability','fa'] as const).map(key => <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>{({overview:'业务总览',product:'产品建档',lot:'批次登记',spec:'规格版本',test:'单颗检测',reliability:'可靠性试验',fa:'失效分析 FA'})[key]}</button>)}
+      {(['overview','retest','product','lot','spec','test','reliability','fa'] as const).map(key => <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>{({overview:'业务总览',retest:'异常复测',product:'产品建档',lot:'批次登记',spec:'规格版本',test:'单颗检测',reliability:'可靠性试验',fa:'失效分析 FA'})[key]}</button>)}
     </div>
     {error && <div className="error-banner" role="alert">{error}<button onClick={() => setError('')}>关闭</button></div>}
+    {tab === 'retest' && <article className="panel opto-form">
+      <h2>异常复测管理</h2>
+      <p className="muted">先在「单颗检测」中按原产品、批次、单颗编号、参数和规格版本录入一条新的复测测量记录，再在这里关联。原始不合格记录不会被覆盖。</p>
+      <div className="form-grid">
+        <label className="wide">初测不合格记录<select value={retestForm.original_record_id} onChange={e=>loadRetests(e.target.value)}><option value="">请选择不合格记录</option>{records.filter(x=>x.verdict==='fail').map(x=><option key={x.id} value={x.id}>记录 #{x.id} · 批次 {x.lot_id} · {x.unit_identifier} · {x.parameter_code} · {x.measured_value} {x.unit} · 规格 {x.specification_revision}</option>)}</select></label>
+        <label>复测记录 ID<input type="number" min="1" value={retestForm.retest_test_record_id} onChange={e=>setRetestForm({...retestForm,retest_test_record_id:e.target.value})}/></label>
+        <label className="wide">复测原因<textarea rows={3} value={retestForm.reason} onChange={e=>setRetestForm({...retestForm,reason:e.target.value})} placeholder="例如：设备/夹具检查后按受控方法重新测量，记录偏差调查依据"/></label>
+      </div>
+      <button className="primary" disabled={!canExecute || busy || !retestForm.original_record_id || !retestForm.retest_test_record_id || retestForm.reason.trim().length<3} onClick={submitRetestLink}>保存复测关联</button>
+      {!canExecute && <p className="muted">当前账号没有检测执行权限，不能建立复测关联。</p>}
+      <h3>复测历史</h3>
+      <DataTable columns={['关联 ID','复测记录 ID','复测判定','复测值','复测原因','关联时间']} rows={retests.map(x => { const r=records.find(v=>v.id===x.retest_test_record_id); return [String(x.id),String(x.retest_test_record_id),r?.verdict ? label(r.verdict) : '记录待刷新',r ? String(r.measured_value)+' '+r.unit : '—',x.reason,new Date(x.created_at).toLocaleString()]; })} empty="请选择一条初测不合格记录查看复测历史" />
+    </article>}
     {tab === 'overview' && <>
       <div className="stats-grid opto-stats"><article className="stat-card"><p>光耦型号</p><strong>{products.length}</strong></article><article className="stat-card"><p>检测批次</p><strong>{lots.length}</strong></article><article className="stat-card"><p>单颗检测记录</p><strong>{records.length}</strong></article><article className="stat-card"><p>检测不合格</p><strong>{records.filter(x => x.verdict === 'fail').length}</strong></article></div>
       <article className="panel"><div className="panel-head"><div><h2>光耦产品档案</h2><p>产品型号与封装信息</p></div></div><DataTable columns={['型号编码','产品名称','产品族','封装','生命周期']} rows={products.map(x => [x.product_code,x.product_name,x.device_family,x.package_type ?? '—',label(x.lifecycle_status)])} empty="暂无光耦型号，请先进行产品建档" /></article>
       <article className="panel opto-panel"><div className="panel-head"><div><h2>批次参数质量统计</h2><p>按批次、参数、规格版本分组；良率仅基于已录入的单项检测记录计算，不等同于整批最终良率</p></div></div><DataTable columns={['批次 ID','参数','规格版本','记录数','PASS','FAIL','低于限值','限值内','高于限值','单项通过率','均值','最小值','最大值','单位']} rows={statistics.map(x => [String(x.lot_id),x.parameter_code,x.specification_revision,String(x.total_count),String(x.pass_count),String(x.fail_count),String(x.below_limit_count),String(x.within_limit_count),String(x.above_limit_count),x.yield_percent.toFixed(2)+'%',Number(x.mean_value).toFixed(4),Number(x.min_value).toFixed(4),Number(x.max_value).toFixed(4),x.unit])} empty="暂无足够的检测数据用于统计" /></article>
-      <article className="panel opto-panel"><div className="panel-head"><div><h2>最近单颗检测</h2><p>依据产品规格修订版保存检测限值</p></div></div><DataTable columns={['批次 ID','单颗编号','参数','实测值','单位','规格版本','判定']} rows={records.slice(0,20).map(x => [String(x.lot_id),x.unit_identifier,x.parameter_code,String(x.measured_value),x.unit,x.specification_revision,label(x.verdict)])} empty="暂无检测记录" /></article>
+      <article className="panel opto-panel"><div className="panel-head"><div><h2>最近单颗检测</h2><p>依据产品规格修订版保存检测限值</p></div></div><DataTable columns={['记录 ID','批次 ID','单颗编号','参数','实测值','单位','规格版本','判定']} rows={records.slice(0,20).map(x => [String(x.id),String(x.lot_id),x.unit_identifier,x.parameter_code,String(x.measured_value),x.unit,x.specification_revision,label(x.verdict)])} empty="暂无检测记录" /></article>
     </>}
     {tab === 'product' && <article className="panel opto-form"><h2>光耦产品建档</h2><p className="muted">先建立产品型号，再登记生产批次和规格版本。</p><div className="form-grid">
       <label>产品型号编码<input value={product.product_code} onChange={e=>setProduct({...product,product_code:e.target.value})}/></label><label>产品名称<input value={product.product_name} onChange={e=>setProduct({...product,product_name:e.target.value})}/></label><label>产品族<input value={product.device_family} onChange={e=>setProduct({...product,device_family:e.target.value})}/></label><label>封装类型<input value={product.package_type} onChange={e=>setProduct({...product,package_type:e.target.value})}/></label>
