@@ -211,7 +211,23 @@ async def update_nonconformity(nc_id: int, payload: NonconformityUpdate, actor: 
         raise HTTPException(404, "Nonconformity not found")
     if item.status == "closed":
         raise HTTPException(409, "Closed records cannot be edited")
-    for key, value in payload.model_dump(exclude_unset=True).items():
+    changes = payload.model_dump(exclude_unset=True)
+    if item.optocoupler_test_record_id is not None:
+        target_status = changes.get("status", item.status)
+        immediate_action = changes.get("immediate_action", item.immediate_action)
+        root_cause = changes.get("root_cause", item.root_cause)
+        corrective_action = changes.get("corrective_action", item.corrective_action)
+        effectiveness_check = changes.get("effectiveness_check", item.effectiveness_check)
+        if target_status in {"investigating", "action_pending", "effectiveness_check", "closed"} and not immediate_action:
+            raise HTTPException(422, "Record containment / immediate action before advancing this optocoupler nonconformity")
+        if target_status in {"effectiveness_check", "closed"} and (not root_cause or not corrective_action):
+            raise HTTPException(422, "Root cause and corrective action are required before effectiveness review")
+        if target_status == "closed":
+            if not effectiveness_check:
+                raise HTTPException(422, "Effectiveness check is required before closure")
+            if item.created_by == actor.id:
+                raise HTTPException(403, "The person who opened the optocoupler nonconformity cannot close it")
+    for key, value in changes.items():
         setattr(item, key, value)
     if item.status == "closed":
         if not item.effectiveness_check:
