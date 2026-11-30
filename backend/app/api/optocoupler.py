@@ -18,7 +18,7 @@ from app.db import get_db
 from app.models.core import ControlledDocument, Equipment
 from app.models.identity import User
 from app.models.semiconductor import ICProduct, ICLot
-from app.models.optocoupler import ICOptocouplerSpecification, ICOptocouplerTestRecord
+from app.models.optocoupler import ICOptocouplerSpecification, ICOptocouplerTestRecord, ICOptocouplerRetest
 
 router = APIRouter(prefix="/api/ic/optocouplers", tags=["optocouplers"])
 
@@ -68,6 +68,17 @@ class OptocouplerSpecificationCreate(BaseModel):
                     raise ValueError(f"Acceptance limit bounds for {code} must be finite numbers")
             if lower is not None and upper is not None and lower > upper:
                 raise ValueError(f"Lower limit cannot exceed upper limit for {code}")
+        return self
+
+
+class OptocouplerRetestLinkCreate(BaseModel):
+    retest_test_record_id: int = Field(gt=0)
+    reason: str = Field(min_length=3, max_length=1000)
+
+    @model_validator(mode="after")
+    def validate_reason(self):
+        if not self.reason.strip():
+            raise ValueError("A meaningful retest reason is required")
         return self
 
 
@@ -242,6 +253,70 @@ async def list_optocoupler_tests(_: Annotated[User, Depends(require_permission("
     if product_id is not None:
         query = query.where(ICOptocouplerTestRecord.product_id == product_id)
     return list((await db.scalars(query)).all())
+
+
+@router.post("/test-records/{original_record_id}/retests", status_code=201)
+async def link_optocoupler_retest(
+    original_record_id: int,
+    payload: OptocouplerRetestLinkCreate,
+    actor: Annotated[User, Depends(require_permission("ic.execute"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    original = await db.get(ICOptocouplerTestRecord, original_record_id)
+    if original is None:
+        raise HTTPException(404, "Original optocoupler test record not found")
+    if original.verdict != "fail":
+        raise HTTPException(409, "Only a failed original test record can enter retest")
+    retest = await db.get(ICOptocouplerTestRecord, payload.retest_test_record_id)
+    if retest is None:
+        raise HTTPException(404, "Retest measurement record not found")
+    if retest.id == original.id:
+        raise HTTPException(422, "A retest must be a separate measurement record")
+    if retest.recorded_by != actor.id:
+        raise HTTPException(403, "Only the operator who recorded the retest measurement can link it")
+    identity_fields = ("product_id", "lot_id", "unit_identifier", "parameter_code", "unit", "specification_revision")
+    if any(getattr(original, field) != getattr(retest, field) for field in identity_fields):
+        raise HTTPException(422, "Retest must match the original product, lot, unit, parameter, unit of measure and specification revision")
+    original_time = original.measured_at
+    retest_time = retest.measured_at
+    if original_time and retest_time and retest_time < original_time:
+        raise HTTPException(422, "Retest measurement time cannot precede the original measurement")
+    already_linked = await db.scalar(select(ICOptocouplerRetest).where(
+        ICOptocouplerRetest.retest_test_record_id == retest.id
+    ))
+    if already_linked is not None:
+        raise HTTPException(409, "This measurement record is already linked as a retest")
+    item = ICOptocouplerRetest(
+        original_test_record_id=original.id,
+        retest_test_record_id=retest.id,
+        reason=payload.reason.strip(),
+        initiated_by=actor.id,
+    )
+    db.add(item)
+    await db.flush()
+    await write_audit(
+        db, actor_user_id=actor.id, action="ic.optocoupler.retest.link",
+        entity_type="ic_optocoupler_retest", entity_id=str(item.id),
+        details={"original_record_id": original.id, "retest_record_id": retest.id, "retest_verdict": retest.verdict},
+    )
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.get("/test-records/{original_record_id}/retests")
+async def list_optocoupler_retests(
+    original_record_id: int,
+    _: Annotated[User, Depends(require_permission("ic.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    if await db.get(ICOptocouplerTestRecord, original_record_id) is None:
+        raise HTTPException(404, "Original optocoupler test record not found")
+    return list((await db.scalars(
+        select(ICOptocouplerRetest)
+        .where(ICOptocouplerRetest.original_test_record_id == original_record_id)
+        .order_by(ICOptocouplerRetest.created_at.asc(), ICOptocouplerRetest.id.asc())
+    )).all())
 
 
 @router.get("/test-records/statistics")
