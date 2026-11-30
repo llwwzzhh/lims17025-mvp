@@ -92,10 +92,35 @@ async def save_specification(product_id: int, payload: OptocouplerSpecificationC
     ))
     if existing is not None:
         raise HTTPException(409, "Specification revisions are immutable; use a new revision identifier")
-    item = ICOptocouplerSpecification(product_id=product_id, created_by=actor.id, **payload.model_dump())
+    item = ICOptocouplerSpecification(product_id=product_id, created_by=actor.id, status="draft", **payload.model_dump())
     db.add(item)
     await db.flush()
     await write_audit(db, actor_user_id=actor.id, action="ic.optocoupler.specification.create_revision", entity_type="ic_optocoupler_specification", entity_id=str(item.id), details={"product_id": product_id, "revision": item.specification_revision})
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.post("/{product_id}/specification/{revision}/approve")
+async def approve_specification_revision(product_id: int, revision: str, actor: Annotated[User, Depends(require_permission("ic.specifications.approve"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    item = await db.scalar(select(ICOptocouplerSpecification).where(
+        ICOptocouplerSpecification.product_id == product_id,
+        ICOptocouplerSpecification.specification_revision == revision,
+    ))
+    if item is None:
+        raise HTTPException(404, "Specification revision not found")
+    if item.status != "draft":
+        raise HTTPException(409, "Only draft specification revisions can be approved")
+    previous = await db.scalars(select(ICOptocouplerSpecification).where(
+        ICOptocouplerSpecification.product_id == product_id,
+        ICOptocouplerSpecification.status == "approved",
+    ))
+    for old in previous:
+        old.status = "superseded"
+    item.status = "approved"
+    item.approved_by = actor.id
+    item.approved_at = datetime.now(timezone.utc)
+    await write_audit(db, actor_user_id=actor.id, action="ic.optocoupler.specification.approve", entity_type="ic_optocoupler_specification", entity_id=str(item.id), details={"product_id": product_id, "revision": revision})
     await db.commit()
     await db.refresh(item)
     return item
@@ -150,6 +175,8 @@ async def record_optocoupler_test(payload: OptocouplerTestCreate, actor: Annotat
     ))
     if spec is None:
         raise HTTPException(409, "The referenced product specification revision does not exist")
+    if spec.status != "approved":
+        raise HTTPException(409, "Only an approved and current product specification revision may be used for testing")
     approved_limit = spec.acceptance_limits.get(payload.parameter_code.upper())
     if approved_limit is None:
         raise HTTPException(422, "No approved acceptance limit exists for this parameter in the referenced specification revision")
