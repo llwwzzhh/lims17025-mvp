@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -38,6 +38,47 @@ class MaintenanceCreate(BaseModel):
     next_due_at: datetime | None = None
 
 
+
+class ReturnToServiceRequest(BaseModel):
+    reason: str = Field(min_length=5, max_length=2000)
+
+    @field_validator("reason")
+    @classmethod
+    def validate_reason(cls, value: str) -> str:
+        if len(value.strip()) < 5:
+            raise ValueError("A meaningful return-to-service reason is required")
+        return value
+
+
+def _as_utc(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+
+def _validate_equipment_return_to_service(
+    *,
+    status: str,
+    calibration_result: str | None,
+    calibration_valid_until: datetime | None,
+    check_result: str | None,
+    calibration_recorder_id: int | None,
+    check_performer_id: int | None,
+    maintenance_performer_id: int | None,
+    actor_id: int,
+    now: datetime,
+) -> None:
+    if status != "out_of_service":
+        raise HTTPException(409, "Only equipment formally marked out_of_service can be returned")
+    valid_until = _as_utc(calibration_valid_until)
+    if calibration_result != "pass" or valid_until is None or valid_until <= _as_utc(now):
+        raise HTTPException(409, "A current passing calibration record is required")
+    if check_result is not None and check_result != "pass":
+        raise HTTPException(409, "The latest intermediate check must pass before return to service")
+    if actor_id in {calibration_recorder_id, check_performer_id, maintenance_performer_id}:
+        raise HTTPException(403, "Return-to-service approval must be independent of calibration, check and maintenance performers")
+
+
 @router.post("/{equipment_id}/calibrations", status_code=201)
 async def add_calibration(
     equipment_id: int,
@@ -61,6 +102,69 @@ async def add_calibration(
     await db.commit()
     await db.refresh(item)
     return item
+
+
+
+@router.post("/{equipment_id}/return-to-service")
+async def return_equipment_to_service(
+    equipment_id: int,
+    payload: ReturnToServiceRequest,
+    actor: Annotated[User, Depends(require_permission("equipment.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    equipment = await db.get(Equipment, equipment_id)
+    if equipment is None:
+        raise HTTPException(404, "Equipment not found")
+    calibration = await db.scalar(
+        select(EquipmentCalibration)
+        .where(EquipmentCalibration.equipment_id == equipment_id)
+        .order_by(EquipmentCalibration.calibrated_at.desc(), EquipmentCalibration.id.desc())
+        .limit(1)
+    )
+    check = await db.scalar(
+        select(EquipmentCheck)
+        .where(EquipmentCheck.equipment_id == equipment_id)
+        .order_by(EquipmentCheck.checked_at.desc(), EquipmentCheck.id.desc())
+        .limit(1)
+    )
+    maintenance = await db.scalar(
+        select(EquipmentMaintenance)
+        .where(EquipmentMaintenance.equipment_id == equipment_id)
+        .order_by(EquipmentMaintenance.performed_at.desc(), EquipmentMaintenance.id.desc())
+        .limit(1)
+    )
+    now = datetime.now(timezone.utc)
+    _validate_equipment_return_to_service(
+        status=equipment.status,
+        calibration_result=calibration.result if calibration else None,
+        calibration_valid_until=calibration.valid_until if calibration else None,
+        check_result=check.result if check else None,
+        calibration_recorder_id=calibration.recorded_by if calibration else None,
+        check_performer_id=check.performed_by if check else None,
+        maintenance_performer_id=maintenance.performed_by if maintenance else None,
+        actor_id=actor.id,
+        now=now,
+    )
+    due = _as_utc(equipment.calibration_due_at)
+    maintenance_due = _as_utc(equipment.maintenance_due_at)
+    if due is None or due <= now or (maintenance_due is not None and maintenance_due <= now):
+        raise HTTPException(409, "Equipment calibration or maintenance is overdue")
+    equipment.status = "available"
+    await write_audit(
+        db, actor_user_id=actor.id, action="equipment.return_to_service",
+        entity_type="equipment", entity_id=str(equipment.id),
+        details={
+            "equipment_code": equipment.equipment_code,
+            "reason": payload.reason.strip(),
+            "calibration_id": calibration.id if calibration else None,
+            "check_id": check.id if check else None,
+            "maintenance_id": maintenance.id if maintenance else None,
+            "calibration_valid_until": calibration.valid_until.isoformat() if calibration else None,
+        },
+    )
+    await db.commit()
+    await db.refresh(equipment)
+    return {"equipment_id": equipment.id, "status": equipment.status, "returned_at": now, "reason": payload.reason.strip()}
 
 
 @router.get("/{equipment_id}/calibrations")
