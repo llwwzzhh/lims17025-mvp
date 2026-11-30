@@ -36,7 +36,7 @@ class ICTestProgramCreate(BaseModel):
     program_code: str = Field(min_length=1, max_length=100)
     product_id: int
     revision: str = Field(min_length=1, max_length=40)
-    test_stage: str = Field(pattern="^(wafer_sort|final_test|system_level|reliability|characterization)$")
+    test_stage: str = Field(pattern="^(wafer_sort|final_test|system_level|reliability|characterization|electrical|package|other)$")
     method_document_id: int
     method_version: str = Field(min_length=1, max_length=40)
     test_conditions: dict[str, Any] = Field(default_factory=dict)
