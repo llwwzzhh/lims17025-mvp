@@ -91,12 +91,11 @@ class SemiconductorQualityValidationTests(unittest.TestCase):
             status="in_testing", hold_previous_status=None, hold_reason=None,
             hold_nc_id=None, held_by=None, held_at=None,
         )
-        nc = SimpleNamespace(nc_code="REL-NC-00000001")
+        nc = SimpleNamespace(id=123, nc_code="REL-NC-00000001")
         self.assertTrue(_apply_reliability_failure_hold(lot=lot, nonconformity=nc, actor_id=11, held_at=object()))
         self.assertEqual(lot.status, "hold")
         self.assertEqual(lot.hold_previous_status, "in_testing")
-        self.assertEqual(lot.hold_nc_id, None)  # the helper requires the persisted NC id
-        lot.hold_nc_id = 123
+        self.assertEqual(lot.hold_nc_id, 123)
         original_reason = lot.hold_reason
         self.assertFalse(_apply_reliability_failure_hold(lot=lot, nonconformity=nc, actor_id=12, held_at=object()))
         self.assertEqual(lot.hold_reason, original_reason)
