@@ -46,6 +46,23 @@ function App() {
   const [equipment, setEquipment] = useState<Equipment[]>([]); const [templates, setTemplates] = useState<Template[]>([]);
   const [reports, setReports] = useState<Report[]>([]); const [ncs, setNcs] = useState<Nonconformity[]>([]); const [rawData, setRawData] = useState<RawData[]>([]);
   const [modal, setModal] = useState<Section | null>(null);
+  const [selectedNcId, setSelectedNcId] = useState('');
+  const [capaForm, setCapaForm] = useState({ immediate_action: '', root_cause: '', corrective_action: '', effectiveness_check: '', status: 'investigating' });
+
+
+  async function saveCapa() {
+    if (!selectedNcId) { setError('请先选择一条不符合项'); return; }
+    setBusy(true); setError('');
+    try {
+      await api<Nonconformity>(`/api/nonconformities/${selectedNcId}`, token, {
+        method: 'PATCH', body: JSON.stringify(capaForm),
+      });
+      const updated = await api<Nonconformity[]>('/api/nonconformities', token);
+      setNcs(updated);
+      setError('质量异常处置记录已保存，所有修改均已写入审计日志。');
+    } catch (e) { setError(e instanceof Error ? e.message : '保存质量处置失败'); }
+    finally { setBusy(false); }
+  }
 
   function login(value: string, account: User) { setToken(value); setUser(account); setError(''); }
   function logout() { setToken(''); setUser(null); setSection('overview'); }
@@ -100,7 +117,22 @@ function App() {
         {section === 'equipment' && <DataTable columns={['设备编号', '设备名称', '状态', '校准到期']} rows={equipment.map(x => [x.equipment_code, x.name, label(x.status), x.calibration_due_at ? new Date(x.calibration_due_at).toLocaleDateString() : '未设置'])} empty="暂无设备" />}
         {section === 'reports' && <DataTable columns={['报告编号', '任务 ID', '版本', '状态', '创建时间']} rows={reports.map(x => [x.report_code, String(x.task_id), `v${x.version}`, label(x.status), new Date(x.created_at).toLocaleDateString()])} empty="暂无报告" />}
         {section === 'optocouplers' && <OptocouplerWorkspace token={token} canManage={can('ic.manage')} canExecute={can('ic.execute')} canApproveSpec={can('ic.specifications.approve')} />}
-        {section === 'quality' && <div className="dashboard-grid"><article className="panel"><div className="panel-head"><div><h2>不符合项</h2><p>纠正与预防措施跟踪</p></div></div><DataTable columns={['编号', '标题', '状态', '创建时间']} rows={ncs.map(x => [x.nc_code, x.title, label(x.status), new Date(x.created_at).toLocaleDateString()])} empty="暂无不符合项" /></article><article className="panel"><div className="panel-head"><div><h2>原始数据</h2><p>检测记录数量 {rawData.length}</p></div></div><DataTable columns={['记录 ID', '任务 ID', '类型', '记录时间']} rows={rawData.slice(0, 8).map(x => [String(x.id), String(x.task_id), x.record_type, new Date(x.recorded_at).toLocaleString()])} empty="暂无原始数据" /></article></div>}
+        {section === 'quality' && <div className="dashboard-grid">
+          <article className="panel">
+            <div className="panel-head"><div><h2>不符合项与光耦异常</h2><p>检测 FAIL 自动生成质量异常；处置记录按阶段留痕</p></div></div>
+            <DataTable columns={['编号','来源','标题','光耦检测记录','状态','创建时间']} rows={ncs.map(x => [x.nc_code,x.source ?? '—',x.title,x.optocoupler_test_record_id ? '#'+x.optocoupler_test_record_id : '—',label(x.status),new Date(x.created_at).toLocaleDateString()])} empty="暂无不符合项" />
+            <div className="form-grid" style={{marginTop:20}}>
+              <label className="wide">选择待处理异常<select value={selectedNcId} onChange={e=>{const id=e.target.value;setSelectedNcId(id);const item=ncs.find(x=>String(x.id)===id);setCapaForm({immediate_action:item?.immediate_action??'',root_cause:item?.root_cause??'',corrective_action:item?.corrective_action??'',effectiveness_check:item?.effectiveness_check??'',status:item?.status??'investigating'});}}><option value="">请选择不符合项</option>{ncs.map(x=><option key={x.id} value={x.id}>{x.nc_code} · {x.title} · {label(x.status)}</option>)}</select></label>
+              {selectedNcId && <><label className="wide">立即措施 / 遏制措施<textarea rows={2} value={capaForm.immediate_action} onChange={e=>setCapaForm({...capaForm,immediate_action:e.target.value})} placeholder="记录隔离范围、停止放行、风险评估及责任人"/></label>
+              <label className="wide">根本原因分析<textarea rows={2} value={capaForm.root_cause} onChange={e=>setCapaForm({...capaForm,root_cause:e.target.value})} placeholder="记录分析证据和确认的根因"/></label>
+              <label className="wide">纠正措施<textarea rows={2} value={capaForm.corrective_action} onChange={e=>setCapaForm({...capaForm,corrective_action:e.target.value})} placeholder="记录针对根因采取的纠正措施"/></label>
+              <label className="wide">有效性验证<textarea rows={2} value={capaForm.effectiveness_check} onChange={e=>setCapaForm({...capaForm,effectiveness_check:e.target.value})} placeholder="记录验证方法、样本范围、结果和证据"/></label>
+              <label>处理阶段<select value={capaForm.status} onChange={e=>setCapaForm({...capaForm,status:e.target.value})}><option value="open">开放</option><option value="investigating">调查中</option><option value="action_pending">待采取措施</option><option value="effectiveness_check">效果确认</option><option value="closed">已关闭</option></select></label>
+              <div className="wide"><button className="primary" disabled={!can('nonconformities.manage') || busy || ncs.find(x=>String(x.id)===selectedNcId)?.status==='closed'} onClick={saveCapa}>保存质量处置</button>{!can('nonconformities.manage') && <p className="muted">当前账号没有质量异常管理权限。</p>}</div></>}
+            </div>
+          </article>
+          <article className="panel"><div className="panel-head"><div><h2>原始数据</h2><p>检测记录数量 {rawData.length}</p></div></div><DataTable columns={['记录 ID','任务 ID','类型','记录时间']} rows={rawData.slice(0,8).map(x=>[String(x.id),String(x.task_id),x.record_type,new Date(x.recorded_at).toLocaleString()])} empty="暂无原始数据" /></article>
+        </div>}
       </section>
     </main>
     {modal && <CreateModal section={modal} token={token} customers={customers} contracts={contracts} samples={samples} templates={templates} onClose={() => setModal(null)} onCreated={() => { setModal(null); setRefresh(x => x + 1); }} />}
