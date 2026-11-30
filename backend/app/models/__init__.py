@@ -4,6 +4,7 @@ from app.models.base import Base
 from app.models.core import Contract, ControlledDocument, Customer, DocumentVersion, Equipment, EquipmentCalibration, EquipmentCheck, EquipmentMaintenance, Sample, SampleEvent, TestTask, TestTemplate
 from app.models.identity import AuditLog, Role, User
 from app.models.personnel import PersonnelAuthorization
+from app.models.semiconductor import ICProduct, ICLot, ICTestProgram, ICTestRun, ICTestResult
 from app.models.quality import DataCorrection, Nonconformity, RawDataRecord, Report, SystemValidationRecord, WorkflowReview
 
-__all__ = ["Base", "User", "Role", "AuditLog", "Customer", "Contract", "Sample", "SampleEvent", "ControlledDocument", "DocumentVersion", "Equipment", "EquipmentCalibration", "EquipmentCheck", "EquipmentMaintenance", "TestTemplate", "TestTask", "RawDataRecord", "DataCorrection", "WorkflowReview", "Report", "Nonconformity", "SystemValidationRecord", "PersonnelAuthorization"]
+__all__ = ["Base", "User", "Role", "AuditLog", "Customer", "Contract", "Sample", "SampleEvent", "ControlledDocument", "DocumentVersion", "Equipment", "EquipmentCalibration", "EquipmentCheck", "EquipmentMaintenance", "TestTemplate", "TestTask", "RawDataRecord", "DataCorrection", "WorkflowReview", "Report", "Nonconformity", "SystemValidationRecord", "PersonnelAuthorization", "ICProduct", "ICLot", "ICTestProgram", "ICTestRun", "ICTestResult"]
