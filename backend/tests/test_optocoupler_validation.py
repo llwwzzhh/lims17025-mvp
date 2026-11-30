@@ -4,7 +4,7 @@ import unittest
 from pydantic import ValidationError
 from fastapi import HTTPException
 
-from app.api.optocoupler import OptocouplerSpecificationCreate, OptocouplerTestCreate, OptocouplerRetestLinkCreate, OptocouplerReportCreate, OptocouplerReportRevision, _validate_manual_test_coverage, _validate_opto_report_technical_review, _validate_opto_report_approval, _csv_safe
+from app.api.optocoupler import OptocouplerSpecificationCreate, OptocouplerTestCreate, OptocouplerRetestLinkCreate, OptocouplerReportCreate, OptocouplerReportRevision, _validate_manual_test_coverage, _validate_opto_report_technical_review, _validate_opto_report_approval, _validate_opto_report_pdf_export, _csv_safe
 
 
 class OptocouplerSpecificationValidationTests(unittest.TestCase):
@@ -94,6 +94,12 @@ class OptocouplerSpecificationValidationTests(unittest.TestCase):
     def test_report_revision_requires_meaningful_reason(self):
         with self.assertRaises(ValidationError):
             OptocouplerReportRevision(revision_reason="     ")
+
+    def test_formal_pdf_export_requires_final_approval(self):
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_opto_report_pdf_export(status="technical_reviewed")
+        self.assertEqual(ctx.exception.status_code, 409)
+        _validate_opto_report_pdf_export(status="approved")
 
     def test_report_author_cannot_technically_review_own_report(self):
         with self.assertRaises(HTTPException) as ctx:
