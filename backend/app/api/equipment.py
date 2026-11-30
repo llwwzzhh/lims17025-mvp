@@ -87,7 +87,7 @@ async def add_check(
         raise HTTPException(404, "Equipment not found")
     item = EquipmentCheck(equipment_id=equipment.id, performed_by=actor.id, checked_at=payload.checked_at or datetime.now(timezone.utc), **payload.model_dump(exclude={"checked_at"}))
     db.add(item)
-    if payload.result == "fail":
+    if payload.result != "pass":
         equipment.status = "out_of_service"
     await db.flush()
     await write_audit(db, actor_user_id=actor.id, action="equipment.check.record", entity_type="equipment", entity_id=str(equipment.id), details={"check_id": item.id, "result": payload.result, "check_type": payload.check_type})
