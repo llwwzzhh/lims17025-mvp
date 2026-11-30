@@ -3,7 +3,7 @@ import unittest
 
 from pydantic import ValidationError
 
-from app.api.optocoupler import OptocouplerSpecificationCreate, OptocouplerTestCreate
+from app.api.optocoupler import OptocouplerSpecificationCreate, OptocouplerTestCreate, _csv_safe
 
 
 class OptocouplerSpecificationValidationTests(unittest.TestCase):
@@ -35,6 +35,14 @@ class OptocouplerSpecificationValidationTests(unittest.TestCase):
                 specification_revision="A",
                 acceptance_limits={"CTR": {"unit": "%", "lower": "high"}},
             )
+
+    def test_csv_export_neutralizes_spreadsheet_formulas(self):
+        self.assertEqual(_csv_safe("=1+1"), "'=1+1")
+        self.assertEqual(_csv_safe("@SUM(A1:A2)"), "'@SUM(A1:A2)")
+        self.assertEqual(_csv_safe("U001"), "U001")
+
+    def test_csv_export_keeps_negative_numeric_text_safe(self):
+        self.assertEqual(_csv_safe("-1.25"), "'-1.25")
 
     def test_valid_ctr_specification(self):
         spec = OptocouplerSpecificationCreate(
