@@ -148,6 +148,7 @@ function CreateModal({ section, token, customers, contracts, samples, templates,
 type ICProductRow = { id: number; product_code: string; product_name: string; device_family: string; package_type?: string | null; lifecycle_status: string };
 type ICLotRow = { id: number; lot_number: string; product_id: number; quantity: number; sample_stage: string; status: string };
 type OptoTestRow = { id: number; product_id: number; lot_id: number; unit_identifier: string; parameter_code: string; measured_value: number; unit: string; lower_limit?: number | null; upper_limit?: number | null; verdict: string; specification_revision: string; measured_at: string };
+type OptoStatisticRow = { product_id: number; lot_id: number; parameter_code: string; specification_revision: string; unit: string; total_count: number; pass_count: number; fail_count: number; mean_value: number; min_value: number; max_value: number; yield_percent: number };
 type ReliabilityStudyRow = { id: number; study_number: string; product_id: number; lot_id: number; test_type: string; sample_quantity: number; planned_duration_hours: number; status: string };
 type FailureCaseRow = { id: number; case_number: string; product_id: number; lot_id?: number | null; unit_identifier: string; failure_symptom: string; failure_mode?: string | null; root_cause?: string | null; corrective_action?: string | null; status: string };
 type FAEventRow = { id: number; event_type: string; event_data: Record<string, unknown>; actor_user_id: number; created_at: string };
@@ -156,6 +157,7 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec }: 
   const [products, setProducts] = useState<ICProductRow[]>([]);
   const [lots, setLots] = useState<ICLotRow[]>([]);
   const [records, setRecords] = useState<OptoTestRow[]>([]);
+  const [statistics, setStatistics] = useState<OptoStatisticRow[]>([]);
   const [studies, setStudies] = useState<ReliabilityStudyRow[]>([]);
   const [faCases, setFaCases] = useState<FailureCaseRow[]>([]);
   const [faEvents, setFaEvents] = useState<FAEventRow[]>([]);
@@ -178,10 +180,11 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec }: 
       api<ICProductRow[]>('/api/ic/products', token),
       api<ICLotRow[]>('/api/ic/lots', token),
       api<OptoTestRow[]>('/api/ic/optocouplers/test-records', token),
+      api<OptoStatisticRow[]>('/api/ic/optocouplers/test-records/statistics', token),
       api<ReliabilityStudyRow[]>('/api/ic/quality/reliability-studies', token),
       api<FailureCaseRow[]>('/api/ic/quality/failure-cases', token),
     ]);
-    setProducts(results[0].filter(x => x.device_family.toLowerCase().includes("opto"))); setLots(results[1]); setRecords(results[2]); setStudies(results[3]); setFaCases(results[4]);
+    setProducts(results[0].filter(x => x.device_family.toLowerCase().includes("opto"))); setLots(results[1]); setRecords(results[2]); setStatistics(results[3]); setStudies(results[4]); setFaCases(results[5]);
   }
   useEffect(() => { load().catch(e => setError(e instanceof Error ? e.message : '加载光耦数据失败')); }, [token]);
 
@@ -261,6 +264,7 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec }: 
     {tab === 'overview' && <>
       <div className="stats-grid opto-stats"><article className="stat-card"><p>光耦型号</p><strong>{products.length}</strong></article><article className="stat-card"><p>检测批次</p><strong>{lots.length}</strong></article><article className="stat-card"><p>单颗检测记录</p><strong>{records.length}</strong></article><article className="stat-card"><p>检测不合格</p><strong>{records.filter(x => x.verdict === 'fail').length}</strong></article></div>
       <article className="panel"><div className="panel-head"><div><h2>光耦产品档案</h2><p>产品型号与封装信息</p></div></div><DataTable columns={['型号编码','产品名称','产品族','封装','生命周期']} rows={products.map(x => [x.product_code,x.product_name,x.device_family,x.package_type ?? '—',label(x.lifecycle_status)])} empty="暂无光耦型号，请先进行产品建档" /></article>
+      <article className="panel opto-panel"><div className="panel-head"><div><h2>批次参数质量统计</h2><p>按批次、参数、规格版本分组；良率仅基于已录入的单项检测记录计算，不等同于整批最终良率</p></div></div><DataTable columns={['批次 ID','参数','规格版本','记录数','PASS','FAIL','单项通过率','均值','最小值','最大值','单位']} rows={statistics.map(x => [String(x.lot_id),x.parameter_code,x.specification_revision,String(x.total_count),String(x.pass_count),String(x.fail_count),x.yield_percent.toFixed(2)+'%',Number(x.mean_value).toFixed(4),Number(x.min_value).toFixed(4),Number(x.max_value).toFixed(4),x.unit])} empty="暂无足够的检测数据用于统计" /></article>
       <article className="panel opto-panel"><div className="panel-head"><div><h2>最近单颗检测</h2><p>依据产品规格修订版保存检测限值</p></div></div><DataTable columns={['批次 ID','单颗编号','参数','实测值','单位','规格版本','判定']} rows={records.slice(0,20).map(x => [String(x.lot_id),x.unit_identifier,x.parameter_code,String(x.measured_value),x.unit,x.specification_revision,label(x.verdict)])} empty="暂无检测记录" /></article>
     </>}
     {tab === 'product' && <article className="panel opto-form"><h2>光耦产品建档</h2><p className="muted">先建立产品型号，再登记生产批次和规格版本。</p><div className="form-grid">
