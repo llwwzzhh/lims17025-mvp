@@ -50,6 +50,9 @@ class ICLot(Base):
     release_reason: Mapped[str | None] = mapped_column(Text)
     released_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    quality_release_reason: Mapped[str | None] = mapped_column(Text)
+    quality_released_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    quality_released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
 
 
