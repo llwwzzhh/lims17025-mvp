@@ -274,9 +274,9 @@ async def link_optocoupler_retest(
         raise HTTPException(422, "A retest must be a separate measurement record")
     if retest.recorded_by != actor.id:
         raise HTTPException(403, "Only the operator who recorded the retest measurement can link it")
-    identity_fields = ("product_id", "lot_id", "unit_identifier", "parameter_code", "unit", "specification_revision")
+    identity_fields = ("product_id", "lot_id", "unit_identifier", "parameter_code", "unit")
     if any(getattr(original, field) != getattr(retest, field) for field in identity_fields):
-        raise HTTPException(422, "Retest must match the original product, lot, unit, parameter, unit of measure and specification revision")
+        raise HTTPException(422, "Retest must match the original product, lot, unit, parameter and unit of measure; the specification revision may differ and is retained on each record")
     original_time = original.measured_at
     retest_time = retest.measured_at
     if original_time and retest_time and retest_time < original_time:
@@ -297,7 +297,7 @@ async def link_optocoupler_retest(
     await write_audit(
         db, actor_user_id=actor.id, action="ic.optocoupler.retest.link",
         entity_type="ic_optocoupler_retest", entity_id=str(item.id),
-        details={"original_record_id": original.id, "retest_record_id": retest.id, "retest_verdict": retest.verdict},
+        details={"original_record_id": original.id, "retest_record_id": retest.id, "retest_verdict": retest.verdict, "original_specification_revision": original.specification_revision, "retest_specification_revision": retest.specification_revision},
     )
     await db.commit()
     await db.refresh(item)
