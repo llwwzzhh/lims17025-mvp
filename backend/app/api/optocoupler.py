@@ -66,21 +66,13 @@ class OptocouplerTestCreate(BaseModel):
     lot_id: int
     unit_identifier: str = Field(min_length=1, max_length=120)
     parameter_code: str = Field(min_length=1, max_length=60)
-    measured_value: float
+    measured_value: float = Field(allow_inf_nan=False)
     unit: str = Field(min_length=1, max_length=30)
-    lower_limit: float | None = None
-    upper_limit: float | None = None
     test_conditions: dict[str, Any] = Field(default_factory=dict)
     equipment_id: int | None = None
     method_document_id: int
     method_version: str
     specification_revision: str = Field(min_length=1, max_length=40)
-
-    @model_validator(mode="after")
-    def validate_limits(self):
-        if self.lower_limit is not None and self.upper_limit is not None and self.lower_limit > self.upper_limit:
-            raise ValueError("Lower limit cannot exceed upper limit")
-        return self
 
 
 async def _active_method(db: AsyncSession, document_id: int, version: str) -> ControlledDocument:
@@ -107,6 +99,17 @@ async def save_specification(product_id: int, payload: OptocouplerSpecificationC
     await db.commit()
     await db.refresh(item)
     return item
+
+
+@router.get("/{product_id}/specifications")
+async def list_specification_revisions(product_id: int, _: Annotated[User, Depends(require_permission("ic.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    if await db.get(ICProduct, product_id) is None:
+        raise HTTPException(404, "IC product not found")
+    return list((await db.scalars(
+        select(ICOptocouplerSpecification)
+        .where(ICOptocouplerSpecification.product_id == product_id)
+        .order_by(ICOptocouplerSpecification.id.desc())
+    )).all())
 
 
 @router.get("/{product_id}/specification")
@@ -160,7 +163,7 @@ async def record_optocoupler_test(payload: OptocouplerTestCreate, actor: Annotat
         verdict = "fail"
 
     item = ICOptocouplerTestRecord(
-        **payload.model_dump(exclude={"lower_limit", "upper_limit"}),
+        **payload.model_dump(),
         lower_limit=lower,
         upper_limit=upper,
         verdict=verdict,
