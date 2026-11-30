@@ -22,9 +22,7 @@ DEFAULT_ROLES = [
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    # Development convenience only. Production deployments should use reviewed migrations.
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
+    # Schema changes are applied explicitly by Alembic before the API starts.
     async with SessionLocal() as session:
         for key, name, permissions in DEFAULT_ROLES:
             role = await session.scalar(select(Role).where(Role.key == key))
