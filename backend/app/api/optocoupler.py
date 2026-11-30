@@ -984,14 +984,19 @@ async def revise_optocoupler_report(
         raise HTTPException(404, "Optocoupler report not found")
     if original.status != "approved":
         raise HTTPException(409, "Only approved reports can be revised")
-    latest_version = await db.scalar(
-        select(func.max(ICOptocouplerReport.version)).where(ICOptocouplerReport.report_code == original.report_code)
+    latest = await db.scalar(
+        select(ICOptocouplerReport)
+        .where(ICOptocouplerReport.report_code == original.report_code)
+        .order_by(ICOptocouplerReport.version.desc())
+        .limit(1)
     )
+    if latest is None or latest.id != original.id or latest.status != "approved":
+        raise HTTPException(409, "A revision can only be created from the latest approved report version")
     _, _, spec, snapshot = await _build_optocoupler_report_snapshot(
         db, lot_id=original.lot_id, specification_revision=original.specification_revision,
     )
     item = ICOptocouplerReport(
-        report_code=original.report_code, version=(latest_version or original.version) + 1,
+        report_code=original.report_code, version=latest.version + 1,
         product_id=original.product_id, lot_id=original.lot_id,
         specification_revision=spec.specification_revision, status="draft",
         content=snapshot, revision_reason=payload.revision_reason.strip(), created_by=actor.id,
