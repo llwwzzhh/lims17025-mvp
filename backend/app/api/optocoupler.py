@@ -1122,7 +1122,7 @@ async def download_optocoupler_report_pdf(
         details={"report_code": item.report_code, "version": item.version, "status": item.status},
     )
     await db.commit()
-    safe_code = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in item.report_code)
+    safe_code = "".join(ch if ch.isascii() and (ch.isalnum() or ch in "-_") else "_" for ch in item.report_code).strip("_") or "optocoupler-report"
     return Response(
         content=pdf, media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{safe_code}-v{item.version}.pdf"'},
