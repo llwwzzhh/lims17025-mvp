@@ -61,12 +61,19 @@ class OptocouplerSpecificationCreate(BaseModel):
             raise ValueError("CTR minimum cannot exceed CTR maximum")
         if self.operating_temperature_min_c is not None and self.operating_temperature_max_c is not None and self.operating_temperature_min_c > self.operating_temperature_max_c:
             raise ValueError("Minimum operating temperature cannot exceed maximum")
+        normalized_limits: dict[str, dict[str, Any]] = {}
+        for raw_code, limit in self.acceptance_limits.items():
+            code = raw_code.strip().upper()
+            if not code or code in normalized_limits:
+                raise ValueError("Acceptance limit parameter codes must be non-blank and unique")
+            normalized_limits[code] = limit
+        self.acceptance_limits = normalized_limits
         normalized_parameters = [code.strip().upper() for code in self.required_test_parameters]
         if len(normalized_parameters) != len(set(normalized_parameters)):
             raise ValueError("Required test parameters must be unique")
         if any(not code for code in normalized_parameters):
             raise ValueError("Required test parameter codes cannot be blank")
-        limit_codes = {code.strip().upper() for code in self.acceptance_limits}
+        limit_codes = set(self.acceptance_limits)
         if any(code not in limit_codes for code in normalized_parameters):
             raise ValueError("Every required test parameter must have an acceptance limit in this specification revision")
         self.required_test_parameters = normalized_parameters
