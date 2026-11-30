@@ -9,6 +9,7 @@ from app.core.config import settings
 from app.db import SessionLocal, engine
 from app.models.identity import Role
 from app.api.personnel import router as personnel_router
+from app.api.equipment import router as equipment_router
 
 DEFAULT_ROLES = [
     ("admin", "系统管理员", ["*"]),
@@ -44,6 +45,7 @@ app.include_router(identity_router)
 app.include_router(core_router)
 app.include_router(quality_router)
 app.include_router(personnel_router)
+app.include_router(equipment_router)
 
 
 @app.get("/health/live", tags=["health"])
