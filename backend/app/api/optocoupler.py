@@ -339,7 +339,7 @@ async def complete_optocoupler_manual_testing(
     )).all()
     coverage: dict[str, set[str]] = {}
     for unit_identifier, parameter_code in measurements:
-        coverage.setdefault(unit_identifier, set()).add(parameter_code.upper())
+        coverage.setdefault(unit_identifier, set()).add(parameter_code.strip().upper())
     completed_sample_quantity = _validate_manual_test_coverage(
         required_parameters=spec.required_test_parameters,
         required_sample_quantity=spec.required_sample_quantity,
