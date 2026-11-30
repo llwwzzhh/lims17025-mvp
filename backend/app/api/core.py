@@ -12,6 +12,8 @@ from app.core.security import current_user, require_permission
 from app.db import get_db
 from app.models.core import Contract, ControlledDocument, Customer, DocumentVersion, Equipment, Sample, SampleEvent, TestTask, TestTemplate
 from app.models.identity import User
+from app.models.personnel import PersonnelAuthorization
+from app.api.personnel import require_current_authorization
 from app.schemas_core import (
     ContractCreate, ContractReview, ContractView, CustomerCreate, CustomerView,
     DocumentCreate, DocumentVersionCreate, DocumentVersionView, DocumentView,
@@ -257,6 +259,20 @@ async def start_task(task_id: int, actor: Annotated[User, Depends(require_permis
         raise HTTPException(404, "Task not found")
     if item.status != "planned":
         raise HTTPException(409, "Only planned tasks can be started")
+    template = await db.get(TestTemplate, item.template_id)
+    if template is None or not template.is_active:
+        raise HTTPException(409, "Active test template is required")
+    if template.method_document_id is None:
+        raise HTTPException(409, "A controlled method document must be linked before starting this task")
+    method_document = await db.get(ControlledDocument, template.method_document_id)
+    if method_document is None or method_document.status != "active":
+        raise HTTPException(409, "The controlled test method is not active")
+    await require_current_authorization(
+        db,
+        user_id=actor.id,
+        test_type=template.test_type,
+        method_code=method_document.document_code,
+    )
     if item.equipment_id:
         equipment = await db.get(Equipment, item.equipment_id)
         now = datetime.now(timezone.utc)
