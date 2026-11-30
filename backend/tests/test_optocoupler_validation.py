@@ -1,0 +1,48 @@
+"""Unit tests for optocoupler specification input validation."""
+import unittest
+
+from pydantic import ValidationError
+
+from app.api.optocoupler import OptocouplerSpecificationCreate, OptocouplerTestCreate
+
+
+class OptocouplerSpecificationValidationTests(unittest.TestCase):
+    def test_acceptance_limits_require_unit_and_bound(self):
+        with self.assertRaises(ValidationError):
+            OptocouplerSpecificationCreate(
+                specification_revision="A",
+                acceptance_limits={"CTR": {"lower": 50}},
+            )
+
+    def test_acceptance_limits_reject_inverted_range(self):
+        with self.assertRaises(ValidationError):
+            OptocouplerSpecificationCreate(
+                specification_revision="A",
+                acceptance_limits={"CTR": {"unit": "%", "lower": 80, "upper": 50}},
+            )
+
+    def test_valid_ctr_specification(self):
+        spec = OptocouplerSpecificationCreate(
+            specification_revision="A",
+            ctr_min_percent=50,
+            ctr_max_percent=600,
+            acceptance_limits={"CTR": {"unit": "%", "lower": 50, "upper": 600}},
+        )
+        self.assertEqual(spec.acceptance_limits["CTR"]["unit"], "%")
+
+    def test_test_record_requires_specification_revision(self):
+        with self.assertRaises(ValidationError):
+            OptocouplerTestCreate(
+                product_id=1,
+                lot_id=1,
+                unit_identifier="U001",
+                parameter_code="CTR",
+                measured_value=100,
+                unit="%",
+                method_document_id=1,
+                method_version="1.0",
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
