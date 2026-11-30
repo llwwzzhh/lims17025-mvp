@@ -620,6 +620,22 @@ async def export_optocoupler_tests(
     )
 
 
+def _validate_opto_report_technical_review(*, status: str, created_by: int, actor_id: int) -> None:
+    if status != "draft":
+        raise HTTPException(409, "Only draft reports can enter technical review")
+    if created_by == actor_id:
+        raise HTTPException(403, "Report author cannot technically review their own report")
+
+
+def _validate_opto_report_approval(
+    *, status: str, created_by: int, technical_reviewed_by: int | None, actor_id: int
+) -> None:
+    if status != "technical_reviewed" or technical_reviewed_by is None:
+        raise HTTPException(409, "Technical review must be completed before final approval")
+    if actor_id in {created_by, technical_reviewed_by}:
+        raise HTTPException(403, "Final approver must be independent of report author and technical reviewer")
+
+
 class OptocouplerReportCreate(BaseModel):
     report_code: str = Field(min_length=3, max_length=80)
     lot_id: int = Field(gt=0)
@@ -842,10 +858,7 @@ async def technical_review_optocoupler_report(
     item = await db.get(ICOptocouplerReport, report_id)
     if item is None:
         raise HTTPException(404, "Optocoupler report not found")
-    if item.status != "draft":
-        raise HTTPException(409, "Only draft reports can enter technical review")
-    if item.created_by == actor.id:
-        raise HTTPException(403, "Report author cannot technically review their own report")
+    _validate_opto_report_technical_review(status=item.status, created_by=item.created_by, actor_id=actor.id)
     item.status = "technical_reviewed"
     item.technical_reviewed_by = actor.id
     item.technical_reviewed_at = datetime.now(timezone.utc)
@@ -868,10 +881,10 @@ async def approve_optocoupler_report(
     item = await db.get(ICOptocouplerReport, report_id)
     if item is None:
         raise HTTPException(404, "Optocoupler report not found")
-    if item.status != "technical_reviewed" or item.technical_reviewed_by is None:
-        raise HTTPException(409, "Technical review must be completed before final approval")
-    if actor.id in {item.created_by, item.technical_reviewed_by}:
-        raise HTTPException(403, "Final approver must be independent of report author and technical reviewer")
+    _validate_opto_report_approval(
+        status=item.status, created_by=item.created_by,
+        technical_reviewed_by=item.technical_reviewed_by, actor_id=actor.id,
+    )
     item.status = "approved"
     item.approved_by = actor.id
     item.approved_at = datetime.now(timezone.utc)
