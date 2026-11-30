@@ -12,7 +12,6 @@ from app.core.security import current_user, require_permission
 from app.db import get_db
 from app.models.core import Contract, ControlledDocument, Customer, DocumentVersion, Equipment, Sample, SampleEvent, TestTask, TestTemplate
 from app.models.identity import User
-from app.models.personnel import PersonnelAuthorization
 from app.api.personnel import require_current_authorization
 from app.schemas_core import (
     ContractCreate, ContractReview, ContractView, CustomerCreate, CustomerView,
