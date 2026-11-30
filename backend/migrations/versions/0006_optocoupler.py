@@ -12,7 +12,7 @@ def upgrade() -> None:
     op.create_table(
         "ic_optocoupler_specifications",
         sa.Column("id", sa.Integer(), primary_key=True),
-        sa.Column("product_id", sa.Integer(), sa.ForeignKey("ic_products.id"), nullable=False, unique=True),
+        sa.Column("product_id", sa.Integer(), sa.ForeignKey("ic_products.id"), nullable=False),
         sa.Column("channel_count", sa.Integer()),
         sa.Column("output_topology", sa.String(40)),
         sa.Column("isolation_voltage_vrms", sa.Float()),
@@ -37,11 +37,13 @@ def upgrade() -> None:
         sa.Column("creepage_distance_min_mm", sa.Float()),
         sa.Column("clearance_distance_min_mm", sa.Float()),
         sa.Column("specification_revision", sa.String(40), nullable=False),
+        sa.Column("acceptance_limits", sa.JSON(), nullable=False),
         sa.Column("notes", sa.String(1000)),
         sa.Column("created_by", sa.Integer(), sa.ForeignKey("users.id"), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
     )
     op.create_index("ix_ic_optocoupler_specifications_product_id", "ic_optocoupler_specifications", ["product_id"])
+    op.create_unique_constraint("uq_ic_opto_product_spec_revision", "ic_optocoupler_specifications", ["product_id", "specification_revision"])
 
     op.create_table(
         "ic_optocoupler_test_records",
@@ -59,6 +61,7 @@ def upgrade() -> None:
         sa.Column("equipment_id", sa.Integer(), sa.ForeignKey("equipment.id")),
         sa.Column("method_document_id", sa.Integer(), sa.ForeignKey("controlled_documents.id"), nullable=False),
         sa.Column("method_version", sa.String(40), nullable=False),
+        sa.Column("specification_revision", sa.String(40), nullable=False),
         sa.Column("recorded_by", sa.Integer(), sa.ForeignKey("users.id"), nullable=False),
         sa.Column("measured_at", sa.DateTime(timezone=True), nullable=False),
     )
@@ -70,5 +73,6 @@ def downgrade() -> None:
     for col in ["verdict", "parameter_code", "unit_identifier", "lot_id", "product_id"]:
         op.drop_index(f"ix_ic_optocoupler_test_records_{col}", table_name="ic_optocoupler_test_records")
     op.drop_table("ic_optocoupler_test_records")
+    op.drop_constraint("uq_ic_opto_product_spec_revision", "ic_optocoupler_specifications", type_="unique")
     op.drop_index("ix_ic_optocoupler_specifications_product_id", table_name="ic_optocoupler_specifications")
     op.drop_table("ic_optocoupler_specifications")
