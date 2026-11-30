@@ -4,7 +4,7 @@ import unittest
 from pydantic import ValidationError
 from fastapi import HTTPException
 
-from app.api.optocoupler import OptocouplerSpecificationCreate, OptocouplerTestCreate, OptocouplerRetestLinkCreate, OptocouplerReportCreate, OptocouplerReportRevision, _validate_manual_test_coverage, _validate_opto_report_technical_review, _validate_opto_report_approval, _validate_opto_report_pdf_export, _csv_safe
+from app.api.optocoupler import OptocouplerSpecificationCreate, OptocouplerTestCreate, OptocouplerRetestLinkCreate, OptocouplerReportCreate, OptocouplerReportRevision, _validate_manual_test_coverage, _validate_opto_report_technical_review, _validate_opto_report_approval, _validate_opto_report_pdf_export, _validate_opto_report_revision, _csv_safe
 
 
 class OptocouplerSpecificationValidationTests(unittest.TestCase):
@@ -94,6 +94,15 @@ class OptocouplerSpecificationValidationTests(unittest.TestCase):
     def test_report_revision_requires_meaningful_reason(self):
         with self.assertRaises(ValidationError):
             OptocouplerReportRevision(revision_reason="     ")
+
+    def test_report_revision_requires_latest_approved_version(self):
+        _validate_opto_report_revision(original_status="approved", original_id=5, latest_id=5, latest_status="approved")
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_opto_report_revision(original_status="approved", original_id=5, latest_id=6, latest_status="draft")
+        self.assertEqual(ctx.exception.status_code, 409)
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_opto_report_revision(original_status="draft", original_id=5, latest_id=5, latest_status="draft")
+        self.assertEqual(ctx.exception.status_code, 409)
 
     def test_formal_pdf_export_requires_final_approval(self):
         with self.assertRaises(HTTPException) as ctx:
