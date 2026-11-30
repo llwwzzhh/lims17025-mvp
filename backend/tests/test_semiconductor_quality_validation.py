@@ -17,10 +17,15 @@ class SemiconductorQualityValidationTests(unittest.TestCase):
         base = dict(
             study_number="REL-001", product_id=1, lot_id=1,
             test_standard="controlled standard", test_type="temperature_cycle",
-            sample_quantity=3, planned_duration_hours=100,
+            sample_quantity=3, stress_conditions={"temperature_c": 125},
+            planned_duration_hours=100, equipment_id=1,
             method_document_id=1, method_version="A",
         )
         self.assertEqual(ReliabilityStudyCreate(**base).planned_duration_hours, 100)
+        with self.assertRaises(ValidationError):
+            ReliabilityStudyCreate(**{**base, "stress_conditions": {}})
+        with self.assertRaises(ValidationError):
+            ReliabilityStudyCreate(**{key: value for key, value in base.items() if key != "equipment_id"})
         for invalid in (0, -1, float("inf"), float("nan")):
             with self.subTest(duration=invalid), self.assertRaises(ValidationError):
                 ReliabilityStudyCreate(**{**base, "planned_duration_hours": invalid})
