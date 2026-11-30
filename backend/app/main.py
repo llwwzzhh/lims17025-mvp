@@ -16,7 +16,7 @@ from app.api.optocoupler import router as optocoupler_router
 
 DEFAULT_ROLES = [
     ("admin", "系统管理员", ["*"]),
-    ("quality_manager", "质量负责人", ["personnel.read", "personnel.manage", "users.read", "documents.manage", "documents.read", "documents.approve", "nonconformities.manage", "nonconformities.read", "audit.read", "contracts.read", "contracts.review", "samples.read", "equipment.read", "equipment.manage", "templates.read", "templates.manage", "tasks.read", "system_validation.manage", "system_validation.read", "system_validation.approve", "data.read", "ic.read", "ic.manage", "ic.execute", "ic.specifications.approve"]),
+    ("quality_manager", "质量负责人", ["reports.create", "reports.read", "personnel.read", "personnel.manage", "users.read", "documents.manage", "documents.read", "documents.approve", "nonconformities.manage", "nonconformities.read", "audit.read", "contracts.read", "contracts.review", "samples.read", "equipment.read", "equipment.manage", "templates.read", "templates.manage", "tasks.read", "system_validation.manage", "system_validation.read", "system_validation.approve", "data.read", "ic.read", "ic.manage", "ic.execute", "ic.specifications.approve"]),
     ("technical_reviewer", "技术审核人", ["users.read", "tasks.review", "reports.review", "reports.read", "contracts.read", "samples.read", "documents.read", "equipment.read", "templates.read", "tasks.read", "data.read"]),
     ("report_approver", "报告批准人", ["reports.approve", "reports.read"]),
     ("technician", "检测人员", ["samples.read", "tasks.execute", "tasks.read", "data.record", "contracts.read", "documents.read", "equipment.read", "templates.read", "ic.read", "ic.execute"]),
