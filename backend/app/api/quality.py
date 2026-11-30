@@ -10,7 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
-from app.models.core import Sample, TestTask
+from app.models.core import ControlledDocument, Sample, TestTask, TestTemplate
+from app.api.personnel import require_current_authorization
 from app.models.identity import AuditLog, User
 from app.models.quality import DataCorrection, Nonconformity, RawDataRecord, Report, SystemValidationRecord, WorkflowReview
 from app.schemas_quality import (
@@ -30,6 +31,18 @@ async def record_raw_data(payload: RawDataCreate, actor: Annotated[User, Depends
         raise HTTPException(404, "Task not found")
     if task.status not in {"in_progress", "completed"}:
         raise HTTPException(409, "Raw data can only be recorded for an active or completed task")
+    template = await db.get(TestTemplate, task.template_id)
+    if template is None or not template.is_active or template.method_document_id is None:
+        raise HTTPException(409, "An active test template linked to a controlled method is required")
+    method_document = await db.get(ControlledDocument, template.method_document_id)
+    if method_document is None or method_document.status != "active":
+        raise HTTPException(409, "The controlled test method is not active")
+    await require_current_authorization(
+        db,
+        user_id=actor.id,
+        test_type=template.test_type,
+        method_code=method_document.document_code,
+    )
     item = RawDataRecord(task_id=task.id, sample_id=task.sample_id, recorded_by=actor.id, **payload.model_dump())
     db.add(item)
     await db.flush()
