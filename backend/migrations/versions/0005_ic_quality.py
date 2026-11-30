@@ -124,4 +124,3 @@ def downgrade() -> None:
         for col in cols:
             op.drop_index(f"ix_{table}_{col}", table_name=table)
         op.drop_table(table)
-    op.drop_table("ic_reliability_observations")
