@@ -42,6 +42,8 @@ class ICOptocouplerSpecification(Base):
     clearance_distance_min_mm: Mapped[float | None] = mapped_column(Float)
     specification_revision: Mapped[str] = mapped_column(String(40))
     acceptance_limits: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    required_test_parameters: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    required_sample_quantity: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     status: Mapped[str] = mapped_column(String(20), default="draft", index=True)
     approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
