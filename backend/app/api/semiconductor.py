@@ -266,7 +266,7 @@ async def quality_release_lot(
     has_test_data = await db.scalar(
         select(ICOptocouplerTestRecord.id).where(ICOptocouplerTestRecord.lot_id == lot.id).limit(1)
     )
-    untracked_failure = await db.scalar(
+    untracked_opto_failure = await db.scalar(
         select(ICOptocouplerTestRecord.id)
         .outerjoin(Nonconformity, Nonconformity.optocoupler_test_record_id == ICOptocouplerTestRecord.id)
         .where(
@@ -276,16 +276,48 @@ async def quality_release_lot(
         )
         .limit(1)
     )
+    untracked_reliability_failure = await db.scalar(
+        select(ICReliabilityObservation.id)
+        .join(ICReliabilityStudy, ICReliabilityStudy.id == ICReliabilityObservation.study_id)
+        .outerjoin(Nonconformity, Nonconformity.reliability_observation_id == ICReliabilityObservation.id)
+        .where(
+            ICReliabilityStudy.lot_id == lot.id,
+            ICReliabilityObservation.result == "fail",
+            Nonconformity.id.is_(None),
+        )
+        .limit(1)
+    )
+    untracked_failure = untracked_opto_failure or untracked_reliability_failure
     open_issue = await db.scalar(
         select(Nonconformity.id)
-        .join(ICOptocouplerTestRecord, Nonconformity.optocoupler_test_record_id == ICOptocouplerTestRecord.id)
-        .where(ICOptocouplerTestRecord.lot_id == lot.id, Nonconformity.status != "closed")
+        .where(
+            Nonconformity.status != "closed",
+            or_(
+                Nonconformity.optocoupler_test_record_id.in_(
+                    select(ICOptocouplerTestRecord.id).where(ICOptocouplerTestRecord.lot_id == lot.id)
+                ),
+                Nonconformity.reliability_observation_id.in_(
+                    select(ICReliabilityObservation.id)
+                    .join(ICReliabilityStudy, ICReliabilityStudy.id == ICReliabilityObservation.study_id)
+                    .where(ICReliabilityStudy.lot_id == lot.id)
+                ),
+            ),
+        )
         .limit(1)
     )
     issues = list((await db.scalars(
-        select(Nonconformity)
-        .join(ICOptocouplerTestRecord, Nonconformity.optocoupler_test_record_id == ICOptocouplerTestRecord.id)
-        .where(ICOptocouplerTestRecord.lot_id == lot.id)
+        select(Nonconformity).where(
+            or_(
+                Nonconformity.optocoupler_test_record_id.in_(
+                    select(ICOptocouplerTestRecord.id).where(ICOptocouplerTestRecord.lot_id == lot.id)
+                ),
+                Nonconformity.reliability_observation_id.in_(
+                    select(ICReliabilityObservation.id)
+                    .join(ICReliabilityStudy, ICReliabilityStudy.id == ICReliabilityObservation.study_id)
+                    .where(ICReliabilityStudy.lot_id == lot.id)
+                ),
+            )
+        )
     )).all())
     _validate_lot_quality_release(
         lot_status=lot.status,
