@@ -15,7 +15,15 @@ router = APIRouter(prefix="/api", tags=["identity"])
 
 
 def user_view(user: User) -> UserView:
-    return UserView(id=user.id, username=user.username, full_name=user.full_name, is_active=user.is_active, roles=[role.key for role in user.roles])
+    permissions = sorted({permission for role in user.roles for permission in (role.permissions or [])})
+    return UserView(
+        id=user.id,
+        username=user.username,
+        full_name=user.full_name,
+        is_active=user.is_active,
+        roles=[role.key for role in user.roles],
+        permissions=permissions,
+    )
 
 
 @router.post("/auth/token", response_model=TokenView)
