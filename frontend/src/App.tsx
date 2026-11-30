@@ -5,9 +5,14 @@ type Section = 'overview' | 'customers' | 'contracts' | 'samples' | 'tasks' | 'e
 type LoginResponse = { access_token: string; token_type: string };
 
 const sections: { key: Section; title: string; permission?: string }[] = [
-  { key: 'overview', title: '工作台' }, { key: 'customers', title: '客户' }, { key: 'contracts', title: '合同' },
-  { key: 'samples', title: '样品' }, { key: 'tasks', title: '试验任务' }, { key: 'equipment', title: '设备' },
-  { key: 'reports', title: '报告' }, { key: 'quality', title: '质量管理' },
+  { key: 'overview', title: '工作台' },
+  { key: 'customers', title: '客户', permission: 'contracts.read' },
+  { key: 'contracts', title: '合同', permission: 'contracts.read' },
+  { key: 'samples', title: '样品', permission: 'samples.read' },
+  { key: 'tasks', title: '试验任务', permission: 'tasks.read' },
+  { key: 'equipment', title: '设备', permission: 'equipment.read' },
+  { key: 'reports', title: '报告', permission: 'reports.read' },
+  { key: 'quality', title: '质量管理', permission: 'nonconformities.read' },
 ];
 
 function Login({ onLogin }: { onLogin: (token: string, user: User) => void }) {
@@ -70,14 +75,20 @@ function App() {
   ], [customers, contracts, samples, tasks, ncs]);
 
   if (!user) return <Login onLogin={login} />;
-  const visibleSections = sections.filter(item => !item.permission || user.roles.includes('admin') || user.roles.some(role => role));
+  const can = (permission: string) => user.permissions.includes('*') || user.permissions.includes(permission);
+  const visibleSections = sections.filter(item => !item.permission || can(item.permission));
+  const createPermissions: Partial<Record<Section, string>> = {
+    customers: 'contracts.manage', contracts: 'contracts.manage', samples: 'samples.manage',
+    tasks: 'tasks.manage', equipment: 'equipment.manage', reports: 'reports.create',
+  };
+  const canCreate = !!createPermissions[section] && can(createPermissions[section]!);
   return <div className="app-shell">
     <aside className="sidebar"><a className="brand" href="#home" onClick={e => { e.preventDefault(); setSection('overview'); }}><span className="brand-mark small-mark">L</span><span><b>LabFlow</b><small>QUALITY SYSTEM</small></span></a>
       <p className="nav-caption">工作空间</p><nav>{visibleSections.map(item => <button key={item.key} className={section === item.key ? 'nav-item active' : 'nav-item'} onClick={() => setSection(item.key)}><span className="nav-dot" />{item.title}{item.key === 'quality' && ncs.some(x => x.status !== 'closed') && <i className="nav-badge">{ncs.filter(x => x.status !== 'closed').length}</i>}</button>)}</nav>
       <div className="sidebar-bottom"><span className="online-dot" />系统运行中 <small>API v0.1.0</small></div>
     </aside>
     <main className="main-area"><header className="topbar"><div><span className="breadcrumb">实验室 / </span><b>{sections.find(s => s.key === section)?.title}</b></div><div className="account"><span className="avatar">{user.full_name.slice(0, 1)}</span><span><b>{user.full_name}</b><small>{user.roles.join(' · ') || '用户'}</small></span><button className="logout" onClick={logout}>退出</button></div></header>
-      <section className="page-content"><div className="page-heading"><div><p className="eyebrow">LAB OPERATIONS</p><h1>{section === 'overview' ? `你好，${user.full_name}` : sections.find(s => s.key === section)?.title}</h1><p className="muted">{section === 'overview' ? '实验室质量管理与检测流程一览。' : `管理${sections.find(s => s.key === section)?.title}业务记录及工作流程。`}</p></div><div className="heading-actions"><button className="secondary" onClick={() => setRefresh(x => x + 1)}>刷新</button>{section !== 'overview' && section !== 'quality' && <button className="primary" onClick={() => setModal(section)}>＋ 新建记录</button>}</div></div>
+      <section className="page-content"><div className="page-heading"><div><p className="eyebrow">LAB OPERATIONS</p><h1>{section === 'overview' ? `你好，${user.full_name}` : sections.find(s => s.key === section)?.title}</h1><p className="muted">{section === 'overview' ? '实验室质量管理与检测流程一览。' : `管理${sections.find(s => s.key === section)?.title}业务记录及工作流程。`}</p></div><div className="heading-actions"><button className="secondary" onClick={() => setRefresh(x => x + 1)}>刷新</button>{section !== 'overview' && section !== 'quality' && canCreate && <button className="primary" onClick={() => setModal(section)}>＋ 新建记录</button>}</div></div>
         {error && <div className="error-banner" role="alert">{error}<button onClick={() => setError('')}>关闭</button></div>}
         {busy && <div className="loading">正在载入实验室记录…</div>}
         {section === 'overview' && <><div className="stats-grid">{stats.map(x => <article className="stat-card" key={x.title}><div className={`stat-icon ${x.color}`} /><p>{x.title}</p><strong>{x.value}</strong></article>)}</div><div className="dashboard-grid"><article className="panel"><div className="panel-head"><div><h2>近期任务</h2><p>检测执行状态</p></div><button className="text-button" onClick={() => setSection('tasks')}>查看全部 →</button></div><DataTable columns={['任务编号', '样品', '状态', '创建时间']} rows={tasks.slice(0, 5).map(x => [x.task_code, String(x.sample_id), label(x.status), new Date(x.created_at).toLocaleDateString()])} empty="暂无任务记录" /></article><article className="panel"><div className="panel-head"><div><h2>待关注事项</h2><p>质量管理提示</p></div></div><div className="attention-list"><div><span className="attention-icon amber">!</span><p><b>{contracts.filter(x => x.review_status === 'pending').length} 份合同待评审</b><small>通过评审后方可登记样品</small></p></div><div><span className="attention-icon rose">!</span><p><b>{ncs.filter(x => x.status !== 'closed').length} 个开放不符合项</b><small>需跟进调查与纠正措施</small></p></div><div><span className="attention-icon mint">✓</span><p><b>{equipment.filter(x => x.status === 'available').length} 台设备可用</b><small>创建任务前请核对校准有效期</small></p></div></div></article></div></>}
