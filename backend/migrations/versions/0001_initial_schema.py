@@ -5,6 +5,7 @@ introduced by later revisions must be excluded from this metadata snapshot
 and created by their own explicit revisions.
 """
 from alembic import op
+import sqlalchemy as sa
 
 from app.models import Base
 
@@ -42,9 +43,38 @@ def upgrade() -> None:
         if table.name not in POST_BASELINE_TABLES
     ]
     Base.metadata.create_all(bind=op.get_bind(), tables=tables)
+    # Freeze the original nonconformity schema here. Later optocoupler links
+    # belong in revision 0008, not in this baseline snapshot.
+    op.create_table(
+        "nonconformities",
+        sa.Column("id", sa.Integer(), primary_key=True),
+        sa.Column("nc_code", sa.String(length=80), nullable=False),
+        sa.Column("title", sa.String(length=240), nullable=False),
+        sa.Column("description", sa.Text(), nullable=False),
+        sa.Column("source", sa.String(length=100), nullable=False),
+        sa.Column("task_id", sa.Integer(), sa.ForeignKey("test_tasks.id"), nullable=True),
+        sa.Column("sample_id", sa.Integer(), sa.ForeignKey("samples.id"), nullable=True),
+        sa.Column("report_id", sa.Integer(), sa.ForeignKey("reports.id"), nullable=True),
+        sa.Column("immediate_action", sa.Text(), nullable=True),
+        sa.Column("root_cause", sa.Text(), nullable=True),
+        sa.Column("corrective_action", sa.Text(), nullable=True),
+        sa.Column("effectiveness_check", sa.Text(), nullable=True),
+        sa.Column("status", sa.String(length=30), server_default="open", nullable=False),
+        sa.Column("owner_id", sa.Integer(), sa.ForeignKey("users.id"), nullable=True),
+        sa.Column("created_by", sa.Integer(), sa.ForeignKey("users.id"), nullable=False),
+        sa.Column("closed_by", sa.Integer(), sa.ForeignKey("users.id"), nullable=True),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("closed_at", sa.DateTime(timezone=True), nullable=True),
+    )
+    op.create_index("ix_nonconformities_nc_code", "nonconformities", ["nc_code"], unique=True)
+    op.create_index("ix_nonconformities_task_id", "nonconformities", ["task_id"])
+    op.create_index("ix_nonconformities_sample_id", "nonconformities", ["sample_id"])
+    op.create_index("ix_nonconformities_report_id", "nonconformities", ["report_id"])
+    op.create_index("ix_nonconformities_status", "nonconformities", ["status"])
 
 
 def downgrade() -> None:
+    op.drop_table("nonconformities")
     tables = [
         table for table in reversed(Base.metadata.sorted_tables)
         if table.name not in POST_BASELINE_TABLES
