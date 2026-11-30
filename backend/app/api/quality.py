@@ -67,6 +67,21 @@ async def correct_raw_data(record_id: int, payload: DataCorrectionCreate, actor:
     record = await db.get(RawDataRecord, record_id)
     if record is None:
         raise HTTPException(404, "Raw data record not found")
+    task = await db.get(TestTask, record.task_id)
+    if task is None:
+        raise HTTPException(409, "Parent task no longer exists")
+    template = await db.get(TestTemplate, task.template_id)
+    if template is None or not template.is_active or template.method_document_id is None:
+        raise HTTPException(409, "An active test template linked to a controlled method is required")
+    method_document = await db.get(ControlledDocument, template.method_document_id)
+    if method_document is None or method_document.status != "active":
+        raise HTTPException(409, "The controlled test method is not active")
+    await require_current_authorization(
+        db,
+        user_id=actor.id,
+        test_type=template.test_type,
+        method_code=method_document.document_code,
+    )
     correction = DataCorrection(raw_data_id=record.id, previous_values=record.values, corrected_values=payload.corrected_values, reason=payload.reason, corrected_by=actor.id)
     # Keep the original raw record immutable. The correction is a separate, attributable event.
     db.add(correction)
