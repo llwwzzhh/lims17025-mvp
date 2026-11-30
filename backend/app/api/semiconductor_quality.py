@@ -1,5 +1,6 @@
 """IC reliability, manual electrical test, package inspection and FA workflows."""
 from datetime import datetime, timezone
+import math
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -14,6 +15,8 @@ from app.db import get_db
 from app.models.core import ControlledDocument, Equipment
 from app.models.identity import User
 from app.models.semiconductor import ICProduct, ICLot, ICTestRun
+from app.models.optocoupler import ICOptocouplerSpecification
+from app.models.semiconductor_quality import ICFailureAnalysisEvent
 from app.models.semiconductor_quality import ICReliabilityStudy, ICReliabilityObservation, ICElectricalMeasurement, ICPackageInspection, ICFailureAnalysisCase
 
 router = APIRouter(prefix="/api/ic/quality", tags=["IC quality"])
@@ -30,11 +33,11 @@ class ReliabilityStudyCreate(BaseModel):
     planned_duration_hours: float = Field(gt=0)
     equipment_id: int | None = None
     method_document_id: int
-    method_version: str
+    method_version: str = Field(min_length=1, max_length=40)
 
 
 class ReliabilityObservationCreate(BaseModel):
-    observation_time_hours: float = Field(ge=0)
+    observation_time_hours: float = Field(ge=0, allow_inf_nan=False)
     unit_identifier: str
     result: str = Field(pattern="^(pass|fail|invalid)$")
     measurements: dict[str, Any] = Field(default_factory=dict)
@@ -47,10 +50,9 @@ class ElectricalMeasurementCreate(BaseModel):
     unit_identifier: str
     parameter_code: str
     parameter_name: str
-    measured_value: float
-    unit: str
-    lower_limit: float | None = None
-    upper_limit: float | None = None
+    measured_value: float = Field(allow_inf_nan=False)
+    unit: str = Field(min_length=1, max_length=40)
+    specification_revision: str = Field(min_length=1, max_length=40)
     test_conditions: dict[str, Any] = Field(default_factory=dict)
     equipment_id: int | None = None
     method_document_id: int | None = None
@@ -155,7 +157,7 @@ async def add_reliability_observation(study_id: int, payload: ReliabilityObserva
     study = await db.get(ICReliabilityStudy, study_id)
     if study is None or study.status != "in_progress":
         raise HTTPException(409, "An in-progress reliability study is required")
-    item = ICReliabilityObservation(study_id=study.id, recorded_by=actor.id, **payload.model_dump())
+    if payload.observation_time_hours > study.planned_duration_hours:\n        raise HTTPException(422, "Observation time cannot exceed the planned study duration")\n    existing = await db.scalar(select(ICReliabilityObservation).where(ICReliabilityObservation.study_id == study.id, ICReliabilityObservation.unit_identifier == payload.unit_identifier, ICReliabilityObservation.observation_time_hours == payload.observation_time_hours))\n    if existing is not None:\n        raise HTTPException(409, "An observation for this unit at this time already exists; append a new time point instead")\n    if not payload.unit_identifier.strip():\n        raise HTTPException(422, "Unit identifier is required")\n    item = ICReliabilityObservation(study_id=study.id, recorded_by=actor.id, **payload.model_dump())
     db.add(item)
     await write_audit(db, actor_user_id=actor.id, action="ic.reliability.observation", entity_type="ic_reliability_observation", entity_id=str(study.id), details={"unit": item.unit_identifier, "result": item.result})
     await db.commit()
@@ -168,7 +170,7 @@ async def complete_reliability_study(study_id: int, actor: Annotated[User, Depen
     item = await db.get(ICReliabilityStudy, study_id)
     if item is None or item.status != "in_progress":
         raise HTTPException(409, "An in-progress reliability study is required")
-    item.status, item.completed_at = "completed", datetime.now(timezone.utc)
+    observations = list((await db.scalars(select(ICReliabilityObservation).where(ICReliabilityObservation.study_id == study.id))).all())\n    covered_units = {o.unit_identifier for o in observations}\n    if len(covered_units) < study.sample_quantity:\n        raise HTTPException(409, f"Cannot complete: {len(covered_units)} distinct units observed, {study.sample_quantity} required")\n    if any(o.observation_time_hours < study.planned_duration_hours for o in observations):\n        raise HTTPException(409, "Cannot complete before the planned duration has been observed for every recorded sample")\n    item.status, item.completed_at = "completed", datetime.now(timezone.utc)
     await write_audit(db, actor_user_id=actor.id, action="ic.reliability.complete", entity_type="ic_reliability_study", entity_id=str(item.id))
     await db.commit()
     await db.refresh(item)
@@ -181,8 +183,26 @@ async def add_electrical_measurement(payload: ElectricalMeasurementCreate, actor
     lot = await db.get(ICLot, payload.lot_id) if payload.lot_id else None
     if product is None or (payload.lot_id and (lot is None or lot.product_id != product.id)):
         raise HTTPException(422, "Product and lot do not match")
-    if payload.lower_limit is not None and payload.upper_limit is not None and payload.lower_limit > payload.upper_limit:
-        raise HTTPException(422, "Lower limit cannot exceed upper limit")
+    if payload.method_document_id is None or not payload.method_version:
+        raise HTTPException(422, "An active controlled method and exact version are required")
+    method = await _active_method(db, payload.method_document_id, payload.method_version)
+    await require_current_authorization(db, user_id=actor.id, test_type="electrical", method_code=method.document_code)
+    spec = await db.scalar(select(ICOptocouplerSpecification).where(
+        ICOptocouplerSpecification.product_id == product.id,
+        ICOptocouplerSpecification.specification_revision == payload.specification_revision,
+        ICOptocouplerSpecification.status == "approved",
+    ))
+    if spec is None:
+        raise HTTPException(409, "An approved product specification revision is required")
+    limit = spec.acceptance_limits.get(payload.parameter_code)
+    if not isinstance(limit, dict) or limit.get("unit") != payload.unit:
+        raise HTTPException(409, "The parameter or unit is not defined in the approved specification")
+    lower, upper = limit.get("lower"), limit.get("upper")
+    if lower is None and upper is None:
+        raise HTTPException(409, "Approved specification has no numeric acceptance bound")
+    if not math.isfinite(payload.measured_value):
+        raise HTTPException(422, "Measured value must be finite")
+    await _check_equipment(db, payload.equipment_id)
     await _check_equipment(db, payload.equipment_id)
     if payload.method_document_id is not None:
         if not payload.method_version:
@@ -275,11 +295,19 @@ async def close_failure_case(case_id: int, actor: Annotated[User, Depends(requir
         raise HTTPException(404, "Failure case not found")
     if not item.root_cause or not item.corrective_action:
         raise HTTPException(409, "Root cause and corrective action are required before closure")
-    item.status, item.closed_at = "closed", datetime.now(timezone.utc)
+    item.status, item.closed_at = "closed", datetime.now(timezone.utc)\n    db.add(ICFailureAnalysisEvent(case_id=item.id, event_type="closed", event_data={"root_cause": item.root_cause, "corrective_action": item.corrective_action}, actor_user_id=actor.id))
     await write_audit(db, actor_user_id=actor.id, action="ic.fa.close", entity_type="ic_failure_analysis_case", entity_id=item.case_number)
     await db.commit()
     await db.refresh(item)
     return item
+
+
+@router.get("/failure-cases/{case_id}/events")
+async def list_failure_case_events(case_id: int, _: Annotated[User, Depends(require_permission("ic.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    case = await db.get(ICFailureAnalysisCase, case_id)
+    if case is None:
+        raise HTTPException(404, "Failure case not found")
+    return list((await db.scalars(select(ICFailureAnalysisEvent).where(ICFailureAnalysisEvent.case_id == case_id).order_by(ICFailureAnalysisEvent.id.asc()))).all())
 
 
 @router.get("/failure-cases")
