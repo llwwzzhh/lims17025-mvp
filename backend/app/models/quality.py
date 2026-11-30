@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, Integer, JSON, String, Text
+from sqlalchemy import DateTime, ForeignKey, Integer, JSON, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -69,6 +69,7 @@ class Report(Base):
 
 class Nonconformity(Base):
     __tablename__ = "nonconformities"
+    __table_args__ = (UniqueConstraint("optocoupler_test_record_id", name="uq_nonconformity_opto_test_record"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     nc_code: Mapped[str] = mapped_column(String(80), unique=True, index=True)
@@ -78,6 +79,7 @@ class Nonconformity(Base):
     task_id: Mapped[int | None] = mapped_column(ForeignKey("test_tasks.id"), index=True)
     sample_id: Mapped[int | None] = mapped_column(ForeignKey("samples.id"), index=True)
     report_id: Mapped[int | None] = mapped_column(ForeignKey("reports.id"), index=True)
+    optocoupler_test_record_id: Mapped[int | None] = mapped_column(ForeignKey("ic_optocoupler_test_records.id"), index=True)
     immediate_action: Mapped[str | None] = mapped_column(Text)
     root_cause: Mapped[str | None] = mapped_column(Text)
     corrective_action: Mapped[str | None] = mapped_column(Text)
