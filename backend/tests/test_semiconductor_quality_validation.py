@@ -1,5 +1,8 @@
 """Input validation tests for semiconductor reliability and FA workflows."""
 import unittest
+from types import SimpleNamespace
+
+from fastapi import HTTPException
 
 from pydantic import ValidationError
 
@@ -9,6 +12,7 @@ from app.api.semiconductor_quality import (
     PackageInspectionCreate,
     ReliabilityObservationCreate,
     ReliabilityStudyCreate,
+    _validate_failure_case_closure,
 )
 
 
@@ -53,6 +57,33 @@ class SemiconductorQualityValidationTests(unittest.TestCase):
 
     def test_fa_update_is_partial(self):
         self.assertEqual(FailureCaseUpdate(root_cause="bonding issue").model_dump(exclude_unset=True), {"root_cause": "bonding issue"})
+
+    def test_fa_update_rejects_blank_or_duplicate_evidence(self):
+        with self.assertRaises(ValidationError):
+            FailureCaseUpdate(root_cause="   ")
+        with self.assertRaises(ValidationError):
+            FailureCaseUpdate(evidence_references=["image-1", " image-1 "])
+
+    def test_fa_closure_requires_independent_approver(self):
+        case = SimpleNamespace(
+            status="open", created_by=7, failure_mode="open bond",
+            analysis_method="X-ray", root_cause="bond lift",
+            corrective_action="process correction",
+            evidence_references=["file:fa/photo-001"],
+        )
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_failure_case_closure(case, 7)
+        self.assertEqual(ctx.exception.status_code, 409)
+        _validate_failure_case_closure(case, 8)
+
+    def test_fa_closure_requires_complete_analysis_and_evidence(self):
+        case = SimpleNamespace(
+            status="open", created_by=7, failure_mode="open bond",
+            analysis_method=None, root_cause="bond lift",
+            corrective_action="process correction", evidence_references=[],
+        )
+        with self.assertRaises(HTTPException):
+            _validate_failure_case_closure(case, 8)
 
 
 if __name__ == "__main__":
