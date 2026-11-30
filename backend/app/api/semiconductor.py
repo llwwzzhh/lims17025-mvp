@@ -128,6 +128,14 @@ async def release_lot_hold(
         actor_id=actor.id,
         nc_created_by=nc.created_by if nc else -1,
     )
+    other_open_nc = await db.scalar(
+        select(Nonconformity.id)
+        .join(ICOptocouplerTestRecord, Nonconformity.optocoupler_test_record_id == ICOptocouplerTestRecord.id)
+        .where(ICOptocouplerTestRecord.lot_id == lot.id, Nonconformity.status != "closed")
+        .limit(1)
+    )
+    if other_open_nc is not None:
+        raise HTTPException(409, "Other open optocoupler nonconformities remain on this lot")
     previous_status = lot.hold_previous_status
     if previous_status not in {"received", "in_testing", "tested", "released"}:
         raise HTTPException(409, "The lot's pre-hold status is invalid; quality administrator review is required")
@@ -251,6 +259,9 @@ async def add_test_result(run_id: int, payload: ICTestResultCreate, actor: Annot
         raise HTTPException(404, "Test run not found")
     if run.status != "in_progress":
         raise HTTPException(409, "Results can only be recorded for an in-progress test run")
+    run_lot = await db.get(ICLot, run.lot_id)
+    if run_lot is None or run_lot.status == "hold":
+        raise HTTPException(409, "The lot is on quality hold; no additional test results can be recorded")
     existing = await db.scalar(select(ICTestResult).where(
         ICTestResult.test_run_id == run.id,
         ICTestResult.unit_identifier == payload.unit_identifier,
