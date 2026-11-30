@@ -620,6 +620,11 @@ async def export_optocoupler_tests(
     )
 
 
+def _validate_opto_report_pdf_export(*, status: str) -> None:
+    if status != "approved":
+        raise HTTPException(409, "Only finally approved reports may be exported as formal PDF reports")
+
+
 def _validate_opto_report_technical_review(*, status: str, created_by: int, actor_id: int) -> None:
     if status != "draft":
         raise HTTPException(409, "Only draft reports can enter technical review")
@@ -952,6 +957,7 @@ async def download_optocoupler_report_pdf(
     item = await db.get(ICOptocouplerReport, report_id)
     if item is None:
         raise HTTPException(404, "Optocoupler report not found")
+    _validate_opto_report_pdf_export(status=item.status)
     pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
     styles = getSampleStyleSheet()
     title_style = ParagraphStyle("CJKTitle", parent=styles["Title"], fontName="STSong-Light", fontSize=17, leading=22)
