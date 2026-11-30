@@ -995,8 +995,21 @@ async def download_optocoupler_report_pdf(
     story.append(Paragraph("四、复测关联", heading_style))
     for link in data.get("retests", []):
         story.append(Paragraph(escape(f"初测记录 #{link.get('original_test_record_id')} → 复测记录 #{link.get('retest_test_record_id')}；原因：{link.get('reason')}"), body_style))
+    author = await db.get(User, item.created_by)
+    reviewer = await db.get(User, item.technical_reviewed_by) if item.technical_reviewed_by else None
+    approver = await db.get(User, item.approved_by) if item.approved_by else None
     story.append(Paragraph("五、审批记录", heading_style))
-    story.append(Paragraph(f"编制人 ID：{item.created_by}；技术审核人 ID：{item.technical_reviewed_by or '待审核'}；批准人 ID：{item.approved_by or '待批准'}", body_style))
+    story.append(Paragraph(
+        f"编制人：{escape(author.full_name if author else str(item.created_by))}；"
+        f"技术审核人：{escape(reviewer.full_name if reviewer else '待审核')}；"
+        f"批准人：{escape(approver.full_name if approver else '待批准')}",
+        body_style,
+    ))
+    story.append(Paragraph(
+        f"技术审核时间：{item.technical_reviewed_at.isoformat() if item.technical_reviewed_at else '—'}；"
+        f"批准时间：{item.approved_at.isoformat() if item.approved_at else '—'}",
+        body_style,
+    ))
     story.append(Paragraph("说明：本报告为 LIMS 记录快照；检测方法、抽样方案和判定标准应以受控文件及客户要求为准。", body_style))
     doc.build(story)
     pdf = buffer.getvalue()
