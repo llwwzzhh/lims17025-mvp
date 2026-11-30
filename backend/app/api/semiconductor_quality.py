@@ -30,7 +30,7 @@ class ReliabilityStudyCreate(BaseModel):
     test_type: str = Field(min_length=1, max_length=60)
     sample_quantity: int = Field(gt=0)
     stress_conditions: dict[str, Any] = Field(default_factory=dict)
-    planned_duration_hours: float = Field(gt=0)
+    planned_duration_hours: float = Field(gt=0, allow_inf_nan=False)
     equipment_id: int | None = None
     method_document_id: int
     method_version: str = Field(min_length=1, max_length=40)
@@ -119,6 +119,8 @@ async def create_reliability_study(payload: ReliabilityStudyCreate, actor: Annot
     product, lot = await db.get(ICProduct, payload.product_id), await db.get(ICLot, payload.lot_id)
     if product is None or lot is None or lot.product_id != product.id:
         raise HTTPException(422, "Reliability study product and lot must match")
+    if payload.sample_quantity > lot.quantity:
+        raise HTTPException(422, "Reliability sample quantity cannot exceed the lot quantity")
     method = await _active_method(db, payload.method_document_id, payload.method_version)
     await _check_equipment(db, payload.equipment_id)
     item = ICReliabilityStudy(**payload.model_dump(), status="planned", created_by=actor.id)
