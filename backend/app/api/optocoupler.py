@@ -26,6 +26,28 @@ from app.models.semiconductor_quality import ICReliabilityStudy, ICReliabilityOb
 router = APIRouter(prefix="/api/ic/optocouplers", tags=["optocouplers"])
 
 
+def _apply_automatic_lot_hold(*, lot: ICLot, nonconformity: Nonconformity, actor_id: int, held_at: datetime) -> bool:
+    """Place the entire lot on its first controlled hold after an optocoupler FAIL.
+
+    Returns False when the lot is already held; never overwrites the original hold owner,
+    reason or linked nonconformity. Caller commits this with the test and NC records.
+    """
+    if lot.status == "hold":
+        return False
+    if lot.status not in {"received", "in_testing", "tested", "released"}:
+        raise HTTPException(409, f"Lot status {lot.status} cannot enter automatic quality hold")
+    lot.hold_previous_status = lot.status
+    lot.hold_reason = (
+        f"光耦检测 FAIL 自动隔离：记录 #{nonconformity.optocoupler_test_record_id}；"
+        f"不符合项 {nonconformity.nc_code}"
+    )
+    lot.hold_nc_id = nonconformity.id
+    lot.held_by = actor_id
+    lot.held_at = held_at
+    lot.status = "hold"
+    return True
+
+
 class OptocouplerSpecificationCreate(BaseModel):
     channel_count: int | None = Field(default=None, gt=0)
     output_topology: str | None = None
@@ -313,6 +335,22 @@ async def record_optocoupler_test(payload: OptocouplerTestCreate, actor: Annotat
             entity_type="nonconformity", entity_id=str(nc.id),
             details={"nc_code": nc.nc_code, "optocoupler_test_record_id": item.id, "verdict": verdict},
         )
+        hold_created = _apply_automatic_lot_hold(
+            lot=lot, nonconformity=nc, actor_id=actor.id, held_at=datetime.now(timezone.utc),
+        )
+        if hold_created:
+            await write_audit(
+                db, actor_user_id=actor.id, action="ic.lot.automatic_quality_hold",
+                entity_type="ic_lot", entity_id=str(lot.id),
+                details={
+                    "lot_number": lot.lot_number,
+                    "nonconformity_id": nc.id,
+                    "nonconformity_code": nc.nc_code,
+                    "test_record_id": item.id,
+                    "reason": lot.hold_reason,
+                    "previous_status": lot.hold_previous_status,
+                },
+            )
     await db.commit()
     await db.refresh(item)
     return item
