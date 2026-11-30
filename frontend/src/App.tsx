@@ -206,7 +206,7 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
   const [busy, setBusy] = useState(false);
   const [product, setProduct] = useState({ product_code: '', product_name: '', device_family: 'optocoupler', package_type: 'DIP-4' });
   const [lot, setLot] = useState({ lot_number: '', product_id: '', quantity: '1', sample_stage: 'package' });
-  const [spec, setSpec] = useState({ product_id: '', specification_revision: 'A', acceptance_limits: '{}', required_test_parameters: 'CTR,VF,ICEO,VCE_SAT', required_sample_quantity: '1' });
+  const [spec, setSpec] = useState({ product_id: '', specification_revision: 'A', acceptance_limits: '{}', required_test_parameters: '', required_sample_quantity: '' });
   const [completionForm, setCompletionForm] = useState({ lot_id: '', specification_revision: 'A' });
   const [test, setTest] = useState({ product_id: '', lot_id: '', unit_identifier: '', parameter_code: 'CTR', measured_value: '', unit: '%', specification_revision: 'A', method_document_id: '', method_version: '', equipment_id: '' });
   const [ctrConditions, setCtrConditions] = useState({ led_forward_current_ma: '', collector_emitter_voltage_v: '', ambient_temperature_c: '' });
