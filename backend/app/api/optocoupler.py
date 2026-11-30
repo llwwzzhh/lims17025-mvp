@@ -17,6 +17,7 @@ from app.core.security import require_permission
 from app.db import get_db
 from app.models.core import ControlledDocument, Equipment
 from app.models.identity import User
+from app.models.quality import Nonconformity
 from app.models.semiconductor import ICProduct, ICLot
 from app.models.optocoupler import ICOptocouplerSpecification, ICOptocouplerTestRecord, ICOptocouplerRetest
 
@@ -240,6 +241,28 @@ async def record_optocoupler_test(payload: OptocouplerTestCreate, actor: Annotat
     db.add(item)
     await db.flush()
     await write_audit(db, actor_user_id=actor.id, action="ic.optocoupler.test.record", entity_type="ic_optocoupler_test_record", entity_id=str(item.id), details={"lot_id": lot.id, "unit": item.unit_identifier, "parameter": item.parameter_code, "verdict": verdict})
+    if verdict == "fail":
+        nc = Nonconformity(
+            nc_code=f"OPTO-NC-{item.id:08d}",
+            title=f"光耦检测不合格：{item.unit_identifier} / {item.parameter_code}",
+            description=(
+                f"自动由光耦检测记录 #{item.id} 触发。产品 ID={item.product_id}，"
+                f"批次 ID={item.lot_id}，单颗编号={item.unit_identifier}，"
+                f"参数={item.parameter_code}，实测值={item.measured_value} {item.unit}，"
+                f"规格版本={item.specification_revision}，限值={item.lower_limit} 至 {item.upper_limit}。"
+                "请先执行风险评估及必要的隔离/遏制，再开展原因分析和纠正措施。"
+            ),
+            source="optocoupler_test",
+            optocoupler_test_record_id=item.id,
+            created_by=actor.id,
+        )
+        db.add(nc)
+        await db.flush()
+        await write_audit(
+            db, actor_user_id=actor.id, action="nonconformity.auto_create",
+            entity_type="nonconformity", entity_id=str(nc.id),
+            details={"nc_code": nc.nc_code, "optocoupler_test_record_id": item.id, "verdict": verdict},
+        )
     await db.commit()
     await db.refresh(item)
     return item
