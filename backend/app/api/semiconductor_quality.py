@@ -4,7 +4,7 @@ import math
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -29,19 +29,35 @@ class ReliabilityStudyCreate(BaseModel):
     test_standard: str = Field(min_length=1, max_length=120)
     test_type: str = Field(min_length=1, max_length=60)
     sample_quantity: int = Field(gt=0)
-    stress_conditions: dict[str, Any] = Field(default_factory=dict)
+    stress_conditions: dict[str, Any] = Field(min_length=1)
     planned_duration_hours: float = Field(gt=0, allow_inf_nan=False)
-    equipment_id: int | None = None
+    equipment_id: int
     method_document_id: int
     method_version: str = Field(min_length=1, max_length=40)
+
+    @field_validator("study_number", "test_standard", "test_type", "method_version")
+    @classmethod
+    def trim_required_study_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("A non-empty study field is required")
+        return value
 
 
 class ReliabilityObservationCreate(BaseModel):
     observation_time_hours: float = Field(ge=0, allow_inf_nan=False)
-    unit_identifier: str
+    unit_identifier: str = Field(min_length=1, max_length=120)
     result: str = Field(pattern="^(pass|fail|invalid)$")
     measurements: dict[str, Any] = Field(default_factory=dict)
-    notes: str | None = None
+    notes: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("unit_identifier")
+    @classmethod
+    def trim_unit_identifier(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Unit identifier is required")
+        return value
 
 
 class ElectricalMeasurementCreate(BaseModel):
