@@ -233,8 +233,8 @@ async def create_task(payload: TaskCreate, actor: Annotated[User, Depends(requir
         if equipment is None or equipment.status != "available":
             raise HTTPException(409, "Equipment is unavailable")
         now = datetime.now(timezone.utc)
-        if equipment.calibration_due_at and equipment.calibration_due_at < now:
-            raise HTTPException(409, "Equipment calibration is overdue")
+        if equipment.calibration_due_at is None or equipment.calibration_due_at < now:
+            raise HTTPException(409, "Equipment has no valid calibration due date or calibration is overdue")
         if equipment.maintenance_due_at and equipment.maintenance_due_at < now:
             raise HTTPException(409, "Equipment maintenance is overdue")
     item = TestTask(**payload.model_dump(), created_by=actor.id)
@@ -275,8 +275,8 @@ async def start_task(task_id: int, actor: Annotated[User, Depends(require_permis
     if item.equipment_id:
         equipment = await db.get(Equipment, item.equipment_id)
         now = datetime.now(timezone.utc)
-        if equipment is None or equipment.status != "available" or (equipment.calibration_due_at and equipment.calibration_due_at < now) or (equipment.maintenance_due_at and equipment.maintenance_due_at < now):
-            raise HTTPException(409, "Equipment is unavailable or overdue")
+        if equipment is None or equipment.status != "available" or (equipment.calibration_due_at is None or equipment.calibration_due_at < now) or (equipment.maintenance_due_at and equipment.maintenance_due_at < now):
+            raise HTTPException(409, "Equipment is unavailable, uncalibrated or overdue")
     item.status = "in_progress"
     item.started_at = datetime.now(timezone.utc)
     await write_audit(db, actor_user_id=actor.id, action="task.start", entity_type="test_task", entity_id=str(item.id))
