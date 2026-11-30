@@ -6,6 +6,7 @@ from app.models.identity import AuditLog, Role, User
 from app.models.personnel import PersonnelAuthorization
 from app.models.semiconductor import ICProduct, ICLot, ICTestProgram, ICTestRun, ICTestResult
 from app.models.semiconductor_quality import ICReliabilityStudy, ICReliabilityObservation, ICElectricalMeasurement, ICPackageInspection, ICFailureAnalysisCase
+from app.models.optocoupler import ICOptocouplerSpecification, ICOptocouplerTestRecord
 from app.models.quality import DataCorrection, Nonconformity, RawDataRecord, Report, SystemValidationRecord, WorkflowReview
 
-__all__ = ["Base", "User", "Role", "AuditLog", "Customer", "Contract", "Sample", "SampleEvent", "ControlledDocument", "DocumentVersion", "Equipment", "EquipmentCalibration", "EquipmentCheck", "EquipmentMaintenance", "TestTemplate", "TestTask", "RawDataRecord", "DataCorrection", "WorkflowReview", "Report", "Nonconformity", "SystemValidationRecord", "PersonnelAuthorization", "ICProduct", "ICLot", "ICTestProgram", "ICTestRun", "ICTestResult", "ICReliabilityStudy", "ICReliabilityObservation", "ICElectricalMeasurement", "ICPackageInspection", "ICFailureAnalysisCase"]
+__all__ = ["Base", "User", "Role", "AuditLog", "Customer", "Contract", "Sample", "SampleEvent", "ControlledDocument", "DocumentVersion", "Equipment", "EquipmentCalibration", "EquipmentCheck", "EquipmentMaintenance", "TestTemplate", "TestTask", "RawDataRecord", "DataCorrection", "WorkflowReview", "Report", "Nonconformity", "SystemValidationRecord", "PersonnelAuthorization", "ICProduct", "ICLot", "ICTestProgram", "ICTestRun", "ICTestResult", "ICReliabilityStudy", "ICReliabilityObservation", "ICElectricalMeasurement", "ICPackageInspection", "ICFailureAnalysisCase", "ICOptocouplerSpecification", "ICOptocouplerTestRecord"]
