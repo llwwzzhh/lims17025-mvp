@@ -46,6 +46,16 @@ class OptocouplerSpecificationValidationTests(unittest.TestCase):
                 required_sample_quantity=3,
             )
 
+    def test_acceptance_limit_codes_are_normalized(self):
+        spec = OptocouplerSpecificationCreate(
+            specification_revision="A",
+            acceptance_limits={"ctr": {"unit": "%", "lower": 50}},
+            required_test_parameters=["CTR"],
+            required_sample_quantity=2,
+        )
+        self.assertIn("CTR", spec.acceptance_limits)
+        self.assertNotIn("ctr", spec.acceptance_limits)
+
     def test_required_test_parameters_must_be_unique(self):
         with self.assertRaises(ValidationError):
             OptocouplerSpecificationCreate(
