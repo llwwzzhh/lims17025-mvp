@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api, type Contract, type Customer, type Equipment, type Nonconformity, type RawData, type Report, type Sample, type Task, type Template, type User, label } from './api';
 
-type Section = 'overview' | 'customers' | 'contracts' | 'samples' | 'tasks' | 'equipment' | 'reports' | 'quality';
+type Section = 'overview' | 'customers' | 'contracts' | 'samples' | 'tasks' | 'equipment' | 'reports' | 'quality' | 'optocouplers';
 type LoginResponse = { access_token: string; token_type: string };
 
 const sections: { key: Section; title: string; permission?: string }[] = [
@@ -13,6 +13,7 @@ const sections: { key: Section; title: string; permission?: string }[] = [
   { key: 'equipment', title: '设备', permission: 'equipment.read' },
   { key: 'reports', title: '报告', permission: 'reports.read' },
   { key: 'quality', title: '质量管理', permission: 'nonconformities.read' },
+  { key: 'optocouplers', title: '光耦检测', permission: 'ic.read' },
 ];
 
 function Login({ onLogin }: { onLogin: (token: string, user: User) => void }) {
@@ -98,6 +99,7 @@ function App() {
         {section === 'tasks' && <DataTable columns={['任务编号', '样品 ID', '模板 ID', '状态', '创建时间']} rows={tasks.map(x => [x.task_code, String(x.sample_id), String(x.template_id), label(x.status), new Date(x.created_at).toLocaleDateString()])} empty="暂无试验任务" />}
         {section === 'equipment' && <DataTable columns={['设备编号', '设备名称', '状态', '校准到期']} rows={equipment.map(x => [x.equipment_code, x.name, label(x.status), x.calibration_due_at ? new Date(x.calibration_due_at).toLocaleDateString() : '未设置'])} empty="暂无设备" />}
         {section === 'reports' && <DataTable columns={['报告编号', '任务 ID', '版本', '状态', '创建时间']} rows={reports.map(x => [x.report_code, String(x.task_id), `v${x.version}`, label(x.status), new Date(x.created_at).toLocaleDateString()])} empty="暂无报告" />}
+        {section === 'optocouplers' && <OptocouplerWorkspace token={token} canManage={can('ic.manage')} canExecute={can('ic.execute')} />}
         {section === 'quality' && <div className="dashboard-grid"><article className="panel"><div className="panel-head"><div><h2>不符合项</h2><p>纠正与预防措施跟踪</p></div></div><DataTable columns={['编号', '标题', '状态', '创建时间']} rows={ncs.map(x => [x.nc_code, x.title, label(x.status), new Date(x.created_at).toLocaleDateString()])} empty="暂无不符合项" /></article><article className="panel"><div className="panel-head"><div><h2>原始数据</h2><p>检测记录数量 {rawData.length}</p></div></div><DataTable columns={['记录 ID', '任务 ID', '类型', '记录时间']} rows={rawData.slice(0, 8).map(x => [String(x.id), String(x.task_id), x.record_type, new Date(x.recorded_at).toLocaleString()])} empty="暂无原始数据" /></article></div>}
       </section>
     </main>
@@ -140,6 +142,64 @@ function CreateModal({ section, token, customers, contracts, samples, templates,
     <div className="form-grid">{schema.map(field => <label key={field.key} className={field.type === 'textarea' ? 'wide' : ''}>{field.label}{field.type === 'select' ? <select required={field.required} value={values[field.key] ?? ''} onChange={e => setValues({ ...values, [field.key]: e.target.value })}><option value="">请选择</option>{field.options?.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select> : field.type === 'textarea' ? <textarea required={field.required} value={values[field.key] ?? ''} onChange={e => setValues({ ...values, [field.key]: e.target.value })} /> : <input required={field.required} type={field.type ?? 'text'} min={field.type === 'number' ? '1' : undefined} value={values[field.key] ?? ''} onChange={e => setValues({ ...values, [field.key]: e.target.value })} />}</label>)}</div>
     {error && <p className="error" role="alert">{error}</p>}<div className="modal-actions"><button type="button" className="secondary" onClick={onClose}>取消</button><button className="primary" disabled={busy}>{busy ? '提交中…' : '创建记录'}</button></div>
   </form></div>;
+}
+
+
+type ICProductRow = { id: number; product_code: string; product_name: string; device_family: string; package_type?: string | null; lifecycle_status: string };
+type ICLotRow = { id: number; lot_number: string; product_id: number; quantity: number; sample_stage: string; status: string };
+type OptoTestRow = { id: number; product_id: number; lot_id: number; unit_identifier: string; parameter_code: string; measured_value: number; unit: string; lower_limit?: number | null; upper_limit?: number | null; verdict: string; specification_revision: string; measured_at: string };
+
+function OptocouplerWorkspace({ token, canManage, canExecute }: { token: string; canManage: boolean; canExecute: boolean }) {
+  const [products, setProducts] = useState<ICProductRow[]>([]);
+  const [lots, setLots] = useState<ICLotRow[]>([]);
+  const [records, setRecords] = useState<OptoTestRow[]>([]);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [product, setProduct] = useState({ product_code: '', product_name: '', device_family: 'optocoupler', package_type: 'DIP-4' });
+  const [lot, setLot] = useState({ lot_number: '', product_id: '', quantity: '1', sample_stage: 'package' });
+  const [spec, setSpec] = useState({ product_id: '', specification_revision: 'A', acceptance_limits: '{"CTR":{"unit":"%","lower":50,"upper":600}}' });
+  const [test, setTest] = useState({ product_id: '', lot_id: '', unit_identifier: '', parameter_code: 'CTR', measured_value: '', unit: '%', specification_revision: 'A', method_document_id: '', method_version: '', equipment_id: '' });
+  const [tab, setTab] = useState<'overview' | 'product' | 'lot' | 'spec' | 'test'>('overview');
+
+  async function load() {
+    const results = await Promise.all([
+      api<ICProductRow[]>('/api/ic/products', token),
+      api<ICLotRow[]>('/api/ic/lots', token),
+      api<OptoTestRow[]>('/api/ic/optocouplers/test-records', token),
+    ]);
+    setProducts(results[0]); setLots(results[1]); setRecords(results[2]);
+  }
+  useEffect(() => { load().catch(e => setError(e instanceof Error ? e.message : '加载光耦数据失败')); }, [token]);
+
+  async function submit(path: string, body: Record<string, unknown>) {
+    setBusy(true); setError('');
+    try { await api(path, token, { method: path.includes('/specification') ? 'PUT' : 'POST', body: JSON.stringify(body) }); await load(); setTab('overview'); }
+    catch (e) { setError(e instanceof Error ? e.message : '提交失败'); }
+    finally { setBusy(false); }
+  }
+  const selectedProduct = (id: string) => products.find(x => x.id === Number(id));
+  return <div className="opto-workspace">
+    <div className="opto-tabs">
+      {(['overview','product','lot','spec','test'] as const).map(key => <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>{({overview:'业务总览',product:'产品建档',lot:'批次登记',spec:'规格版本',test:'单颗检测'})[key]}</button>)}
+    </div>
+    {error && <div className="error-banner" role="alert">{error}<button onClick={() => setError('')}>关闭</button></div>}
+    {tab === 'overview' && <>
+      <div className="stats-grid opto-stats"><article className="stat-card"><p>光耦型号</p><strong>{products.length}</strong></article><article className="stat-card"><p>检测批次</p><strong>{lots.length}</strong></article><article className="stat-card"><p>单颗检测记录</p><strong>{records.length}</strong></article><article className="stat-card"><p>检测不合格</p><strong>{records.filter(x => x.verdict === 'fail').length}</strong></article></div>
+      <article className="panel"><div className="panel-head"><div><h2>光耦产品档案</h2><p>产品型号与封装信息</p></div></div><DataTable columns={['型号编码','产品名称','产品族','封装','生命周期']} rows={products.map(x => [x.product_code,x.product_name,x.device_family,x.package_type ?? '—',label(x.lifecycle_status)])} empty="暂无光耦型号，请先进行产品建档" /></article>
+      <article className="panel opto-panel"><div className="panel-head"><div><h2>最近单颗检测</h2><p>依据产品规格修订版保存检测限值</p></div></div><DataTable columns={['批次 ID','单颗编号','参数','实测值','单位','规格版本','判定']} rows={records.slice(0,20).map(x => [String(x.lot_id),x.unit_identifier,x.parameter_code,String(x.measured_value),x.unit,x.specification_revision,label(x.verdict)])} empty="暂无检测记录" /></article>
+    </>}
+    {tab === 'product' && <article className="panel opto-form"><h2>光耦产品建档</h2><p className="muted">先建立产品型号，再登记生产批次和规格版本。</p><div className="form-grid">
+      <label>产品型号编码<input value={product.product_code} onChange={e=>setProduct({...product,product_code:e.target.value})}/></label><label>产品名称<input value={product.product_name} onChange={e=>setProduct({...product,product_name:e.target.value})}/></label><label>产品族<input value={product.device_family} onChange={e=>setProduct({...product,device_family:e.target.value})}/></label><label>封装类型<input value={product.package_type} onChange={e=>setProduct({...product,package_type:e.target.value})}/></label>
+    </div><button className="primary" disabled={!canManage || busy || !product.product_code || !product.product_name} onClick={()=>submit('/api/ic/products',{...product,lifecycle_status:'production'})}>保存产品</button>{!canManage && <p className="muted">当前账号没有产品管理权限。</p>}</article>}
+    {tab === 'lot' && <article className="panel opto-form"><h2>光耦批次登记</h2><div className="form-grid">
+      <label>产品型号<select value={lot.product_id} onChange={e=>setLot({...lot,product_id:e.target.value})}><option value="">请选择产品</option>{products.map(x=><option key={x.id} value={x.id}>{x.product_code} — {x.product_name}</option>)}</select></label><label>批次号<input value={lot.lot_number} onChange={e=>setLot({...lot,lot_number:e.target.value})}/></label><label>数量<input type="number" min="1" value={lot.quantity} onChange={e=>setLot({...lot,quantity:e.target.value})}/></label><label>样品阶段<select value={lot.sample_stage} onChange={e=>setLot({...lot,sample_stage:e.target.value})}><option value="package">封装成品</option><option value="engineering_sample">工程样品</option><option value="production_sample">量产样品</option><option value="wafer">晶圆</option></select></label>
+    </div><button className="primary" disabled={!canManage || busy || !lot.product_id || !lot.lot_number} onClick={()=>submit('/api/ic/lots',{...lot,product_id:Number(lot.product_id),quantity:Number(lot.quantity),traceability_data:{}})}>登记批次</button></article>}
+    {tab === 'spec' && <article className="panel opto-form"><h2>产品规格版本</h2><p className="muted">规格版本一经创建不可覆盖。请将经批准的判定限值以 JSON 格式录入。</p><div className="form-grid"><label>产品型号<select value={spec.product_id} onChange={e=>setSpec({...spec,product_id:e.target.value})}><option value="">请选择产品</option>{products.map(x=><option key={x.id} value={x.id}>{x.product_code}</option>)}</select></label><label>规格修订号<input value={spec.specification_revision} onChange={e=>setSpec({...spec,specification_revision:e.target.value})}/></label><label className="wide">判定限值 JSON<textarea rows={5} value={spec.acceptance_limits} onChange={e=>setSpec({...spec,acceptance_limits:e.target.value})}/></label></div><button className="primary" disabled={!canManage || busy || !spec.product_id} onClick={()=>{try{submit('/api/ic/optocouplers/'+spec.product_id+'/specification',{specification_revision:spec.specification_revision,acceptance_limits:JSON.parse(spec.acceptance_limits)});}catch{setError('判定限值 JSON 格式错误');}}}>创建规格修订版</button></article>}
+    {tab === 'test' && <article className="panel opto-form"><h2>光耦单颗检测录入</h2><p className="muted">系统根据指定产品规格版本自动取得限值并判定，检测人员不能自行修改限值。</p><div className="form-grid">
+      <label>产品型号<select value={test.product_id} onChange={e=>setTest({...test,product_id:e.target.value,lot_id:''})}><option value="">请选择产品</option>{products.map(x=><option key={x.id} value={x.id}>{x.product_code}</option>)}</select></label><label>批次<select value={test.lot_id} onChange={e=>setTest({...test,lot_id:e.target.value})}><option value="">请选择批次</option>{lots.filter(x=>x.product_id===Number(test.product_id)).map(x=><option key={x.id} value={x.id}>{x.lot_number}</option>)}</select></label><label>单颗编号<input value={test.unit_identifier} onChange={e=>setTest({...test,unit_identifier:e.target.value})}/></label><label>检测参数<input value={test.parameter_code} onChange={e=>setTest({...test,parameter_code:e.target.value.toUpperCase()})}/></label><label>实测值<input type="number" step="any" value={test.measured_value} onChange={e=>setTest({...test,measured_value:e.target.value})}/></label><label>单位<input value={test.unit} onChange={e=>setTest({...test,unit:e.target.value})}/></label><label>规格修订号<input value={test.specification_revision} onChange={e=>setTest({...test,specification_revision:e.target.value})}/></label><label>受控方法文件 ID<input type="number" value={test.method_document_id} onChange={e=>setTest({...test,method_document_id:e.target.value})}/></label><label>方法版本<input value={test.method_version} onChange={e=>setTest({...test,method_version:e.target.value})}/></label><label>设备 ID（可选）<input type="number" value={test.equipment_id} onChange={e=>setTest({...test,equipment_id:e.target.value})}/></label>
+    </div><button className="primary" disabled={!canExecute || busy || !test.product_id || !test.lot_id || !test.unit_identifier || !test.method_document_id || !test.method_version || !test.measured_value} onClick={()=>submit('/api/ic/optocouplers/test-records',{product_id:Number(test.product_id),lot_id:Number(test.lot_id),unit_identifier:test.unit_identifier,parameter_code:test.parameter_code,measured_value:Number(test.measured_value),unit:test.unit,specification_revision:test.specification_revision,method_document_id:Number(test.method_document_id),method_version:test.method_version,equipment_id:test.equipment_id?Number(test.equipment_id):null,test_conditions:{}})}>提交检测结果</button></article>}
+    <div className="panel opto-panel"><div className="panel-head"><div><h2>批次追溯</h2><p>产品型号与生产批次关联</p></div></div><DataTable columns={['批次号','产品 ID','数量','阶段','状态']} rows={lots.map(x=>[x.lot_number,String(x.product_id),String(x.quantity),label(x.sample_stage),label(x.status)])} empty="暂无批次" /></div>
+  </div>;
 }
 
 export default App;
