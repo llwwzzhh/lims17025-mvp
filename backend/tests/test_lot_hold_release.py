@@ -3,7 +3,7 @@ import unittest
 
 from fastapi import HTTPException
 
-from app.api.semiconductor import _validate_lot_hold_release
+from app.api.semiconductor import LotHoldRequest, LotReleaseRequest, _validate_lot_hold_release
 
 
 class LotHoldReleaseTests(unittest.TestCase):
@@ -38,6 +38,14 @@ class LotHoldReleaseTests(unittest.TestCase):
                 nc_closed_by=9, actor_id=9, nc_created_by=7,
             )
         self.assertEqual(ctx.exception.status_code, 403)
+
+    def test_hold_request_rejects_whitespace_reason(self):
+        with self.assertRaises(ValueError):
+            LotHoldRequest(nonconformity_id=1, reason="     ")
+
+    def test_release_request_rejects_whitespace_reason(self):
+        with self.assertRaises(ValueError):
+            LotReleaseRequest(reason="     ")
 
     def test_independent_quality_approver_can_release(self):
         _validate_lot_hold_release(
