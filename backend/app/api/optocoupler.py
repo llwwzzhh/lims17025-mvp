@@ -6,7 +6,7 @@ import math
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,7 +20,7 @@ from app.models.core import ControlledDocument, Equipment
 from app.models.identity import User
 from app.models.quality import Nonconformity
 from app.models.semiconductor import ICProduct, ICLot
-from app.models.optocoupler import ICOptocouplerSpecification, ICOptocouplerTestRecord, ICOptocouplerRetest
+from app.models.optocoupler import ICOptocouplerSpecification, ICOptocouplerTestRecord, ICOptocouplerRetest, ICOptocouplerReport
 
 router = APIRouter(prefix="/api/ic/optocouplers", tags=["optocouplers"])
 
@@ -617,4 +617,383 @@ async def export_optocoupler_tests(
         iter([output.getvalue()]),
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="optocoupler-test-records.csv"'},
+    )
+
+
+class OptocouplerReportCreate(BaseModel):
+    report_code: str = Field(min_length=3, max_length=80)
+    specification_revision: str = Field(min_length=1, max_length=40)
+
+
+class OptocouplerReportRevision(BaseModel):
+    revision_reason: str = Field(min_length=5, max_length=2000)
+
+    @model_validator(mode="after")
+    def nonblank_reason(self):
+        if len(self.revision_reason.strip()) < 5:
+            raise ValueError("A meaningful report revision reason is required")
+        return self
+
+
+def _report_view(item: ICOptocouplerReport) -> dict[str, Any]:
+    return {
+        "id": item.id,
+        "report_code": item.report_code,
+        "version": item.version,
+        "product_id": item.product_id,
+        "lot_id": item.lot_id,
+        "specification_revision": item.specification_revision,
+        "status": item.status,
+        "content": item.content,
+        "revision_reason": item.revision_reason,
+        "created_by": item.created_by,
+        "technical_reviewed_by": item.technical_reviewed_by,
+        "technical_reviewed_at": item.technical_reviewed_at,
+        "approved_by": item.approved_by,
+        "approved_at": item.approved_at,
+        "created_at": item.created_at,
+    }
+
+
+async def _build_optocoupler_report_snapshot(
+    db: AsyncSession, *, lot_id: int, specification_revision: str
+) -> tuple[ICLot, ICProduct, ICOptocouplerSpecification, dict[str, Any]]:
+    lot = await db.get(ICLot, lot_id)
+    if lot is None:
+        raise HTTPException(404, "Optocoupler lot not found")
+    if lot.status == "hold":
+        raise HTTPException(409, "A quality-held lot cannot generate a formal report")
+    if lot.status not in {"tested", "released"}:
+        raise HTTPException(409, "The lot must complete manual test coverage before report generation")
+    product = await db.get(ICProduct, lot.product_id)
+    if product is None:
+        raise HTTPException(409, "Lot product record is missing")
+    spec = await db.scalar(select(ICOptocouplerSpecification).where(
+        ICOptocouplerSpecification.product_id == lot.product_id,
+        ICOptocouplerSpecification.specification_revision == specification_revision,
+        ICOptocouplerSpecification.status == "approved",
+    ))
+    if spec is None:
+        raise HTTPException(409, "The report must reference an approved product specification revision")
+    if spec.required_sample_quantity < 1 or not spec.required_test_parameters:
+        raise HTTPException(409, "The approved specification has no valid sampling plan")
+    if spec.required_sample_quantity > lot.quantity:
+        raise HTTPException(409, "The approved sample quantity exceeds the lot quantity")
+
+    records = list((await db.scalars(
+        select(ICOptocouplerTestRecord)
+        .where(
+            ICOptocouplerTestRecord.lot_id == lot.id,
+            ICOptocouplerTestRecord.specification_revision == spec.specification_revision,
+        )
+        .order_by(ICOptocouplerTestRecord.unit_identifier, ICOptocouplerTestRecord.parameter_code, ICOptocouplerTestRecord.measured_at, ICOptocouplerTestRecord.id)
+    )).all())
+    coverage: dict[str, set[str]] = {}
+    for record in records:
+        coverage.setdefault(record.unit_identifier, set()).add(record.parameter_code.strip().upper())
+    complete_units = _validate_manual_test_coverage(
+        required_parameters=spec.required_test_parameters,
+        required_sample_quantity=spec.required_sample_quantity,
+        unit_parameter_codes=coverage,
+    )
+    if not records:
+        raise HTTPException(409, "No optocoupler test records exist for this lot and specification revision")
+
+    observations = []
+    for record in records:
+        method = await db.get(ControlledDocument, record.method_document_id)
+        equipment = await db.get(Equipment, record.equipment_id) if record.equipment_id else None
+        observations.append({
+            "record_id": record.id,
+            "unit_identifier": record.unit_identifier,
+            "parameter_code": record.parameter_code,
+            "measured_value": record.measured_value,
+            "unit": record.unit,
+            "lower_limit": record.lower_limit,
+            "upper_limit": record.upper_limit,
+            "verdict": record.verdict,
+            "test_conditions": record.test_conditions or {},
+            "method_document_id": record.method_document_id,
+            "method_code": method.document_code if method else None,
+            "method_title": method.title if method else None,
+            "method_version": record.method_version,
+            "equipment_id": record.equipment_id,
+            "equipment_code": equipment.equipment_code if equipment else None,
+            "equipment_name": equipment.name if equipment else None,
+            "recorded_by": record.recorded_by,
+            "measured_at": record.measured_at.isoformat() if record.measured_at else None,
+        })
+
+    retest_links = list((await db.scalars(
+        select(ICOptocouplerRetest)
+        .where(ICOptocouplerRetest.original_test_record_id.in_([r.id for r in records]))
+        .order_by(ICOptocouplerRetest.created_at, ICOptocouplerRetest.id)
+    )).all())
+    retests = [{
+        "original_test_record_id": item.original_test_record_id,
+        "retest_test_record_id": item.retest_test_record_id,
+        "reason": item.reason,
+        "initiated_by": item.initiated_by,
+        "created_at": item.created_at.isoformat() if item.created_at else None,
+    } for item in retest_links]
+
+    verdict_counts = {
+        "total": len(records),
+        "pass": sum(1 for r in records if r.verdict == "pass"),
+        "fail": sum(1 for r in records if r.verdict == "fail"),
+    }
+    snapshot = {
+        "report_type": "optocoupler_lot_test_report",
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "product": {
+            "id": product.id, "product_code": product.product_code,
+            "product_name": product.product_name, "device_family": product.device_family,
+            "package_type": product.package_type, "datasheet_revision": product.datasheet_revision,
+        },
+        "lot": {
+            "id": lot.id, "lot_number": lot.lot_number, "quantity": lot.quantity,
+            "sample_stage": lot.sample_stage, "wafer_lot": lot.wafer_lot,
+            "assembly_lot": lot.assembly_lot, "wafer_id": lot.wafer_id,
+            "received_at": lot.received_at.isoformat() if lot.received_at else None,
+            "status_at_report_creation": lot.status,
+        },
+        "specification": {
+            "revision": spec.specification_revision,
+            "acceptance_limits": spec.acceptance_limits,
+            "required_test_parameters": spec.required_test_parameters,
+            "required_sample_quantity": spec.required_sample_quantity,
+        },
+        "sampling": {
+            "complete_unit_count": complete_units,
+            "required_unit_count": spec.required_sample_quantity,
+            "required_parameters": spec.required_test_parameters,
+        },
+        "summary": verdict_counts,
+        "observations": observations,
+        "retests": retests,
+        "limitations": [
+            "This report snapshot contains the recorded measurements supplied to the LIMS.",
+            "Sampling-plan coverage is not a substitute for customer-specific sampling approval or product qualification.",
+            "The report does not independently establish ISO/IEC 17025 or CNAS conformity."
+        ],
+    }
+    return lot, product, spec, snapshot
+
+
+@router.post("/reports", status_code=201)
+async def create_optocoupler_report(
+    payload: OptocouplerReportCreate,
+    actor: Annotated[User, Depends(require_permission("reports.create"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    existing = await db.scalar(select(ICOptocouplerReport.id).where(ICOptocouplerReport.report_code == payload.report_code))
+    if existing is not None:
+        raise HTTPException(409, "Report code already exists; use the revision endpoint for an existing report")
+    lot, product, spec, snapshot = await _build_optocoupler_report_snapshot(
+        db, lot_id=payload.lot_id if hasattr(payload, "lot_id") else 0,
+        specification_revision=payload.specification_revision,
+    )
+    item = ICOptocouplerReport(
+        report_code=payload.report_code, version=1, product_id=product.id, lot_id=lot.id,
+        specification_revision=spec.specification_revision, content=snapshot, created_by=actor.id,
+    )
+    db.add(item)
+    await db.flush()
+    await write_audit(
+        db, actor_user_id=actor.id, action="ic.optocoupler.report.create",
+        entity_type="ic_optocoupler_report", entity_id=str(item.id),
+        details={"report_code": item.report_code, "version": item.version, "lot_id": lot.id, "record_count": snapshot["summary"]["total"]},
+    )
+    await db.commit()
+    await db.refresh(item)
+    return _report_view(item)
+
+
+@router.get("/reports")
+async def list_optocoupler_reports(
+    _: Annotated[User, Depends(require_permission("reports.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    items = list((await db.scalars(
+        select(ICOptocouplerReport).order_by(ICOptocouplerReport.created_at.desc(), ICOptocouplerReport.id.desc()).limit(500)
+    )).all())
+    return [_report_view(item) for item in items]
+
+
+@router.get("/reports/{report_id}")
+async def get_optocoupler_report(
+    report_id: int,
+    _: Annotated[User, Depends(require_permission("reports.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    item = await db.get(ICOptocouplerReport, report_id)
+    if item is None:
+        raise HTTPException(404, "Optocoupler report not found")
+    return _report_view(item)
+
+
+@router.post("/reports/{report_id}/technical-review")
+async def technical_review_optocoupler_report(
+    report_id: int,
+    actor: Annotated[User, Depends(require_permission("reports.review"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    item = await db.get(ICOptocouplerReport, report_id)
+    if item is None:
+        raise HTTPException(404, "Optocoupler report not found")
+    if item.status != "draft":
+        raise HTTPException(409, "Only draft reports can enter technical review")
+    if item.created_by == actor.id:
+        raise HTTPException(403, "Report author cannot technically review their own report")
+    item.status = "technical_reviewed"
+    item.technical_reviewed_by = actor.id
+    item.technical_reviewed_at = datetime.now(timezone.utc)
+    await write_audit(
+        db, actor_user_id=actor.id, action="ic.optocoupler.report.technical_review",
+        entity_type="ic_optocoupler_report", entity_id=str(item.id),
+        details={"report_code": item.report_code, "version": item.version},
+    )
+    await db.commit()
+    await db.refresh(item)
+    return _report_view(item)
+
+
+@router.post("/reports/{report_id}/approve")
+async def approve_optocoupler_report(
+    report_id: int,
+    actor: Annotated[User, Depends(require_permission("reports.approve"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    item = await db.get(ICOptocouplerReport, report_id)
+    if item is None:
+        raise HTTPException(404, "Optocoupler report not found")
+    if item.status != "technical_reviewed" or item.technical_reviewed_by is None:
+        raise HTTPException(409, "Technical review must be completed before final approval")
+    if actor.id in {item.created_by, item.technical_reviewed_by}:
+        raise HTTPException(403, "Final approver must be independent of report author and technical reviewer")
+    item.status = "approved"
+    item.approved_by = actor.id
+    item.approved_at = datetime.now(timezone.utc)
+    await write_audit(
+        db, actor_user_id=actor.id, action="ic.optocoupler.report.approve",
+        entity_type="ic_optocoupler_report", entity_id=str(item.id),
+        details={"report_code": item.report_code, "version": item.version},
+    )
+    await db.commit()
+    await db.refresh(item)
+    return _report_view(item)
+
+
+@router.post("/reports/{report_id}/revisions", status_code=201)
+async def revise_optocoupler_report(
+    report_id: int,
+    payload: OptocouplerReportRevision,
+    actor: Annotated[User, Depends(require_permission("reports.create"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    original = await db.get(ICOptocouplerReport, report_id)
+    if original is None:
+        raise HTTPException(404, "Optocoupler report not found")
+    if original.status != "approved":
+        raise HTTPException(409, "Only approved reports can be revised")
+    latest_version = await db.scalar(
+        select(func.max(ICOptocouplerReport.version)).where(ICOptocouplerReport.report_code == original.report_code)
+    )
+    _, _, spec, snapshot = await _build_optocoupler_report_snapshot(
+        db, lot_id=original.lot_id, specification_revision=original.specification_revision,
+    )
+    item = ICOptocouplerReport(
+        report_code=original.report_code, version=(latest_version or original.version) + 1,
+        product_id=original.product_id, lot_id=original.lot_id,
+        specification_revision=spec.specification_revision, status="draft",
+        content=snapshot, revision_reason=payload.revision_reason.strip(), created_by=actor.id,
+    )
+    db.add(item)
+    await db.flush()
+    await write_audit(
+        db, actor_user_id=actor.id, action="ic.optocoupler.report.revision.create",
+        entity_type="ic_optocoupler_report", entity_id=str(item.id),
+        details={"report_code": item.report_code, "version": item.version, "previous_report_id": original.id, "reason": item.revision_reason},
+    )
+    await db.commit()
+    await db.refresh(item)
+    return _report_view(item)
+
+
+@router.get("/reports/{report_id}/pdf")
+async def download_optocoupler_report_pdf(
+    report_id: int,
+    actor: Annotated[User, Depends(require_permission("reports.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    from xml.sax.saxutils import escape
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+    from reportlab.lib.units import mm
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+    item = await db.get(ICOptocouplerReport, report_id)
+    if item is None:
+        raise HTTPException(404, "Optocoupler report not found")
+    pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle("CJKTitle", parent=styles["Title"], fontName="STSong-Light", fontSize=17, leading=22)
+    body_style = ParagraphStyle("CJKBody", parent=styles["BodyText"], fontName="STSong-Light", fontSize=8, leading=11)
+    heading_style = ParagraphStyle("CJKHeading", parent=styles["Heading2"], fontName="STSong-Light", fontSize=11, leading=15)
+    data = item.content
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(buffer, pagesize=landscape(A4), rightMargin=12*mm, leftMargin=12*mm, topMargin=12*mm, bottomMargin=12*mm)
+    story = [
+        Paragraph("光电耦合器产品检测报告", title_style),
+        Paragraph(f"报告编号：{escape(item.report_code)}　版本：v{item.version}　状态：{escape(item.status)}", body_style),
+        Spacer(1, 5*mm),
+        Paragraph("一、产品与批次信息", heading_style),
+    ]
+    product = data.get("product", {})
+    lot = data.get("lot", {})
+    spec = data.get("specification", {})
+    summary = data.get("summary", {})
+    info_rows = [
+        ["产品型号", product.get("product_code", ""), "产品名称", product.get("product_name", "")],
+        ["产品系列", product.get("device_family", ""), "封装", product.get("package_type") or ""],
+        ["批次号", lot.get("lot_number", ""), "数量", str(lot.get("quantity", ""))],
+        ["晶圆批次", lot.get("wafer_lot") or "", "封装批次", lot.get("assembly_lot") or ""],
+        ["规格版本", spec.get("revision", ""), "批次阶段", lot.get("sample_stage", "")],
+        ["抽样计划", f"{data.get('sampling', {}).get('complete_unit_count', 0)}/{data.get('sampling', {}).get('required_unit_count', 0)} 颗完整样本", "必测参数", ", ".join(spec.get("required_test_parameters", []))],
+    ]
+    info_table = Table([[Paragraph(escape(str(cell)), body_style) for cell in row] for row in info_rows], colWidths=[24*mm, 78*mm, 24*mm, 125*mm])
+    info_table.setStyle(TableStyle([("GRID",(0,0),(-1,-1),0.35,colors.grey),("BACKGROUND",(0,0),(0,-1),colors.whitesmoke),("BACKGROUND",(2,0),(2,-1),colors.whitesmoke),("VALIGN",(0,0),(-1,-1),"TOP")]))
+    story += [info_table, Spacer(1, 4*mm), Paragraph("二、检测结果明细", heading_style)]
+    rows = [["单颗编号", "参数", "实测值", "单位", "下限", "上限", "判定", "测试条件", "方法 / 版本", "设备"]]
+    for obs in data.get("observations", []):
+        condition_text = "; ".join(f"{k}={v}" for k, v in (obs.get("test_conditions") or {}).items())
+        method_text = f"{obs.get('method_code') or obs.get('method_document_id')} / {obs.get('method_version') or ''}"
+        equipment_text = obs.get("equipment_code") or "未关联"
+        row = [obs.get("unit_identifier", ""), obs.get("parameter_code", ""), str(obs.get("measured_value", "")), obs.get("unit", ""), str(obs.get("lower_limit") if obs.get("lower_limit") is not None else ""), str(obs.get("upper_limit") if obs.get("upper_limit") is not None else ""), obs.get("verdict", ""), condition_text, method_text, equipment_text]
+        rows.append([Paragraph(escape(str(cell)), body_style) for cell in row])
+    result_table = Table(rows, repeatRows=1, colWidths=[24*mm, 17*mm, 18*mm, 12*mm, 14*mm, 14*mm, 13*mm, 53*mm, 35*mm, 28*mm])
+    result_table.setStyle(TableStyle([("GRID",(0,0),(-1,-1),0.25,colors.grey),("BACKGROUND",(0,0),(-1,0),colors.lightgrey),("VALIGN",(0,0),(-1,-1),"TOP"),("FONTSIZE",(0,0),(-1,-1),7)]))
+    story += [result_table, Spacer(1, 4*mm), Paragraph("三、汇总", heading_style)]
+    story.append(Paragraph(f"记录总数：{summary.get('total', 0)}　PASS：{summary.get('pass', 0)}　FAIL：{summary.get('fail', 0)}", body_style))
+    story.append(Paragraph("四、复测关联", heading_style))
+    for link in data.get("retests", []):
+        story.append(Paragraph(escape(f"初测记录 #{link.get('original_test_record_id')} → 复测记录 #{link.get('retest_test_record_id')}；原因：{link.get('reason')}"), body_style))
+    story.append(Paragraph("五、审批记录", heading_style))
+    story.append(Paragraph(f"编制人 ID：{item.created_by}；技术审核人 ID：{item.technical_reviewed_by or '待审核'}；批准人 ID：{item.approved_by or '待批准'}", body_style))
+    story.append(Paragraph("说明：本报告为 LIMS 记录快照；检测方法、抽样方案和判定标准应以受控文件及客户要求为准。", body_style))
+    doc.build(story)
+    pdf = buffer.getvalue()
+    await write_audit(
+        db, actor_user_id=actor.id, action="ic.optocoupler.report.pdf_export",
+        entity_type="ic_optocoupler_report", entity_id=str(item.id),
+        details={"report_code": item.report_code, "version": item.version, "status": item.status},
+    )
+    await db.commit()
+    safe_code = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in item.report_code)
+    return Response(
+        content=pdf, media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{safe_code}-v{item.version}.pdf"'},
     )
