@@ -8,7 +8,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import case, func, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.personnel import require_current_authorization
@@ -260,6 +260,20 @@ async def optocoupler_test_statistics(
         func.count(ICOptocouplerTestRecord.id).label("total_count"),
         func.sum(case((ICOptocouplerTestRecord.verdict == "pass", 1), else_=0)).label("pass_count"),
         func.sum(case((ICOptocouplerTestRecord.verdict == "fail", 1), else_=0)).label("fail_count"),
+        func.sum(case((and_(
+            ICOptocouplerTestRecord.lower_limit.is_not(None),
+            ICOptocouplerTestRecord.measured_value < ICOptocouplerTestRecord.lower_limit,
+        ), 1), else_=0)).label("below_limit_count"),
+        func.sum(case((and_(
+            ICOptocouplerTestRecord.upper_limit.is_not(None),
+            ICOptocouplerTestRecord.measured_value > ICOptocouplerTestRecord.upper_limit,
+        ), 1), else_=0)).label("above_limit_count"),
+        func.sum(case((and_(
+            or_(ICOptocouplerTestRecord.lower_limit.is_(None),
+                ICOptocouplerTestRecord.measured_value >= ICOptocouplerTestRecord.lower_limit),
+            or_(ICOptocouplerTestRecord.upper_limit.is_(None),
+                ICOptocouplerTestRecord.measured_value <= ICOptocouplerTestRecord.upper_limit),
+        ), 1), else_=0)).label("within_limit_count"),
         func.avg(ICOptocouplerTestRecord.measured_value).label("mean_value"),
         func.min(ICOptocouplerTestRecord.measured_value).label("min_value"),
         func.max(ICOptocouplerTestRecord.measured_value).label("max_value"),
