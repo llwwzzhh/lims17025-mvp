@@ -178,7 +178,7 @@ function CreateModal({ section, token, customers, contracts, samples, templates,
 
 
 type ICProductRow = { id: number; product_code: string; product_name: string; device_family: string; package_type?: string | null; lifecycle_status: string };
-type ICLotRow = { id: number; lot_number: string; product_id: number; quantity: number; sample_stage: string; status: string };
+type ICLotRow = { id: number; lot_number: string; product_id: number; quantity: number; sample_stage: string; status: string; hold_nc_id?: number | null; hold_reason?: string | null; held_at?: string | null; hold_previous_status?: string | null; release_reason?: string | null; released_at?: string | null };
 type OptoTestRow = { id: number; product_id: number; lot_id: number; unit_identifier: string; parameter_code: string; measured_value: number; unit: string; lower_limit?: number | null; upper_limit?: number | null; verdict: string; specification_revision: string; measured_at: string };
 type OptoRetestRow = { id: number; original_test_record_id: number; retest_test_record_id: number; reason: string; initiated_by: number; created_at: string };
 type OptoStatisticRow = { product_id: number; lot_id: number; parameter_code: string; specification_revision: string; unit: string; total_count: number; pass_count: number; fail_count: number; below_limit_count: number; within_limit_count: number; above_limit_count: number; mean_value: number; min_value: number; max_value: number; yield_percent: number };
@@ -406,7 +406,7 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
         <button className="primary" disabled={!canManageQuality || busy || !holdForm.lot_id || !holdForm.nonconformity_id || holdForm.reason.trim().length<5} onClick={placeLotHold}>执行批次 HOLD</button>
         {!canManageQuality && <p className="muted">需要质量异常管理权限才能冻结或解冻批次。</p>}
         <h3>批次状态与解冻</h3>
-        <DataTable columns={['批次号','状态','冻结关联异常','冻结原因','冻结时间','解冻操作']} rows={lots.map(x=>[x.lot_number,label(x.status),x.status==='hold' ? (qualityNcs.find(n=>n.id===Number((x as any).hold_nc_id))?.nc_code ?? '已关联异常') : '—',x.status==='hold' ? ((x as any).hold_reason ?? '—') : '—',x.status==='hold' && (x as any).held_at ? new Date((x as any).held_at).toLocaleString() : '—',x.status==='hold' ? '需完成异常关闭后在下方输入依据' : '—'])} empty="暂无批次"/>
+        <DataTable columns={['批次号','状态','冻结关联异常','冻结原因','冻结时间','解冻操作']} rows={lots.map(x=>[x.lot_number,label(x.status),x.status==='hold' ? (qualityNcs.find(n=>n.id===Number(x.hold_nc_id))?.nc_code ?? '已关联异常') : '—',x.status==='hold' ? (x.hold_reason ?? '—') : '—',x.status==='hold' && x.held_at ? new Date((x as any).held_at).toLocaleString() : '—',x.status==='hold' ? '需完成异常关闭后在下方输入依据' : '—'])} empty="暂无批次"/>
         {lots.filter(x=>x.status==='hold').map(x=><div className="form-grid" key={x.id} style={{marginTop:12}}><label>解冻批次 {x.lot_number}<input value={releaseReason} onChange={e=>setReleaseReason(e.target.value)} placeholder="填写质量审核依据"/></label><button className="secondary" disabled={!canManageQuality || busy || releaseReason.trim().length<5} onClick={()=>releaseLotHold(x.id)}>审核解冻</button></div>)}
       </article>
     </div>}
