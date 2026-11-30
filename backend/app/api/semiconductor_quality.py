@@ -1,0 +1,284 @@
+"""IC reliability, manual electrical test, package inspection and FA workflows."""
+from datetime import datetime, timezone
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.personnel import require_current_authorization
+from app.core.audit import write_audit
+from app.core.security import require_permission
+from app.db import get_db
+from app.models.core import ControlledDocument, Equipment
+from app.models.identity import User
+from app.models.semiconductor import ICProduct, ICLot, ICTestRun
+from app.models.semiconductor_quality import ICReliabilityStudy, ICReliabilityObservation, ICElectricalMeasurement, ICPackageInspection, ICFailureAnalysisCase
+
+router = APIRouter(prefix="/api/ic/quality", tags=["IC quality"])
+
+
+class ReliabilityStudyCreate(BaseModel):
+    study_number: str = Field(min_length=1, max_length=100)
+    product_id: int
+    lot_id: int
+    test_standard: str = Field(min_length=1, max_length=120)
+    test_type: str = Field(min_length=1, max_length=60)
+    sample_quantity: int = Field(gt=0)
+    stress_conditions: dict[str, Any] = Field(default_factory=dict)
+    planned_duration_hours: float = Field(gt=0)
+    equipment_id: int | None = None
+    method_document_id: int
+    method_version: str
+
+
+class ReliabilityObservationCreate(BaseModel):
+    observation_time_hours: float = Field(ge=0)
+    unit_identifier: str
+    result: str = Field(pattern="^(pass|fail|invalid)$")
+    measurements: dict[str, Any] = Field(default_factory=dict)
+    notes: str | None = None
+
+
+class ElectricalMeasurementCreate(BaseModel):
+    product_id: int
+    lot_id: int | None = None
+    unit_identifier: str
+    parameter_code: str
+    parameter_name: str
+    measured_value: float
+    unit: str
+    lower_limit: float | None = None
+    upper_limit: float | None = None
+    test_conditions: dict[str, Any] = Field(default_factory=dict)
+    equipment_id: int | None = None
+    method_document_id: int | None = None
+    method_version: str | None = None
+
+
+class PackageInspectionCreate(BaseModel):
+    product_id: int
+    lot_id: int
+    unit_identifier: str
+    package_type: str
+    inspection_item: str
+    result: str = Field(pattern="^(pass|fail|conditional|not_applicable)$")
+    defect_code: str | None = None
+    evidence_reference: str | None = None
+    inspection_data: dict[str, Any] = Field(default_factory=dict)
+    disposition: str = Field(default="pending", pattern="^(pending|accept|reject|rework|use_as_is)$")
+
+
+class FailureCaseCreate(BaseModel):
+    case_number: str
+    product_id: int
+    lot_id: int | None = None
+    unit_identifier: str
+    source_test_run_id: int | None = None
+    failure_symptom: str
+    owner_user_id: int | None = None
+
+
+class FailureCaseUpdate(BaseModel):
+    failure_mode: str | None = None
+    analysis_method: str | None = None
+    root_cause: str | None = None
+    corrective_action: str | None = None
+    evidence_references: list[str] | None = None
+    owner_user_id: int | None = None
+
+
+async def _active_method(db: AsyncSession, document_id: int, version: str) -> ControlledDocument:
+    method = await db.get(ControlledDocument, document_id)
+    if method is None or method.status != "active" or method.current_version != version:
+        raise HTTPException(409, "An active controlled method with the exact current version is required")
+    return method
+
+
+async def _check_equipment(db: AsyncSession, equipment_id: int | None) -> Equipment | None:
+    if equipment_id is None:
+        return None
+    equipment = await db.get(Equipment, equipment_id)
+    now = datetime.now(timezone.utc)
+    due = equipment.calibration_due_at if equipment else None
+    maintenance = equipment.maintenance_due_at if equipment else None
+    if due is not None and due.tzinfo is None:
+        due = due.replace(tzinfo=timezone.utc)
+    if maintenance is not None and maintenance.tzinfo is None:
+        maintenance = maintenance.replace(tzinfo=timezone.utc)
+    if equipment is None or equipment.status != "available" or due is None or due < now or (maintenance and maintenance < now):
+        raise HTTPException(409, "Equipment is unavailable, uncalibrated or overdue")
+    return equipment
+
+
+@router.post("/reliability-studies", status_code=201)
+async def create_reliability_study(payload: ReliabilityStudyCreate, actor: Annotated[User, Depends(require_permission("ic.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    product, lot = await db.get(ICProduct, payload.product_id), await db.get(ICLot, payload.lot_id)
+    if product is None or lot is None or lot.product_id != product.id:
+        raise HTTPException(422, "Reliability study product and lot must match")
+    method = await _active_method(db, payload.method_document_id, payload.method_version)
+    await _check_equipment(db, payload.equipment_id)
+    item = ICReliabilityStudy(**payload.model_dump(), status="planned", created_by=actor.id)
+    db.add(item)
+    await db.flush()
+    await write_audit(db, actor_user_id=actor.id, action="ic.reliability.create", entity_type="ic_reliability_study", entity_id=str(item.id), details={"method": method.document_code})
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.get("/reliability-studies")
+async def list_reliability_studies(_: Annotated[User, Depends(require_permission("ic.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    return list((await db.scalars(select(ICReliabilityStudy).order_by(ICReliabilityStudy.id.desc()).limit(500))).all())
+
+
+@router.post("/reliability-studies/{study_id}/start")
+async def start_reliability_study(study_id: int, actor: Annotated[User, Depends(require_permission("ic.execute"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    item = await db.get(ICReliabilityStudy, study_id)
+    if item is None:
+        raise HTTPException(404, "Reliability study not found")
+    if item.status != "planned":
+        raise HTTPException(409, "Only planned studies can be started")
+    method = await _active_method(db, item.method_document_id, item.method_version)
+    await require_current_authorization(db, user_id=actor.id, test_type="reliability", method_code=method.document_code)
+    await _check_equipment(db, item.equipment_id)
+    item.status, item.started_at = "in_progress", datetime.now(timezone.utc)
+    await write_audit(db, actor_user_id=actor.id, action="ic.reliability.start", entity_type="ic_reliability_study", entity_id=str(item.id))
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.post("/reliability-studies/{study_id}/observations", status_code=201)
+async def add_reliability_observation(study_id: int, payload: ReliabilityObservationCreate, actor: Annotated[User, Depends(require_permission("ic.execute"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    study = await db.get(ICReliabilityStudy, study_id)
+    if study is None or study.status != "in_progress":
+        raise HTTPException(409, "An in-progress reliability study is required")
+    item = ICReliabilityObservation(study_id=study.id, recorded_by=actor.id, **payload.model_dump())
+    db.add(item)
+    await write_audit(db, actor_user_id=actor.id, action="ic.reliability.observation", entity_type="ic_reliability_observation", entity_id=str(study.id), details={"unit": item.unit_identifier, "result": item.result})
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.post("/reliability-studies/{study_id}/complete")
+async def complete_reliability_study(study_id: int, actor: Annotated[User, Depends(require_permission("ic.execute"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    item = await db.get(ICReliabilityStudy, study_id)
+    if item is None or item.status != "in_progress":
+        raise HTTPException(409, "An in-progress reliability study is required")
+    item.status, item.completed_at = "completed", datetime.now(timezone.utc)
+    await write_audit(db, actor_user_id=actor.id, action="ic.reliability.complete", entity_type="ic_reliability_study", entity_id=str(item.id))
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.post("/electrical-measurements", status_code=201)
+async def add_electrical_measurement(payload: ElectricalMeasurementCreate, actor: Annotated[User, Depends(require_permission("ic.execute"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    product = await db.get(ICProduct, payload.product_id)
+    lot = await db.get(ICLot, payload.lot_id) if payload.lot_id else None
+    if product is None or (payload.lot_id and (lot is None or lot.product_id != product.id)):
+        raise HTTPException(422, "Product and lot do not match")
+    if payload.lower_limit is not None and payload.upper_limit is not None and payload.lower_limit > payload.upper_limit:
+        raise HTTPException(422, "Lower limit cannot exceed upper limit")
+    await _check_equipment(db, payload.equipment_id)
+    if payload.method_document_id is not None:
+        if not payload.method_version:
+            raise HTTPException(422, "Method version is required with a method document")
+        method = await _active_method(db, payload.method_document_id, payload.method_version)
+        await require_current_authorization(db, user_id=actor.id, test_type="electrical", method_code=method.document_code)
+    verdict = "pass"
+    if payload.lower_limit is not None and payload.measured_value < payload.lower_limit:
+        verdict = "fail"
+    if payload.upper_limit is not None and payload.measured_value > payload.upper_limit:
+        verdict = "fail"
+    item = ICElectricalMeasurement(**payload.model_dump(), verdict=verdict, recorded_by=actor.id)
+    db.add(item)
+    await write_audit(db, actor_user_id=actor.id, action="ic.electrical.record", entity_type="ic_electrical_measurement", entity_id=str(item.id), details={"parameter": item.parameter_code, "verdict": verdict})
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.get("/electrical-measurements")
+async def list_electrical_measurements(_: Annotated[User, Depends(require_permission("ic.read"))], db: Annotated[AsyncSession, Depends(get_db)], lot_id: int | None = None):
+    query = select(ICElectricalMeasurement).order_by(ICElectricalMeasurement.id.desc()).limit(1000)
+    if lot_id is not None:
+        query = query.where(ICElectricalMeasurement.lot_id == lot_id)
+    return list((await db.scalars(query)).all())
+
+
+@router.post("/package-inspections", status_code=201)
+async def add_package_inspection(payload: PackageInspectionCreate, actor: Annotated[User, Depends(require_permission("ic.execute"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    product, lot = await db.get(ICProduct, payload.product_id), await db.get(ICLot, payload.lot_id)
+    if product is None or lot is None or lot.product_id != product.id:
+        raise HTTPException(422, "Inspection product and lot must match")
+    item = ICPackageInspection(**payload.model_dump(), inspected_by=actor.id)
+    db.add(item)
+    await write_audit(db, actor_user_id=actor.id, action="ic.package.inspect", entity_type="ic_package_inspection", entity_id=str(item.id), details={"unit": item.unit_identifier, "result": item.result})
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.get("/package-inspections")
+async def list_package_inspections(_: Annotated[User, Depends(require_permission("ic.read"))], db: Annotated[AsyncSession, Depends(get_db)], lot_id: int | None = None):
+    query = select(ICPackageInspection).order_by(ICPackageInspection.id.desc()).limit(1000)
+    if lot_id is not None:
+        query = query.where(ICPackageInspection.lot_id == lot_id)
+    return list((await db.scalars(query)).all())
+
+
+@router.post("/failure-cases", status_code=201)
+async def create_failure_case(payload: FailureCaseCreate, actor: Annotated[User, Depends(require_permission("ic.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    product = await db.get(ICProduct, payload.product_id)
+    if product is None:
+        raise HTTPException(404, "IC product not found")
+    if payload.lot_id is not None:
+        lot = await db.get(ICLot, payload.lot_id)
+        if lot is None or lot.product_id != product.id:
+            raise HTTPException(422, "Failure case lot does not belong to product")
+    if payload.source_test_run_id is not None:
+        run = await db.get(ICTestRun, payload.source_test_run_id)
+        if run is None or (payload.lot_id is not None and run.lot_id != payload.lot_id):
+            raise HTTPException(422, "Source test run does not match failure case lot")
+    item = ICFailureAnalysisCase(**payload.model_dump(), created_by=actor.id, status="open")
+    db.add(item)
+    await write_audit(db, actor_user_id=actor.id, action="ic.fa.create", entity_type="ic_failure_analysis_case", entity_id=payload.case_number)
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.patch("/failure-cases/{case_id}")
+async def update_failure_case(case_id: int, payload: FailureCaseUpdate, actor: Annotated[User, Depends(require_permission("ic.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    item = await db.get(ICFailureAnalysisCase, case_id)
+    if item is None:
+        raise HTTPException(404, "Failure case not found")
+    for key, value in payload.model_dump(exclude_unset=True).items():
+        setattr(item, key, value)
+    await write_audit(db, actor_user_id=actor.id, action="ic.fa.update", entity_type="ic_failure_analysis_case", entity_id=item.case_number)
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.post("/failure-cases/{case_id}/close")
+async def close_failure_case(case_id: int, actor: Annotated[User, Depends(require_permission("ic.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    item = await db.get(ICFailureAnalysisCase, case_id)
+    if item is None:
+        raise HTTPException(404, "Failure case not found")
+    if not item.root_cause or not item.corrective_action:
+        raise HTTPException(409, "Root cause and corrective action are required before closure")
+    item.status, item.closed_at = "closed", datetime.now(timezone.utc)
+    await write_audit(db, actor_user_id=actor.id, action="ic.fa.close", entity_type="ic_failure_analysis_case", entity_id=item.case_number)
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.get("/failure-cases")
+async def list_failure_cases(_: Annotated[User, Depends(require_permission("ic.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    return list((await db.scalars(select(ICFailureAnalysisCase).order_by(ICFailureAnalysisCase.id.desc()).limit(500))).all())
