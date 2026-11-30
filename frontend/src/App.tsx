@@ -253,6 +253,21 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec }: 
     finally { setBusy(false); }
   }
 
+  function eligibleRetestRecords() {
+    const original = records.find(x => x.id === Number(retestForm.original_record_id));
+    if (!original) return [];
+    return records.filter(x =>
+      x.id !== original.id &&
+      x.product_id === original.product_id &&
+      x.lot_id === original.lot_id &&
+      x.unit_identifier === original.unit_identifier &&
+      x.parameter_code === original.parameter_code &&
+      x.unit === original.unit &&
+      x.specification_revision === original.specification_revision &&
+      new Date(x.measured_at).getTime() >= new Date(original.measured_at).getTime()
+    );
+  }
+
   async function loadRetests(originalRecordId: string) {
     setRetestForm(value => ({ ...value, original_record_id: originalRecordId }));
     if (!originalRecordId) { setRetests([]); return; }
@@ -297,7 +312,7 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec }: 
       <p className="muted">先在「单颗检测」中按原产品、批次、单颗编号、参数和规格版本录入一条新的复测测量记录，再在这里关联。原始不合格记录不会被覆盖。</p>
       <div className="form-grid">
         <label className="wide">初测不合格记录<select value={retestForm.original_record_id} onChange={e=>loadRetests(e.target.value)}><option value="">请选择不合格记录</option>{records.filter(x=>x.verdict==='fail').map(x=><option key={x.id} value={x.id}>记录 #{x.id} · 批次 {x.lot_id} · {x.unit_identifier} · {x.parameter_code} · {x.measured_value} {x.unit} · 规格 {x.specification_revision}</option>)}</select></label>
-        <label>复测记录 ID<input type="number" min="1" value={retestForm.retest_test_record_id} onChange={e=>setRetestForm({...retestForm,retest_test_record_id:e.target.value})}/></label>
+        <label>复测测量记录<select value={retestForm.retest_test_record_id} onChange={e=>setRetestForm({...retestForm,retest_test_record_id:e.target.value})}><option value="">请选择已录入的复测记录</option>{eligibleRetestRecords().map(x=><option key={x.id} value={x.id}>记录 #{x.id} · {x.measured_at ? new Date(x.measured_at).toLocaleString() : ''} · {x.measured_value} {x.unit} · {x.verdict.toUpperCase()}</option>)}</select></label>
         <label className="wide">复测原因<textarea rows={3} value={retestForm.reason} onChange={e=>setRetestForm({...retestForm,reason:e.target.value})} placeholder="例如：设备/夹具检查后按受控方法重新测量，记录偏差调查依据"/></label>
       </div>
       <button className="primary" disabled={!canExecute || busy || !retestForm.original_record_id || !retestForm.retest_test_record_id || retestForm.reason.trim().length<3} onClick={submitRetestLink}>保存复测关联</button>
