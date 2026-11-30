@@ -47,6 +47,7 @@ def upgrade() -> None:
     )
     op.create_index("ix_ic_optocoupler_specifications_product_id", "ic_optocoupler_specifications", ["product_id"])
     op.create_unique_constraint("uq_ic_opto_product_spec_revision", "ic_optocoupler_specifications", ["product_id", "specification_revision"])
+    op.create_index("ix_ic_optocoupler_specifications_status", "ic_optocoupler_specifications", ["status"])
 
     op.create_table(
         "ic_optocoupler_test_records",
@@ -76,6 +77,7 @@ def downgrade() -> None:
     for col in ["verdict", "parameter_code", "unit_identifier", "lot_id", "product_id"]:
         op.drop_index(f"ix_ic_optocoupler_test_records_{col}", table_name="ic_optocoupler_test_records")
     op.drop_table("ic_optocoupler_test_records")
+    op.drop_index("ix_ic_optocoupler_specifications_status", table_name="ic_optocoupler_specifications")
     op.drop_constraint("uq_ic_opto_product_spec_revision", "ic_optocoupler_specifications", type_="unique")
     op.drop_index("ix_ic_optocoupler_specifications_product_id", table_name="ic_optocoupler_specifications")
     op.drop_table("ic_optocoupler_specifications")
