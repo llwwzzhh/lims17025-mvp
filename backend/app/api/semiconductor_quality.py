@@ -144,6 +144,9 @@ async def start_reliability_study(study_id: int, actor: Annotated[User, Depends(
         raise HTTPException(404, "Reliability study not found")
     if item.status != "planned":
         raise HTTPException(409, "Only planned studies can be started")
+    lot = await db.get(ICLot, item.lot_id)
+    if lot is None or lot.status in {"hold", "released", "scrapped"}:
+        raise HTTPException(409, "Reliability study cannot start for a missing, held, released or scrapped lot")
     method = await _active_method(db, item.method_document_id, item.method_version)
     await require_current_authorization(db, user_id=actor.id, test_type="reliability", method_code=method.document_code)
     await _check_equipment(db, item.equipment_id)
@@ -159,6 +162,12 @@ async def add_reliability_observation(study_id: int, payload: ReliabilityObserva
     study = await db.get(ICReliabilityStudy, study_id)
     if study is None or study.status != "in_progress":
         raise HTTPException(409, "An in-progress reliability study is required")
+    lot = await db.get(ICLot, study.lot_id)
+    if lot is None or lot.status in {"hold", "released", "scrapped"}:
+        raise HTTPException(409, "Cannot record reliability observations for a missing, held, released or scrapped lot")
+    method = await _active_method(db, study.method_document_id, study.method_version)
+    await require_current_authorization(db, user_id=actor.id, test_type="reliability", method_code=method.document_code)
+    await _check_equipment(db, study.equipment_id)
     if payload.observation_time_hours > study.planned_duration_hours:
         raise HTTPException(422, "Observation time cannot exceed the planned study duration")
     existing = await db.scalar(select(ICReliabilityObservation).where(ICReliabilityObservation.study_id == study.id, ICReliabilityObservation.unit_identifier == payload.unit_identifier, ICReliabilityObservation.observation_time_hours == payload.observation_time_hours))
@@ -179,6 +188,12 @@ async def complete_reliability_study(study_id: int, actor: Annotated[User, Depen
     item = await db.get(ICReliabilityStudy, study_id)
     if item is None or item.status != "in_progress":
         raise HTTPException(409, "An in-progress reliability study is required")
+    lot = await db.get(ICLot, item.lot_id)
+    if lot is None or lot.status in {"hold", "released", "scrapped"}:
+        raise HTTPException(409, "Cannot complete a reliability study for a missing, held, released or scrapped lot")
+    method = await _active_method(db, item.method_document_id, item.method_version)
+    await require_current_authorization(db, user_id=actor.id, test_type="reliability", method_code=method.document_code)
+    await _check_equipment(db, item.equipment_id)
     observations = list((await db.scalars(select(ICReliabilityObservation).where(ICReliabilityObservation.study_id == item.id))).all())
     covered_units = {o.unit_identifier for o in observations}
     if len(covered_units) < item.sample_quantity:
