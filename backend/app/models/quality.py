@@ -80,6 +80,7 @@ class Nonconformity(Base):
     sample_id: Mapped[int | None] = mapped_column(ForeignKey("samples.id"), index=True)
     report_id: Mapped[int | None] = mapped_column(ForeignKey("reports.id"), index=True)
     optocoupler_test_record_id: Mapped[int | None] = mapped_column(ForeignKey("ic_optocoupler_test_records.id"), index=True)
+    reliability_observation_id: Mapped[int | None] = mapped_column(ForeignKey("ic_reliability_observations.id"), index=True)
     immediate_action: Mapped[str | None] = mapped_column(Text)
     root_cause: Mapped[str | None] = mapped_column(Text)
     corrective_action: Mapped[str | None] = mapped_column(Text)
