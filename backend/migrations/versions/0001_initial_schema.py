@@ -28,6 +28,8 @@ POST_BASELINE_TABLES = {
     "ic_electrical_measurements",
     "ic_package_inspections",
     "ic_failure_analysis_cases",
+    "ic_optocoupler_specifications",
+    "ic_optocoupler_test_records",
 }
 
 
