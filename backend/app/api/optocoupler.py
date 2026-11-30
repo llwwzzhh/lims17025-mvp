@@ -1,9 +1,12 @@
 """Optocoupler-specific product specification and manual test endpoints."""
 from datetime import datetime, timezone
+import csv
+import io
 import math
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -118,6 +121,10 @@ async def approve_specification_revision(product_id: int, revision: str, actor: 
         raise HTTPException(404, "Specification revision not found")
     if item.status != "draft":
         raise HTTPException(409, "Only draft specification revisions can be approved")
+    if item.created_by == actor.id:
+        raise HTTPException(409, "The specification author cannot approve their own revision; independent review is required")
+    if not item.acceptance_limits:
+        raise HTTPException(409, "At least one explicit approved acceptance limit is required before approval")
     previous = await db.scalars(select(ICOptocouplerSpecification).where(
         ICOptocouplerSpecification.product_id == product_id,
         ICOptocouplerSpecification.status == "approved",
@@ -219,3 +226,58 @@ async def list_optocoupler_tests(_: Annotated[User, Depends(require_permission("
     if product_id is not None:
         query = query.where(ICOptocouplerTestRecord.product_id == product_id)
     return list((await db.scalars(query)).all())
+
+
+def _csv_safe(value: Any) -> str:
+    text = "" if value is None else str(value)
+    if text.startswith(("=", "+", "-", "@")) or text.startswith(chr(9)) or text.startswith(chr(13)):
+        return "'" + text
+    return text
+
+
+@router.get("/test-records/export.csv")
+async def export_optocoupler_tests(
+    actor: Annotated[User, Depends(require_permission("ic.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    lot_id: int | None = None,
+    product_id: int | None = None,
+):
+    query = select(ICOptocouplerTestRecord).order_by(
+        ICOptocouplerTestRecord.measured_at.asc(),
+        ICOptocouplerTestRecord.id.asc(),
+    ).limit(10000)
+    if lot_id is not None:
+        query = query.where(ICOptocouplerTestRecord.lot_id == lot_id)
+    if product_id is not None:
+        query = query.where(ICOptocouplerTestRecord.product_id == product_id)
+    records = list((await db.scalars(query)).all())
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow([
+        "record_id", "product_id", "lot_id", "unit_identifier", "parameter_code",
+        "measured_value", "unit", "lower_limit", "upper_limit", "verdict",
+        "specification_revision", "method_document_id", "method_version",
+        "equipment_id", "recorded_by", "measured_at", "test_conditions",
+    ])
+    for item in records:
+        writer.writerow([
+            item.id, item.product_id, item.lot_id, _csv_safe(item.unit_identifier),
+            _csv_safe(item.parameter_code), item.measured_value, _csv_safe(item.unit),
+            item.lower_limit, item.upper_limit, item.verdict,
+            _csv_safe(item.specification_revision), item.method_document_id,
+            _csv_safe(item.method_version), item.equipment_id, item.recorded_by,
+            item.measured_at.isoformat() if item.measured_at else "",
+            _csv_safe(item.test_conditions),
+        ])
+    await write_audit(
+        db, actor_user_id=actor.id, action="ic.optocoupler.test.export",
+        entity_type="ic_optocoupler_test_record", entity_id="filtered_export",
+        details={"record_count": len(records), "lot_id": lot_id, "product_id": product_id},
+    )
+    await db.commit()
+    output.seek(0)
+    return StreamingResponse(
+        iter([output.getvalue()]),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="optocoupler-test-records.csv"'},
+    )
