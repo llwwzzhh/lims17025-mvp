@@ -10,6 +10,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.api.personnel import require_current_authorization
 from app.core.audit import write_audit
@@ -340,6 +341,60 @@ async def list_optocoupler_retests(
         .where(ICOptocouplerRetest.original_test_record_id == original_record_id)
         .order_by(ICOptocouplerRetest.created_at.asc(), ICOptocouplerRetest.id.asc())
     )).all())
+
+
+@router.get("/quality/issue-statistics")
+async def optocoupler_issue_statistics(
+    _: Annotated[User, Depends(require_permission("ic.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    lot_id: int | None = None,
+    product_id: int | None = None,
+):
+    original = ICOptocouplerTestRecord
+    retest_record = aliased(ICOptocouplerTestRecord)
+    query = select(
+        original.product_id.label("product_id"),
+        original.lot_id.label("lot_id"),
+        original.parameter_code.label("parameter_code"),
+        func.count(func.distinct(original.id)).label("total_count"),
+        func.count(func.distinct(case((original.verdict == "fail", original.id)))).label("fail_count"),
+        func.count(func.distinct(Nonconformity.id)).label("issue_count"),
+        func.count(func.distinct(case((Nonconformity.status != "closed", Nonconformity.id)))).label("open_issue_count"),
+        func.count(func.distinct(retest_record.id)).label("retest_count"),
+        func.count(func.distinct(case((retest_record.verdict == "pass", retest_record.id)))).label("retest_pass_count"),
+    ).select_from(original).outerjoin(
+        ICOptocouplerRetest,
+        ICOptocouplerRetest.original_test_record_id == original.id,
+    ).outerjoin(
+        retest_record,
+        retest_record.id == ICOptocouplerRetest.retest_test_record_id,
+    ).outerjoin(
+        Nonconformity,
+        Nonconformity.optocoupler_test_record_id == original.id,
+    )
+    if lot_id is not None:
+        query = query.where(original.lot_id == lot_id)
+    if product_id is not None:
+        query = query.where(original.product_id == product_id)
+    query = query.group_by(original.product_id, original.lot_id, original.parameter_code).order_by(
+        original.product_id, original.lot_id, original.parameter_code
+    )
+    rows = (await db.execute(query)).all()
+    return [
+        {
+            "product_id": row.product_id,
+            "lot_id": row.lot_id,
+            "parameter_code": row.parameter_code,
+            "total_count": row.total_count,
+            "fail_count": row.fail_count,
+            "issue_count": row.issue_count,
+            "open_issue_count": row.open_issue_count,
+            "retest_count": row.retest_count,
+            "retest_pass_count": row.retest_pass_count,
+            "retest_pass_rate": round(row.retest_pass_count * 100 / row.retest_count, 2) if row.retest_count else None,
+        }
+        for row in rows
+    ]
 
 
 @router.get("/test-records/statistics")
