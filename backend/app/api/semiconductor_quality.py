@@ -157,7 +157,14 @@ async def add_reliability_observation(study_id: int, payload: ReliabilityObserva
     study = await db.get(ICReliabilityStudy, study_id)
     if study is None or study.status != "in_progress":
         raise HTTPException(409, "An in-progress reliability study is required")
-    if payload.observation_time_hours > study.planned_duration_hours:\n        raise HTTPException(422, "Observation time cannot exceed the planned study duration")\n    existing = await db.scalar(select(ICReliabilityObservation).where(ICReliabilityObservation.study_id == study.id, ICReliabilityObservation.unit_identifier == payload.unit_identifier, ICReliabilityObservation.observation_time_hours == payload.observation_time_hours))\n    if existing is not None:\n        raise HTTPException(409, "An observation for this unit at this time already exists; append a new time point instead")\n    if not payload.unit_identifier.strip():\n        raise HTTPException(422, "Unit identifier is required")\n    item = ICReliabilityObservation(study_id=study.id, recorded_by=actor.id, **payload.model_dump())
+    if payload.observation_time_hours > study.planned_duration_hours:
+        raise HTTPException(422, "Observation time cannot exceed the planned study duration")
+    existing = await db.scalar(select(ICReliabilityObservation).where(ICReliabilityObservation.study_id == study.id, ICReliabilityObservation.unit_identifier == payload.unit_identifier, ICReliabilityObservation.observation_time_hours == payload.observation_time_hours))
+    if existing is not None:
+        raise HTTPException(409, "An observation for this unit at this time already exists; append a new time point instead")
+    if not payload.unit_identifier.strip():
+        raise HTTPException(422, "Unit identifier is required")
+    item = ICReliabilityObservation(study_id=study.id, recorded_by=actor.id, **payload.model_dump())
     db.add(item)
     await write_audit(db, actor_user_id=actor.id, action="ic.reliability.observation", entity_type="ic_reliability_observation", entity_id=str(study.id), details={"unit": item.unit_identifier, "result": item.result})
     await db.commit()
@@ -170,7 +177,13 @@ async def complete_reliability_study(study_id: int, actor: Annotated[User, Depen
     item = await db.get(ICReliabilityStudy, study_id)
     if item is None or item.status != "in_progress":
         raise HTTPException(409, "An in-progress reliability study is required")
-    observations = list((await db.scalars(select(ICReliabilityObservation).where(ICReliabilityObservation.study_id == study.id))).all())\n    covered_units = {o.unit_identifier for o in observations}\n    if len(covered_units) < study.sample_quantity:\n        raise HTTPException(409, f"Cannot complete: {len(covered_units)} distinct units observed, {study.sample_quantity} required")\n    if any(o.observation_time_hours < study.planned_duration_hours for o in observations):\n        raise HTTPException(409, "Cannot complete before the planned duration has been observed for every recorded sample")\n    item.status, item.completed_at = "completed", datetime.now(timezone.utc)
+    observations = list((await db.scalars(select(ICReliabilityObservation).where(ICReliabilityObservation.study_id == study.id))).all())
+    covered_units = {o.unit_identifier for o in observations}
+    if len(covered_units) < study.sample_quantity:
+        raise HTTPException(409, f"Cannot complete: {len(covered_units)} distinct units observed, {study.sample_quantity} required")
+    if any(o.observation_time_hours < study.planned_duration_hours for o in observations):
+        raise HTTPException(409, "Cannot complete before the planned duration has been observed for every recorded sample")
+    item.status, item.completed_at = "completed", datetime.now(timezone.utc)
     await write_audit(db, actor_user_id=actor.id, action="ic.reliability.complete", entity_type="ic_reliability_study", entity_id=str(item.id))
     await db.commit()
     await db.refresh(item)
@@ -295,7 +308,8 @@ async def close_failure_case(case_id: int, actor: Annotated[User, Depends(requir
         raise HTTPException(404, "Failure case not found")
     if not item.root_cause or not item.corrective_action:
         raise HTTPException(409, "Root cause and corrective action are required before closure")
-    item.status, item.closed_at = "closed", datetime.now(timezone.utc)\n    db.add(ICFailureAnalysisEvent(case_id=item.id, event_type="closed", event_data={"root_cause": item.root_cause, "corrective_action": item.corrective_action}, actor_user_id=actor.id))
+    item.status, item.closed_at = "closed", datetime.now(timezone.utc)
+    db.add(ICFailureAnalysisEvent(case_id=item.id, event_type="closed", event_data={"root_cause": item.root_cause, "corrective_action": item.corrective_action}, actor_user_id=actor.id))
     await write_audit(db, actor_user_id=actor.id, action="ic.fa.close", entity_type="ic_failure_analysis_case", entity_id=item.case_number)
     await db.commit()
     await db.refresh(item)
