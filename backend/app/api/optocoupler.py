@@ -44,6 +44,7 @@ class OptocouplerSpecificationCreate(BaseModel):
     creepage_distance_min_mm: float | None = Field(default=None, ge=0)
     clearance_distance_min_mm: float | None = Field(default=None, ge=0)
     specification_revision: str = Field(min_length=1, max_length=40)
+    acceptance_limits: dict[str, dict[str, Any]] = Field(default_factory=dict)
     notes: str | None = None
 
     @model_validator(mode="after")
@@ -52,6 +53,11 @@ class OptocouplerSpecificationCreate(BaseModel):
             raise ValueError("CTR minimum cannot exceed CTR maximum")
         if self.operating_temperature_min_c is not None and self.operating_temperature_max_c is not None and self.operating_temperature_min_c > self.operating_temperature_max_c:
             raise ValueError("Minimum operating temperature cannot exceed maximum")
+        for code, limit in self.acceptance_limits.items():
+            if not isinstance(limit, dict) or "unit" not in limit or ("lower" not in limit and "upper" not in limit):
+                raise ValueError(f"Acceptance limit for {code} must include unit and lower or upper")
+            if limit.get("lower") is not None and limit.get("upper") is not None and limit["lower"] > limit["upper"]:
+                raise ValueError(f"Lower limit cannot exceed upper limit for {code}")
         return self
 
 
@@ -68,6 +74,7 @@ class OptocouplerTestCreate(BaseModel):
     equipment_id: int | None = None
     method_document_id: int
     method_version: str
+    specification_revision: str = Field(min_length=1, max_length=40)
 
     @model_validator(mode="after")
     def validate_limits(self):
@@ -87,15 +94,16 @@ async def _active_method(db: AsyncSession, document_id: int, version: str) -> Co
 async def save_specification(product_id: int, payload: OptocouplerSpecificationCreate, actor: Annotated[User, Depends(require_permission("ic.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
     if await db.get(ICProduct, product_id) is None:
         raise HTTPException(404, "IC product not found")
-    item = await db.scalar(select(ICOptocouplerSpecification).where(ICOptocouplerSpecification.product_id == product_id))
-    if item is None:
-        item = ICOptocouplerSpecification(product_id=product_id, created_by=actor.id, **payload.model_dump())
-        db.add(item)
-    else:
-        for key, value in payload.model_dump().items():
-            setattr(item, key, value)
+    existing = await db.scalar(select(ICOptocouplerSpecification).where(
+        ICOptocouplerSpecification.product_id == product_id,
+        ICOptocouplerSpecification.specification_revision == payload.specification_revision,
+    ))
+    if existing is not None:
+        raise HTTPException(409, "Specification revisions are immutable; use a new revision identifier")
+    item = ICOptocouplerSpecification(product_id=product_id, created_by=actor.id, **payload.model_dump())
+    db.add(item)
     await db.flush()
-    await write_audit(db, actor_user_id=actor.id, action="ic.optocoupler.specification.save", entity_type="ic_optocoupler_specification", entity_id=str(item.id), details={"product_id": product_id, "revision": item.specification_revision})
+    await write_audit(db, actor_user_id=actor.id, action="ic.optocoupler.specification.create_revision", entity_type="ic_optocoupler_specification", entity_id=str(item.id), details={"product_id": product_id, "revision": item.specification_revision})
     await db.commit()
     await db.refresh(item)
     return item
@@ -103,7 +111,7 @@ async def save_specification(product_id: int, payload: OptocouplerSpecificationC
 
 @router.get("/{product_id}/specification")
 async def get_specification(product_id: int, _: Annotated[User, Depends(require_permission("ic.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    item = await db.scalar(select(ICOptocouplerSpecification).where(ICOptocouplerSpecification.product_id == product_id))
+    item = await db.scalar(select(ICOptocouplerSpecification).where(ICOptocouplerSpecification.product_id == product_id).order_by(ICOptocouplerSpecification.id.desc()).limit(1))
     if item is None:
         raise HTTPException(404, "Optocoupler specification not found")
     return item
@@ -133,29 +141,18 @@ async def record_optocoupler_test(payload: OptocouplerTestCreate, actor: Annotat
         if equipment is None or equipment.status != "available" or due is None or due < now or (maintenance and maintenance < now):
             raise HTTPException(409, "Equipment is unavailable, uncalibrated or overdue")
 
-    lower, upper = payload.lower_limit, payload.upper_limit
-    if lower is None and upper is None:
-        spec = await db.scalar(select(ICOptocouplerSpecification).where(ICOptocouplerSpecification.product_id == product.id))
-        field_map = {
-            "CTR": ("ctr_min_percent", "ctr_max_percent", "%"),
-            "VF": (None, "led_forward_voltage_max_v", "V"),
-            "VCE_SAT": (None, "collector_emitter_saturation_voltage_max_v", "V"),
-            "ICEO": (None, "dark_current_max_ua", "uA"),
-            "TR": (None, "rise_time_max_us", "us"),
-            "TF": (None, "fall_time_max_us", "us"),
-            "CMTI": ("cmti_min_kv_per_us", None, "kV/us"),
-            "IR_ISO": ("isolation_resistance_min_gohm", None, "Gohm"),
-            "CIO": (None, "input_output_capacitance_max_pf", "pF"),
-            "VR_LED": (None, "led_reverse_voltage_max_v", "V"),
-            "BVCEO": ("collector_emitter_breakdown_min_v", None, "V"),
-        }
-        definition = field_map.get(payload.parameter_code.upper())
-        if spec is None or definition is None or payload.unit != definition[2]:
-            raise HTTPException(422, "Provide explicit limits or configure a matching product specification and unit")
-        lower = getattr(spec, definition[0]) if definition[0] else None
-        upper = getattr(spec, definition[1]) if definition[1] else None
-        if lower is None and upper is None:
-            raise HTTPException(422, "The product specification has no limit for this parameter")
+    spec = await db.scalar(select(ICOptocouplerSpecification).where(
+        ICOptocouplerSpecification.product_id == product.id,
+        ICOptocouplerSpecification.specification_revision == payload.specification_revision,
+    ))
+    if spec is None:
+        raise HTTPException(409, "The referenced product specification revision does not exist")
+    approved_limit = spec.acceptance_limits.get(payload.parameter_code.upper())
+    if approved_limit is None:
+        raise HTTPException(422, "No approved acceptance limit exists for this parameter in the referenced specification revision")
+    if payload.unit != approved_limit["unit"]:
+        raise HTTPException(422, "Measurement unit does not match the approved product specification")
+    lower, upper = approved_limit.get("lower"), approved_limit.get("upper")
     verdict = "pass"
     if lower is not None and payload.measured_value < lower:
         verdict = "fail"
