@@ -53,6 +53,43 @@ class OptocouplerSpecificationValidationTests(unittest.TestCase):
         )
         self.assertEqual(spec.acceptance_limits["CTR"]["unit"], "%")
 
+    def test_ctr_requires_explicit_test_conditions(self):
+        with self.assertRaises(ValidationError):
+            OptocouplerTestCreate(
+                product_id=1, lot_id=1, unit_identifier="U001",
+                parameter_code="CTR", measured_value=100, unit="%",
+                method_document_id=1, method_version="1.0",
+                specification_revision="A",
+            )
+
+    def test_ctr_accepts_complete_numeric_test_conditions(self):
+        record = OptocouplerTestCreate(
+            product_id=1, lot_id=1, unit_identifier="U001",
+            parameter_code="CTR", measured_value=100, unit="%",
+            method_document_id=1, method_version="1.0",
+            specification_revision="A",
+            test_conditions={
+                "led_forward_current_ma": 10,
+                "collector_emitter_voltage_v": 5,
+                "ambient_temperature_c": 25,
+            },
+        )
+        self.assertEqual(record.test_conditions["led_forward_current_ma"], 10)
+
+    def test_ctr_rejects_non_numeric_test_conditions(self):
+        with self.assertRaises(ValidationError):
+            OptocouplerTestCreate(
+                product_id=1, lot_id=1, unit_identifier="U001",
+                parameter_code="CTR", measured_value=100, unit="%",
+                method_document_id=1, method_version="1.0",
+                specification_revision="A",
+                test_conditions={
+                    "led_forward_current_ma": "10mA",
+                    "collector_emitter_voltage_v": 5,
+                    "ambient_temperature_c": 25,
+                },
+            )
+
     def test_test_record_requires_specification_revision(self):
         with self.assertRaises(ValidationError):
             OptocouplerTestCreate(
