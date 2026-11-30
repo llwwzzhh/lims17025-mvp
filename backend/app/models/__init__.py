@@ -5,7 +5,7 @@ from app.models.core import Contract, ControlledDocument, Customer, DocumentVers
 from app.models.identity import AuditLog, Role, User
 from app.models.personnel import PersonnelAuthorization
 from app.models.semiconductor import ICProduct, ICLot, ICTestProgram, ICTestRun, ICTestResult
-from app.models.semiconductor_quality import ICReliabilityStudy, ICReliabilityObservation, ICElectricalMeasurement, ICPackageInspection, ICFailureAnalysisCase
+from app.models.semiconductor_quality import ICReliabilityStudy, ICReliabilityObservation, ICElectricalMeasurement, ICPackageInspection, ICFailureAnalysisCase, ICFailureAnalysisEvent
 from app.models.optocoupler import ICOptocouplerSpecification, ICOptocouplerTestRecord
 from app.models.quality import DataCorrection, Nonconformity, RawDataRecord, Report, SystemValidationRecord, WorkflowReview
 
