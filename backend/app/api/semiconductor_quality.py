@@ -89,22 +89,70 @@ class PackageInspectionCreate(BaseModel):
 
 
 class FailureCaseCreate(BaseModel):
-    case_number: str
+    case_number: str = Field(min_length=1, max_length=100)
     product_id: int
     lot_id: int | None = None
-    unit_identifier: str
+    unit_identifier: str = Field(min_length=1, max_length=120)
     source_test_run_id: int | None = None
-    failure_symptom: str
+    failure_symptom: str = Field(min_length=5, max_length=4000)
     owner_user_id: int | None = None
+
+    @field_validator("case_number", "unit_identifier", "failure_symptom")
+    @classmethod
+    def clean_failure_case_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Failure case fields cannot be blank")
+        return value
 
 
 class FailureCaseUpdate(BaseModel):
-    failure_mode: str | None = None
-    analysis_method: str | None = None
-    root_cause: str | None = None
-    corrective_action: str | None = None
-    evidence_references: list[str] | None = None
+    failure_mode: str | None = Field(default=None, max_length=160)
+    analysis_method: str | None = Field(default=None, max_length=160)
+    root_cause: str | None = Field(default=None, max_length=4000)
+    corrective_action: str | None = Field(default=None, max_length=4000)
+    evidence_references: list[str] | None = Field(default=None, max_length=100)
     owner_user_id: int | None = None
+
+    @field_validator("failure_mode", "analysis_method", "root_cause", "corrective_action")
+    @classmethod
+    def trim_optional_analysis_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        if not value:
+            raise ValueError("Analysis fields cannot be blank")
+        return value
+
+    @field_validator("evidence_references")
+    @classmethod
+    def validate_evidence_references(cls, values: list[str] | None) -> list[str] | None:
+        if values is None:
+            return None
+        cleaned = [value.strip() for value in values]
+        if any(not value or len(value) > 500 for value in cleaned):
+            raise ValueError("Evidence references must be non-empty and at most 500 characters")
+        if len(set(cleaned)) != len(cleaned):
+            raise ValueError("Evidence references must be unique")
+        return cleaned
+
+
+def _validate_failure_case_closure(case: Any, actor_user_id: int) -> None:
+    if case.status == "closed":
+        raise HTTPException(409, "FA case is already closed")
+    if case.created_by == actor_user_id:
+        raise HTTPException(409, "FA case creator cannot approve closure of their own case")
+    required = {
+        "failure mode": case.failure_mode,
+        "analysis method": case.analysis_method,
+        "root cause": case.root_cause,
+        "corrective action": case.corrective_action,
+    }
+    missing = [label for label, value in required.items() if not value or not value.strip()]
+    if missing:
+        raise HTTPException(409, "FA closure requires: " + ", ".join(missing))
+    if not case.evidence_references:
+        raise HTTPException(409, "FA closure requires at least one linked evidence reference")
 
 
 async def _active_method(db: AsyncSession, document_id: int, version: str) -> ControlledDocument:
@@ -346,8 +394,7 @@ async def close_failure_case(case_id: int, actor: Annotated[User, Depends(requir
     item = await db.get(ICFailureAnalysisCase, case_id)
     if item is None:
         raise HTTPException(404, "Failure case not found")
-    if not item.root_cause or not item.corrective_action:
-        raise HTTPException(409, "Root cause and corrective action are required before closure")
+    _validate_failure_case_closure(item, actor.id)
     item.status, item.closed_at = "closed", datetime.now(timezone.utc)
     db.add(ICFailureAnalysisEvent(case_id=item.id, event_type="closed", event_data={"root_cause": item.root_cause, "corrective_action": item.corrective_action}, actor_user_id=actor.id))
     await write_audit(db, actor_user_id=actor.id, action="ic.fa.close", entity_type="ic_failure_analysis_case", entity_id=item.case_number)
