@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, Integer, JSON, String, Text, UniqueConstraint
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, JSON, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -69,7 +69,7 @@ class Report(Base):
 
 class Nonconformity(Base):
     __tablename__ = "nonconformities"
-    __table_args__ = (UniqueConstraint("optocoupler_test_record_id", name="uq_nonconformity_opto_test_record"),)
+    __table_args__ = (Index("ix_nonconformities_optocoupler_test_record_id", "optocoupler_test_record_id", unique=True),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     nc_code: Mapped[str] = mapped_column(String(80), unique=True, index=True)
