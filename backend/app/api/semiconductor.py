@@ -16,6 +16,7 @@ from app.db import get_db
 from app.models.core import ControlledDocument, Equipment
 from app.models.identity import User
 from app.models.semiconductor import ICProduct, ICLot, ICTestProgram, ICTestRun, ICTestResult
+from app.models.semiconductor_quality import ICReliabilityObservation
 from app.schemas_semiconductor import ICProductCreate, ICLotCreate, ICTestProgramCreate, ICTestRunCreate, ICTestResultCreate
 
 class LotHoldRequest(BaseModel):
@@ -136,11 +137,18 @@ async def hold_lot(
     if lot.status not in {"received", "in_testing", "tested", "released"}:
         raise HTTPException(409, f"Lot status {lot.status} cannot be put on hold")
     nc = await db.get(Nonconformity, payload.nonconformity_id)
-    if nc is None or nc.status == "closed" or nc.optocoupler_test_record_id is None:
-        raise HTTPException(422, "An open optocoupler nonconformity is required to hold this lot")
-    test_record = await db.get(ICOptocouplerTestRecord, nc.optocoupler_test_record_id)
-    if test_record is None or test_record.lot_id != lot.id:
-        raise HTTPException(422, "The selected nonconformity must belong to this lot")
+    if nc is None or nc.status == "closed":
+        raise HTTPException(422, "An open nonconformity is required to hold this lot")
+    belongs_to_lot = False
+    if nc.optocoupler_test_record_id is not None:
+        test_record = await db.get(ICOptocouplerTestRecord, nc.optocoupler_test_record_id)
+        belongs_to_lot = test_record is not None and test_record.lot_id == lot.id
+    if nc.reliability_observation_id is not None:
+        observation = await db.get(ICReliabilityObservation, nc.reliability_observation_id)
+        study = await db.get(ICReliabilityStudy, observation.study_id) if observation else None
+        belongs_to_lot = belongs_to_lot or (study is not None and study.lot_id == lot.id)
+    if not belongs_to_lot:
+        raise HTTPException(422, "The selected nonconformity must be linked to a test or reliability record from this lot")
     lot.hold_previous_status = lot.status
     lot.hold_reason = payload.reason.strip()
     lot.hold_nc_id = nc.id
@@ -178,8 +186,19 @@ async def release_lot_hold(
     )
     other_open_nc = await db.scalar(
         select(Nonconformity.id)
-        .join(ICOptocouplerTestRecord, Nonconformity.optocoupler_test_record_id == ICOptocouplerTestRecord.id)
-        .where(ICOptocouplerTestRecord.lot_id == lot.id, Nonconformity.status != "closed")
+        .where(
+            Nonconformity.status != "closed",
+            or_(
+                Nonconformity.optocoupler_test_record_id.in_(
+                    select(ICOptocouplerTestRecord.id).where(ICOptocouplerTestRecord.lot_id == lot.id)
+                ),
+                Nonconformity.reliability_observation_id.in_(
+                    select(ICReliabilityObservation.id)
+                    .join(ICReliabilityStudy, ICReliabilityStudy.id == ICReliabilityObservation.study_id)
+                    .where(ICReliabilityStudy.lot_id == lot.id)
+                ),
+            ),
+        )
         .limit(1)
     )
     if other_open_nc is not None:
