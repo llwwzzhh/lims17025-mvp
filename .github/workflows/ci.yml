@@ -35,6 +35,12 @@ jobs:
       - name: Compile backend
         working-directory: backend
         run: python -m compileall -q app migrations
+      - name: Run backend unit tests
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql+asyncpg://lims:ci-password@localhost:5432/lims
+          JWT_SECRET: ci-only-secret-not-for-production
+        run: python -m unittest discover -s tests -v
       - name: Apply database migrations
         working-directory: backend
         env:
