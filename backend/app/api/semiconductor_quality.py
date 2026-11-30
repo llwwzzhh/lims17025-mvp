@@ -181,8 +181,9 @@ async def complete_reliability_study(study_id: int, actor: Annotated[User, Depen
     covered_units = {o.unit_identifier for o in observations}
     if len(covered_units) < study.sample_quantity:
         raise HTTPException(409, f"Cannot complete: {len(covered_units)} distinct units observed, {study.sample_quantity} required")
-    if any(o.observation_time_hours < study.planned_duration_hours for o in observations):
-        raise HTTPException(409, "Cannot complete before the planned duration has been observed for every recorded sample")
+    last_time_by_unit = {unit: max(o.observation_time_hours for o in observations if o.unit_identifier == unit) for unit in covered_units}
+    if any(last_time < study.planned_duration_hours for last_time in last_time_by_unit.values()):
+        raise HTTPException(409, "Cannot complete before every sample reaches the planned duration")
     item.status, item.completed_at = "completed", datetime.now(timezone.utc)
     await write_audit(db, actor_user_id=actor.id, action="ic.reliability.complete", entity_type="ic_reliability_study", entity_id=str(item.id))
     await db.commit()
@@ -196,7 +197,7 @@ async def add_electrical_measurement(payload: ElectricalMeasurementCreate, actor
     lot = await db.get(ICLot, payload.lot_id) if payload.lot_id else None
     if product is None or (payload.lot_id and (lot is None or lot.product_id != product.id)):
         raise HTTPException(422, "Product and lot do not match")
-    if payload.method_document_id is None or not payload.method_version:
+    if not payload.method_document_id or not payload.method_version:
         raise HTTPException(422, "An active controlled method and exact version are required")
     method = await _active_method(db, payload.method_document_id, payload.method_version)
     await require_current_authorization(db, user_id=actor.id, test_type="electrical", method_code=method.document_code)
@@ -216,21 +217,21 @@ async def add_electrical_measurement(payload: ElectricalMeasurementCreate, actor
     if not math.isfinite(payload.measured_value):
         raise HTTPException(422, "Measured value must be finite")
     await _check_equipment(db, payload.equipment_id)
-    await _check_equipment(db, payload.equipment_id)
-    if payload.method_document_id is not None:
-        if not payload.method_version:
-            raise HTTPException(422, "Method version is required with a method document")
-        method = await _active_method(db, payload.method_document_id, payload.method_version)
-        await require_current_authorization(db, user_id=actor.id, test_type="electrical", method_code=method.document_code)
     verdict = "pass"
-    if payload.lower_limit is not None and payload.measured_value < payload.lower_limit:
+    if lower is not None and payload.measured_value < lower:
         verdict = "fail"
-    if payload.upper_limit is not None and payload.measured_value > payload.upper_limit:
+    if upper is not None and payload.measured_value > upper:
         verdict = "fail"
-    item = ICElectricalMeasurement(**payload.model_dump(), verdict=verdict, recorded_by=actor.id)
+    item = ICElectricalMeasurement(
+        **payload.model_dump(),
+        lower_limit=lower,
+        upper_limit=upper,
+        verdict=verdict,
+        recorded_by=actor.id,
+    )
     db.add(item)
     await db.flush()
-    await write_audit(db, actor_user_id=actor.id, action="ic.electrical.record", entity_type="ic_electrical_measurement", entity_id=str(item.id), details={"parameter": item.parameter_code, "verdict": verdict})
+    await write_audit(db, actor_user_id=actor.id, action="ic.electrical.record", entity_type="ic_electrical_measurement", entity_id=str(item.id), details={"parameter": item.parameter_code, "verdict": verdict, "specification_revision": item.specification_revision})
     await db.commit()
     await db.refresh(item)
     return item
