@@ -1,0 +1,183 @@
+"""Optocoupler-specific product specification and manual test endpoints."""
+from datetime import datetime, timezone
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field, model_validator
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.personnel import require_current_authorization
+from app.core.audit import write_audit
+from app.core.security import require_permission
+from app.db import get_db
+from app.models.core import ControlledDocument, Equipment
+from app.models.identity import User
+from app.models.semiconductor import ICProduct, ICLot
+from app.models.optocoupler import ICOptocouplerSpecification, ICOptocouplerTestRecord
+
+router = APIRouter(prefix="/api/ic/optocouplers", tags=["optocouplers"])
+
+
+class OptocouplerSpecificationCreate(BaseModel):
+    channel_count: int | None = Field(default=None, gt=0)
+    output_topology: str | None = None
+    isolation_voltage_vrms: float | None = Field(default=None, gt=0)
+    ctr_min_percent: float | None = Field(default=None, ge=0)
+    ctr_max_percent: float | None = Field(default=None, ge=0)
+    led_forward_current_ma: float | None = Field(default=None, gt=0)
+    led_forward_voltage_max_v: float | None = Field(default=None, gt=0)
+    collector_emitter_voltage_max_v: float | None = Field(default=None, gt=0)
+    collector_current_max_ma: float | None = Field(default=None, gt=0)
+    collector_emitter_saturation_voltage_max_v: float | None = Field(default=None, ge=0)
+    dark_current_max_ua: float | None = Field(default=None, ge=0)
+    rise_time_max_us: float | None = Field(default=None, gt=0)
+    fall_time_max_us: float | None = Field(default=None, gt=0)
+    propagation_delay_max_us: float | None = Field(default=None, gt=0)
+    cmti_min_kv_per_us: float | None = Field(default=None, ge=0)
+    operating_temperature_min_c: float | None = None
+    operating_temperature_max_c: float | None = None
+    creepage_distance_min_mm: float | None = Field(default=None, ge=0)
+    clearance_distance_min_mm: float | None = Field(default=None, ge=0)
+    specification_revision: str = Field(min_length=1, max_length=40)
+    notes: str | None = None
+
+    @model_validator(mode="after")
+    def validate_ranges(self):
+        if self.ctr_min_percent is not None and self.ctr_max_percent is not None and self.ctr_min_percent > self.ctr_max_percent:
+            raise ValueError("CTR minimum cannot exceed CTR maximum")
+        if self.operating_temperature_min_c is not None and self.operating_temperature_max_c is not None and self.operating_temperature_min_c > self.operating_temperature_max_c:
+            raise ValueError("Minimum operating temperature cannot exceed maximum")
+        return self
+
+
+class OptocouplerTestCreate(BaseModel):
+    product_id: int
+    lot_id: int
+    unit_identifier: str = Field(min_length=1, max_length=120)
+    parameter_code: str = Field(min_length=1, max_length=60)
+    measured_value: float
+    unit: str = Field(min_length=1, max_length=30)
+    lower_limit: float | None = None
+    upper_limit: float | None = None
+    test_conditions: dict[str, Any] = Field(default_factory=dict)
+    equipment_id: int | None = None
+    method_document_id: int
+    method_version: str
+
+    @model_validator(mode="after")
+    def validate_limits(self):
+        if self.lower_limit is not None and self.upper_limit is not None and self.lower_limit > self.upper_limit:
+            raise ValueError("Lower limit cannot exceed upper limit")
+        return self
+
+
+async def _active_method(db: AsyncSession, document_id: int, version: str) -> ControlledDocument:
+    method = await db.get(ControlledDocument, document_id)
+    if method is None or method.status != "active" or method.current_version != version:
+        raise HTTPException(409, "An active controlled method with the exact current version is required")
+    return method
+
+
+@router.put("/{product_id}/specification")
+async def save_specification(product_id: int, payload: OptocouplerSpecificationCreate, actor: Annotated[User, Depends(require_permission("ic.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    if await db.get(ICProduct, product_id) is None:
+        raise HTTPException(404, "IC product not found")
+    item = await db.scalar(select(ICOptocouplerSpecification).where(ICOptocouplerSpecification.product_id == product_id))
+    if item is None:
+        item = ICOptocouplerSpecification(product_id=product_id, created_by=actor.id, **payload.model_dump())
+        db.add(item)
+    else:
+        for key, value in payload.model_dump().items():
+            setattr(item, key, value)
+    await db.flush()
+    await write_audit(db, actor_user_id=actor.id, action="ic.optocoupler.specification.save", entity_type="ic_optocoupler_specification", entity_id=str(item.id), details={"product_id": product_id, "revision": item.specification_revision})
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.get("/{product_id}/specification")
+async def get_specification(product_id: int, _: Annotated[User, Depends(require_permission("ic.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    item = await db.scalar(select(ICOptocouplerSpecification).where(ICOptocouplerSpecification.product_id == product_id))
+    if item is None:
+        raise HTTPException(404, "Optocoupler specification not found")
+    return item
+
+
+@router.post("/test-records", status_code=201)
+async def record_optocoupler_test(payload: OptocouplerTestCreate, actor: Annotated[User, Depends(require_permission("ic.execute"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    product = await db.get(ICProduct, payload.product_id)
+    lot = await db.get(ICLot, payload.lot_id)
+    if product is None or lot is None or lot.product_id != product.id:
+        raise HTTPException(422, "Test product and lot must match")
+    if lot.status not in {"received", "in_testing", "tested"}:
+        raise HTTPException(409, "Lot is not eligible for testing")
+    method = await _active_method(db, payload.method_document_id, payload.method_version)
+    await require_current_authorization(db, user_id=actor.id, test_type="electrical", method_code=method.document_code)
+
+    equipment = None
+    if payload.equipment_id is not None:
+        equipment = await db.get(Equipment, payload.equipment_id)
+        now = datetime.now(timezone.utc)
+        due = equipment.calibration_due_at if equipment else None
+        if due is not None and due.tzinfo is None:
+            due = due.replace(tzinfo=timezone.utc)
+        maintenance = equipment.maintenance_due_at if equipment else None
+        if maintenance is not None and maintenance.tzinfo is None:
+            maintenance = maintenance.replace(tzinfo=timezone.utc)
+        if equipment is None or equipment.status != "available" or due is None or due < now or (maintenance and maintenance < now):
+            raise HTTPException(409, "Equipment is unavailable, uncalibrated or overdue")
+
+    lower, upper = payload.lower_limit, payload.upper_limit
+    if lower is None and upper is None:
+        spec = await db.scalar(select(ICOptocouplerSpecification).where(ICOptocouplerSpecification.product_id == product.id))
+        field_map = {
+            "CTR": ("ctr_min_percent", "ctr_max_percent", "%"),
+            "VISO": (None, "isolation_voltage_vrms", "Vrms"),
+            "IF": (None, "led_forward_current_ma", "mA"),
+            "VF": (None, "led_forward_voltage_max_v", "V"),
+            "VCEO": (None, "collector_emitter_voltage_max_v", "V"),
+            "IC": (None, "collector_current_max_ma", "mA"),
+            "VCE_SAT": (None, "collector_emitter_saturation_voltage_max_v", "V"),
+            "ICEO": (None, "dark_current_max_ua", "uA"),
+            "TR": (None, "rise_time_max_us", "us"),
+            "TF": (None, "fall_time_max_us", "us"),
+            "CMTI": ("cmti_min_kv_per_us", None, "kV/us"),
+        }
+        definition = field_map.get(payload.parameter_code.upper())
+        if spec is None or definition is None or payload.unit != definition[2]:
+            raise HTTPException(422, "Provide explicit limits or configure a matching product specification and unit")
+        lower = getattr(spec, definition[0]) if definition[0] else None
+        upper = getattr(spec, definition[1]) if definition[1] else None
+        if lower is None and upper is None:
+            raise HTTPException(422, "The product specification has no limit for this parameter")
+    verdict = "pass"
+    if lower is not None and payload.measured_value < lower:
+        verdict = "fail"
+    if upper is not None and payload.measured_value > upper:
+        verdict = "fail"
+
+    item = ICOptocouplerTestRecord(
+        **payload.model_dump(exclude={"lower_limit", "upper_limit"}),
+        lower_limit=lower,
+        upper_limit=upper,
+        verdict=verdict,
+        recorded_by=actor.id,
+    )
+    db.add(item)
+    await db.flush()
+    await write_audit(db, actor_user_id=actor.id, action="ic.optocoupler.test.record", entity_type="ic_optocoupler_test_record", entity_id=str(item.id), details={"lot_id": lot.id, "unit": item.unit_identifier, "parameter": item.parameter_code, "verdict": verdict})
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.get("/test-records")
+async def list_optocoupler_tests(_: Annotated[User, Depends(require_permission("ic.read"))], db: Annotated[AsyncSession, Depends(get_db)], lot_id: int | None = None, product_id: int | None = None):
+    query = select(ICOptocouplerTestRecord).order_by(ICOptocouplerTestRecord.id.desc()).limit(2000)
+    if lot_id is not None:
+        query = query.where(ICOptocouplerTestRecord.lot_id == lot_id)
+    if product_id is not None:
+        query = query.where(ICOptocouplerTestRecord.product_id == product_id)
+    return list((await db.scalars(query)).all())
