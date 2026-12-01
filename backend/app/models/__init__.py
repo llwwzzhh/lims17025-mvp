@@ -2,6 +2,7 @@
 
 from app.models.base import Base
 from app.models.laboratory_governance import LaboratoryConfidentialityRecord, LaboratoryImpartialityRisk
+from app.models.laboratory_scope import LaboratoryTechnicalScope
 from app.models.core import Contract, ControlledDocument, Customer, DocumentVersion, Equipment, EquipmentCalibration, EquipmentCheck, EquipmentMaintenance, Sample, SampleEvent, SampleReceiptInspection, SampleCustodyTransfer, SampleAliquot, TestTask, TestTemplate
 from app.models.identity import AuditLog, Role, User
 from app.models.personnel import PersonnelAuthorization
