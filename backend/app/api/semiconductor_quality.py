@@ -5,19 +5,19 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.personnel import require_current_authorization
 from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
-from app.models.core import ControlledDocument, Equipment
+from app.models.core import ControlledDocument, DocumentVersion, Equipment
 from app.models.identity import User
 from app.models.semiconductor import ICProduct, ICLot, ICTestRun
 from app.models.optocoupler import ICOptocouplerSpecification
-from app.models.quality import Nonconformity
-from app.models.semiconductor_quality import ICFailureAnalysisEvent
+from app.models.quality import Nonconformity, RawDataRecord
+from app.models.semiconductor_quality import ICFailureAnalysisEvidence, ICFailureAnalysisEvent
 from app.models.semiconductor_quality import ICReliabilityStudy, ICReliabilityObservation, ICElectricalMeasurement, ICPackageInspection, ICFailureAnalysisCase
 
 router = APIRouter(prefix="/api/ic/quality", tags=["IC quality"])
@@ -153,7 +153,7 @@ def _apply_reliability_failure_hold(*, lot: ICLot, nonconformity: Nonconformity,
     return True
 
 
-def _validate_failure_case_closure(case: Any, actor_user_id: int) -> None:
+def _validate_failure_case_closure(case: Any, actor_user_id: int, evidence_count: int = 0) -> None:
     if case.status == "closed":
         raise HTTPException(409, "FA case is already closed")
     if case.created_by == actor_user_id:
@@ -441,7 +441,7 @@ async def close_failure_case(case_id: int, actor: Annotated[User, Depends(requir
     item = await db.get(ICFailureAnalysisCase, case_id)
     if item is None:
         raise HTTPException(404, "Failure case not found")
-    _validate_failure_case_closure(item, actor.id)
+    evidence_count = await db.scalar(select(func.count(ICFailureAnalysisEvidence.id)).where(ICFailureAnalysisEvidence.case_id == item.id))\n    _validate_failure_case_closure(item, actor.id, evidence_count or 0)
     item.status, item.closed_at = "closed", datetime.now(timezone.utc)
     db.add(ICFailureAnalysisEvent(case_id=item.id, event_type="closed", event_data={"root_cause": item.root_cause, "corrective_action": item.corrective_action}, actor_user_id=actor.id))
     await write_audit(db, actor_user_id=actor.id, action="ic.fa.close", entity_type="ic_failure_analysis_case", entity_id=item.case_number)
@@ -450,7 +450,97 @@ async def close_failure_case(case_id: int, actor: Annotated[User, Depends(requir
     return item
 
 
-@router.get("/failure-cases/{case_id}/events")
+
+
+class FailureCaseEvidenceCreate(BaseModel):
+    document_version_id: int | None = None
+    raw_data_record_id: int | None = None
+    reliability_observation_id: int | None = None
+    electrical_measurement_id: int | None = None
+    package_inspection_id: int | None = None
+    description: str = Field(min_length=3, max_length=500)
+
+    @field_validator("description")
+    @classmethod
+    def trim_evidence_description(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Evidence description cannot be blank")
+        return value
+
+    @field_validator("document_version_id", "raw_data_record_id", "reliability_observation_id", "electrical_measurement_id", "package_inspection_id")
+    @classmethod
+    def positive_reference_id(cls, value: int | None) -> int | None:
+        if value is not None and value <= 0:
+            raise ValueError("Evidence reference IDs must be positive")
+        return value
+
+
+@router.post("/failure-cases/{case_id}/evidence", status_code=201)
+async def link_failure_case_evidence(case_id: int, payload: FailureCaseEvidenceCreate, actor: Annotated[User, Depends(require_permission("ic.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    case = await db.get(ICFailureAnalysisCase, case_id)
+    if case is None:
+        raise HTTPException(404, "Failure case not found")
+    if case.status == "closed":
+        raise HTTPException(409, "Closed FA cases are immutable")
+    refs = {
+        "document_version_id": payload.document_version_id,
+        "raw_data_record_id": payload.raw_data_record_id,
+        "reliability_observation_id": payload.reliability_observation_id,
+        "electrical_measurement_id": payload.electrical_measurement_id,
+        "package_inspection_id": payload.package_inspection_id,
+    }
+    selected = [(key, value) for key, value in refs.items() if value is not None]
+    if len(selected) != 1:
+        raise HTTPException(422, "Exactly one controlled source record must be linked")
+    key, value = selected[0]
+    source_models = {
+        "document_version_id": DocumentVersion,
+        "raw_data_record_id": RawDataRecord,
+        "reliability_observation_id": ICReliabilityObservation,
+        "electrical_measurement_id": ICElectricalMeasurement,
+        "package_inspection_id": ICPackageInspection,
+    }
+    source = await db.get(source_models[key], value)
+    if source is None:
+        raise HTTPException(404, "Evidence source record not found")
+    if key == "document_version_id":
+        if source.status != "approved":
+            raise HTTPException(409, "Only an approved controlled document version can be linked as evidence")
+    elif key == "raw_data_record_id":
+        sample = await db.get(Sample, source.sample_id)
+        if sample is None or sample.model != (await db.get(ICProduct, case.product_id)).model_number:
+            raise HTTPException(422, "Raw data sample does not match the FA product")
+    else:
+        source_lot_id = getattr(source, "lot_id", None)
+        source_unit = getattr(source, "unit_identifier", None)
+        if source_lot_id is not None and case.lot_id is not None and source_lot_id != case.lot_id:
+            raise HTTPException(422, "Evidence lot does not match the FA case")
+        if source_unit is not None and source_unit != case.unit_identifier:
+            raise HTTPException(422, "Evidence unit does not match the FA case")
+        if key == "reliability_observation_id":
+            study = await db.get(ICReliabilityStudy, source.study_id)
+            if study is None or study.product_id != case.product_id or (case.lot_id is not None and study.lot_id != case.lot_id):
+                raise HTTPException(422, "Reliability evidence does not match the FA product and lot")
+        elif getattr(source, "product_id", case.product_id) != case.product_id:
+            raise HTTPException(422, "Evidence product does not match the FA case")
+    evidence = ICFailureAnalysisEvidence(case_id=case.id, linked_by=actor.id, description=payload.description, **refs)
+    db.add(evidence)
+    await db.flush()
+    db.add(ICFailureAnalysisEvent(case_id=case.id, event_type="evidence_linked", event_data={"evidence_id": evidence.id, "source_type": key, "source_id": value, "description": payload.description}, actor_user_id=actor.id))
+    await write_audit(db, actor_user_id=actor.id, action="ic.fa.evidence.link", entity_type="ic_failure_analysis_evidence", entity_id=str(evidence.id), details={"case_id": case.id, "source_type": key, "source_id": value})
+    await db.commit()
+    await db.refresh(evidence)
+    return evidence
+
+
+@router.get("/failure-cases/{case_id}/evidence")
+async def list_failure_case_evidence(case_id: int, _: Annotated[User, Depends(require_permission("ic.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    if await db.get(ICFailureAnalysisCase, case_id) is None:
+        raise HTTPException(404, "Failure case not found")
+    return list((await db.scalars(select(ICFailureAnalysisEvidence).where(ICFailureAnalysisEvidence.case_id == case_id).order_by(ICFailureAnalysisEvidence.linked_at, ICFailureAnalysisEvidence.id))).all())
+
+\n@router.get("/failure-cases/{case_id}/events")
 async def list_failure_case_events(case_id: int, _: Annotated[User, Depends(require_permission("ic.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
     case = await db.get(ICFailureAnalysisCase, case_id)
     if case is None:
