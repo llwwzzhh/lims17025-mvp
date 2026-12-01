@@ -35,15 +35,15 @@ def upgrade() -> None:
         sa.Column("committed_by", sa.Integer(), sa.ForeignKey("users.id"), nullable=True),
         sa.Column("committed_at", sa.DateTime(timezone=True), nullable=True),
     )
-    op.create_index("ix_laboratory_opto_import_sha256", "laboratory_optocoupler_import_batches", ["sha256"])
-    op.create_index("ix_laboratory_opto_import_sample", "laboratory_optocoupler_import_batches", ["sample_id"])
-    op.create_index("ix_laboratory_opto_import_product", "laboratory_optocoupler_import_batches", ["product_id"])
-    op.create_index("ix_laboratory_opto_import_status", "laboratory_optocoupler_import_batches", ["status"])
+    op.create_index("ix_laboratory_optocoupler_import_batches_sha256", "laboratory_optocoupler_import_batches", ["sha256"])
+    op.create_index("ix_laboratory_optocoupler_import_batches_sample_id", "laboratory_optocoupler_import_batches", ["sample_id"])
+    op.create_index("ix_laboratory_optocoupler_import_batches_product_id", "laboratory_optocoupler_import_batches", ["product_id"])
+    op.create_index("ix_laboratory_optocoupler_import_batches_status", "laboratory_optocoupler_import_batches", ["status"])
 
 
 def downgrade() -> None:
-    op.drop_index("ix_laboratory_opto_import_status", table_name="laboratory_optocoupler_import_batches")
-    op.drop_index("ix_laboratory_opto_import_product", table_name="laboratory_optocoupler_import_batches")
-    op.drop_index("ix_laboratory_opto_import_sample", table_name="laboratory_optocoupler_import_batches")
-    op.drop_index("ix_laboratory_opto_import_sha256", table_name="laboratory_optocoupler_import_batches")
+    op.drop_index("ix_laboratory_optocoupler_import_batches_status", table_name="laboratory_optocoupler_import_batches")
+    op.drop_index("ix_laboratory_optocoupler_import_batches_product_id", table_name="laboratory_optocoupler_import_batches")
+    op.drop_index("ix_laboratory_optocoupler_import_batches_sample_id", table_name="laboratory_optocoupler_import_batches")
+    op.drop_index("ix_laboratory_optocoupler_import_batches_sha256", table_name="laboratory_optocoupler_import_batches")
     op.drop_table("laboratory_optocoupler_import_batches")
