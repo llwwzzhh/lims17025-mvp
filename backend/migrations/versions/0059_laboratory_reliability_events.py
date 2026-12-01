@@ -2,7 +2,7 @@
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0059_laboratory_reliability_events"
+revision = "0059_lab_rel_events"
 down_revision = "0058_laboratory_reliability"
 branch_labels = None
 depends_on = None
