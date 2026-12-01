@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { api, type Contract, type Customer, type Equipment, type Nonconformity, type RawData, type Report, type Sample, type Task, type Template, type User, type SampleCustodyTransfer, type SampleCustodian, label } from './api';
+import { api, type Contract, type Customer, type Equipment, type Nonconformity, type RawData, type Report, type Sample, type Task, type Template, type User, type SampleCustodyTransfer, type SampleCustodian, type SampleAliquot, label } from './api';
 
 type Section = 'overview' | 'customers' | 'contracts' | 'samples' | 'tasks' | 'equipment' | 'reports' | 'quality' | 'impartiality' | 'confidentiality' | 'optocouplers';
 type LoginResponse = { access_token: string; token_type: string };
@@ -1168,6 +1168,15 @@ function SampleReceiptWorkspace({ token, canManage, samples, userId, onReviewed 
   const [error, setError] = useState('');
   const [transfers, setTransfers] = useState<SampleCustodyTransfer[]>([]);
   const [custodians, setCustodians] = useState<SampleCustodian[]>([]);
+  const [aliquots, setAliquots] = useState<SampleAliquot[]>([]);
+  const [prepMethods, setPrepMethods] = useState<ControlledMethodOption[]>([]);
+  const [aliquotCode, setAliquotCode] = useState('');
+  const [aliquotQuantity, setAliquotQuantity] = useState('1');
+  const [aliquotPurpose, setAliquotPurpose] = useState('');
+  const [prepMethodId, setPrepMethodId] = useState('');
+  const [prepMethodVersion, setPrepMethodVersion] = useState('');
+  const [prepCondition, setPrepCondition] = useState('');
+  const [aliquotStorage, setAliquotStorage] = useState('');
   const [fromLocation, setFromLocation] = useState('');
   const [toLocation, setToLocation] = useState('');
   const [recipientId, setRecipientId] = useState('');
@@ -1179,11 +1188,14 @@ function SampleReceiptWorkspace({ token, canManage, samples, userId, onReviewed 
   const selected = samples.find(x=>String(x.id)===sampleId);
   useEffect(() => {
     if (canManage) api<SampleCustodian[]>('/api/sample-custodians',token).then(setCustodians).catch(()=>setCustodians([]));
+    api<ControlledMethodOption[]>('/api/documents',token).then(rows=>setPrepMethods(rows.filter(x=>x.status==='active'))).catch(()=>setPrepMethods([]));
   }, [token, canManage]);
   useEffect(() => {
-    if (!sampleId) { setTransfers([]); return; }
+    if (!sampleId) { setTransfers([]); setAliquots([]); return; }
     api<SampleCustodyTransfer[]>('/api/samples/'+sampleId+'/custody-transfers',token)
       .then(setTransfers).catch(e=>setError(e instanceof Error ? e.message : '加载样品交接记录失败'));
+    api<SampleAliquot[]>('/api/samples/'+sampleId+'/aliquots',token)
+      .then(setAliquots).catch(e=>setError(e instanceof Error ? e.message : '加载样品分样记录失败'));
   }, [sampleId, token]);
   async function refreshTransfers() {
     if (!sampleId) return;
@@ -1241,7 +1253,40 @@ function SampleReceiptWorkspace({ token, canManage, samples, userId, onReviewed 
     } catch(e) { setError(e instanceof Error ? e.message : '确认样品交接失败'); }
     finally { setBusy(false); }
   }
+
+  async function createAliquot(event: React.FormEvent) {
+    event.preventDefault();
+    if (!selected) return;
+    setBusy(true); setError('');
+    try {
+      await api('/api/samples/'+selected.id+'/aliquots',token,{
+        method:'POST', body:JSON.stringify({
+          aliquot_code:aliquotCode, quantity:Number(aliquotQuantity), unit:'pcs',
+          purpose:aliquotPurpose, preparation_method_document_id:Number(prepMethodId),
+          preparation_method_version:prepMethodVersion, preparation_condition:prepCondition,
+          storage_location:aliquotStorage,
+        }),
+      });
+      setAliquotCode(''); setAliquotQuantity('1'); setAliquotPurpose('');
+      setPrepCondition(''); setAliquotStorage('');
+      setAliquots(await api<SampleAliquot[]>('/api/samples/'+selected.id+'/aliquots',token));
+      onReviewed();
+    } catch(e) { setError(e instanceof Error ? e.message : '样品分样登记失败'); }
+    finally { setBusy(false); }
+  }
+  async function approveAliquot(aliquotId: number) {
+    if (!selected) return;
+    setBusy(true); setError('');
+    try {
+      await api('/api/samples/'+selected.id+'/aliquots/'+aliquotId+'/approve',token,{method:'POST'});
+      setAliquots(await api<SampleAliquot[]>('/api/samples/'+selected.id+'/aliquots',token));
+      onReviewed();
+    } catch(e) { setError(e instanceof Error ? e.message : '样品分样复核失败'); }
+    finally { setBusy(false); }
+  }
   const incomingPending = transfers.filter(x=>x.status==='pending' && x.recipient_user_id===userId);
+  const aliquotAllocated = aliquots.reduce((total,x)=>total+x.quantity,0);
+  const aliquotRemaining = selected ? selected.quantity-aliquotAllocated : 0;
   return <div className="dashboard-grid">
     <article className="panel">
       <div className="panel-head"><div><h2>实验室样品接收台账</h2><p>登记信息与独立接收检验分开，保留接收判定证据</p></div></div>
@@ -1288,6 +1333,26 @@ function SampleReceiptWorkspace({ token, canManage, samples, userId, onReviewed 
           <button className="primary" type="submit" disabled={busy || !selectedTransferId || !receivedCondition.trim() || (transferDecision==='rejected' && !transferNotes.trim())}>确认交接结果</button>
         </form>}
       </>}
+    </article>
+
+    <article className="panel opto-form wide">
+      <h2>样品分样 / 制样及独立复核</h2>
+      <p className="muted">每个分样单元追溯原始样品、数量、用途、受控制样方法版本、制样条件和存放位置。分样先保存为草稿，由另一名实验室人员复核批准后才可使用。草稿同样占用母样数量，避免重复分配。</p>
+      {selected && <p className="muted">母样申报数量：{selected.quantity} pcs；已分配：{aliquotAllocated} pcs；剩余未分配：{aliquotRemaining} pcs。</p>}
+      {selected && <form className="form-grid" onSubmit={createAliquot}>
+        <label>分样编号<input required maxLength={100} value={aliquotCode} onChange={e=>setAliquotCode(e.target.value)} placeholder="如：SAMPLE-001-A"/></label>
+        <label>分样数量（pcs）<input type="number" min="1" max={Math.max(1,aliquotRemaining)} required value={aliquotQuantity} onChange={e=>setAliquotQuantity(e.target.value)}/></label>
+        <label className="wide">分样用途<input required maxLength={240} value={aliquotPurpose} onChange={e=>setAliquotPurpose(e.target.value)} placeholder="如：CTR 初测、可靠性试验、FA 留样"/></label>
+        <label>受控制样方法<select required value={prepMethodId} onChange={e=>{setPrepMethodId(e.target.value);const m=prepMethods.find(x=>String(x.id)===e.target.value);setPrepMethodVersion(m?.current_version || '');}}><option value="">选择有效受控文件</option>{prepMethods.map(x=><option key={x.id} value={x.id}>{x.document_code} · {x.title} · {x.current_version}</option>)}</select></label>
+        <label>方法版本<input required readOnly value={prepMethodVersion} placeholder="选择方法后自动带出"/></label>
+        <label className="wide">制样条件 / 操作记录<textarea required rows={2} maxLength={2000} value={prepCondition} onChange={e=>setPrepCondition(e.target.value)} placeholder="按受控方法记录操作步骤、环境条件、防静电及异常情况"/></label>
+        <label className="wide">分样存放位置<input required maxLength={200} value={aliquotStorage} onChange={e=>setAliquotStorage(e.target.value)} placeholder="如：ESD 样品柜 B-02"/></label>
+        <button className="primary" type="submit" disabled={!canManage || busy || !aliquotCode.trim() || !aliquotPurpose.trim() || !prepMethodId || !prepMethodVersion || !prepCondition.trim() || !aliquotStorage.trim() || Number(aliquotQuantity)<1 || Number(aliquotQuantity)>aliquotRemaining}>保存分样草稿</button>
+      </form>}
+      <DataTable columns={['分样编号','数量','用途','受控制样方法','版本','存放位置','状态','制样人','复核人']} rows={aliquots.map(x=>[x.aliquot_code,String(x.quantity)+' '+x.unit,x.purpose,String(x.preparation_method_document_id),x.preparation_method_version,x.storage_location,label(x.status),String(x.prepared_by),x.approved_by?String(x.approved_by):'待独立复核'])} empty="该样品尚未分样"/>
+      {aliquots.filter(x=>x.status==='draft' && x.prepared_by!==userId).map(x=><button key={x.id} className="secondary" disabled={!canManage || busy} onClick={()=>approveAliquot(x.id)}>独立复核并批准 {x.aliquot_code}</button>)}
+      {!selected && <p className="muted">请先在上方选择已通过接收检验的样品。</p>}
+      {selected && prepMethods.length===0 && <p className="muted">当前账号无法读取受控文件，或尚无有效受控文件；请先建立并批准适用的制样方法。</p>}
     </article>
   </div>;
 }
