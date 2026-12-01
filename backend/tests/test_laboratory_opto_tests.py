@@ -1,6 +1,6 @@
 import unittest
 from pydantic import ValidationError
-from app.api.laboratory_opto_tests import LaboratoryOptocouplerTestCreate
+from app.api.laboratory_opto_tests import LaboratoryOptocouplerTestCreate, _classify_opto_failure
 
 
 class IndependentLaboratoryOptocouplerTests(unittest.TestCase):
@@ -29,6 +29,15 @@ class IndependentLaboratoryOptocouplerTests(unittest.TestCase):
         self.assertEqual(payload.parameter_code, "CTR")
         self.assertEqual(payload.unit_identifier, "U001")
         self.assertEqual(payload.method_version, "A")
+
+    def test_failure_classification_supports_opto_quality_trending(self):
+        self.assertEqual(_classify_opto_failure("CTR"), "optical")
+        self.assertEqual(_classify_opto_failure("VCE"), "electrical")
+        self.assertEqual(_classify_opto_failure("ISOLATION_VOLTAGE"), "insulation")
+        self.assertEqual(_classify_opto_failure("OPERATING_TEMPERATURE"), "thermal")
+        self.assertEqual(_classify_opto_failure("PACKAGE_DIMENSION"), "mechanical")
+        self.assertEqual(_classify_opto_failure("VISUAL_APPEARANCE"), "visual")
+        self.assertEqual(_classify_opto_failure("CUSTOM_PARAMETER"), "other")
 
     def test_non_finite_measurement_is_rejected(self):
         with self.assertRaises(ValidationError):
