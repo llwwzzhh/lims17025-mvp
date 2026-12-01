@@ -137,14 +137,35 @@ class ElectricalMeasurementCreate(BaseModel):
 class PackageInspectionCreate(BaseModel):
     product_id: int
     lot_id: int
-    unit_identifier: str
-    package_type: str
-    inspection_item: str
+    unit_identifier: str = Field(min_length=1, max_length=120)
+    package_type: str = Field(min_length=1, max_length=100)
+    inspection_item: str = Field(min_length=1, max_length=160)
     result: str = Field(pattern="^(pass|fail|conditional|not_applicable)$")
-    defect_code: str | None = None
-    evidence_reference: str | None = None
+    defect_code: str | None = Field(default=None, max_length=60)
+    evidence_reference: str | None = Field(default=None, max_length=500)
     inspection_data: dict[str, Any] = Field(default_factory=dict)
+    method_document_id: int
+    method_version: str = Field(min_length=1, max_length=40)
+    equipment_id: int | None = None
     disposition: str = Field(default="pending", pattern="^(pending|accept|reject|rework|use_as_is)$")
+
+    @field_validator("unit_identifier", "package_type", "inspection_item", "method_version")
+    @classmethod
+    def trim_package_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Package inspection fields cannot be blank")
+        return value
+
+    @field_validator("defect_code", "evidence_reference")
+    @classmethod
+    def trim_optional_package_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        if not value:
+            raise ValueError("Optional package inspection text cannot be blank")
+        return value
 
 
 class FailureCaseCreate(BaseModel):
@@ -622,10 +643,49 @@ async def add_package_inspection(payload: PackageInspectionCreate, actor: Annota
     product, lot = await db.get(ICProduct, payload.product_id), await db.get(ICLot, payload.lot_id)
     if product is None or lot is None or lot.product_id != product.id:
         raise HTTPException(422, "Inspection product and lot must match")
+    if lot.status in {"hold", "released", "scrapped"}:
+        raise HTTPException(409, "Package inspection cannot be recorded for a held, released or scrapped lot")
+    method = await _active_method(db, payload.method_document_id, payload.method_version)
+    await require_current_authorization(db, user_id=actor.id, test_type="package", method_code=method.document_code)
+    equipment = await _check_equipment(db, payload.equipment_id)
     item = ICPackageInspection(**payload.model_dump(), inspected_by=actor.id)
     db.add(item)
     await db.flush()
-    await write_audit(db, actor_user_id=actor.id, action="ic.package.inspect", entity_type="ic_package_inspection", entity_id=str(item.id), details={"unit": item.unit_identifier, "result": item.result})
+    details = {"unit": item.unit_identifier, "result": item.result, "method_code": method.document_code,
+               "method_version": payload.method_version, "equipment_id": equipment.id if equipment else None}
+    await write_audit(db, actor_user_id=actor.id, action="ic.package.inspect", entity_type="ic_package_inspection", entity_id=str(item.id), details=details)
+    if item.result == "fail":
+        nc = Nonconformity(
+            nc_code=f"PKG-NC-{item.id:08d}",
+            title=f"封装检查不合格：{product.product_code} / {lot.lot_number} / {item.unit_identifier}",
+            description=(f"封装检查记录 #{item.id} 触发 FAIL。检查项目={item.inspection_item}，"
+                         f"封装={item.package_type}，缺陷代码={item.defect_code or '未填写'}，"
+                         f"检查数据={item.inspection_data}。请进行风险评估、遏制和原因分析。"),
+            source="ic_package_inspection",
+            created_by=actor.id,
+        )
+        db.add(nc)
+        await db.flush()
+        item.nonconformity_id = nc.id
+        hold_created = False
+        if lot.status != "hold":
+            if lot.status not in {"received", "in_testing", "tested"}:
+                raise HTTPException(409, f"Lot status {lot.status} cannot enter package quality hold")
+            lot.hold_previous_status = lot.status
+            lot.hold_reason = f"封装检查 FAIL 自动隔离：{nc.nc_code}"
+            lot.hold_nc_id = nc.id
+            lot.held_by = actor.id
+            lot.held_at = datetime.now(timezone.utc)
+            lot.status = "hold"
+            hold_created = True
+        await write_audit(db, actor_user_id=actor.id, action="ic.package.nonconformity.auto_create",
+                          entity_type="nonconformity", entity_id=str(nc.id),
+                          details={"nc_code": nc.nc_code, "inspection_id": item.id, "lot_id": lot.id})
+        if hold_created:
+            await write_audit(db, actor_user_id=actor.id, action="ic.lot.package_quality_hold",
+                              entity_type="ic_lot", entity_id=str(lot.id),
+                              details={"nonconformity_id": nc.id, "inspection_id": item.id,
+                                       "previous_status": lot.hold_previous_status})
     await db.commit()
     await db.refresh(item)
     return item
