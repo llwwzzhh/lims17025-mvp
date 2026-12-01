@@ -24,6 +24,15 @@ class IndependentLaboratoryComplaintTests(unittest.TestCase):
                 subject="x", description="   ", received_at="2026-11-30T10:00:00Z",
             )
 
+    def test_complaint_cannot_link_two_report_types(self):
+        with self.assertRaises(ValidationError):
+            ComplaintCreate(
+                complaint_code="CMP-003", customer_id=2, report_id=1,
+                laboratory_report_id=2, source="customer", subject="Report issue",
+                description="Customer disputes optocoupler CTR results",
+                received_at="2026-11-30T10:00:00Z",
+            )
+
     def test_investigation_only_assigned_person_can_submit_and_not_registrar(self):
         with self.assertRaises(HTTPException) as ctx:
             _check_investigation_assignment(status="investigating", created_by=1, assigned_to=2, actor_id=3)
