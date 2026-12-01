@@ -186,6 +186,7 @@ class LaboratoryOptocouplerDataCorrection(Base):
     previous_values: Mapped[dict] = mapped_column(JSON, nullable=False)
     corrected_values: Mapped[dict] = mapped_column(JSON, nullable=False)
     reason: Mapped[str] = mapped_column(Text)
+    evidence_reference: Mapped[str] = mapped_column(String(1000))
     status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
     requested_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
