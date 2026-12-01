@@ -317,7 +317,7 @@ async def preview_test_system_export(
     data = await file.read(MAX_FILE_SIZE + 1)
     if not data or len(data) > MAX_FILE_SIZE:
         raise HTTPException(413, "导入文件必须非空且不超过 20 MiB")
-    filename = PurePosixPath((file.filename or "").replace("\\", "/")).name[:255]
+    filename = PurePosixPath((file.filename or "").replace("\\", "/")).name[:255].replace("\\r", "").replace("\\n", "").replace('"', "_")
     suffix = PurePosixPath(filename).suffix.casefold()
     if suffix not in ALLOWED_FORMATS:
         raise HTTPException(415, "仅支持 CSV、XLSX 和 XLS 文件")
