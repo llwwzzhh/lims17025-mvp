@@ -60,6 +60,8 @@ class ICOptocouplerTestRecord(Base):
     unit_identifier: Mapped[str] = mapped_column(String(120), index=True)
     parameter_code: Mapped[str] = mapped_column(String(60), index=True)
     measured_value: Mapped[float] = mapped_column(Float)
+    # Manually transcribed instrument readings; no ATE or automatic instrument ingestion is assumed.
+    raw_readings: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     unit: Mapped[str] = mapped_column(String(30))
     lower_limit: Mapped[float | None] = mapped_column(Float)
     upper_limit: Mapped[float | None] = mapped_column(Float)
