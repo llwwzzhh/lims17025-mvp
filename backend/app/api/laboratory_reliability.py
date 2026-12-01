@@ -768,8 +768,10 @@ def _build_reliability_report_pdf(report: LaboratoryReliabilityReport) -> bytes:
     table.setStyle(TableStyle([("FONTNAME",(0,0),(-1,-1),"STSong-Light"),("BACKGROUND",(0,0),(0,-1),colors.whitesmoke),("BACKGROUND",(2,0),(2,-1),colors.whitesmoke),("GRID",(0,0),(-1,-1),0.4,colors.grey),("VALIGN",(0,0),(-1,-1),"MIDDLE")]))
     story = [Paragraph("独立实验室可靠性试验报告", title_style), Spacer(1,5*mm), table]
     revision_info = c.get("revision")
+    if report.status == "superseded":
+        story.extend([Paragraph("历史版本提示：本报告已被后续批准版本替代，请勿作为当前有效报告使用。", heading), Spacer(1,3*mm)])
     if revision_info:
-        story.extend([Paragraph("报告修订说明", heading), Paragraph(escape(f"本版本为修订版；替代报告 {revision_info.get('report_code')} v{revision_info.get('version')}。修订原因：{revision_info.get('reason')}"), body), Spacer(1,4*mm)])
+        story.extend([Paragraph("报告修订说明", heading), Paragraph(escape(f"本版本为修订版；替代报告 {revision_info.get('report_code')} v{revision_info.get('version')}。修订原因：{revision_info.get('reason')}"), body), Paragraph("本次版本修订未修改原始观察数据；原始检测数据更正须另行经过受控数据更正审核流程。", body), Spacer(1,4*mm)])
     story.extend([Paragraph("可靠性试验观察结果", heading)])
     headers = ["样品单元", "时间点(h)", "判定", "测量数据", "观察时间", "时间依据", "导入批次", "源文件行"]
     rows = [[Paragraph(escape(x), body) for x in headers]]
@@ -869,6 +871,8 @@ async def create_reliability_report_revision(
         "version": original.version,
         "report_id": original.id,
         "created_at": datetime.now(timezone.utc).isoformat(),
+        "revision_scope": "report_metadata_only",
+        "observation_data_changed": False,
     }
     revised_canonical = json.dumps(content, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     revised = LaboratoryReliabilityReport(
