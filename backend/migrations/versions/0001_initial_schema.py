@@ -21,6 +21,7 @@ POST_BASELINE_TABLES = {
     "laboratory_complaint_events",
     "laboratory_complaints",
     "laboratory_optocoupler_test_records",
+    "laboratory_optocoupler_reports",
     "sample_receipt_inspections",
     "sample_custody_transfers",
     "sample_aliquots",
