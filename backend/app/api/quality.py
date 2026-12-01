@@ -22,7 +22,7 @@ from app.models.identity import AuditLog, User
 from app.models.quality import CAPAAction, DataCorrection, Nonconformity, NonconformityEvent, NonconformityEvidence, CAPADueDateExtension, RawDataRecord, Report, SystemValidationRecord, WorkflowReview
 from app.models.laboratory_reliability import LaboratoryReliabilityObservationCorrection
 from app.schemas_quality import (
-    AuditView, CAPAActionApproval, CAPAActionCreate, CAPAActionImplementation, CAPAActionVerification, CAPAActionView, DataCorrectionCreate, DataCorrectionView, NonconformityCreate,
+    AuditView, CAPAActionApproval, CAPAActionCreate, CAPAActionImplementation, CAPAActionVerification, CAPAActionView, CAPADueDateExtensionCreate, CAPADueDateExtensionReview, CAPADueDateExtensionView, DataCorrectionCreate, DataCorrectionView, NonconformityCreate,
     NonconformityEffectivenessVerification, NonconformityReopen, NonconformityUpdate, NonconformityView, RawDataCreate, RawDataView,
     ReportCreate, ReportRevisionCreate, ReportView, ReviewCreate, ReviewView, NonconformityEventView,
     ValidationCreate, ValidationView,
