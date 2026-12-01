@@ -50,6 +50,31 @@ def _classify_capa_reminder(*, due_at: datetime, now: datetime) -> str | None:
     return None
 
 
+
+def _require_quality_manager(actor: User) -> None:
+    if not any(role.key == "quality_manager" for role in actor.roles):
+        raise HTTPException(403, "Only an active quality manager may review escalated CAPA actions")
+
+
+async def _check_capa_escalation_reviews(db: AsyncSession, *, nonconformity_id: int) -> None:
+    cutoff = datetime.now(timezone.utc) - timedelta(days=3)
+    actions = list((await db.scalars(select(CAPAAction).where(
+        CAPAAction.nonconformity_id == nonconformity_id,
+        CAPAAction.status.in_(("approved", "implemented")),
+        CAPAAction.due_at <= cutoff,
+    ))).all())
+    if not actions:
+        return
+    events = list((await db.scalars(select(NonconformityEvent).where(
+        NonconformityEvent.nonconformity_id == nonconformity_id,
+        NonconformityEvent.event_type == "capa_escalation_reviewed",
+    ))).all())
+    reviewed_ids = {event.details.get("action_id") for event in events if event.details.get("review_status") == "reviewed"}
+    pending = sorted(action.id for action in actions if action.id not in reviewed_ids)
+    if pending:
+        raise HTTPException(409, f"逾期至少3天的 CAPA 尚未完成质量负责人升级评审：{pending}")
+
+
 def _check_capa_extension_reviewer(*, requested_by: int, action_owner_id: int, action_proposed_by: int, actor_id: int) -> None:
     if actor_id in {requested_by, action_owner_id, action_proposed_by}:
         raise HTTPException(403, "Extension requester, CAPA owner, and CAPA proposer cannot review the extension")
@@ -927,12 +952,12 @@ async def list_capa_escalation_queue(
         CAPAAction.status.in_(("approved", "implemented")), CAPAAction.due_at <= cutoff
     ).order_by(CAPAAction.due_at, CAPAAction.id))).all())
     result = []
+    events = list((await db.scalars(select(NonconformityEvent).where(
+        NonconformityEvent.event_type == "capa_escalation_reviewed"
+    ))).all())
+    reviewed_ids = {event.details.get("action_id") for event in events if event.details.get("review_status") == "reviewed"}
     for action in actions:
-        reviewed = await db.scalar(select(NonconformityEvent.id).where(
-            NonconformityEvent.nonconformity_id == action.nonconformity_id,
-            NonconformityEvent.event_type == "capa_escalation_reviewed",
-        ).limit(1))
-        if reviewed is None:
+        if action.id not in reviewed_ids:
             result.append({"action_id": action.id, "nonconformity_id": action.nonconformity_id,
                 "description": action.description, "owner_id": action.owner_id,
                 "due_at": action.due_at, "days_overdue": (datetime.now(timezone.utc) - _normalize_capa_datetime(action.due_at)).days,
