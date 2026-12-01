@@ -37,7 +37,7 @@ def upgrade() -> None:
         ["nonconformity_id"], ["id"],
     )
     op.create_index(
-        "ix_laboratory_reliability_observation_corrections_nonconformity_id",
+        "ix_lab_rel_corr_nonconformity_id",
         "laboratory_reliability_observation_corrections",
         ["nonconformity_id"],
     )
@@ -72,7 +72,7 @@ def upgrade() -> None:
         sa.Column("impact_assessed_at", sa.DateTime(timezone=True), nullable=True),
     )
     op.create_index(
-        "ix_laboratory_reliability_observation_corrections_impact_assessment_status",
+        "ix_lab_rel_corr_impact_status",
         "laboratory_reliability_observation_corrections",
         ["impact_assessment_status"],
     )
@@ -91,7 +91,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_index(
-        "ix_laboratory_reliability_observation_corrections_impact_assessment_status",
+        "ix_lab_rel_corr_impact_status",
         table_name="laboratory_reliability_observation_corrections",
     )
     op.drop_constraint(
@@ -106,7 +106,7 @@ def downgrade() -> None:
     op.drop_column("laboratory_reliability_observation_corrections", "impact_assessment_decision")
     op.drop_column("laboratory_reliability_observation_corrections", "impact_assessment_status")
     op.drop_index(
-        "ix_laboratory_reliability_observation_corrections_nonconformity_id",
+        "ix_lab_rel_corr_nonconformity_id",
         table_name="laboratory_reliability_observation_corrections",
     )
     op.drop_constraint(
