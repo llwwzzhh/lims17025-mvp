@@ -9,7 +9,7 @@ from app.api.quality import (
     _check_capa_implementation,
     _check_capa_verification,
     _append_nonconformity_event,
-    _safe_nc_evidence_name,
+    _safe_nc_evidence_name,\n    _validate_capa_due_date_extension,
 )
 
 
@@ -80,6 +80,40 @@ class CAPAActionWorkflowTests(unittest.TestCase):
         self.assertEqual(_safe_nc_evidence_name('folder\\\\result.pdf'), 'result.pdf')
         with self.assertRaises(HTTPException):
             _safe_nc_evidence_name('..')
+
+
+    def test_capa_extension_requires_active_action_and_later_future_date(self):
+        from datetime import datetime, timezone, timedelta
+        now = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+        current = now + timedelta(days=2)
+        requested = now + timedelta(days=5)
+        normalized = _validate_capa_due_date_extension(
+            status_value="approved", current_due_at=current,
+            requested_due_at=requested, now=now,
+        )
+        self.assertEqual(normalized, (current, requested))
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_capa_due_date_extension(
+                status_value="proposed", current_due_at=current,
+                requested_due_at=requested, now=now,
+            )
+        self.assertEqual(ctx.exception.status_code, 409)
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_capa_due_date_extension(
+                status_value="approved", current_due_at=current,
+                requested_due_at=current, now=now,
+            )
+        self.assertEqual(ctx.exception.status_code, 422)
+
+    def test_capa_extension_rejects_timezone_naive_request(self):
+        from datetime import datetime, timezone, timedelta
+        now = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_capa_due_date_extension(
+                status_value="implemented", current_due_at=now + timedelta(days=1),
+                requested_due_at=datetime(2026, 12, 10), now=now,
+            )
+        self.assertEqual(ctx.exception.status_code, 422)
 
     def test_nonconformity_timeline_event_is_append_only_record_with_actor_and_details(self):
         class Collector:
