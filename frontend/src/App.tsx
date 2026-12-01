@@ -1830,6 +1830,7 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
               const noticeType=window.prompt('通知类型：superseded（旧报告被新版本替代） / recalled（正式召回旧报告）','superseded');if(!noticeType?.trim())return;
               if(!['superseded','recalled'].includes(noticeType.trim().toLowerCase())){setError('通知类型只能是 superseded 或 recalled');return;}
               const channel=window.prompt('旧版替代/召回通知渠道：email / portal / physical',old.channel);if(!channel?.trim())return;
+              if(channel.trim().toLowerCase()==='email'&&!old.recipient_email){setError('旧版交付没有留存接收邮箱，不能登记邮件召回通知');return;}
               const evidence=window.prompt('客户已收到替代/召回通知的凭证编号或可追溯位置');if(!evidence?.trim())return;
               const notes=window.prompt('通知备注（可选）')??'';
               setBusy(true);setError('');
