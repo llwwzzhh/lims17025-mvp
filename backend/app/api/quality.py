@@ -7,7 +7,7 @@ import uuid
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi.responses import FileResponse
@@ -599,8 +599,8 @@ def _safe_nc_evidence_name(filename: str | None) -> str:
 async def upload_nonconformity_evidence(
     nc_id: int,
     upload: UploadFile = File(...),
-    evidence_type: str = "investigation",
-    description: str | None = None,
+    evidence_type: str = Form(default="investigation"),
+    description: str | None = Form(default=None),
     actor: User = Depends(require_permission("nonconformities.manage")),
     db: AsyncSession = Depends(get_db),
 ):
