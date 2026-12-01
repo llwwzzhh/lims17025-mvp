@@ -81,7 +81,7 @@ export type SampleRetentionPlan = {
 };
 
 export type LaboratoryComplaint = {
-  id:number; complaint_code:string; customer_id:number; sample_id?:number|null; report_id?:number|null;
+  id:number; complaint_code:string; customer_id:number; sample_id?:number|null; report_id?:number|null; laboratory_report_id?:number|null;
   source:string; subject:string; description:string; received_at:string; status:string; assigned_to?:number|null;
   investigation_summary?:string|null; root_cause?:string|null; corrective_action?:string|null; proposed_response?:string|null;
   response_reviewed_by?:number|null; response_reviewed_at?:string|null; response_review_notes?:string|null;
