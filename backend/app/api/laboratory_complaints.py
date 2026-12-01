@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,6 +14,7 @@ from app.models.core import Customer, Sample, TestTask
 from app.models.identity import User
 from app.models.quality import Report
 from app.models.laboratory_complaints import LaboratoryComplaint, LaboratoryComplaintEvent
+from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerReportDelivery
 
 router = APIRouter(prefix="/api/laboratory", tags=["independent laboratory complaints"])
 
@@ -30,6 +31,7 @@ class ComplaintCreate(BaseModel):
     customer_id: int = Field(gt=0)
     sample_id: int | None = Field(default=None, gt=0)
     report_id: int | None = Field(default=None, gt=0)
+    laboratory_report_id: int | None = Field(default=None, gt=0)
     source: str = Field(pattern="^(customer|regulatory|other)$")
     subject: str = Field(min_length=1, max_length=240)
     description: str = Field(min_length=5, max_length=8000)
@@ -39,6 +41,12 @@ class ComplaintCreate(BaseModel):
     @classmethod
     def trim_text(cls, value):
         return _clean_required(value) if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def one_report_reference(self):
+        if self.report_id is not None and self.laboratory_report_id is not None:
+            raise ValueError("Select either a general LIMS report or an optocoupler laboratory report")
+        return self
 
 
 class ComplaintAssign(BaseModel):
@@ -100,6 +108,7 @@ class ComplaintView(BaseModel):
     customer_id: int
     sample_id: int | None
     report_id: int | None
+    laboratory_report_id: int | None
     source: str
     subject: str
     description: str
@@ -191,6 +200,7 @@ async def create_complaint(
         sample = await db.get(Sample, payload.sample_id)
         if sample is None or sample.customer_id != payload.customer_id:
             raise HTTPException(422, "Complaint sample must belong to the selected customer")
+    related_sample_id = payload.sample_id
     if payload.report_id is not None:
         report = await db.get(Report, payload.report_id)
         if report is None:
@@ -199,9 +209,29 @@ async def create_complaint(
         sample = await db.get(Sample, task.sample_id) if task else None
         if sample is None or sample.customer_id != payload.customer_id:
             raise HTTPException(422, "Related report must belong to the selected customer")
-        if payload.sample_id is not None and payload.sample_id != sample.id:
+        if related_sample_id is not None and related_sample_id != sample.id:
             raise HTTPException(422, "Selected sample does not match the related report")
-    item = LaboratoryComplaint(**payload.model_dump(), created_by=actor.id, status="received")
+        related_sample_id = sample.id
+    if payload.laboratory_report_id is not None:
+        report = await db.get(LaboratoryOptocouplerReport, payload.laboratory_report_id)
+        if report is None:
+            raise HTTPException(404, "Related optocoupler laboratory report not found")
+        report_customer_id = (report.content or {}).get("customer", {}).get("id")
+        if report_customer_id != payload.customer_id:
+            raise HTTPException(422, "Optocoupler report must belong to the selected customer")
+        if report.status != "approved":
+            raise HTTPException(409, "Only approved optocoupler laboratory reports can be disputed")
+        delivered = await db.scalar(select(LaboratoryOptocouplerReportDelivery.id).where(
+            LaboratoryOptocouplerReportDelivery.report_id == report.id
+        ).limit(1))
+        if delivered is None:
+            raise HTTPException(409, "The optocoupler report must have a recorded customer delivery before a dispute can be registered")
+        if related_sample_id is not None and related_sample_id != report.sample_id:
+            raise HTTPException(422, "Selected sample does not match the optocoupler report")
+        related_sample_id = report.sample_id
+    item_data = payload.model_dump()
+    item_data["sample_id"] = related_sample_id
+    item = LaboratoryComplaint(**item_data, created_by=actor.id, status="received")
     db.add(item)
     await db.flush()
     await _event(db, item, actor.id, "received", "", "Complaint registered")
