@@ -15,6 +15,7 @@ branch_labels = None
 depends_on = None
 
 POST_BASELINE_TABLES = {
+    "laboratory_impartiality_risks",
     "personnel_authorizations",
     "equipment_calibrations",
     "equipment_checks",
