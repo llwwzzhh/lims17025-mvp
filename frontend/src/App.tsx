@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { api, type Contract, type Customer, type Equipment, type Nonconformity, type RawData, type Report, type Sample, type Task, type Template, type User, label } from './api';
+import { api, type Contract, type Customer, type Equipment, type Nonconformity, type RawData, type Report, type Sample, type Task, type Template, type User, type SampleCustodyTransfer, label } from './api';
 
 type Section = 'overview' | 'customers' | 'contracts' | 'samples' | 'tasks' | 'equipment' | 'reports' | 'quality' | 'impartiality' | 'confidentiality' | 'optocouplers';
 type LoginResponse = { access_token: string; token_type: string };
@@ -114,7 +114,7 @@ function App() {
         {section === 'overview' && <><div className="stats-grid">{stats.map(x => <article className="stat-card" key={x.title}><div className={`stat-icon ${x.color}`} /><p>{x.title}</p><strong>{x.value}</strong></article>)}</div><div className="dashboard-grid"><article className="panel"><div className="panel-head"><div><h2>近期任务</h2><p>检测执行状态</p></div>{can('tasks.read') && <button className="text-button" onClick={() => setSection('tasks')}>查看全部 →</button>}</div><DataTable columns={['任务编号', '样品', '状态', '创建时间']} rows={tasks.slice(0, 5).map(x => [x.task_code, String(x.sample_id), label(x.status), new Date(x.created_at).toLocaleDateString()])} empty="暂无任务记录" /></article><article className="panel"><div className="panel-head"><div><h2>待关注事项</h2><p>质量管理提示</p></div></div><div className="attention-list"><div><span className="attention-icon amber">!</span><p><b>{contracts.filter(x => x.review_status === 'pending').length} 份合同待评审</b><small>通过评审后方可登记样品</small></p></div><div><span className="attention-icon rose">!</span><p><b>{ncs.filter(x => x.status !== 'closed').length} 个开放不符合项</b><small>需跟进调查与纠正措施</small></p></div><div><span className="attention-icon mint">✓</span><p><b>{equipment.filter(x => x.status === 'available').length} 台设备可用</b><small>创建任务前请核对校准有效期</small></p></div></div></article></div></>}
         {section === 'customers' && <DataTable columns={['客户编号', '客户名称', '联系人', '邮箱', '电话']} rows={customers.map(x => [x.customer_code, x.name, x.contact_name ?? '—', x.email ?? '—', x.phone ?? '—'])} empty="暂无客户，请创建一条记录" />}
         {section === 'contracts' && <ContractReviewWorkspace token={token} canReview={can('contracts.review')} contracts={contracts} onReviewed={() => setRefresh(value => value + 1)} />}
-        {section === 'samples' && <SampleReceiptWorkspace token={token} canManage={can('samples.manage')} samples={samples} onReviewed={() => setRefresh(value => value + 1)} />}
+        {section === 'samples' && <SampleReceiptWorkspace token={token} canManage={can('samples.manage')} samples={samples} userId={user?.id ?? 0} onReviewed={() => setRefresh(value => value + 1)} />}
         {section === 'tasks' && <DataTable columns={['任务编号', '样品 ID', '模板 ID', '状态', '创建时间']} rows={tasks.map(x => [x.task_code, String(x.sample_id), String(x.template_id), label(x.status), new Date(x.created_at).toLocaleDateString()])} empty="暂无试验任务" />}
         {section === 'equipment' && <DataTable columns={['设备编号', '设备名称', '状态', '校准到期']} rows={equipment.map(x => [x.equipment_code, x.name, label(x.status), x.calibration_due_at ? new Date(x.calibration_due_at).toLocaleDateString() : '未设置'])} empty="暂无设备" />}
         {section === 'reports' && <DataTable columns={['报告编号', '任务 ID', '版本', '状态', '创建时间']} rows={reports.map(x => [x.report_code, String(x.task_id), `v${x.version}`, label(x.status), new Date(x.created_at).toLocaleDateString()])} empty="暂无报告" />}
@@ -1155,7 +1155,7 @@ function ContractReviewWorkspace({ token, canReview, contracts, onReviewed }: { 
 }
 
 type ReceiptDecision = 'accepted' | 'conditional' | 'rejected';
-function SampleReceiptWorkspace({ token, canManage, samples, onReviewed }: { token: string; canManage: boolean; samples: Sample[]; onReviewed: () => void }) {
+function SampleReceiptWorkspace({ token, canManage, samples, userId, onReviewed }: { token: string; canManage: boolean; samples: Sample[]; userId: number; onReviewed: () => void }) {
   const [sampleId, setSampleId] = useState('');
   const [quantity, setQuantity] = useState('1');
   const [packaging, setPackaging] = useState('intact');
@@ -1166,7 +1166,25 @@ function SampleReceiptWorkspace({ token, canManage, samples, onReviewed }: { tok
   const [discrepancyNotes, setDiscrepancyNotes] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [transfers, setTransfers] = useState<SampleCustodyTransfer[]>([]);
+  const [fromLocation, setFromLocation] = useState('');
+  const [toLocation, setToLocation] = useState('');
+  const [recipientId, setRecipientId] = useState('');
+  const [dispatchCondition, setDispatchCondition] = useState('');
+  const [selectedTransferId, setSelectedTransferId] = useState('');
+  const [receivedCondition, setReceivedCondition] = useState('');
+  const [transferDecision, setTransferDecision] = useState<'accepted'|'rejected'>('accepted');
+  const [transferNotes, setTransferNotes] = useState('');
   const selected = samples.find(x=>String(x.id)===sampleId);
+  useEffect(() => {
+    if (!sampleId) { setTransfers([]); return; }
+    api<SampleCustodyTransfer[]>('/api/samples/'+sampleId+'/custody-transfers',token)
+      .then(setTransfers).catch(e=>setError(e instanceof Error ? e.message : '加载样品交接记录失败'));
+  }, [sampleId, token, refresh]);
+  async function refreshTransfers() {
+    if (!sampleId) return;
+    setTransfers(await api<SampleCustodyTransfer[]>('/api/samples/'+sampleId+'/custody-transfers',token));
+  }
   const reviewable = samples.filter(x=>x.receipt_status!=='accepted');
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -1187,10 +1205,43 @@ function SampleReceiptWorkspace({ token, canManage, samples, onReviewed }: { tok
     } catch(e) { setError(e instanceof Error ? e.message : '样品接收检验提交失败'); }
     finally { setBusy(false); }
   }
+  async function dispatchCustody(event: React.FormEvent) {
+    event.preventDefault();
+    if (!selected) return;
+    setBusy(true); setError('');
+    try {
+      await api('/api/samples/'+selected.id+'/custody-transfers',token,{
+        method:'POST', body:JSON.stringify({
+          from_location:fromLocation, to_location:toLocation,
+          recipient_user_id:Number(recipientId), dispatch_condition:dispatchCondition,
+        }),
+      });
+      setToLocation(''); setRecipientId(''); setDispatchCondition('');
+      await refreshTransfers(); onReviewed();
+    } catch(e) { setError(e instanceof Error ? e.message : '发起样品交接失败'); }
+    finally { setBusy(false); }
+  }
+  async function confirmCustody(event: React.FormEvent) {
+    event.preventDefault();
+    if (!selected || !selectedTransferId) return;
+    setBusy(true); setError('');
+    try {
+      await api('/api/samples/'+selected.id+'/custody-transfers/'+selectedTransferId+'/confirm',token,{
+        method:'POST', body:JSON.stringify({
+          decision:transferDecision, received_condition:receivedCondition,
+          decision_notes:transferNotes || null,
+        }),
+      });
+      setSelectedTransferId(''); setReceivedCondition(''); setTransferNotes('');
+      await refreshTransfers(); onReviewed();
+    } catch(e) { setError(e instanceof Error ? e.message : '确认样品交接失败'); }
+    finally { setBusy(false); }
+  }
+  const incomingPending = transfers.filter(x=>x.status==='pending' && x.recipient_user_id===userId);
   return <div className="dashboard-grid">
     <article className="panel">
       <div className="panel-head"><div><h2>实验室样品接收台账</h2><p>登记信息与独立接收检验分开，保留接收判定证据</p></div></div>
-      <DataTable columns={['样品编号','型号','申报数量','合同 ID','接收检验','样品状态']} rows={samples.map(x=>[x.sample_code,x.model,String(x.quantity),String(x.contract_id),label(x.receipt_status),label(x.status)])} empty="暂无样品记录"/>
+      <DataTable columns={['样品编号','型号','申报数量','接收检验','样品状态','当前保管位置']} rows={samples.map(x=>[x.sample_code,x.model,String(x.quantity),label(x.receipt_status),label(x.status),x.current_location || '尚未登记'])} empty="暂无样品记录"/>
       <p className="muted">样品必须由不同于登记人的人员完成接收检验并作出接受判定，才允许创建检测任务。条件接收样品进入隔离状态，不能开始检测。</p>
     </article>
     <article className="panel opto-form">
@@ -1209,6 +1260,30 @@ function SampleReceiptWorkspace({ token, canManage, samples, onReviewed }: { tok
         <label className="wide">差异、异常及客户沟通记录{decision!=='accepted'?'（必填）':'（如有未解决差异请改为条件接受）'}<textarea rows={3} value={discrepancyNotes} onChange={e=>setDiscrepancyNotes(e.target.value)} placeholder="数量差异、封签异常、型号/批次不符、损坏及客户确认情况"/></label>
         <button className="primary" type="submit" disabled={!canManage || busy || !selected || (decision!=='accepted' && !discrepancyNotes.trim()) || (decision==='accepted' && (Number(quantity)!==selected.quantity || packaging!=='intact' || seal==='broken' || !identificationMatch || !!discrepancyNotes.trim()))}>{busy?'提交中…':'保存接收检验判定'}</button>
       </form>
+    </article>
+
+    <article className="panel opto-form wide">
+      <h2>样品保管位置与双人交接</h2>
+      <p className="muted">交接发起人记录发出位置、目标位置和样品状态；指定接收人本人确认后，系统才更新当前保管位置。交接未确认期间，不会提前变更保管位置。</p>
+      <label className="wide">选择已接收样品<select value={sampleId} onChange={e=>{const id=e.target.value;setSampleId(id);const item=samples.find(x=>String(x.id)===id);setFromLocation(item?.current_location || '');setToLocation('');setRecipientId('');setDispatchCondition('');setSelectedTransferId('');setReceivedCondition('');setTransferNotes('');}}><option value="">请选择样品</option>{samples.filter(x=>x.receipt_status==='accepted').map(x=><option key={x.id} value={x.id}>{x.sample_code} · {x.model} · {x.current_location || '未登记位置'}</option>)}</select></label>
+      {selected && <>
+        <div className="form-grid">
+          <label>发出位置<input required maxLength={200} value={fromLocation} onChange={e=>setFromLocation(e.target.value)} placeholder="如：样品接收区 A 柜"/></label>
+          <label>目标位置<input required maxLength={200} value={toLocation} onChange={e=>setToLocation(e.target.value)} placeholder="如：可靠性实验室 2 号柜"/></label>
+          <label>指定接收人用户 ID<input required type="number" min="1" value={recipientId} onChange={e=>setRecipientId(e.target.value)} placeholder="填写实验室用户 ID"/></label>
+          <label className="wide">发出时样品状态<textarea required rows={2} maxLength={2000} value={dispatchCondition} onChange={e=>setDispatchCondition(e.target.value)} placeholder="记录数量、包装、封签、ESD 防护、样品外观及附件"/></label>
+          <button className="primary" disabled={!canManage || busy || !fromLocation.trim() || !toLocation.trim() || !recipientId || Number(recipientId)===userId || !dispatchCondition.trim()} onClick={dispatchCustody}>发起双人交接</button>
+        </div>
+        <div className="table-wrap"><DataTable columns={['交接编号','起点','终点','发出人','接收人','状态','发出时状态','接收时状态']} rows={transfers.map(x=>[String(x.id),x.from_location,x.to_location,String(x.sender_user_id),String(x.recipient_user_id),label(x.status),x.dispatch_condition,x.received_condition || '待接收确认'])} empty="该样品暂无交接记录"/></div>
+        {incomingPending.length>0 && <form className="form-grid" onSubmit={confirmCustody}>
+          <h3 className="wide">待你本人确认的交接</h3>
+          <label className="wide">选择交接<select required value={selectedTransferId} onChange={e=>setSelectedTransferId(e.target.value)}><option value="">请选择待确认交接</option>{incomingPending.map(x=><option key={x.id} value={x.id}>#{x.id}：{x.from_location} → {x.to_location}</option>)}</select></label>
+          <label>接收判定<select value={transferDecision} onChange={e=>setTransferDecision(e.target.value as 'accepted'|'rejected')}><option value="accepted">接收</option><option value="rejected">拒绝接收</option></select></label>
+          <label className="wide">实际接收时样品状态<textarea required rows={2} maxLength={2000} value={receivedCondition} onChange={e=>setReceivedCondition(e.target.value)} placeholder="核对数量、封签、包装、ESD 防护和样品外观"/></label>
+          <label className="wide">拒收原因 / 差异说明<textarea rows={2} maxLength={2000} value={transferNotes} onChange={e=>setTransferNotes(e.target.value)} placeholder="拒收时必填，记录差异和处理意见"/></label>
+          <button className="primary" type="submit" disabled={busy || !selectedTransferId || !receivedCondition.trim() || (transferDecision==='rejected' && !transferNotes.trim())}>确认交接结果</button>
+        </form>}
+      </>}
     </article>
   </div>;
 }
