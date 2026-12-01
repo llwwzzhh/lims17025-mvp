@@ -240,3 +240,17 @@ class CAPAActionView(ORMModel):
     verification_notes: str | None
     verified_by: int | None
     verified_at: datetime | None
+
+
+class NonconformityEvidenceView(ORMModel):
+    id: int
+    nonconformity_id: int
+    event_id: int | None
+    original_filename: str
+    media_type: str
+    size_bytes: int
+    sha256: str
+    evidence_type: str
+    description: str | None
+    uploaded_by: int
+    uploaded_at: datetime
