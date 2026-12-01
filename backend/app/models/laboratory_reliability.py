@@ -179,7 +179,10 @@ class LaboratoryReliabilityObservationCorrection(Base):
 class LaboratoryReliabilityReportNotice(Base):
     """Customer notice and acknowledgement for a superseded delivered report."""
     __tablename__ = "laboratory_reliability_report_notices"
-    __table_args__ = (UniqueConstraint("original_delivery_id", name="uq_lab_rel_notice_original_delivery"),)
+    __table_args__ = (
+        UniqueConstraint("original_delivery_id", name="uq_lab_rel_notice_original_delivery"),
+        Index("ix_lab_rel_notice_redelivery_id", "replacement_delivery_id"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     original_report_id: Mapped[int] = mapped_column(ForeignKey("laboratory_reliability_reports.id"), nullable=False, index=True)
