@@ -527,6 +527,11 @@ def check_replacement_delivery(*, report_status: str, supersedes_report_id: int 
         raise HTTPException(422, "Only a revised report can replace a predecessor delivery")
 
 
+def check_notice_contact(*, channel: str, recipient_email: str | None) -> None:
+    if channel == "email" and not (recipient_email or "").strip():
+        raise HTTPException(422, "An email address must be present on the original delivery before an email recall notice can be recorded")
+
+
 def check_supersession_notice(*, original_status: str, replacement_status: str,
                               original_report_id: int, replacement_predecessor_id: int | None,
                               original_report_code: str, replacement_report_code: str,
@@ -654,6 +659,7 @@ async def record_report_supersession_notice(
         existing = await db.scalar(select(LaboratoryOptocouplerReportNotice.id).where(
             LaboratoryOptocouplerReportNotice.original_delivery_id == original_delivery.id
         ).limit(1))
+    check_notice_contact(channel=payload.channel, recipient_email=original_delivery.recipient_email if original_delivery else None)
     check_supersession_notice(
         original_status=original.status, replacement_status=replacement.status,
         original_report_id=original.id, replacement_predecessor_id=replacement.supersedes_report_id,
