@@ -89,3 +89,10 @@ export type LaboratoryComplaint = {
   response_evidence_reference?:string|null; closure_notes?:string|null; closed_by?:number|null; closed_at?:string|null;
   created_by:number; created_at:string;
 };
+
+export type LaboratoryOptocouplerTestRecord = {
+  id:number; sample_id:number; product_id:number; unit_identifier:string; parameter_code:string;
+  measured_value:number; unit:string; lower_limit:number|null; upper_limit:number|null; verdict:string;
+  test_conditions:Record<string,unknown>; equipment_id:number; method_document_id:number;
+  method_version:string; specification_revision:string; recorded_by:number; measured_at:string;
+};
