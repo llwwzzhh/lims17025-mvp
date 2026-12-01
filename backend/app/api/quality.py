@@ -16,7 +16,7 @@ from app.models.identity import AuditLog, User
 from app.models.quality import DataCorrection, Nonconformity, RawDataRecord, Report, SystemValidationRecord, WorkflowReview
 from app.schemas_quality import (
     AuditView, DataCorrectionCreate, DataCorrectionView, NonconformityCreate,
-    NonconformityUpdate, NonconformityView, RawDataCreate, RawDataView,
+    NonconformityEffectivenessVerification, NonconformityReopen, NonconformityUpdate, NonconformityView, RawDataCreate, RawDataView,
     ReportCreate, ReportRevisionCreate, ReportView, ReviewCreate, ReviewView,
     ValidationCreate, ValidationView,
 )
