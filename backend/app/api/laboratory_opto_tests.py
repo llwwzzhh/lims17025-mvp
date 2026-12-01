@@ -211,6 +211,44 @@ async def create_laboratory_optocoupler_test(
     return item
 
 
+@router.get("/quality-trends/failure-categories")
+async def optocoupler_failure_category_trends(
+    _: Annotated[User, Depends(require_permission("laboratory.opto_tests.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    sample_id: int | None = None,
+    since: datetime | None = None,
+    until: datetime | None = None,
+):
+    """Aggregate failed customer-sample observations by characteristic family and parameter."""
+    if since is not None and until is not None and since > until:
+        raise HTTPException(422, "The trend start time must not be later than the end time")
+    query = (
+        select(
+            LaboratoryOptocouplerTestRecord.failure_category,
+            LaboratoryOptocouplerTestRecord.parameter_code,
+            func.count(LaboratoryOptocouplerTestRecord.id).label("failure_count"),
+        )
+        .where(LaboratoryOptocouplerTestRecord.verdict == "fail")
+        .group_by(
+            LaboratoryOptocouplerTestRecord.failure_category,
+            LaboratoryOptocouplerTestRecord.parameter_code,
+        )
+        .order_by(func.count(LaboratoryOptocouplerTestRecord.id).desc(), LaboratoryOptocouplerTestRecord.parameter_code)
+        .limit(100)
+    )
+    if sample_id is not None:
+        query = query.where(LaboratoryOptocouplerTestRecord.sample_id == sample_id)
+    if since is not None:
+        query = query.where(LaboratoryOptocouplerTestRecord.measured_at >= since)
+    if until is not None:
+        query = query.where(LaboratoryOptocouplerTestRecord.measured_at <= until)
+    rows = (await db.execute(query)).all()
+    return [
+        {"failure_category": row.failure_category, "parameter_code": row.parameter_code, "failure_count": row.failure_count}
+        for row in rows
+    ]
+
+
 @router.get("", response_model=list[LaboratoryOptocouplerTestView])
 async def list_laboratory_optocoupler_tests(
     _: Annotated[User, Depends(require_permission("laboratory.opto_tests.read"))],
