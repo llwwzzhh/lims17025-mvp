@@ -96,3 +96,5 @@ export type LaboratoryOptocouplerTestRecord = {
   test_conditions:Record<string,unknown>; equipment_id:number; method_document_id:number;
   method_version:string; specification_revision:string; recorded_by:number; measured_at:string;
 };
+
+export type LaboratoryComplaintEvent = { id:number; complaint_id:number; action:string; from_status?:string|null; to_status:string; notes:string; actor_user_id:number; occurred_at:string; };
