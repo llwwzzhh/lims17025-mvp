@@ -11,6 +11,7 @@ from app.api.laboratory_reliability import (
     _parse_reliability_rows,
     ReliabilityReportDecision,
     _build_reliability_report_pdf,
+    ReliabilityReportDeliveryCreate,
 )
 
 
@@ -88,6 +89,22 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as context:
             _build_reliability_report_pdf(report)
         self.assertEqual(context.exception.status_code, 409)
+
+    def test_reliability_report_delivery_requires_email_for_email_channel(self):
+        with self.assertRaises(ValueError):
+            ReliabilityReportDeliveryCreate(channel="email", recipient_name="客户质量部", evidence_reference="MAIL-001")
+
+    def test_reliability_report_delivery_requires_supported_channel_and_evidence(self):
+        with self.assertRaises(ValueError):
+            ReliabilityReportDeliveryCreate(channel="wechat", recipient_name="客户质量部", evidence_reference="DEL-001")
+        with self.assertRaises(ValueError):
+            ReliabilityReportDeliveryCreate(channel="portal", recipient_name="客户质量部", evidence_reference=" ")
+
+    def test_reliability_report_delivery_normalizes_channel_and_text(self):
+        payload = ReliabilityReportDeliveryCreate(channel=" PORTAL ", recipient_name=" 客户质量部 ", evidence_reference=" PORTAL-ACK-001 ")
+        self.assertEqual(payload.channel, "portal")
+        self.assertEqual(payload.recipient_name, "客户质量部")
+        self.assertEqual(payload.evidence_reference, "PORTAL-ACK-001")
 
     def test_measurements_reject_non_finite_values(self):
         with self.assertRaises(ValueError):
