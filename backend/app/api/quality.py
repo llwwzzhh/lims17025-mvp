@@ -35,6 +35,9 @@ def _validate_optocoupler_nc_transition(
     actor_id: int,
     optocoupler_test_record_id: int | None = None,
     laboratory_optocoupler_test_record_id: int | None = None,
+    effectiveness_verified_by: int | None = None,
+    effectiveness_outcome: str | None = None,
+    effectiveness_evidence_reference: str | None = None,
 ) -> None:
     # Apply the stricter semiconductor controls to both internal production tests
     # and customer-sample measurements performed by the independent laboratory.
@@ -45,8 +48,10 @@ def _validate_optocoupler_nc_transition(
     if target_status in {"effectiveness_check", "closed"} and (not root_cause or not corrective_action):
         raise HTTPException(422, "Root cause and corrective action are required before effectiveness review")
     if target_status == "closed":
-        if not effectiveness_check:
-            raise HTTPException(422, "Effectiveness check is required before closure")
+        if not effectiveness_check or effectiveness_outcome != "passed" or not effectiveness_evidence_reference:
+            raise HTTPException(422, "A passed effectiveness verification with evidence is required before closure")
+        if effectiveness_verified_by is None or effectiveness_verified_by == created_by or effectiveness_verified_by == actor_id:
+            raise HTTPException(403, "Effectiveness verification must be performed by an independent person")
         if created_by == actor_id:
             raise HTTPException(403, "The person who opened the optocoupler nonconformity cannot close it")
 
@@ -227,6 +232,56 @@ async def create_nonconformity(payload: NonconformityCreate, actor: Annotated[Us
     return item
 
 
+@router.post("/nonconformities/{nc_id}/effectiveness-verification", response_model=NonconformityView)
+async def verify_nonconformity_effectiveness(nc_id: int, payload: NonconformityEffectivenessVerification, actor: Annotated[User, Depends(require_permission("nonconformities.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    item = await db.get(Nonconformity, nc_id)
+    if item is None:
+        raise HTTPException(404, "Nonconformity not found")
+    if item.status not in {"action_pending", "effectiveness_check"}:
+        raise HTTPException(409, "Corrective action must be pending effectiveness verification")
+    if actor.id in {item.created_by, item.owner_id}:
+        raise HTTPException(403, "The NC creator and corrective-action owner cannot verify effectiveness")
+    item.effectiveness_check = payload.notes
+    item.effectiveness_verified_by = actor.id
+    item.effectiveness_verified_at = datetime.now(timezone.utc)
+    item.effectiveness_outcome = payload.outcome
+    item.effectiveness_evidence_reference = payload.evidence_reference
+    item.status = "effectiveness_check" if payload.outcome == "passed" else "action_pending"
+    await write_audit(db, actor_user_id=actor.id, action="nonconformity.effectiveness_verify", entity_type="nonconformity", entity_id=str(item.id), details={"outcome": payload.outcome, "evidence_reference": payload.evidence_reference, "notes": payload.notes})
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.post("/nonconformities/{nc_id}/reopen", response_model=NonconformityView)
+async def reopen_nonconformity(nc_id: int, payload: NonconformityReopen, actor: Annotated[User, Depends(require_permission("nonconformities.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    item = await db.get(Nonconformity, nc_id)
+    if item is None:
+        raise HTTPException(404, "Nonconformity not found")
+    if item.status != "closed":
+        raise HTTPException(409, "Only closed nonconformities can be reopened")
+    if actor.id in {item.created_by, item.closed_by, item.owner_id}:
+        raise HTTPException(403, "The NC creator, owner, and previous closer cannot reopen it")
+    item.status = "action_pending"
+    item.closed_by = None
+    item.closed_at = None
+    item.effectiveness_verified_by = None
+    item.effectiveness_verified_at = None
+    item.effectiveness_outcome = None
+    item.effectiveness_evidence_reference = None
+    item.effectiveness_check = None
+    await write_audit(db, actor_user_id=actor.id, action="nonconformity.reopen", entity_type="nonconformity", entity_id=str(item.id), details={"reason": payload.reason})
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.get("/nonconformities/overdue", response_model=list[NonconformityView])
+async def list_overdue_nonconformities(_: Annotated[User, Depends(require_permission("nonconformities.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    now = datetime.now(timezone.utc)
+    return list((await db.scalars(select(Nonconformity).where(Nonconformity.due_at.is_not(None), Nonconformity.due_at < now, Nonconformity.status != "closed").order_by(Nonconformity.due_at))).all())
+
+
 @router.get("/nonconformities", response_model=list[NonconformityView])
 async def list_nonconformities(_: Annotated[User, Depends(require_permission("nonconformities.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
     return list((await db.scalars(select(Nonconformity).order_by(Nonconformity.created_at.desc()).limit(500))).all())
@@ -251,6 +306,9 @@ async def update_nonconformity(nc_id: int, payload: NonconformityUpdate, actor: 
             actor_id=actor.id,
             optocoupler_test_record_id=item.optocoupler_test_record_id,
             laboratory_optocoupler_test_record_id=item.laboratory_optocoupler_test_record_id,
+            effectiveness_verified_by=item.effectiveness_verified_by,
+            effectiveness_outcome=item.effectiveness_outcome,
+            effectiveness_evidence_reference=item.effectiveness_evidence_reference,
         )
     for key, value in changes.items():
         setattr(item, key, value)
