@@ -11,6 +11,8 @@ class Settings(BaseSettings):
     jwt_secret: str = "development-only-change-me"
     jwt_algorithm: str = "HS256"
     access_token_minutes: int = 30
+    attachment_storage_root: str = "./var/lims-attachments"
+    attachment_max_bytes: int = 20971520
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
