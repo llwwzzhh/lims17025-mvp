@@ -1468,7 +1468,19 @@ async def download_package_inspection_report_pdf(
         ["PASS / FAIL", f"{summary.get('pass', 0)} / {summary.get('fail', 0)}", "其他", f"{summary.get('conditional', 0)} / {summary.get('not_applicable', 0)}"]]
     table = Table([[Paragraph(escape(str(v)), body) for v in row] for row in info], colWidths=[25*mm, 70*mm, 25*mm, 130*mm])
     table.setStyle(TableStyle([("GRID",(0,0),(-1,-1),0.3,colors.grey),("VALIGN",(0,0),(-1,-1),"TOP")]))
-    story += [table, Spacer(1, 3*mm), Paragraph("二、封装检查明细", heading)]
+    story += [table, Spacer(1, 3*mm), Paragraph("二、采用的封装检查标准", heading)]
+    profile_rows = [["标准代码", "版本", "封装类型", "检查项目", "验收准则", "受控依据"]]
+    for profile in data.get("profiles", []):
+        for entry in profile.get("inspection_items", []):
+            source = f"{entry.get('criteria_document_id')} / {entry.get('criteria_document_version')}"
+            profile_rows.append([profile.get("profile_code", ""), profile.get("revision", ""),
+                profile.get("package_type", ""), entry.get("name", entry.get("code", "")),
+                str(entry.get("acceptance_criteria", {})), source])
+    profile_table = Table([[Paragraph(escape(str(v)), body) for v in row] for row in profile_rows],
+        repeatRows=1, colWidths=[30*mm, 15*mm, 25*mm, 35*mm, 115*mm, 35*mm])
+    profile_table.setStyle(TableStyle([("GRID",(0,0),(-1,-1),0.25,colors.grey),
+        ("BACKGROUND",(0,0),(-1,0),colors.lightgrey),("VALIGN",(0,0),(-1,-1),"TOP")]))
+    story += [profile_table, Spacer(1, 3*mm), Paragraph("三、封装检查明细", heading)]
     rows = [["单颗编号", "封装类型", "检查项目", "结果", "处置", "缺陷代码", "检查数据", "方法/版本", "设备"]]
     for row in data.get("inspections", []):
         vals = [row.get("unit_identifier", ""), row.get("package_type", ""), row.get("inspection_item", ""),
@@ -1478,7 +1490,7 @@ async def download_package_inspection_report_pdf(
         rows.append([Paragraph(escape(str(v)), body) for v in vals])
     detail = Table(rows, repeatRows=1, colWidths=[23*mm, 20*mm, 30*mm, 13*mm, 17*mm, 20*mm, 70*mm, 32*mm, 25*mm])
     detail.setStyle(TableStyle([("GRID",(0,0),(-1,-1),0.25,colors.grey),("BACKGROUND",(0,0),(-1,0),colors.lightgrey),("VALIGN",(0,0),(-1,-1),"TOP")]))
-    story += [detail, Spacer(1, 3*mm), Paragraph("三、审批记录", heading),
+    story += [detail, Spacer(1, 3*mm), Paragraph("四、审批记录", heading),
         Paragraph(f"编制人 ID：{item.created_by}　技术审核人 ID：{item.technical_reviewed_by}　最终批准人 ID：{item.approved_by}", body)]
     doc.build(story)
     await write_audit(db, actor_user_id=actor.id, action="ic.package.report.pdf_export",
