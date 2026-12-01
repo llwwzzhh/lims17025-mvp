@@ -903,7 +903,7 @@ def _reliability_observation_correction_view(row: LaboratoryReliabilityObservati
         "requested_by": row.requested_by, "requested_at": row.requested_at,
         "reviewed_by": row.reviewed_by, "reviewed_at": row.reviewed_at,
         "review_notes": row.review_notes, "approved_by": row.approved_by,
-        "approved_at": row.approved_at, "approval_notes": row.approval_notes,
+        "approved_at": row.approved_at, "approval_notes": row.approval_notes, "created_at": row.created_at,
     }
 
 
