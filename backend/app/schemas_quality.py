@@ -143,6 +143,7 @@ class NonconformityView(ORMModel):
     effectiveness_outcome: str | None
     effectiveness_evidence_reference: str | None
     laboratory_optocoupler_test_record_id: int | None
+    laboratory_reliability_observation_id: int | None
     status: str
     owner_id: int | None
     created_by: int
