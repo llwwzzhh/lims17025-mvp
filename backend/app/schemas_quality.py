@@ -316,3 +316,10 @@ class CAPAReminderView(ORMModel):
 
 class CAPAReminderRead(BaseModel):
     read: bool = True
+
+
+class CAPAEscalationReviewCreate(BaseModel):
+    risk_level: str = Field(pattern="^(low|medium|high|critical)$")
+    assessment: str = Field(min_length=20, max_length=4000)
+    action_plan: str = Field(min_length=10, max_length=4000)
+    target_resolution_at: datetime | None = None
