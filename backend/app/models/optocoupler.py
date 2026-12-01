@@ -260,7 +260,7 @@ class LaboratoryOptocouplerRetest(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     original_test_record_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_test_records.id"), index=True)
-    retest_test_record_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_test_records.id"), unique=True, index=True)
+    retest_test_record_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_test_records.id"), index=True)
     reason: Mapped[str] = mapped_column(String(1000))
     initiated_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
