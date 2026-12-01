@@ -5,6 +5,7 @@ from fastapi import HTTPException
 from app.api.laboratory_reliability import (
     IMPORT_FIELDS,
     ReliabilityStudyCreate,
+    ReliabilityInterruptionRequest,
     _finite_tree,
     _parse_reliability_rows,
 )
@@ -58,6 +59,13 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
             {},
         )
         self.assertTrue(parsed[0]["errors"])
+
+
+    def test_interruption_and_resume_require_a_meaningful_reason(self):
+        payload = ReliabilityInterruptionRequest(reason="设备温度控制异常，已停止试验并隔离设备")
+        self.assertIn("设备温度控制异常", payload.reason)
+        with self.assertRaises(ValueError):
+            ReliabilityInterruptionRequest(reason="故障")
 
     def test_measurements_reject_non_finite_values(self):
         with self.assertRaises(ValueError):
