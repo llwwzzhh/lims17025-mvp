@@ -11,6 +11,8 @@ from app.api.equipment import (
     _reports_referencing_test_records,
     _validate_impact_assessment_review,
     _validate_calibration_impact_nc_link,
+    _validate_calibration_report_action,
+    _validate_replacement_report,
 )
 
 
@@ -75,6 +77,31 @@ class EquipmentCalibrationImpactQueryTests(unittest.TestCase):
             _validate_calibration_impact_nc_link(assessment_status="reviewed", nc_status="open", already_linked=True)
         self.assertEqual(duplicate.exception.status_code, 409)
         _validate_calibration_impact_nc_link(assessment_status="reviewed", nc_status="open", already_linked=False)
+
+    def test_report_action_must_match_reviewed_disposition_and_candidate(self):
+        with self.assertRaises(HTTPException) as pending:
+            _validate_calibration_report_action(assessment_status="pending", disposition="report_revision", action_type="revise", report_is_candidate=True, already_exists=False)
+        self.assertEqual(pending.exception.status_code, 409)
+        with self.assertRaises(HTTPException) as mismatch:
+            _validate_calibration_report_action(assessment_status="reviewed", disposition="report_withdrawal", action_type="revise", report_is_candidate=True, already_exists=False)
+        self.assertEqual(mismatch.exception.status_code, 422)
+        with self.assertRaises(HTTPException) as not_candidate:
+            _validate_calibration_report_action(assessment_status="reviewed", disposition="report_revision", action_type="revise", report_is_candidate=False, already_exists=False)
+        self.assertEqual(not_candidate.exception.status_code, 422)
+        _validate_calibration_report_action(assessment_status="reviewed", disposition="report_revision", action_type="revise", report_is_candidate=True, already_exists=False)
+
+    def test_replacement_report_must_supersede_same_sample_and_be_approved(self):
+        original = SimpleNamespace(id=10, sample_id=7)
+        replacement = SimpleNamespace(id=11, sample_id=7, supersedes_report_id=10, status="approved")
+        _validate_replacement_report(action_type="revise", original_report=original, replacement_report=replacement)
+        wrong = SimpleNamespace(id=12, sample_id=8, supersedes_report_id=10, status="approved")
+        with self.assertRaises(HTTPException) as wrong_sample:
+            _validate_replacement_report(action_type="revise", original_report=original, replacement_report=wrong)
+        self.assertEqual(wrong_sample.exception.status_code, 422)
+        pending = SimpleNamespace(id=13, sample_id=7, supersedes_report_id=10, status="draft")
+        with self.assertRaises(HTTPException) as not_approved:
+            _validate_replacement_report(action_type="revise", original_report=original, replacement_report=pending)
+        self.assertEqual(not_approved.exception.status_code, 409)
 
 
 if __name__ == "__main__":
