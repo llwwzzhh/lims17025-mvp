@@ -250,6 +250,22 @@ class LaboratoryOptocouplerImportTemplate(Base):
     activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class LaboratoryOptocouplerRetest(Base):
+    """Immutable relationship between an original failed result and a separately imported retest."""
+    __tablename__ = "laboratory_optocoupler_retests"
+    __table_args__ = (
+        UniqueConstraint("retest_test_record_id", name="uq_lab_opto_retest_record"),
+        Index("ix_lab_opto_retest_original", "original_test_record_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    original_test_record_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_test_records.id"), index=True)
+    retest_test_record_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_test_records.id"), unique=True, index=True)
+    reason: Mapped[str] = mapped_column(String(1000))
+    initiated_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class LaboratoryOptocouplerImportBatch(Base):
     """Immutable source-file evidence and validated staging area for exported test-system data."""
     __tablename__ = "laboratory_optocoupler_import_batches"
@@ -265,6 +281,8 @@ class LaboratoryOptocouplerImportBatch(Base):
     source_headers: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     template_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_optocoupler_import_templates.id"), nullable=True, index=True)
     template_snapshot: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    retest_of_record_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_optocoupler_test_records.id"), nullable=True, index=True)
+    retest_reason: Mapped[str | None] = mapped_column(String(1000))
     sample_id: Mapped[int] = mapped_column(ForeignKey("samples.id"), index=True)
     product_id: Mapped[int] = mapped_column(ForeignKey("ic_products.id"), index=True)
     equipment_id: Mapped[int] = mapped_column(ForeignKey("equipment.id"))
