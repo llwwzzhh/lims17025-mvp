@@ -17,6 +17,9 @@ from app.api.semiconductor_quality import (
     _validate_failure_case_closure,
     _ALLOWED_FA_UPLOADS,
     _safe_attachment_name,
+    ReliabilityReportCreate,
+    _validate_reliability_report_technical_review,
+    _validate_reliability_report_approval,
 )
 
 
@@ -30,6 +33,32 @@ class SemiconductorQualityValidationTests(unittest.TestCase):
         self.assertEqual(_ALLOWED_FA_UPLOADS[".png"][1], bytes.fromhex("89504e470d0a1a0a"))
         self.assertEqual(_ALLOWED_FA_UPLOADS[".jpg"][1], bytes.fromhex("ffd8ff"))
         self.assertTrue(_ALLOWED_FA_UPLOADS[".pdf"][1].startswith(b"%PDF-"))
+
+    def test_reliability_report_code_is_trimmed_and_required(self):
+        self.assertEqual(ReliabilityReportCreate(report_code="  REL-REPORT-001  ").report_code, "REL-REPORT-001")
+        with self.assertRaises(ValidationError):
+            ReliabilityReportCreate(report_code="   ")
+
+    def test_reliability_report_author_cannot_review_own_report(self):
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_reliability_report_technical_review(status="draft", created_by=7, actor_id=7)
+        self.assertEqual(ctx.exception.status_code, 403)
+
+    def test_reliability_report_review_requires_draft(self):
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_reliability_report_technical_review(status="approved", created_by=7, actor_id=8)
+        self.assertEqual(ctx.exception.status_code, 409)
+
+    def test_reliability_report_approval_requires_independent_three_roles(self):
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_reliability_report_approval(status="draft", created_by=7, technical_reviewed_by=None, actor_id=9)
+        self.assertEqual(ctx.exception.status_code, 409)
+        for actor_id in (7, 8):
+            with self.subTest(actor_id=actor_id), self.assertRaises(HTTPException) as ctx:
+                _validate_reliability_report_approval(status="technical_reviewed", created_by=7, technical_reviewed_by=8, actor_id=actor_id)
+            self.assertEqual(ctx.exception.status_code, 403)
+        _validate_reliability_report_approval(status="technical_reviewed", created_by=7, technical_reviewed_by=8, actor_id=9)
+
 
     def test_reliability_duration_must_be_finite_and_positive(self):
         base = dict(
