@@ -1580,7 +1580,7 @@ function LaboratoryComplaintWorkspace({token,customers,samples,userId,canManage,
   const now=new Date().toISOString().slice(0,16);
   const [items,setItems]=useState<LaboratoryComplaint[]>([]);
   const [code,setCode]=useState('');const [customerId,setCustomerId]=useState('');const [sampleId,setSampleId]=useState('');
-  const [reportId,setReportId]=useState('');const [source,setSource]=useState('customer');const [subject,setSubject]=useState('');
+  const [reportId,setReportId]=useState('');const [laboratoryReportId,setLaboratoryReportId]=useState('');const [source,setSource]=useState('customer');const [subject,setSubject]=useState('');
   const [description,setDescription]=useState('');const [receivedAt,setReceivedAt]=useState(now);
   const [selectedId,setSelectedId]=useState('');const [assignee,setAssignee]=useState('');const [assignmentNotes,setAssignmentNotes]=useState('');const [events,setEvents]=useState<LaboratoryComplaintEvent[]>([]);
   const [investigation,setInvestigation]=useState({investigation_summary:'',root_cause:'',corrective_action:'',proposed_response:''});
@@ -1594,8 +1594,8 @@ function LaboratoryComplaintWorkspace({token,customers,samples,userId,canManage,
   async function create(event:React.FormEvent){event.preventDefault();setBusy(true);setError('');try{
     await api<LaboratoryComplaint>('/api/laboratory/complaints',token,{method:'POST',body:JSON.stringify({
       complaint_code:code,customer_id:Number(customerId),sample_id:sampleId?Number(sampleId):null,
-      report_id:reportId?Number(reportId):null,source,subject,description,received_at:new Date(receivedAt).toISOString(),
-    })});setCode('');setSubject('');setDescription('');setSampleId('');setReportId('');await load();
+      report_id:reportId?Number(reportId):null,laboratory_report_id:laboratoryReportId?Number(laboratoryReportId):null,source,subject,description,received_at:new Date(receivedAt).toISOString(),
+    })});setCode('');setSubject('');setDescription('');setSampleId('');setReportId('');setLaboratoryReportId('');await load();
   }catch(e){setError(e instanceof Error?e.message:'登记投诉失败');}finally{setBusy(false);}}
   async function action(path:string,body:unknown){if(!selected)return;setBusy(true);setError('');try{
     await api<LaboratoryComplaint>('/api/laboratory/complaints/'+selected.id+'/'+path,token,{method:'POST',body:JSON.stringify(body)});
@@ -1610,6 +1610,7 @@ function LaboratoryComplaintWorkspace({token,customers,samples,userId,canManage,
         <label>客户<select required value={customerId} onChange={e=>{setCustomerId(e.target.value);setSampleId('');}}><option value="">选择客户</option>{customers.map(x=><option key={x.id} value={x.id}>{x.customer_code} · {x.name}</option>)}</select></label>
         <label>关联样品（可选）<select value={sampleId} onChange={e=>setSampleId(e.target.value)}><option value="">不关联样品</option>{samples.filter(x=>!customerId||x.customer_id===Number(customerId)).map(x=><option key={x.id} value={x.id}>{x.sample_code} · {x.model}</option>)}</select></label>
         <label>关联报告 ID（可选）<input type="number" min="1" value={reportId} onChange={e=>setReportId(e.target.value)}/></label>
+        <label>关联光耦实验室报告 ID（可选，须已批准并交付）<input type="number" min="1" value={laboratoryReportId} onChange={e=>setLaboratoryReportId(e.target.value)}/></label>
         <label>来源<select value={source} onChange={e=>setSource(e.target.value)}><option value="customer">客户</option><option value="regulatory">监管 / 认可相关方</option><option value="other">其他</option></select></label>
         <label>收到时间<input type="datetime-local" required value={receivedAt} onChange={e=>setReceivedAt(e.target.value)}/></label>
         <label className="wide">投诉 / 申诉主题<input required value={subject} onChange={e=>setSubject(e.target.value)}/></label>
@@ -1618,7 +1619,7 @@ function LaboratoryComplaintWorkspace({token,customers,samples,userId,canManage,
       </form>{!canManage&&<p className="muted">当前账号没有投诉登记权限。</p>}
     </article>
     <article className="panel"><div className="panel-head"><div><h2>投诉 / 申诉台账</h2><p>当前 {items.length} 条记录</p></div><button className="secondary" onClick={()=>void load()}>刷新</button></div>
-      <DataTable columns={['编号','客户 ID','主题','关联样品','状态','调查人']} rows={items.map(x=>[x.complaint_code,String(x.customer_id),x.subject,x.sample_id?String(x.sample_id):'—',label(x.status),x.assigned_to?String(x.assigned_to):'待分派'])} empty="暂无投诉记录"/>
+      <DataTable columns={['编号','客户 ID','主题','关联样品','关联报告','状态','调查人']} rows={items.map(x=>[x.complaint_code,String(x.customer_id),x.subject,x.sample_id?String(x.sample_id):'—',x.laboratory_report_id?('光耦报告 #'+x.laboratory_report_id):x.report_id?('通用报告 #'+x.report_id):'—',label(x.status),x.assigned_to?String(x.assigned_to):'待分派'])} empty="暂无投诉记录"/>
       <label className="wide">选择处理记录<select value={selectedId} onChange={e=>setSelectedId(e.target.value)}><option value="">请选择投诉</option>{items.map(x=><option key={x.id} value={x.id}>{x.complaint_code} · {x.subject} · {label(x.status)}</option>)}</select></label>
       {selected&&<>
         <p className="muted">登记人用户 ID：{selected.created_by}；当前状态：{label(selected.status)}</p>
