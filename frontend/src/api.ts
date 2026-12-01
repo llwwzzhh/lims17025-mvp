@@ -71,3 +71,5 @@ export type LaboratoryCapability = {
   valid_from: string; valid_until?: string | null; status: string; review_notes?: string | null;
   created_by: number; approved_by?: number | null; approved_at?: string | null; created_at: string;
 };
+
+export type SamplePreparationMethod = { id: number; document_code: string; title: string; current_version: string };
