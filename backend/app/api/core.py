@@ -10,14 +10,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
 from app.core.security import current_user, require_permission
 from app.db import get_db
-from app.models.core import Contract, ControlledDocument, Customer, DocumentVersion, Equipment, Sample, SampleEvent, SampleReceiptInspection, SampleCustodyTransfer, SampleAliquot, SampleRetentionPlan, TestTask, TestTemplate
+from app.models.core import Contract, ControlledDocument, Customer, DocumentVersion, Equipment, Sample, SampleEvent, SampleReceiptInspection, SampleCustodyTransfer, SampleAliquot, SampleRetentionPlan, SampleDisposition, TestTask, TestTemplate
 from app.models.identity import User
 from app.api.personnel import require_current_authorization
 from app.schemas_core import (
     ContractCreate, ContractReview, ContractView, CustomerCreate, CustomerView,
     DocumentCreate, DocumentVersionCreate, DocumentVersionView, DocumentView,
     EquipmentCreate, EquipmentStatusUpdate, EquipmentView, SampleCreate,
-    SampleEventCreate, SampleEventView, SampleReceiptInspectionCreate, SampleReceiptInspectionView, SampleCustodyTransferCreate, SampleCustodyTransferDecision, SampleCustodyTransferView, SampleCustodianView, SampleAliquotCreate, SampleAliquotView, SamplePreparationMethodView, SampleRetentionPlanCreate, SampleRetentionPlanView, SampleView, TaskCreate, TaskView,
+    SampleEventCreate, SampleEventView, SampleReceiptInspectionCreate, SampleReceiptInspectionView, SampleCustodyTransferCreate, SampleCustodyTransferDecision, SampleCustodyTransferView, SampleCustodianView, SampleAliquotCreate, SampleAliquotView, SamplePreparationMethodView, SampleRetentionPlanCreate, SampleRetentionPlanView, SampleDispositionCreate, SampleDispositionComplete, SampleDispositionView, SampleView, TaskCreate, TaskView,
     TemplateCreate, TemplateView,
 )
 
@@ -170,6 +170,171 @@ async def list_sample_receipt_inspections(
 
 
 
+
+
+
+@router.post("/samples/{sample_id}/dispositions", response_model=SampleDispositionView, status_code=201)
+async def create_sample_disposition(
+    sample_id: int,
+    payload: SampleDispositionCreate,
+    actor: Annotated[User, Depends(require_permission("samples.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    sample = await db.scalar(select(Sample).where(Sample.id == sample_id).with_for_update())
+    if sample is None:
+        raise HTTPException(404, "Sample not found")
+    if sample.receipt_status != "accepted" or sample.status in {"rejected", "quarantined", "destroyed", "returned"}:
+        raise HTTPException(409, "Only accepted samples still held by the laboratory can be disposed or returned")
+    if payload.aliquot_id is not None:
+        aliquot = await db.get(SampleAliquot, payload.aliquot_id)
+        if aliquot is None or aliquot.sample_id != sample.id or aliquot.status != "available":
+            raise HTTPException(422, "Disposition target must be an available aliquot belonging to this sample")
+    else:
+        open_aliquot = await db.scalar(select(SampleAliquot.id).where(
+            SampleAliquot.sample_id == sample.id,
+            SampleAliquot.status.notin_(["returned", "disposed"]),
+        ).limit(1))
+        if open_aliquot is not None:
+            raise HTTPException(409, "All prepared aliquots must be separately returned or destroyed before disposing the whole sample")
+        open_task = await db.scalar(select(TestTask.id).where(
+            TestTask.sample_id == sample.id,
+            TestTask.status.in_(["planned", "in_progress"]),
+        ).limit(1))
+        if open_task is not None:
+            raise HTTPException(409, "The sample has an open test task and cannot be disposed")
+    if payload.witness_user_id is not None:
+        witness = await db.get(User, payload.witness_user_id)
+        if witness is None or not witness.is_active or witness.id == actor.id:
+            raise HTTPException(422, "Disposition witness must be another active laboratory user")
+    open_request = await db.scalar(select(SampleDisposition.id).where(
+        SampleDisposition.sample_id == sample.id,
+        SampleDisposition.aliquot_id == payload.aliquot_id,
+        SampleDisposition.status.in_(["requested", "approved"]),
+    ).limit(1))
+    if open_request is not None:
+        raise HTTPException(409, "A disposition request is already open for this target")
+    item = SampleDisposition(sample_id=sample.id, requested_by=actor.id, status="requested", **payload.model_dump())
+    db.add(item)
+    await db.flush()
+    await write_audit(
+        db, actor_user_id=actor.id, action="sample.disposition.request",
+        entity_type="sample_disposition", entity_id=str(item.id),
+        details={"sample_id": sample.id, "aliquot_id": item.aliquot_id, "action": item.action, "authorization_reference": item.customer_authorization_reference},
+    )
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.post("/samples/{sample_id}/dispositions/{disposition_id}/approve", response_model=SampleDispositionView)
+async def approve_sample_disposition(
+    sample_id: int,
+    disposition_id: int,
+    actor: Annotated[User, Depends(require_permission("samples.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    sample = await db.scalar(select(Sample).where(Sample.id == sample_id).with_for_update())
+    item = await db.get(SampleDisposition, disposition_id)
+    if sample is None or item is None or item.sample_id != sample_id:
+        raise HTTPException(404, "Sample disposition request not found")
+    if item.status != "requested":
+        raise HTTPException(409, "Only requested dispositions can be approved")
+    if item.requested_by == actor.id:
+        raise HTTPException(403, "The disposition requester cannot approve their own request")
+    if sample.receipt_status != "accepted" or sample.status in {"rejected", "quarantined", "destroyed", "returned"}:
+        raise HTTPException(409, "Parent sample is no longer eligible for disposition")
+    if item.aliquot_id is not None:
+        aliquot = await db.get(SampleAliquot, item.aliquot_id)
+        if aliquot is None or aliquot.status != "available":
+            raise HTTPException(409, "Aliquot is no longer available for disposition")
+    if item.witness_user_id is not None:
+        witness = await db.get(User, item.witness_user_id)
+        if witness is None or not witness.is_active or witness.id in {item.requested_by, actor.id}:
+            raise HTTPException(409, "A distinct active witness is required")
+    item.status = "approved"
+    item.approved_by = actor.id
+    item.approved_at = datetime.now(timezone.utc)
+    await write_audit(
+        db, actor_user_id=actor.id, action="sample.disposition.approve",
+        entity_type="sample_disposition", entity_id=str(item.id),
+        details={"sample_id": sample.id, "aliquot_id": item.aliquot_id, "action": item.action, "requested_by": item.requested_by},
+    )
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.post("/samples/{sample_id}/dispositions/{disposition_id}/complete", response_model=SampleDispositionView)
+async def complete_sample_disposition(
+    sample_id: int,
+    disposition_id: int,
+    payload: SampleDispositionComplete,
+    actor: Annotated[User, Depends(require_permission("samples.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    sample = await db.scalar(select(Sample).where(Sample.id == sample_id).with_for_update())
+    item = await db.get(SampleDisposition, disposition_id)
+    if sample is None or item is None or item.sample_id != sample_id:
+        raise HTTPException(404, "Sample disposition request not found")
+    if item.status != "approved":
+        raise HTTPException(409, "Only approved dispositions can be completed")
+    if actor.id in {item.requested_by, item.approved_by}:
+        raise HTTPException(403, "Disposition completion must be performed by a person independent of requester and approver")
+    if item.witness_user_id is not None:
+        witness = await db.get(User, item.witness_user_id)
+        if witness is None or not witness.is_active or witness.id in {item.requested_by, item.approved_by, actor.id}:
+            raise HTTPException(409, "Destruction witness must be active and independent of requester, approver and completer")
+    outcome = "returned" if item.action == "return_to_customer" else "destroyed"
+    if item.aliquot_id is not None:
+        aliquot = await db.get(SampleAliquot, item.aliquot_id)
+        if aliquot is None or aliquot.sample_id != sample.id or aliquot.status != "available":
+            raise HTTPException(409, "Aliquot is no longer available for disposition")
+        aliquot.status = "returned" if outcome == "returned" else "disposed"
+    else:
+        open_aliquot = await db.scalar(select(SampleAliquot.id).where(
+            SampleAliquot.sample_id == sample.id,
+            SampleAliquot.status.notin_(["returned", "disposed"]),
+        ).limit(1))
+        if open_aliquot is not None:
+            raise HTTPException(409, "Prepared aliquots remain in laboratory custody")
+        open_task = await db.scalar(select(TestTask.id).where(
+            TestTask.sample_id == sample.id,
+            TestTask.status.in_(["planned", "in_progress"]),
+        ).limit(1))
+        if open_task is not None:
+            raise HTTPException(409, "The sample has an open test task")
+        sample.status = outcome
+    item.status = "completed"
+    item.completed_by = actor.id
+    item.completed_at = datetime.now(timezone.utc)
+    item.completion_evidence = payload.completion_evidence
+    db.add(SampleEvent(
+        sample_id=sample.id, event_type=f"sample_{outcome}",
+        location=sample.current_location,
+        notes=f"Disposition #{item.id} completed: {item.action}; authorization={item.customer_authorization_reference}; evidence={item.completion_evidence}",
+        actor_user_id=actor.id,
+    ))
+    await write_audit(
+        db, actor_user_id=actor.id, action="sample.disposition.complete",
+        entity_type="sample_disposition", entity_id=str(item.id),
+        details={"sample_id": sample.id, "aliquot_id": item.aliquot_id, "outcome": outcome, "completed_by": actor.id, "completion_evidence": item.completion_evidence},
+    )
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.get("/samples/{sample_id}/dispositions", response_model=list[SampleDispositionView])
+async def list_sample_dispositions(
+    sample_id: int,
+    _: Annotated[User, Depends(require_permission("samples.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    if await db.get(Sample, sample_id) is None:
+        raise HTTPException(404, "Sample not found")
+    return list((await db.scalars(
+        select(SampleDisposition).where(SampleDisposition.sample_id == sample_id).order_by(SampleDisposition.requested_at.desc(), SampleDisposition.id.desc())
+    )).all())
 
 
 @router.post("/samples/{sample_id}/retention-plans", response_model=SampleRetentionPlanView, status_code=201)
