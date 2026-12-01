@@ -1191,6 +1191,16 @@ function SampleReceiptWorkspace({ token, canManage, samples, userId, onReviewed 
   const [custodians, setCustodians] = useState<SampleCustodian[]>([]);
   const [aliquots, setAliquots] = useState<SampleAliquot[]>([]);
   const [retentionPlans, setRetentionPlans] = useState<SampleRetentionPlan[]>([]);
+  const [dispositions, setDispositions] = useState<SampleDisposition[]>([]);
+  const [dispositionAction, setDispositionAction] = useState<'return_to_customer'|'destroy'>('return_to_customer');
+  const [dispositionAliquotId, setDispositionAliquotId] = useState('');
+  const [dispositionReason, setDispositionReason] = useState('');
+  const [authorizationReference, setAuthorizationReference] = useState('');
+  const [dispositionMethod, setDispositionMethod] = useState('');
+  const [customerRecipient, setCustomerRecipient] = useState('');
+  const [witnessId, setWitnessId] = useState('');
+  const [completionDispositionId, setCompletionDispositionId] = useState('');
+  const [completionEvidence, setCompletionEvidence] = useState('');
   const [retentionDue, setRetentionDue] = useState<SampleRetentionPlan[]>([]);
   const [retentionUntil, setRetentionUntil] = useState('');
   const [retentionAliquotId, setRetentionAliquotId] = useState('');
@@ -1221,13 +1231,15 @@ function SampleReceiptWorkspace({ token, canManage, samples, userId, onReviewed 
     api<SampleRetentionPlan[]>('/api/sample-retention-due?within_days=30',token).then(setRetentionDue).catch(()=>setRetentionDue([]));
   }, [token, canManage]);
   useEffect(() => {
-    if (!sampleId) { setTransfers([]); setAliquots([]); setRetentionPlans([]); return; }
+    if (!sampleId) { setTransfers([]); setAliquots([]); setRetentionPlans([]); setDispositions([]); return; }
     api<SampleCustodyTransfer[]>('/api/samples/'+sampleId+'/custody-transfers',token)
       .then(setTransfers).catch(e=>setError(e instanceof Error ? e.message : '加载样品交接记录失败'));
     api<SampleAliquot[]>('/api/samples/'+sampleId+'/aliquots',token)
       .then(setAliquots).catch(e=>setError(e instanceof Error ? e.message : '加载样品分样记录失败'));
     api<SampleRetentionPlan[]>('/api/samples/'+sampleId+'/retention-plans',token)
       .then(setRetentionPlans).catch(e=>setError(e instanceof Error ? e.message : '加载样品留存计划失败'));
+    api<SampleDisposition[]>('/api/samples/'+sampleId+'/dispositions',token)
+      .then(setDispositions).catch(e=>setError(e instanceof Error ? e.message : '加载样品处置记录失败'));
   }, [sampleId, token]);
   async function refreshTransfers() {
     if (!sampleId) return;
@@ -1317,6 +1329,52 @@ function SampleReceiptWorkspace({ token, canManage, samples, userId, onReviewed 
     finally { setBusy(false); }
   }
 
+
+  async function createDisposition(event: React.FormEvent) {
+    event.preventDefault();
+    if (!selected) return;
+    setBusy(true); setError('');
+    try {
+      await api('/api/samples/'+selected.id+'/dispositions',token,{
+        method:'POST', body:JSON.stringify({
+          aliquot_id:dispositionAliquotId ? Number(dispositionAliquotId) : null,
+          action:dispositionAction, reason:dispositionReason,
+          customer_authorization_reference:authorizationReference,
+          disposition_method:dispositionAction==='destroy'?dispositionMethod:null,
+          customer_recipient_name:dispositionAction==='return_to_customer'?customerRecipient:null,
+          witness_user_id:dispositionAction==='destroy'?Number(witnessId):null,
+        }),
+      });
+      setDispositionReason(''); setAuthorizationReference(''); setDispositionMethod(''); setCustomerRecipient(''); setWitnessId('');
+      setDispositions(await api<SampleDisposition[]>('/api/samples/'+selected.id+'/dispositions',token));
+      onReviewed();
+    } catch(e) { setError(e instanceof Error ? e.message : '样品处置申请失败'); }
+    finally { setBusy(false); }
+  }
+  async function approveDisposition(id: number) {
+    if (!selected) return;
+    setBusy(true); setError('');
+    try {
+      await api('/api/samples/'+selected.id+'/dispositions/'+id+'/approve',token,{method:'POST'});
+      setDispositions(await api<SampleDisposition[]>('/api/samples/'+selected.id+'/dispositions',token));
+      onReviewed();
+    } catch(e) { setError(e instanceof Error ? e.message : '样品处置审批失败'); }
+    finally { setBusy(false); }
+  }
+  async function completeDisposition(event: React.FormEvent) {
+    event.preventDefault();
+    if (!selected || !completionDispositionId) return;
+    setBusy(true); setError('');
+    try {
+      await api('/api/samples/'+selected.id+'/dispositions/'+completionDispositionId+'/complete',token,{
+        method:'POST', body:JSON.stringify({completion_evidence:completionEvidence}),
+      });
+      setCompletionDispositionId(''); setCompletionEvidence('');
+      setDispositions(await api<SampleDisposition[]>('/api/samples/'+selected.id+'/dispositions',token));
+      onReviewed();
+    } catch(e) { setError(e instanceof Error ? e.message : '样品处置完成确认失败'); }
+    finally { setBusy(false); }
+  }
   async function createRetentionPlan(event: React.FormEvent) {
     event.preventDefault();
     if (!selected || !retentionUntil) return;
@@ -1435,6 +1493,29 @@ function SampleReceiptWorkspace({ token, canManage, samples, userId, onReviewed 
       <h3>未来 30 天到期 / 已逾期计划</h3>
       <DataTable columns={['样品 ID','计划修订','留存截止','存放位置','责任人','状态']} rows={retentionDue.map(x=>[String(x.sample_id),'R'+x.revision,new Date(x.retention_until).toLocaleString(),x.storage_location,String(x.responsible_user_id),new Date(x.retention_until).getTime()<Date.now()?'已逾期':'即将到期'])} empty="暂无即将到期或逾期的有效留存计划"/>
       {!selected && <p className="muted">请选择样品以制定或查看其留存计划。</p>}
+    </article>
+
+    <article className="panel opto-form wide">
+      <h2>样品归还 / 销毁与客户授权</h2>
+      <p className="muted">归还或销毁必须有客户授权依据；申请、审批、实际执行分别留痕。整份母样处置前，所有已制备分样必须先完成各自处置，且不能存在未完成检测任务。销毁须指定独立见证人。</p>
+      {selected && <form className="form-grid" onSubmit={createDisposition}>
+        <label>处置对象<select value={dispositionAliquotId} onChange={e=>setDispositionAliquotId(e.target.value)}><option value="">整份母样</option>{aliquots.filter(x=>x.status==='available').map(x=><option key={x.id} value={x.id}>{x.aliquot_code} · {x.quantity} pcs</option>)}</select></label>
+        <label>处置方式<select value={dispositionAction} onChange={e=>setDispositionAction(e.target.value as 'return_to_customer'|'destroy')}><option value="return_to_customer">归还客户</option><option value="destroy">销毁</option></select></label>
+        <label className="wide">客户授权依据<input required maxLength={500} value={authorizationReference} onChange={e=>setAuthorizationReference(e.target.value)} placeholder="客户邮件编号、签字确认、合同条款或授权文件编号"/></label>
+        <label className="wide">处置原因<textarea required rows={2} maxLength={2000} value={dispositionReason} onChange={e=>setDispositionReason(e.target.value)} placeholder="如：合同留存期满、客户书面要求提前归还"/></label>
+        {dispositionAction==='return_to_customer' ? <label className="wide">客户接收人姓名<input required maxLength={200} value={customerRecipient} onChange={e=>setCustomerRecipient(e.target.value)}/></label> : <>
+          <label>销毁方式<input required maxLength={500} value={dispositionMethod} onChange={e=>setDispositionMethod(e.target.value)} placeholder="按实验室批准的销毁程序"/></label>
+          <label>独立见证人<select required value={witnessId} onChange={e=>setWitnessId(e.target.value)}><option value="">选择见证人</option>{custodians.filter(x=>x.id!==userId).map(x=><option key={x.id} value={x.id}>{x.full_name}（{x.username}）</option>)}</select></label>
+        </>}
+        <button className="primary" type="submit" disabled={!canManage || busy || !authorizationReference.trim() || !dispositionReason.trim() || (dispositionAction==='destroy' && (!dispositionMethod.trim() || !witnessId)) || (dispositionAction==='return_to_customer' && !customerRecipient.trim())}>提交处置申请</button>
+      </form>}
+      <DataTable columns={['编号','对象','方式','授权依据','申请人','审批人','状态','执行人','执行证据']} rows={dispositions.map(x=>[String(x.id),x.aliquot_id?('分样 #'+x.aliquot_id):'母样',x.action==='destroy'?'销毁':'归还客户',x.customer_authorization_reference,String(x.requested_by),x.approved_by?String(x.approved_by):'待审批',label(x.status),x.completed_by?String(x.completed_by):'待执行',x.completion_evidence||'—'])} empty="暂无样品处置记录"/>
+      {dispositions.filter(x=>x.status==='requested' && x.requested_by!==userId).map(x=><button key={x.id} className="secondary" disabled={!canManage || busy} onClick={()=>approveDisposition(x.id)}>独立审批处置申请 #{x.id}</button>)}
+      {selected && <form className="form-grid" onSubmit={completeDisposition}>
+        <label className="wide">选择已批准的处置申请<select required value={completionDispositionId} onChange={e=>setCompletionDispositionId(e.target.value)}><option value="">选择待执行申请</option>{dispositions.filter(x=>x.status==='approved' && x.requested_by!==userId && x.approved_by!==userId && (!x.witness_user_id || x.witness_user_id!==userId)).map(x=><option key={x.id} value={x.id}>#{x.id} · {x.action==='destroy'?'销毁':'归还客户'} · {x.aliquot_id?'分样 #'+x.aliquot_id:'母样'}</option>)}</select></label>
+        <label className="wide">实际执行证据<input required maxLength={1000} value={completionEvidence} onChange={e=>setCompletionEvidence(e.target.value)} placeholder="签收单编号、销毁证明、照片/附件受控引用等"/></label>
+        <button className="primary" type="submit" disabled={busy || !completionDispositionId || !completionEvidence.trim()}>记录实际处置完成</button>
+      </form>}
     </article>
   </div>;
 }
