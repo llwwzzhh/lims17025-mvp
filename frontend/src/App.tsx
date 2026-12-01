@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { api, type Contract, type Customer, type Equipment, type Nonconformity, type RawData, type Report, type Sample, type Task, type Template, type User, type SampleCustodyTransfer, type SampleCustodian, type SampleAliquot, type SamplePreparationMethod, type SampleRetentionPlan, type LaboratoryTechnicalScope, type LaboratoryComplaint, label } from './api';
+import { api, type Contract, type Customer, type Equipment, type Nonconformity, type RawData, type Report, type Sample, type Task, type Template, type User, type SampleCustodyTransfer, type SampleCustodian, type SampleAliquot, type SamplePreparationMethod, type SampleRetentionPlan, type LaboratoryTechnicalScope, type LaboratoryComplaint, type LaboratoryComplaintEvent, label } from './api';
 
 type Section = 'overview' | 'customers' | 'contracts' | 'samples' | 'tasks' | 'equipment' | 'reports' | 'quality' | 'impartiality' | 'confidentiality' | 'scope' | 'complaints' | 'optocouplers';
 type LoginResponse = { access_token: string; token_type: string };
@@ -1500,13 +1500,14 @@ function LaboratoryComplaintWorkspace({token,customers,samples,userId,canManage,
   const [code,setCode]=useState('');const [customerId,setCustomerId]=useState('');const [sampleId,setSampleId]=useState('');
   const [reportId,setReportId]=useState('');const [source,setSource]=useState('customer');const [subject,setSubject]=useState('');
   const [description,setDescription]=useState('');const [receivedAt,setReceivedAt]=useState(now);
-  const [selectedId,setSelectedId]=useState('');const [assignee,setAssignee]=useState('');
+  const [selectedId,setSelectedId]=useState('');const [assignee,setAssignee]=useState('');const [assignmentNotes,setAssignmentNotes]=useState('');const [events,setEvents]=useState<LaboratoryComplaintEvent[]>([]);
   const [investigation,setInvestigation]=useState({investigation_summary:'',root_cause:'',corrective_action:'',proposed_response:''});
   const [reviewNotes,setReviewNotes]=useState('');const [delivery,setDelivery]=useState('email');const [evidence,setEvidence]=useState('');
   const [dispatchNotes,setDispatchNotes]=useState('');const [closureNotes,setClosureNotes]=useState('');
   const [busy,setBusy]=useState(false);const [error,setError]=useState('');
   const selected=items.find(x=>String(x.id)===selectedId);
   async function load(){setItems(await api<LaboratoryComplaint[]>('/api/laboratory/complaints',token));}
+  useEffect(()=>{if(!selectedId){setEvents([]);return;}api<LaboratoryComplaintEvent[]>('/api/laboratory/complaints/'+selectedId+'/events',token).then(setEvents).catch(e=>setError(e instanceof Error?e.message:'加载投诉处理轨迹失败'));},[selectedId,token,items]);
   useEffect(()=>{void load().catch(e=>setError(e instanceof Error?e.message:'加载投诉台账失败'));},[token]);
   async function create(event:React.FormEvent){event.preventDefault();setBusy(true);setError('');try{
     await api<LaboratoryComplaint>('/api/laboratory/complaints',token,{method:'POST',body:JSON.stringify({
@@ -1541,8 +1542,8 @@ function LaboratoryComplaintWorkspace({token,customers,samples,userId,canManage,
         <p className="muted">登记人用户 ID：{selected.created_by}；当前状态：{label(selected.status)}</p>
         {selected.status==='received'&&canManage&&<div className="form-grid">
           <label>指定调查人用户 ID<input type="number" min="1" value={assignee} onChange={e=>setAssignee(e.target.value)}/></label>
-          <label className="wide">分派说明<textarea rows={2} id="complaint-assignment-notes" placeholder="说明调查范围、时限和保密要求"/></label>
-          <button className="primary" disabled={busy||!assignee||Number(assignee)===selected.created_by} onClick={()=>{const el=document.getElementById('complaint-assignment-notes') as HTMLTextAreaElement|null;void action('assign',{assigned_to:Number(assignee),assignment_notes:el?.value||'Assigned for investigation'});}}>分派调查</button>
+          <label className="wide">分派说明<textarea rows={2} value={assignmentNotes} onChange={e=>setAssignmentNotes(e.target.value)} placeholder="说明调查范围、时限和保密要求"/></label>
+          <button className="primary" disabled={busy||!assignee||!assignmentNotes.trim()||Number(assignee)===selected.created_by} onClick={()=>void action('assign',{assigned_to:Number(assignee),assignment_notes:assignmentNotes})}>分派调查</button>
         </div>}
         {selected.status==='investigating'&&canInvestigate&&selected.assigned_to===userId&&<div className="form-grid">
           <label className="wide">调查摘要<textarea rows={2} value={investigation.investigation_summary} onChange={e=>setInvestigation({...investigation,investigation_summary:e.target.value})}/></label>
