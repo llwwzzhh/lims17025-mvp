@@ -24,7 +24,8 @@ from app.core.security import require_permission
 from app.db import get_db
 from app.models.core import Contract, Customer, Equipment, Sample, ControlledDocument
 from app.models.identity import User
-from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery
+from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerDataCorrection
+from app.models.laboratory_complaints import LaboratoryComplaint
 from app.models.semiconductor import ICProduct
 
 router = APIRouter(prefix="/api/laboratory/optocoupler-tests/reports", tags=["independent laboratory optocoupler reports"])
@@ -104,6 +105,7 @@ class ReviewDecision(BaseModel):
 
 class RevisionCreate(BaseModel):
     reason: str = Field(min_length=3, max_length=2000)
+    correction_request_id: int = Field(gt=0)
 
     @field_validator("reason")
     @classmethod
@@ -145,8 +147,8 @@ async def _report_or_404(db: AsyncSession, report_id: int) -> LaboratoryOptocoup
 
 def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
     """Render an approved, immutable report snapshot as a Chinese-capable PDF."""
-    if report.status != "approved":
-        raise HTTPException(409, "Only approved reports can be exported as a formal PDF")
+    if report.status not in {"approved", "superseded"}:
+        raise HTTPException(409, "Only approved or superseded historical reports can be exported as a formal PDF")
     pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
     buffer = BytesIO()
     doc = SimpleDocTemplate(
@@ -164,7 +166,7 @@ def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
     sample = content.get("sample") or {}
     product = content.get("product") or {}
     summary = [
-        ["报告编号", f"{report.report_code} / v{report.version}", "报告状态", "已批准"],
+        ["报告编号", f"{report.report_code} / v{report.version}", "报告状态", "已被更正版本替代" if report.status == "superseded" else "已批准"],
         ["客户", str(customer.get("name", "")), "委托合同", str(contract.get("code", ""))],
         ["样品编号", str(sample.get("code", "")), "产品型号", str(sample.get("model", ""))],
         ["产品目录", f"{product.get('code', '')} / {product.get('name', '')}", "规格版本", report.specification_revision],
@@ -378,7 +380,13 @@ async def approve_report(
     item.status = "approved"
     item.approved_by = actor.id
     item.approved_at = datetime.now(timezone.utc)
-    await write_audit(db, actor_user_id=actor.id, action="laboratory.optocoupler_report.approve", entity_type="laboratory_optocoupler_report", entity_id=str(item.id), details={"report_code": item.report_code, "version": item.version})
+    if item.supersedes_report_id is not None:
+        predecessor = await _report_or_404(db, item.supersedes_report_id)
+        if predecessor.status != "approved":
+            raise HTTPException(409, "The predecessor report is no longer the active approved version")
+        predecessor.status = "superseded"
+        await write_audit(db, actor_user_id=actor.id, action="laboratory.optocoupler_report.supersede", entity_type="laboratory_optocoupler_report", entity_id=str(predecessor.id), details={"superseded_by_report_id": item.id, "report_code": predecessor.report_code, "version": predecessor.version})
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.optocoupler_report.approve", entity_type="laboratory_optocoupler_report", entity_id=str(item.id), details={"report_code": item.report_code, "version": item.version, "supersedes_report_id": item.supersedes_report_id})
     await db.commit()
     await db.refresh(item)
     return item
@@ -398,20 +406,67 @@ async def create_report_revision(
     ).order_by(LaboratoryOptocouplerReport.version.desc()).limit(1))
     if latest is None or latest.id != original.id:
         raise HTTPException(409, "A newer report revision already exists")
+    correction = await db.get(LaboratoryOptocouplerDataCorrection, payload.correction_request_id)
+    if correction is None or correction.status != "approved":
+        raise HTTPException(409, "A separately approved source-data correction is required before report revision")
+    if correction.report_id != original.id:
+        raise HTTPException(422, "Correction request does not belong to the predecessor report")
+    complaint = await db.get(LaboratoryComplaint, correction.complaint_id)
+    if complaint is None or complaint.laboratory_report_id != original.id or complaint.status not in {"response_approved", "response_sent", "closed"}:
+        raise HTTPException(409, "The linked customer complaint must have completed investigation and independent response review")
+    corrected_content = json.loads(json.dumps(original.content or {}, ensure_ascii=False))
+    observations = corrected_content.get("observations", [])
+    target = next((row for row in observations if row.get("record_id") == correction.test_record_id), None)
+    if target is None:
+        raise HTTPException(409, "The corrected source observation is missing from the predecessor snapshot")
+    if target.get("measured_value") != correction.previous_values.get("measured_value"):
+        raise HTTPException(409, "The predecessor snapshot no longer matches the approved correction's original value")
+    measured_value = correction.corrected_values.get("measured_value")
+    if isinstance(measured_value, bool) or not isinstance(measured_value, (int, float)):
+        raise HTTPException(422, "Approved corrected measurement is invalid")
+    lower, upper = target.get("lower_limit"), target.get("upper_limit")
+    verdict = "pass"
+    if lower is not None and measured_value < lower:
+        verdict = "fail"
+    if upper is not None and measured_value > upper:
+        verdict = "fail"
+    target["measured_value"] = measured_value
+    target["verdict"] = verdict
+    target["correction"] = {
+        "correction_request_id": correction.id,
+        "reason": correction.reason,
+        "approved_by": correction.reviewed_by,
+        "approved_at": correction.reviewed_at.isoformat() if correction.reviewed_at else None,
+        "complaint_id": complaint.id,
+        "original_measured_value": correction.previous_values.get("measured_value"),
+    }
+    corrected_content["pass_count"] = sum(row.get("verdict") == "pass" for row in observations)
+    corrected_content["fail_count"] = sum(row.get("verdict") == "fail" for row in observations)
+    corrected_content["correction_history"] = list(corrected_content.get("correction_history", [])) + [{
+        "correction_request_id": correction.id,
+        "complaint_id": complaint.id,
+        "test_record_id": correction.test_record_id,
+        "reason": correction.reason,
+        "reviewed_by": correction.reviewed_by,
+        "reviewed_at": correction.reviewed_at.isoformat() if correction.reviewed_at else None,
+    }]
     item = LaboratoryOptocouplerReport(
         report_code=original.report_code, version=original.version + 1,
         sample_id=original.sample_id, product_id=original.product_id,
         specification_revision=original.specification_revision,
-        status="draft", content=original.content, revision_reason=payload.reason,
+        status="draft", content=corrected_content, revision_reason=payload.reason,
         supersedes_report_id=original.id, created_by=actor.id,
     )
     db.add(item)
     await db.flush()
-    await write_audit(db, actor_user_id=actor.id, action="laboratory.optocoupler_report.revision.create", entity_type="laboratory_optocoupler_report", entity_id=str(item.id), details={"report_code": item.report_code, "version": item.version, "supersedes_report_id": original.id, "reason": payload.reason})
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.optocoupler_report.revision.create",
+        entity_type="laboratory_optocoupler_report", entity_id=str(item.id),
+        details={"report_code": item.report_code, "version": item.version,
+                 "supersedes_report_id": original.id, "reason": payload.reason,
+                 "correction_request_id": correction.id, "complaint_id": complaint.id})
     await db.commit()
     await db.refresh(item)
     return item
-
 
 
 @router.post("/{report_id}/deliveries", status_code=201)
