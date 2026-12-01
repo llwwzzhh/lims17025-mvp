@@ -1697,6 +1697,7 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
   const [rawReadingInput,setRawReadingInput]=useState('');
   const [importFile,setImportFile]=useState<File|null>(null);
   const [importBatch,setImportBatch]=useState<LabOptoImportBatch|null>(null);
+  const [importHistory,setImportHistory]=useState<LabOptoImportBatch[]>([]);
   const [importColumnMapping,setImportColumnMapping]=useState('{}');
   const [equipmentId,setEquipmentId]=useState('');
   const [methodId,setMethodId]=useState('');
@@ -1724,7 +1725,7 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
     ]).then(([s,p,e,m])=>{setSamples(s);setProducts(p);setEquipment(e);setMethods(m.filter(x=>x.status==='active'));})
       .catch(e=>setError(e instanceof Error?e.message:'加载独立实验室检测资源失败'));
   },[token]);
-  useEffect(()=>{void loadRecords(sampleId).catch(e=>setError(e instanceof Error?e.message:'加载样品检测记录失败'));if(canReadReport)void loadReports(sampleId).catch(e=>setError(e instanceof Error?e.message:'加载样品检测报告失败'));},[sampleId,token,canReadReport]);
+  useEffect(()=>{void loadRecords(sampleId).catch(e=>setError(e instanceof Error?e.message:'加载样品检测记录失败'));void loadImportHistory(sampleId).catch(e=>setError(e instanceof Error?e.message:'加载文件导入历史失败'));if(canReadReport)void loadReports(sampleId).catch(e=>setError(e instanceof Error?e.message:'加载样品检测报告失败'));},[sampleId,token,canReadReport]);
   useEffect(()=>{if(!canReadComplaints)return;api<LaboratoryComplaint[]>('/api/laboratory/complaints',token).then(setComplaints).catch(e=>setError(e instanceof Error?e.message:'加载投诉记录失败'));},[token,canReadComplaints]);
   async function submit(event:React.FormEvent){
     event.preventDefault();
@@ -1746,6 +1747,7 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
     }catch(e){setError(e instanceof Error?e.message:'保存光耦检测结果失败');}
     finally{setBusy(false);}
   }
+  async function loadImportHistory(id:string){setImportHistory(id?await api<LabOptoImportBatch[]>('/api/laboratory/optocoupler-tests/imports?sample_id='+id,token):[]);}
   async function previewExportImport(event:React.FormEvent){
     event.preventDefault();
     if(!importFile||!sampleId||!productId||!spec||!equipmentId||!selectedMethod)return;
@@ -1772,17 +1774,17 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
     }catch(e){setError(e instanceof Error?e.message:'确认导入失败');}
     finally{setBusy(false);}
   }
-  async function downloadImportSource(){
-    if(!importBatch)return;
+  async function downloadImportSourceById(id:number,filename:string){
     setBusy(true);setError('');
     try{
-      const response=await fetch((import.meta.env.VITE_API_BASE??'')+'/api/laboratory/optocoupler-tests/imports/'+importBatch.id+'/source',{headers:{Authorization:'Bearer '+token}});
+      const response=await fetch((import.meta.env.VITE_API_BASE??'')+'/api/laboratory/optocoupler-tests/imports/'+id+'/source',{headers:{Authorization:'Bearer '+token}});
       if(!response.ok){const body=await response.json().catch(()=>({}));throw new Error(body.detail??'下载原始导出文件失败');}
       const blob=await response.blob();const url=URL.createObjectURL(blob);const anchor=document.createElement('a');
-      anchor.href=url;anchor.download=importBatch.original_filename;document.body.appendChild(anchor);anchor.click();anchor.remove();URL.revokeObjectURL(url);
+      anchor.href=url;anchor.download=filename;document.body.appendChild(anchor);anchor.click();anchor.remove();URL.revokeObjectURL(url);
     }catch(e){setError(e instanceof Error?e.message:'下载原始导出文件失败');}
     finally{setBusy(false);}
   }
+  async function downloadImportSource(){if(importBatch)await downloadImportSourceById(importBatch.id,importBatch.original_filename);}
   return <div className="dashboard-grid">
     {error&&<div className="error-banner wide" role="alert">{error}<button onClick={()=>setError('')}>关闭</button></div>}
     <article className="panel opto-form">
@@ -1823,6 +1825,7 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
         </div>
         {importBatch.invalid_count>0&&<p className="muted">存在校验异常，系统禁止提交。请修正源文件或列映射后重新预览。</p>}
       </div>}
+      {importHistory.length>0&&<div className="stack"><h3>历史导入批次</h3>{importHistory.map(batch=><div className="form-actions" key={batch.id}><span><b>#{batch.id}</b> · {batch.original_filename} · {batch.valid_count}/{batch.row_count} 行 · {batch.status==='committed'?'已导入':'待确认'}</span><button className="secondary" type="button" disabled={busy} onClick={()=>void downloadImportSourceById(batch.id,batch.original_filename)}>下载原始文件</button></div>)}</div>}
     </article>
     <article className="panel">
       <div className="panel-head"><div><h2>客户样品检测记录</h2><p>原始记录只追加，不覆盖</p></div><button className="secondary" onClick={()=>void loadRecords(sampleId)}>刷新</button></div>
