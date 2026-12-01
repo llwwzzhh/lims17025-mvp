@@ -1,5 +1,6 @@
 import io
 import unittest
+from types import SimpleNamespace
 
 from openpyxl import Workbook
 
@@ -10,6 +11,7 @@ from app.api.laboratory_opto_imports import (
     _parse_source_timestamp,
     _normalize_source_verdict,
     _read_export_file,
+    _validate_import_rows,
 )
 
 
@@ -39,6 +41,20 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
         parsed = _map_export_rows(headers, rows, {})
         self.assertEqual(parsed[0]["measured_value"], 1.42)
         self.assertEqual(parsed[0]["raw_readings"], [1.4, 1.42, 1.43])
+
+    def test_source_verdict_mismatch_is_blocked_against_approved_limits(self):
+        rows = _map_export_rows(
+            ["unit_identifier", "parameter_code", "measured_value", "unit", "verdict"],
+            [["U010", "VCE", 3.0, "V", "PASS"]],
+            {},
+        )
+        self.assertEqual(rows[0]["source_verdict"], "pass")
+        spec = SimpleNamespace(acceptance_limits={"VCE": {"unit": "V", "lower": 1.0, "upper": 2.0}}, required_test_parameters=["VCE"])
+        sample = SimpleNamespace(quantity=1)
+        checked = _validate_import_rows(rows, spec, sample, set())
+        self.assertEqual(checked[0]["verdict"], "fail")
+        self.assertFalse(checked[0]["valid"])
+        self.assertTrue(any("判定不一致" in error for error in checked[0]["errors"]))
 
     def test_xlsx_export_is_parsed(self):
         workbook = Workbook()
