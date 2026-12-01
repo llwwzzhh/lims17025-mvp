@@ -57,8 +57,8 @@ class RevisionCreate(BaseModel):
 
 
 def check_technical_review(*, status: str, created_by: int, actor_id: int) -> None:
-    if status != "draft":
-        raise HTTPException(409, "Only draft reports can enter technical review")
+    if status != "technical_review":
+        raise HTTPException(409, "Report is not awaiting technical review")
     if created_by == actor_id:
         raise HTTPException(403, "The report author cannot technically review their own report")
 
@@ -213,9 +213,7 @@ async def technically_review_report(
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     item = await _report_or_404(db, report_id)
-    check_technical_review(status="draft" if item.status == "technical_review" else item.status, created_by=item.created_by, actor_id=actor.id)
-    if item.status != "technical_review":
-        raise HTTPException(409, "Report is not awaiting technical review")
+    check_technical_review(status=item.status, created_by=item.created_by, actor_id=actor.id)
     if payload.decision not in {"accepted", "rejected"}:
         raise HTTPException(422, "Technical review decision must be accepted or rejected")
     if payload.decision == "rejected":
