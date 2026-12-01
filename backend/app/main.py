@@ -16,13 +16,14 @@ from app.api.optocoupler import router as optocoupler_router
 from app.api.laboratory_governance import router as laboratory_governance_router
 from app.api.laboratory_confidentiality import router as laboratory_confidentiality_router
 from app.api.laboratory_scope import router as laboratory_scope_router
+from app.api.laboratory_opto_tests import router as laboratory_opto_tests_router
 
 DEFAULT_ROLES = [
     ("admin", "系统管理员", ["*"]),
-    ("quality_manager", "质量负责人", ["reports.create", "reports.read", "personnel.read", "personnel.manage", "users.read", "documents.manage", "documents.read", "documents.approve", "nonconformities.manage", "nonconformities.read", "audit.read", "contracts.read", "contracts.review", "samples.read", "equipment.read", "equipment.manage", "templates.read", "templates.manage", "tasks.read", "system_validation.manage", "system_validation.read", "system_validation.approve", "data.read", "ic.read", "ic.manage", "ic.execute", "ic.specifications.approve", "laboratory.impartiality.manage", "laboratory.impartiality.read", "laboratory.impartiality.review", "laboratory.confidentiality.manage", "laboratory.confidentiality.read", "laboratory.confidentiality.review", "laboratory.scope.manage", "laboratory.scope.read", "laboratory.scope.approve"]),
-    ("technical_reviewer", "技术审核人", ["laboratory.scope.read", "laboratory.scope.approve", "laboratory.impartiality.read", "laboratory.impartiality.review", "laboratory.confidentiality.read", "laboratory.confidentiality.review", "ic.read", "users.read", "tasks.review", "reports.review", "reports.read", "contracts.read", "samples.read", "documents.read", "equipment.read", "templates.read", "tasks.read", "data.read"]),
+    ("quality_manager", "质量负责人", ["reports.create", "reports.read", "personnel.read", "personnel.manage", "users.read", "documents.manage", "documents.read", "documents.approve", "nonconformities.manage", "nonconformities.read", "audit.read", "contracts.read", "contracts.review", "samples.read", "equipment.read", "equipment.manage", "templates.read", "templates.manage", "tasks.read", "system_validation.manage", "system_validation.read", "system_validation.approve", "data.read", "ic.read", "ic.manage", "ic.execute", "ic.specifications.approve", "laboratory.impartiality.manage", "laboratory.impartiality.read", "laboratory.impartiality.review", "laboratory.confidentiality.manage", "laboratory.confidentiality.read", "laboratory.confidentiality.review", "laboratory.scope.manage", "laboratory.scope.read", "laboratory.scope.approve", "laboratory.opto_tests.read"]),
+    ("technical_reviewer", "技术审核人", ["laboratory.scope.read", "laboratory.scope.approve", "laboratory.opto_tests.read", "laboratory.impartiality.read", "laboratory.impartiality.review", "laboratory.confidentiality.read", "laboratory.confidentiality.review", "ic.read", "users.read", "tasks.review", "reports.review", "reports.read", "contracts.read", "samples.read", "documents.read", "equipment.read", "templates.read", "tasks.read", "data.read"]),
     ("report_approver", "报告批准人", ["ic.read", "reports.approve", "reports.read"]),
-    ("technician", "检测人员", ["samples.read", "tasks.execute", "tasks.read", "data.record", "contracts.read", "documents.read", "equipment.read", "templates.read", "ic.read", "ic.execute"]),
+    ("technician", "检测人员", ["samples.read", "tasks.execute", "tasks.read", "data.record", "contracts.read", "documents.read", "equipment.read", "templates.read", "ic.read", "ic.execute", "laboratory.opto_tests.read", "laboratory.opto_tests.execute"]),
     ("sample_manager", "样品管理员", ["samples.manage", "samples.read", "contracts.read"]),
 ]
 
@@ -58,6 +59,7 @@ app.include_router(optocoupler_router)
 app.include_router(laboratory_governance_router)
 app.include_router(laboratory_confidentiality_router)
 app.include_router(laboratory_scope_router)
+app.include_router(laboratory_opto_tests_router)
 
 
 @app.get("/health/live", tags=["health"])
