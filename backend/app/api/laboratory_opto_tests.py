@@ -249,6 +249,68 @@ async def optocoupler_failure_category_trends(
     ]
 
 
+@router.get("/quality-trends/repeated-failures")
+async def optocoupler_repeated_failure_trends(
+    _: Annotated[User, Depends(require_permission("laboratory.opto_tests.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    min_samples: int = 2,
+    since: datetime | None = None,
+    until: datetime | None = None,
+    failure_category: str | None = None,
+):
+    """Flag recurring failed characteristics across distinct customer samples for review."""
+    if min_samples < 2 or min_samples > 100:
+        raise HTTPException(422, "min_samples must be between 2 and 100")
+    if since is not None and until is not None and since > until:
+        raise HTTPException(422, "The trend start time must not be later than the end time")
+    allowed_categories = {"optical", "electrical", "insulation", "thermal", "mechanical", "visual", "other"}
+    if failure_category is not None and failure_category not in allowed_categories:
+        raise HTTPException(422, "Unsupported optocoupler failure category")
+    query = (
+        select(
+            ICProduct.id.label("product_id"),
+            ICProduct.product_code,
+            ICProduct.product_name,
+            LaboratoryOptocouplerTestRecord.parameter_code,
+            LaboratoryOptocouplerTestRecord.failure_category,
+            func.count(LaboratoryOptocouplerTestRecord.id).label("failed_observations"),
+            func.count(func.distinct(LaboratoryOptocouplerTestRecord.sample_id)).label("affected_samples"),
+            func.max(LaboratoryOptocouplerTestRecord.measured_at).label("latest_failure_at"),
+        )
+        .join(ICProduct, ICProduct.id == LaboratoryOptocouplerTestRecord.product_id)
+        .where(LaboratoryOptocouplerTestRecord.verdict == "fail")
+        .group_by(
+            ICProduct.id, ICProduct.product_code, ICProduct.product_name,
+            LaboratoryOptocouplerTestRecord.parameter_code,
+            LaboratoryOptocouplerTestRecord.failure_category,
+        )
+        .having(func.count(func.distinct(LaboratoryOptocouplerTestRecord.sample_id)) >= min_samples)
+        .order_by(func.count(func.distinct(LaboratoryOptocouplerTestRecord.sample_id)).desc())
+        .limit(200)
+    )
+    if since is not None:
+        query = query.where(LaboratoryOptocouplerTestRecord.measured_at >= since)
+    if until is not None:
+        query = query.where(LaboratoryOptocouplerTestRecord.measured_at <= until)
+    if failure_category is not None:
+        query = query.where(LaboratoryOptocouplerTestRecord.failure_category == failure_category)
+    rows = (await db.execute(query)).all()
+    return [
+        {
+            "product_id": row.product_id,
+            "product_code": row.product_code,
+            "product_name": row.product_name,
+            "parameter_code": row.parameter_code,
+            "failure_category": row.failure_category,
+            "failed_observations": row.failed_observations,
+            "affected_samples": row.affected_samples,
+            "latest_failure_at": row.latest_failure_at,
+            "review_required": True,
+        }
+        for row in rows
+    ]
+
+
 @router.get("", response_model=list[LaboratoryOptocouplerTestView])
 async def list_laboratory_optocoupler_tests(
     _: Annotated[User, Depends(require_permission("laboratory.opto_tests.read"))],
