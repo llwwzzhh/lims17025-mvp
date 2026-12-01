@@ -350,6 +350,182 @@ async def add_reliability_observation(study_id: int, payload: ReliabilityObserva
     return item
 
 
+@router.get("/reliability-studies/{study_id}/schedule")
+async def get_reliability_observation_schedule(
+    study_id: int,
+    _: Annotated[User, Depends(require_permission("ic.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    study = await db.get(ICReliabilityStudy, study_id)
+    if study is None:
+        raise HTTPException(404, "Reliability study not found")
+    observations = list((await db.scalars(
+        select(ICReliabilityObservation)
+        .where(ICReliabilityObservation.study_id == study.id)
+        .order_by(ICReliabilityObservation.unit_identifier, ICReliabilityObservation.observation_time_hours)
+    )).all())
+    units = sorted({row.unit_identifier for row in observations})
+    recorded = {(row.unit_identifier, row.observation_time_hours): row for row in observations}
+    now = datetime.now(timezone.utc)
+    started = study.started_at
+    if started is not None and started.tzinfo is None:
+        started = started.replace(tzinfo=timezone.utc)
+    elapsed = max(0.0, (now - started).total_seconds() / 3600) if started else 0.0
+    checkpoints = []
+    for unit in units:
+        for point in study.planned_observation_hours:
+            row = recorded.get((unit, point))
+            state = "recorded" if row else ("due" if elapsed >= point else "upcoming")
+            checkpoints.append({
+                "unit_identifier": unit, "observation_time_hours": point, "status": state,
+                "result": row.result if row else None, "observation_id": row.id if row else None,
+                "observed_at": row.observed_at if row else None,
+            })
+    return {
+        "study_id": study.id, "status": study.status,
+        "planned_observation_hours": study.planned_observation_hours,
+        "elapsed_hours": round(elapsed, 3),
+        "sample_quantity": study.sample_quantity,
+        "observed_unit_count": len(units),
+        "unassigned_sample_count": max(0, study.sample_quantity - len(units)),
+        "checkpoints": checkpoints,
+        "missing_due_count": sum(1 for row in checkpoints if row["status"] == "due"),
+    }
+
+
+@router.post("/reliability-studies/{study_id}/reports", status_code=201)
+async def create_reliability_report(
+    study_id: int,
+    payload: ReliabilityReportCreate,
+    actor: Annotated[User, Depends(require_permission("reports.create"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    study = await db.get(ICReliabilityStudy, study_id)
+    if study is None:
+        raise HTTPException(404, "Reliability study not found")
+    if study.status != "completed":
+        raise HTTPException(409, "Only completed reliability studies can be reported")
+    existing = await db.scalar(select(ICReliabilityReport.id).where(ICReliabilityReport.report_code == payload.report_code))
+    if existing is not None:
+        raise HTTPException(409, "Reliability report code already exists")
+    observations = list((await db.scalars(
+        select(ICReliabilityObservation)
+        .where(ICReliabilityObservation.study_id == study.id)
+        .order_by(ICReliabilityObservation.unit_identifier, ICReliabilityObservation.observation_time_hours, ICReliabilityObservation.id)
+    )).all())
+    units = sorted({row.unit_identifier for row in observations})
+    if len(units) < study.sample_quantity:
+        raise HTTPException(409, "Reliability study does not contain the required number of observed samples")
+    recorded = {(row.unit_identifier, row.observation_time_hours) for row in observations}
+    missing = [(unit, point) for unit in units for point in study.planned_observation_hours if (unit, point) not in recorded]
+    if missing:
+        raise HTTPException(409, f"Reliability report cannot be created: {len(missing)} scheduled observations are missing")
+    product = await db.get(ICProduct, study.product_id)
+    lot = await db.get(ICLot, study.lot_id)
+    method = await db.get(ControlledDocument, study.method_document_id)
+    equipment = await db.get(Equipment, study.equipment_id) if study.equipment_id else None
+    snapshot = {
+        "captured_at": datetime.now(timezone.utc).isoformat(),
+        "study": {
+            "id": study.id, "study_number": study.study_number,
+            "product_id": study.product_id, "product_code": getattr(product, "product_code", None),
+            "lot_id": study.lot_id, "lot_number": getattr(lot, "lot_number", None),
+            "test_standard": study.test_standard, "test_type": study.test_type,
+            "sample_quantity": study.sample_quantity,
+            "stress_conditions": study.stress_conditions,
+            "planned_duration_hours": study.planned_duration_hours,
+            "planned_observation_hours": study.planned_observation_hours,
+            "started_at": study.started_at.isoformat() if study.started_at else None,
+            "completed_at": study.completed_at.isoformat() if study.completed_at else None,
+            "method_document_id": study.method_document_id,
+            "method_code": getattr(method, "document_code", None),
+            "method_version": study.method_version,
+            "equipment_id": study.equipment_id,
+            "equipment_name": getattr(equipment, "name", None),
+        },
+        "summary": {
+            "sample_count": len(units),
+            "observation_count": len(observations),
+            "pass_count": sum(1 for row in observations if row.result == "pass"),
+            "fail_count": sum(1 for row in observations if row.result == "fail"),
+            "invalid_count": sum(1 for row in observations if row.result == "invalid"),
+        },
+        "observations": [{
+            "id": row.id, "unit_identifier": row.unit_identifier,
+            "observation_time_hours": row.observation_time_hours,
+            "result": row.result, "measurements": row.measurements,
+            "observed_at": row.observed_at.isoformat(),
+            "recorded_by": row.recorded_by, "notes": row.notes,
+        } for row in observations],
+    }
+    item = ICReliabilityReport(
+        report_code=payload.report_code, version=1, study_id=study.id,
+        content=snapshot, created_by=actor.id,
+    )
+    db.add(item)
+    await db.flush()
+    await write_audit(
+        db, actor_user_id=actor.id, action="ic.reliability.report.create",
+        entity_type="ic_reliability_report", entity_id=str(item.id),
+        details={"report_code": item.report_code, "study_id": study.id, "observation_count": len(observations)},
+    )
+    await db.commit()
+    await db.refresh(item)
+    return _reliability_report_view(item)
+
+
+@router.get("/reliability-reports")
+async def list_reliability_reports(
+    _: Annotated[User, Depends(require_permission("reports.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    rows = list((await db.scalars(
+        select(ICReliabilityReport).order_by(ICReliabilityReport.created_at.desc(), ICReliabilityReport.id.desc()).limit(500)
+    )).all())
+    return [_reliability_report_view(row) for row in rows]
+
+
+@router.post("/reliability-reports/{report_id}/technical-review")
+async def technical_review_reliability_report(
+    report_id: int,
+    actor: Annotated[User, Depends(require_permission("reports.review"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    item = await db.get(ICReliabilityReport, report_id)
+    if item is None:
+        raise HTTPException(404, "Reliability report not found")
+    _validate_reliability_report_technical_review(status=item.status, created_by=item.created_by, actor_id=actor.id)
+    item.status = "technical_reviewed"
+    item.technical_reviewed_by = actor.id
+    item.technical_reviewed_at = datetime.now(timezone.utc)
+    await write_audit(db, actor_user_id=actor.id, action="ic.reliability.report.technical_review", entity_type="ic_reliability_report", entity_id=str(item.id))
+    await db.commit()
+    await db.refresh(item)
+    return _reliability_report_view(item)
+
+
+@router.post("/reliability-reports/{report_id}/approve")
+async def approve_reliability_report(
+    report_id: int,
+    actor: Annotated[User, Depends(require_permission("reports.approve"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    item = await db.get(ICReliabilityReport, report_id)
+    if item is None:
+        raise HTTPException(404, "Reliability report not found")
+    _validate_reliability_report_approval(
+        status=item.status, created_by=item.created_by,
+        technical_reviewed_by=item.technical_reviewed_by, actor_id=actor.id,
+    )
+    item.status = "approved"
+    item.approved_by = actor.id
+    item.approved_at = datetime.now(timezone.utc)
+    await write_audit(db, actor_user_id=actor.id, action="ic.reliability.report.approve", entity_type="ic_reliability_report", entity_id=str(item.id))
+    await db.commit()
+    await db.refresh(item)
+    return _reliability_report_view(item)
+
+
 @router.post("/reliability-studies/{study_id}/complete")
 async def complete_reliability_study(study_id: int, actor: Annotated[User, Depends(require_permission("ic.execute"))], db: Annotated[AsyncSession, Depends(get_db)]):
     item = await db.get(ICReliabilityStudy, study_id)
