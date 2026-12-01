@@ -77,7 +77,7 @@ def _read_export_file(filename: str, data: bytes) -> tuple[list[str], list[list[
             sheet = workbook.sheet_by_index(0)
             rows = [sheet.row_values(index) for index in range(sheet.nrows)]
             workbook.release_resources()
-    except (UnicodeDecodeError, csv.Error, ValueError, OSError, xlrd.XLRDError, Exception) as exc:
+    except Exception as exc:
         raise HTTPException(422, "无法读取导出文件，请确认文件未损坏且格式与扩展名一致") from exc
     if not rows:
         raise HTTPException(422, "导出文件没有数据")
@@ -329,6 +329,13 @@ async def preview_test_system_export(
         raise HTTPException(422, "列映射必须是允许字段到非空列标题的 JSON 对象")
     headers, source_rows = _read_export_file(filename, data)
     rows = _map_export_rows(headers, source_rows, {**DEFAULT_MAPPING, **mapping})
+    prior = await db.scalar(select(LaboratoryOptocouplerImportBatch.id).where(
+        LaboratoryOptocouplerImportBatch.sha256 == hashlib.sha256(data).hexdigest(),
+        LaboratoryOptocouplerImportBatch.sample_id == sample_id,
+        LaboratoryOptocouplerImportBatch.status == "committed",
+    ))
+    if prior is not None:
+        raise HTTPException(409, "相同文件已对该样品成功导入，请勿重复导入")
     batch = LaboratoryOptocouplerImportBatch(
         original_filename=filename, file_format=suffix[1:], content_type=file.content_type,
         file_size=len(data), sha256=hashlib.sha256(data).hexdigest(), raw_file_data=data,
@@ -337,20 +344,21 @@ async def preview_test_system_export(
         specification_revision=specification_revision.strip(), parsed_rows=rows, row_count=len(rows),
         valid_count=0, invalid_count=len(rows), status="previewed", imported_by=actor.id,
     )
-    db.add(batch)
-    await db.flush()
     try:
         sample, _, _, _, spec = await _validate_batch_context(db, batch, actor)
-        existing = set((await db.execute(select(
+        existing_result = await db.execute(select(
             LaboratoryOptocouplerTestRecord.unit_identifier,
             LaboratoryOptocouplerTestRecord.parameter_code,
-        ).where(LaboratoryOptocouplerTestRecord.sample_id == sample.id))).all())
+        ).where(LaboratoryOptocouplerTestRecord.sample_id == sample.id))
+        existing = {(record[0], record[1]) for record in existing_result.all()}
         rows = _validate_import_rows(rows, spec, sample, existing)
     except HTTPException as exc:
         for row in rows:
-            row["errors"].append(exc.detail)
+            row["errors"].append(str(exc.detail))
             row["valid"] = False
     batch.parsed_rows = rows
+    db.add(batch)
+    await db.flush()
     batch.valid_count = sum(1 for row in rows if row.get("valid"))
     batch.invalid_count = batch.row_count - batch.valid_count
     await write_audit(db, actor_user_id=actor.id, action="laboratory.opto_import.preview", entity_type="laboratory_opto_import_batch", entity_id=str(batch.id), details={"filename": filename, "sha256": batch.sha256, "rows": batch.row_count, "valid": batch.valid_count, "invalid": batch.invalid_count})
@@ -437,7 +445,7 @@ async def commit_import_batch(
         item = LaboratoryOptocouplerTestRecord(
             sample_id=sample.id, product_id=batch.product_id, unit_identifier=row["unit_identifier"],
             parameter_code=row["parameter_code"], measured_value=row["measured_value"],
-            raw_readings=row["raw_readings"], unit=row["unit"], lower_limit=row["lower_limit"],
+            raw_readings=row["raw_readings"], import_batch_id=batch.id, unit=row["unit"], lower_limit=row["lower_limit"],
             upper_limit=row["upper_limit"], verdict=row["verdict"], failure_category=row["failure_category"],
             test_conditions=row["test_conditions"], equipment_id=batch.equipment_id,
             method_document_id=batch.method_document_id, method_version=batch.method_version,
