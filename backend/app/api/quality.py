@@ -31,6 +31,26 @@ from app.schemas_quality import (
 router = APIRouter(prefix="/api", tags=["records and quality"])
 
 
+def _normalize_capa_datetime(value: datetime) -> datetime:
+    """Normalize database and request timestamps to aware UTC for safe comparisons."""
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def _validate_capa_due_date_extension(*, status_value: str, current_due_at: datetime, requested_due_at: datetime, now: datetime) -> tuple[datetime, datetime]:
+    if status_value not in {"approved", "implemented"}:
+        raise HTTPException(409, "Only active approved CAPA actions may request a due-date extension")
+    if requested_due_at.tzinfo is None:
+        raise HTTPException(422, "Requested due date must include a timezone")
+    current_due = _normalize_capa_datetime(current_due_at)
+    requested_due = _normalize_capa_datetime(requested_due_at)
+    current_time = _normalize_capa_datetime(now)
+    if requested_due <= current_due or requested_due <= current_time:
+        raise HTTPException(422, "Extension must move the due date later and into the future")
+    return current_due, requested_due
+
+
 def _validate_nonconformity_risk(*, risk_level: str, risk_assessment: str | None, due_at: datetime | None) -> None:
     """Require a documented assessment and controlled response deadline for high risks."""
     if risk_level not in {"low", "medium", "high", "critical"}:
@@ -754,15 +774,11 @@ async def request_capa_due_date_extension(
     item = await db.scalar(select(CAPAAction).where(CAPAAction.id == action_id).with_for_update())
     if item is None:
         raise HTTPException(404, "CAPA action not found")
-    if item.status not in {"approved", "implemented"}:
-        raise HTTPException(409, "Only active approved CAPA actions may request a due-date extension")
     now = datetime.now(timezone.utc)
-    current_due = item.due_at if item.due_at.tzinfo else item.due_at.replace(tzinfo=timezone.utc)
-    requested_due = payload.requested_due_at
-    if requested_due.tzinfo is None:
-        raise HTTPException(422, "Requested due date must include a timezone")
-    if requested_due <= current_due or requested_due <= now:
-        raise HTTPException(422, "Extension must move the due date later and into the future")
+    current_due, requested_due = _validate_capa_due_date_extension(
+        status_value=item.status, current_due_at=item.due_at,
+        requested_due_at=payload.requested_due_at, now=now,
+    )
     pending = await db.scalar(select(CAPADueDateExtension.id).where(
         CAPADueDateExtension.action_id == item.id, CAPADueDateExtension.status == "pending"
     ).limit(1))
@@ -821,8 +837,9 @@ async def review_capa_due_date_extension(
         .where(CAPAAction.id == extension.action_id).with_for_update())
     if action is None or action.status not in {"approved", "implemented"}:
         raise HTTPException(409, "CAPA action is no longer active")
-    current_due = action.due_at if action.due_at.tzinfo else action.due_at.replace(tzinfo=timezone.utc)
-    if current_due != extension.previous_due_at:
+    current_due = _normalize_capa_datetime(action.due_at)
+    previous_due = _normalize_capa_datetime(extension.previous_due_at)
+    if current_due != previous_due:
         raise HTTPException(409, "CAPA due date changed after this request; submit a new request")
     extension.status = payload.decision
     extension.reviewed_by = actor.id
