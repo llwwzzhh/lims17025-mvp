@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
-from app.models.core import Equipment, EquipmentCalibration, EquipmentCalibrationImpactAssessment, EquipmentCalibrationImpactNonconformity, EquipmentCheck, EquipmentMaintenance, Sample
+from app.models.core import Equipment, EquipmentCalibration, EquipmentCalibrationImpactAssessment, EquipmentCalibrationImpactNonconformity, EquipmentCalibrationImpactReportAction, EquipmentCheck, EquipmentMaintenance, Sample
 from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord
 from app.models.identity import User
 from app.models.quality import Nonconformity
@@ -168,6 +168,66 @@ class CalibrationImpactNonconformityLinkCreate(BaseModel):
         if not value:
             raise ValueError("Linkage reason is required")
         return value
+
+
+class CalibrationImpactReportActionCreate(BaseModel):
+    report_id: int
+    action_type: str = Field(pattern="^(no_action|retest|restrict|revise|withdraw)$")
+    rationale: str = Field(min_length=10, max_length=4000)
+
+    @field_validator("rationale")
+    @classmethod
+    def trim_action_rationale(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Report action rationale is required")
+        return value
+
+
+class CalibrationImpactReportActionComplete(BaseModel):
+    evidence_reference: str = Field(min_length=3, max_length=1000)
+    replacement_report_id: int | None = None
+
+    @field_validator("evidence_reference")
+    @classmethod
+    def trim_action_evidence(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Completion evidence is required")
+        return value
+
+
+def _expected_report_action(disposition: str) -> str:
+    return {
+        "no_impact": "no_action",
+        "retest_required": "retest",
+        "report_restriction": "restrict",
+        "report_revision": "revise",
+        "report_withdrawal": "withdraw",
+    }[disposition]
+
+
+def _validate_calibration_report_action(*, assessment_status: str, disposition: str | None, action_type: str, report_is_candidate: bool, already_exists: bool) -> None:
+    if assessment_status != "reviewed" or disposition is None:
+        raise HTTPException(409, "Calibration impact assessment must be reviewed before report disposition")
+    if action_type != _expected_report_action(disposition):
+        raise HTTPException(422, "Report action must match the independently approved assessment disposition")
+    if not report_is_candidate:
+        raise HTTPException(422, "Report is not listed among this assessment's affected report candidates")
+    if already_exists:
+        raise HTTPException(409, "A disposition action already exists for this report and assessment")
+
+
+def _validate_replacement_report(*, action_type: str, original_report: LaboratoryOptocouplerReport, replacement_report: LaboratoryOptocouplerReport | None) -> None:
+    if action_type == "revise":
+        if replacement_report is None:
+            raise HTTPException(422, "A replacement report is required to complete a report revision")
+        if replacement_report.supersedes_report_id != original_report.id or replacement_report.sample_id != original_report.sample_id:
+            raise HTTPException(422, "Replacement report must supersede the original report for the same sample")
+        if replacement_report.status != "approved":
+            raise HTTPException(409, "Replacement report must be approved before the revision action can be completed")
+    elif replacement_report is not None:
+        raise HTTPException(422, "Replacement report is only accepted for a revision action")
 
 def _as_utc(value: datetime | None) -> datetime | None:
     if value is None:
@@ -659,3 +719,96 @@ async def list_calibration_impact_nonconformities(
         .where(EquipmentCalibrationImpactNonconformity.assessment_id == assessment_id)
         .order_by(EquipmentCalibrationImpactNonconformity.linked_at, EquipmentCalibrationImpactNonconformity.id)
     )).all())
+
+
+@router.post("/calibration-impact-assessments/{assessment_id}/report-actions", status_code=201)
+async def create_calibration_impact_report_action(
+    assessment_id: int,
+    payload: CalibrationImpactReportActionCreate,
+    actor: Annotated[User, Depends(require_permission("equipment.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    assessment = await db.get(EquipmentCalibrationImpactAssessment, assessment_id)
+    if assessment is None:
+        raise HTTPException(404, "Calibration impact assessment not found")
+    report = await db.get(LaboratoryOptocouplerReport, payload.report_id)
+    if report is None:
+        raise HTTPException(404, "Affected report not found")
+    existing = await db.scalar(select(EquipmentCalibrationImpactReportAction.id).where(
+        EquipmentCalibrationImpactReportAction.assessment_id == assessment_id,
+        EquipmentCalibrationImpactReportAction.report_id == payload.report_id,
+    ))
+    _validate_calibration_report_action(
+        assessment_status=assessment.status,
+        disposition=assessment.disposition,
+        action_type=payload.action_type,
+        report_is_candidate=payload.report_id in (assessment.affected_report_ids or []),
+        already_exists=existing is not None,
+    )
+    item = EquipmentCalibrationImpactReportAction(
+        assessment_id=assessment.id, report_id=report.id,
+        action_type=payload.action_type, rationale=payload.rationale,
+        created_by=actor.id,
+    )
+    db.add(item)
+    await db.flush()
+    await write_audit(
+        db, actor_user_id=actor.id, action="equipment.calibration_impact.report_action.create",
+        entity_type="equipment_calibration_impact_report_action", entity_id=str(item.id),
+        details={"assessment_id": assessment.id, "report_id": report.id, "action_type": item.action_type},
+    )
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.get("/calibration-impact-assessments/{assessment_id}/report-actions")
+async def list_calibration_impact_report_actions(
+    assessment_id: int,
+    _: Annotated[User, Depends(require_permission("equipment.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    if await db.get(EquipmentCalibrationImpactAssessment, assessment_id) is None:
+        raise HTTPException(404, "Calibration impact assessment not found")
+    return list((await db.scalars(
+        select(EquipmentCalibrationImpactReportAction)
+        .where(EquipmentCalibrationImpactReportAction.assessment_id == assessment_id)
+        .order_by(EquipmentCalibrationImpactReportAction.created_at, EquipmentCalibrationImpactReportAction.id)
+    )).all())
+
+
+@router.post("/calibration-impact-report-actions/{action_id}/complete")
+async def complete_calibration_impact_report_action(
+    action_id: int,
+    payload: CalibrationImpactReportActionComplete,
+    actor: Annotated[User, Depends(require_permission("equipment.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    item = await db.get(EquipmentCalibrationImpactReportAction, action_id)
+    if item is None:
+        raise HTTPException(404, "Report disposition action not found")
+    if item.status != "planned":
+        raise HTTPException(409, "Only planned report actions can be completed")
+    report = await db.get(LaboratoryOptocouplerReport, item.report_id)
+    replacement = None
+    if payload.replacement_report_id is not None:
+        replacement = await db.get(LaboratoryOptocouplerReport, payload.replacement_report_id)
+        if replacement is None:
+            raise HTTPException(404, "Replacement report not found")
+    _validate_replacement_report(action_type=item.action_type, original_report=report, replacement_report=replacement)
+    if item.action_type == "revise" and replacement is None:
+        raise HTTPException(422, "Revision completion requires an approved replacement report")
+    item.evidence_reference = payload.evidence_reference
+    item.replacement_report_id = replacement.id if replacement else None
+    item.status = "completed"
+    item.completed_by = actor.id
+    item.completed_at = datetime.now(timezone.utc)
+    await write_audit(
+        db, actor_user_id=actor.id, action="equipment.calibration_impact.report_action.complete",
+        entity_type="equipment_calibration_impact_report_action", entity_id=str(item.id),
+        details={"report_id": item.report_id, "action_type": item.action_type,
+                 "replacement_report_id": item.replacement_report_id, "evidence_reference": item.evidence_reference},
+    )
+    await db.commit()
+    await db.refresh(item)
+    return item
