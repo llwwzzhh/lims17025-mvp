@@ -1,0 +1,56 @@
+"""Required-reading assignment and user acknowledgement workflow."""
+from datetime import datetime,timezone
+from typing import Annotated
+from fastapi import APIRouter,Depends,HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.audit import write_audit
+from app.core.security import require_permission
+from app.db import get_db
+from app.models.core import ControlledDocument,DocumentVersion
+from app.models.identity import User
+from app.models.document_read_assignments import DocumentReadAssignment,DocumentReadAssignmentEvent
+from app.schemas_document_read_assignments import DocumentReadAssignmentCreate,DocumentReadAcknowledge,DocumentReadAssignmentView
+router=APIRouter(prefix="/api/document-read-assignments",tags=["controlled document reading"])
+@router.post("",response_model=DocumentReadAssignmentView,status_code=201)
+async def assign_reading(payload:DocumentReadAssignmentCreate,actor:Annotated[User,Depends(require_permission("documents.manage"))],db:Annotated[AsyncSession,Depends(get_db)]):
+ version=await db.get(DocumentVersion,payload.document_version_id)
+ if version is None or version.status!="approved":raise HTTPException(409,"Required reading must reference an approved document version")
+ document=await db.get(ControlledDocument,version.document_id)
+ if document is None or document.status!="active" or document.current_version!=version.version:raise HTTPException(409,"Required reading must reference the current active document version")
+ target=await db.get(User,payload.user_id)
+ if target is None or not target.is_active:raise HTTPException(422,"Assignee must be an active user")
+ if await db.scalar(select(DocumentReadAssignment.id).where(DocumentReadAssignment.document_version_id==version.id,DocumentReadAssignment.user_id==target.id)):raise HTTPException(409,"This user is already assigned this document version")
+ item=DocumentReadAssignment(document_version_id=version.id,user_id=target.id,assigned_by=actor.id,due_at=payload.due_at,status="assigned")
+ db.add(item);await db.flush()
+ db.add(DocumentReadAssignmentEvent(assignment_id=item.id,event_type="assigned",details={"document_code":document.document_code,"version":version.version,"due_at":payload.due_at.isoformat() if payload.due_at else None},actor_id=actor.id))
+ await write_audit(db,actor_user_id=actor.id,action="documents.reading.assign",entity_type="document_read_assignment",entity_id=str(item.id),details={"document_version_id":version.id,"user_id":target.id})
+ await db.commit();await db.refresh(item);return item
+@router.get("/mine",response_model=list[DocumentReadAssignmentView])
+async def my_assignments(actor:Annotated[User,Depends(require_permission("documents.read"))],db:Annotated[AsyncSession,Depends(get_db)]):
+ return list((await db.scalars(select(DocumentReadAssignment).where(DocumentReadAssignment.user_id==actor.id).order_by(DocumentReadAssignment.created_at.desc()).limit(500))).all())
+@router.get("",response_model=list[DocumentReadAssignmentView])
+async def list_assignments(_:Annotated[User,Depends(require_permission("documents.manage"))],db:Annotated[AsyncSession,Depends(get_db)],user_id:int|None=None,status_filter:str|None=None):
+ q=select(DocumentReadAssignment).order_by(DocumentReadAssignment.created_at.desc()).limit(1000)
+ if user_id is not None:q=q.where(DocumentReadAssignment.user_id==user_id)
+ if status_filter:
+  if status_filter not in {"assigned","acknowledged"}:raise HTTPException(422,"Invalid status filter")
+  q=q.where(DocumentReadAssignment.status==status_filter)
+ return list((await db.scalars(q)).all())
+@router.post("/{assignment_id}/acknowledge",response_model=DocumentReadAssignmentView)
+async def acknowledge(assignment_id:int,payload:DocumentReadAcknowledge,actor:Annotated[User,Depends(require_permission("documents.read"))],db:Annotated[AsyncSession,Depends(get_db)]):
+ item=await db.get(DocumentReadAssignment,assignment_id)
+ if item is None:raise HTTPException(404,"Reading assignment not found")
+ if item.user_id!=actor.id:raise HTTPException(403,"Only the assigned user may acknowledge this document")
+ if item.status!="assigned":raise HTTPException(409,"Document reading has already been acknowledged")
+ item.status="acknowledged";item.acknowledged_at=datetime.now(timezone.utc);item.acknowledgement_text=payload.acknowledgement_text.strip()
+ db.add(DocumentReadAssignmentEvent(assignment_id=item.id,event_type="acknowledged",details={"acknowledgement_text":item.acknowledgement_text},actor_id=actor.id))
+ await write_audit(db,actor_user_id=actor.id,action="documents.reading.acknowledge",entity_type="document_read_assignment",entity_id=str(item.id),details={"document_version_id":item.document_version_id})
+ await db.commit();await db.refresh(item);return item
+@router.get("/{assignment_id}/events")
+async def assignment_events(assignment_id:int,actor:Annotated[User,Depends(require_permission("documents.read"))],db:Annotated[AsyncSession,Depends(get_db)]):
+ item=await db.get(DocumentReadAssignment,assignment_id)
+ if item is None:raise HTTPException(404,"Reading assignment not found")
+ if item.user_id!=actor.id and not any("documents.manage" in (r.permissions or []) or "*" in (r.permissions or []) for r in actor.roles):raise HTTPException(403,"Not permitted to view another user's reading history")
+ events=await db.scalars(select(DocumentReadAssignmentEvent).where(DocumentReadAssignmentEvent.assignment_id==assignment_id).order_by(DocumentReadAssignmentEvent.created_at))
+ return [{"id":e.id,"event_type":e.event_type,"details":e.details,"actor_id":e.actor_id,"created_at":e.created_at} for e in events]
