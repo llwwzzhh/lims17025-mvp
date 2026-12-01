@@ -5,12 +5,13 @@ import QualityManagementWorkspace from './QualityManagementWorkspace';
 import QualityObjectivesWorkspace from './QualityObjectivesWorkspace';
 import LaboratoryRiskWorkspace from './LaboratoryRiskWorkspace';
 import MethodValidationWorkspace from './MethodValidationWorkspace';
+import MethodChangeImpactWorkspace from './MethodChangeImpactWorkspace';
 import MeasurementUncertaintyWorkspace from './MeasurementUncertaintyWorkspace';
 import EnvironmentalConditionsWorkspace from './EnvironmentalConditionsWorkspace';
 import DocumentReadingWorkspace from './DocumentReadingWorkspace';
 import { api, type Contract, type Customer, type Equipment, type Nonconformity, type RawData, type Report, type Sample, type Task, type Template, type User, type SampleCustodyTransfer, type SampleCustodian, type SampleAliquot, type SamplePreparationMethod, type SampleRetentionPlan, type SampleDisposition, type LaboratoryTechnicalScope, type LaboratoryComplaint, type LaboratoryComplaintEvent, type LaboratoryOptocouplerTestRecord, type LabOptoCorrection, label } from './api';
 
-type Section = 'overview' | 'customers' | 'contracts' | 'samples' | 'tasks' | 'equipment' | 'reports' | 'quality' | 'impartiality' | 'confidentiality' | 'scope' | 'complaints' | 'sampleOptoTests' | 'reliability' | 'optocouplers' | 'personnel' | 'qualityManagement' | 'qualityObjectives' | 'laboratoryRisk' | 'methodValidation' | 'measurementUncertainty' | 'environmentalConditions' | 'documentReading';
+type Section = 'overview' | 'customers' | 'contracts' | 'samples' | 'tasks' | 'equipment' | 'reports' | 'quality' | 'impartiality' | 'confidentiality' | 'scope' | 'complaints' | 'sampleOptoTests' | 'reliability' | 'optocouplers' | 'personnel' | 'qualityManagement' | 'qualityObjectives' | 'laboratoryRisk' | 'methodValidation' | 'measurementUncertainty' | 'environmentalConditions' | 'documentReading' | 'methodChangeImpact';
 type LoginResponse = { access_token: string; token_type: string };
 type NonconformityEventRow = { id: number; event_type: string; details: Record<string, unknown>; actor_id: number; created_at: string };
 type CAPAActionRow = { id:number; nonconformity_id:number; action_type:string; description:string; owner_id:number; due_at:string; status:string; proposed_by:number };
@@ -33,6 +34,7 @@ const sections: { key: Section; title: string; permission?: string }[] = [
   { key: 'qualityObjectives', title: '质量目标与 KPI', permission: 'laboratory.quality_objectives.read' },
   { key: 'laboratoryRisk', title: '实验室风险与机遇', permission: 'laboratory.risk.read' },
   { key: 'methodValidation', title: '检测方法确认与验证', permission: 'laboratory.methods.read' },
+  { key: 'methodChangeImpact', title: '检测方法变更影响分析', permission: 'laboratory.methods.read' },
   { key: 'measurementUncertainty', title: '测量不确定度', permission: 'laboratory.uncertainty.read' },
   { key: 'environmentalConditions', title: '环境设施条件监控', permission: 'laboratory.environment.read' },
   { key: 'documentReading', title: '受控文件阅读确认', permission: 'documents.read' },
@@ -335,6 +337,7 @@ function App() {
         {section === 'qualityObjectives' && <QualityObjectivesWorkspace token={token} canManage={can('laboratory.quality_objectives.manage')} />}
         {section === 'laboratoryRisk' && <LaboratoryRiskWorkspace token={token} canManage={can('laboratory.risk.manage')} canReview={can('laboratory.risk.review')} /> }
         {section === 'methodValidation' && <MethodValidationWorkspace token={token} canManage={can('laboratory.methods.manage')} canReview={can('laboratory.methods.review')} />}
+        {section === 'methodChangeImpact' && <MethodChangeImpactWorkspace token={token} canManage={can('laboratory.methods.manage')} canReview={can('laboratory.methods.review')} />}
         {section === 'measurementUncertainty' && <MeasurementUncertaintyWorkspace token={token} canManage={can('laboratory.uncertainty.manage')} canReview={can('laboratory.uncertainty.review')} />}
         {section === 'environmentalConditions' && <EnvironmentalConditionsWorkspace token={token} canManage={can('laboratory.environment.manage')} canReview={can('laboratory.environment.review')} />}
         {section === 'documentReading' && <DocumentReadingWorkspace token={token} canManage={can('documents.manage')} />}
