@@ -1,5 +1,5 @@
 """Merge independent laboratory customer testing and complaint workflow migrations."""
-revision = "0033_merge_independent_lab_workflows"
+revision = "0033_merge_lab_workflows"
 down_revision = (
     "0032_laboratory_opto_tests",
     "0032_laboratory_complaints",
