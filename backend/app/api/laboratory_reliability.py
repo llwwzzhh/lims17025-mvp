@@ -921,6 +921,19 @@ def _build_reliability_report_pdf(report: LaboratoryReliabilityReport) -> bytes:
         story.extend([Paragraph("历史版本提示：本报告已被后续批准版本替代，请勿作为当前有效报告使用。", heading), Spacer(1,3*mm)])
     if revision_info:
         story.extend([Paragraph("报告修订说明", heading), Paragraph(escape(f"本版本为修订版；替代报告 {revision_info.get('report_code')} v{revision_info.get('version')}。修订原因：{revision_info.get('reason')}"), body), Paragraph("本版本已将经独立审核批准的数据更正应用于本报告快照；原始观察记录及历史报告快照均保持不变。", body) if revision_info.get("observation_data_changed") else Paragraph("本次版本修订未修改原始观察数据。", body), Spacer(1,4*mm)])
+    if c.get("applied_data_corrections"):
+        story.extend([Paragraph("经批准的数据更正明细", heading)])
+        correction_headers = ["更正 ID", "观察 ID", "字段", "原值", "批准值", "原因 / 证据"]
+        correction_rows = [[Paragraph(escape(x), body) for x in correction_headers]]
+        for item in c.get("applied_data_corrections", []):
+            detail_text = f'{item.get("reason", "")}；证据：{item.get("evidence_reference", "")}'
+            vals = [item.get("correction_id"), item.get("observation_id"), item.get("field_name"),
+                    json.dumps(item.get("original_value"), ensure_ascii=False),
+                    json.dumps(item.get("approved_value"), ensure_ascii=False), detail_text]
+            correction_rows.append([Paragraph(escape(str(v if v is not None else "—")), body) for v in vals])
+        correction_table = Table(correction_rows, repeatRows=1, colWidths=[18*mm,18*mm,34*mm,35*mm,35*mm,118*mm])
+        correction_table.setStyle(TableStyle([("FONTNAME",(0,0),(-1,-1),"STSong-Light"),("BACKGROUND",(0,0),(-1,0),colors.lightgrey),("GRID",(0,0),(-1,-1),0.35,colors.grey),("VALIGN",(0,0),(-1,-1),"TOP")]))
+        story.extend([correction_table, Spacer(1,4*mm)])
     story.extend([Paragraph("可靠性试验观察结果", heading)])
     headers = ["样品单元", "时间点(h)", "判定", "测量数据", "观察时间", "时间依据", "导入批次", "源文件行"]
     rows = [[Paragraph(escape(x), body) for x in headers]]
