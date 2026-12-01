@@ -23,6 +23,8 @@ services:
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in the root .env file}
     ports:
       - "${API_PORT:-8000}:8000"
+    volumes:
+      - lims_attachments:/app/var/lims-attachments
     depends_on:
       db:
         condition: service_healthy
@@ -35,4 +37,5 @@ services:
       - api
 
 volumes:
+  lims_attachments:
   postgres_data:
