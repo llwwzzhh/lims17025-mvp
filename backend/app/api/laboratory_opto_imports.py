@@ -8,7 +8,10 @@ import json
 import math
 from datetime import datetime, timezone
 from pathlib import PurePosixPath
+import re
 from typing import Annotated, Any
+
+from pydantic import BaseModel, Field
 
 import xlrd
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -27,6 +30,7 @@ from app.models.identity import User
 from app.models.optocoupler import (
     ICOptocouplerSpecification,
     LaboratoryOptocouplerImportBatch,
+    LaboratoryOptocouplerImportTemplate,
     LaboratoryOptocouplerTestRecord,
 )
 from app.models.quality import Nonconformity
@@ -52,6 +56,41 @@ CONDITION_FIELDS = {
 }
 
 ALLOWED_MAPPING_FIELDS = {"unit_identifier", "parameter_code", "measured_value", "unit", "raw_readings", "test_conditions", "measured_at", "source_verdict"} | CONDITION_FIELDS
+
+class ImportTemplateCreate(BaseModel):
+    template_code: str = Field(min_length=2, max_length=80)
+    name: str = Field(min_length=2, max_length=120)
+    source_system: str = Field(min_length=2, max_length=120)
+    file_format: str = "any"
+    column_mapping: dict[str, str]
+
+
+def _validate_template_mapping(mapping: dict[str, str], file_format: str) -> dict[str, str]:
+    if file_format not in {"any", "csv", "xlsx", "xls"}:
+        raise ValueError("模板文件格式只能是 any、csv、xlsx 或 xls")
+    if set(mapping) - ALLOWED_MAPPING_FIELDS:
+        raise ValueError("模板包含不支持的目标字段")
+    if not all(isinstance(value, str) and value.strip() and len(value.strip()) <= 128 for value in mapping.values()):
+        raise ValueError("模板列标题必须是 1～128 个字符的非空文本")
+    required = {"unit_identifier", "parameter_code", "measured_value", "unit"}
+    if not required.issubset(mapping):
+        raise ValueError("模板必须配置单颗编号、检测参数、实测值和单位四个必需列")
+    normalized = [_normalize_header(value) for value in mapping.values()]
+    if len(normalized) != len(set(normalized)):
+        raise ValueError("模板不能将同一个源文件列重复映射到多个字段")
+    return {key: value.strip() for key, value in mapping.items()}
+
+
+def _template_view(item: LaboratoryOptocouplerImportTemplate) -> dict[str, Any]:
+    return {
+        "id": item.id, "template_code": item.template_code, "name": item.name,
+        "source_system": item.source_system, "file_format": item.file_format,
+        "version": item.version, "column_mapping": item.column_mapping,
+        "status": item.status, "created_by": item.created_by,
+        "created_at": item.created_at, "activated_by": item.activated_by,
+        "activated_at": item.activated_at,
+    }
+
 
 def _normalize_header(value: Any) -> str:
     return " ".join(str(value or "").strip().casefold().replace("_", " ").split())
@@ -383,6 +422,81 @@ def _batch_view(batch: LaboratoryOptocouplerImportBatch) -> dict[str, Any]:
         "committed_by": batch.committed_by, "committed_at": batch.committed_at,
         "rows": batch.parsed_rows,
     }
+
+
+@router.get("/templates")
+async def list_import_templates(
+    _: Annotated[User, Depends(require_permission("laboratory.opto_import_templates.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    items = await db.scalars(select(LaboratoryOptocouplerImportTemplate).order_by(
+        LaboratoryOptocouplerImportTemplate.template_code,
+        LaboratoryOptocouplerImportTemplate.version.desc(),
+    ).limit(500))
+    return [_template_view(item) for item in items.all()]
+
+
+@router.post("/templates", status_code=201)
+async def create_import_template(
+    payload: ImportTemplateCreate,
+    actor: Annotated[User, Depends(require_permission("laboratory.opto_import_templates.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    code = payload.template_code.strip().lower()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{1,79}", code):
+        raise HTTPException(422, "模板编码只能包含小写英文字母、数字、点、下划线和连字符")
+    try:
+        mapping = _validate_template_mapping(payload.column_mapping, payload.file_format)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    latest = await db.scalar(select(func.max(LaboratoryOptocouplerImportTemplate.version)).where(
+        LaboratoryOptocouplerImportTemplate.template_code == code,
+    ))
+    version = (latest or 0) + 1
+    prior = await db.scalars(select(LaboratoryOptocouplerImportTemplate).where(
+        LaboratoryOptocouplerImportTemplate.template_code == code,
+        LaboratoryOptocouplerImportTemplate.status == "active",
+    ).with_for_update())
+    for item in prior.all():
+        item.status = "inactive"
+    now = datetime.now(timezone.utc)
+    template = LaboratoryOptocouplerImportTemplate(
+        template_code=code, name=payload.name.strip(), source_system=payload.source_system.strip(),
+        file_format=payload.file_format, version=version, column_mapping=mapping,
+        status="active", created_by=actor.id, created_at=now, activated_by=actor.id, activated_at=now,
+    )
+    db.add(template)
+    await db.flush()
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.opto_import_template.create", entity_type="laboratory_opto_import_template", entity_id=str(template.id), details={"template_code": code, "version": version, "file_format": payload.file_format, "source_system": template.source_system})
+    await db.commit()
+    await db.refresh(template)
+    return _template_view(template)
+
+
+@router.post("/templates/{template_id}/activate")
+async def activate_import_template(
+    template_id: int,
+    actor: Annotated[User, Depends(require_permission("laboratory.opto_import_templates.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    template = await db.scalar(select(LaboratoryOptocouplerImportTemplate).where(
+        LaboratoryOptocouplerImportTemplate.id == template_id,
+    ).with_for_update())
+    if template is None:
+        raise HTTPException(404, "导入模板不存在")
+    siblings = await db.scalars(select(LaboratoryOptocouplerImportTemplate).where(
+        LaboratoryOptocouplerImportTemplate.template_code == template.template_code,
+        LaboratoryOptocouplerImportTemplate.status == "active",
+    ).with_for_update())
+    for sibling in siblings.all():
+        sibling.status = "inactive"
+    template.status = "active"
+    template.activated_by = actor.id
+    template.activated_at = datetime.now(timezone.utc)
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.opto_import_template.activate", entity_type="laboratory_opto_import_template", entity_id=str(template.id), details={"template_code": template.template_code, "version": template.version})
+    await db.commit()
+    await db.refresh(template)
+    return _template_view(template)
 
 
 @router.post("/preview", status_code=201)
