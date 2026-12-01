@@ -7,12 +7,12 @@ from app.api.laboratory_opto_reports import check_approval, check_revision, chec
 class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
     def test_author_cannot_technically_review(self):
         with self.assertRaises(HTTPException) as ctx:
-            check_technical_review(status="draft", created_by=10, actor_id=10)
+            check_technical_review(status="technical_review", created_by=10, actor_id=10)
         self.assertEqual(ctx.exception.status_code, 403)
 
     def test_only_draft_can_enter_review(self):
         with self.assertRaises(HTTPException) as ctx:
-            check_technical_review(status="approved", created_by=10, actor_id=11)
+            check_technical_review(status="draft", created_by=10, actor_id=11)
         self.assertEqual(ctx.exception.status_code, 409)
 
     def test_author_and_reviewer_cannot_approve(self):
