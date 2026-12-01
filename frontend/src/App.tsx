@@ -113,7 +113,7 @@ function App() {
         {busy && <div className="loading">正在载入实验室记录…</div>}
         {section === 'overview' && <><div className="stats-grid">{stats.map(x => <article className="stat-card" key={x.title}><div className={`stat-icon ${x.color}`} /><p>{x.title}</p><strong>{x.value}</strong></article>)}</div><div className="dashboard-grid"><article className="panel"><div className="panel-head"><div><h2>近期任务</h2><p>检测执行状态</p></div>{can('tasks.read') && <button className="text-button" onClick={() => setSection('tasks')}>查看全部 →</button>}</div><DataTable columns={['任务编号', '样品', '状态', '创建时间']} rows={tasks.slice(0, 5).map(x => [x.task_code, String(x.sample_id), label(x.status), new Date(x.created_at).toLocaleDateString()])} empty="暂无任务记录" /></article><article className="panel"><div className="panel-head"><div><h2>待关注事项</h2><p>质量管理提示</p></div></div><div className="attention-list"><div><span className="attention-icon amber">!</span><p><b>{contracts.filter(x => x.review_status === 'pending').length} 份合同待评审</b><small>通过评审后方可登记样品</small></p></div><div><span className="attention-icon rose">!</span><p><b>{ncs.filter(x => x.status !== 'closed').length} 个开放不符合项</b><small>需跟进调查与纠正措施</small></p></div><div><span className="attention-icon mint">✓</span><p><b>{equipment.filter(x => x.status === 'available').length} 台设备可用</b><small>创建任务前请核对校准有效期</small></p></div></div></article></div></>}
         {section === 'customers' && <DataTable columns={['客户编号', '客户名称', '联系人', '邮箱', '电话']} rows={customers.map(x => [x.customer_code, x.name, x.contact_name ?? '—', x.email ?? '—', x.phone ?? '—'])} empty="暂无客户，请创建一条记录" />}
-        {section === 'contracts' && <ContractReviewWorkspace token={token} canReview={can('contracts.review')} contracts={contracts} />}
+        {section === 'contracts' && <ContractReviewWorkspace token={token} canReview={can('contracts.review')} contracts={contracts} onReviewed={() => setRefresh(value => value + 1)} />}
         {section === 'samples' && <DataTable columns={['样品编号', '型号', '数量', '合同 ID', '状态', '接收时间']} rows={samples.map(x => [x.sample_code, x.model, String(x.quantity), String(x.contract_id), label(x.status), new Date(x.received_at).toLocaleDateString()])} empty="暂无样品记录" />}
         {section === 'tasks' && <DataTable columns={['任务编号', '样品 ID', '模板 ID', '状态', '创建时间']} rows={tasks.map(x => [x.task_code, String(x.sample_id), String(x.template_id), label(x.status), new Date(x.created_at).toLocaleDateString()])} empty="暂无试验任务" />}
         {section === 'equipment' && <DataTable columns={['设备编号', '设备名称', '状态', '校准到期']} rows={equipment.map(x => [x.equipment_code, x.name, label(x.status), x.calibration_due_at ? new Date(x.calibration_due_at).toLocaleDateString() : '未设置'])} empty="暂无设备" />}
@@ -1108,7 +1108,7 @@ type ContractReviewItem = {
   created_by: number; created_at: string;
 };
 
-function ContractReviewWorkspace({ token, canReview, contracts }: { token: string; canReview: boolean; contracts: ContractReviewItem[] }) {
+function ContractReviewWorkspace({ token, canReview, contracts, onReviewed }: { token: string; canReview: boolean; contracts: ContractReviewItem[]; onReviewed: () => void }) {
   const [selected, setSelected] = useState('');
   const [decision, setDecision] = useState('accepted');
   const [notes, setNotes] = useState('');
@@ -1126,7 +1126,7 @@ function ContractReviewWorkspace({ token, canReview, contracts }: { token: strin
         body: JSON.stringify({status: decision, notes, checklist: checks}),
       });
       setSelected(''); setNotes(''); setChecks({});
-      window.location.reload();
+      onReviewed();
     } catch (e) { setError(e instanceof Error ? e.message : '合同评审提交失败'); }
     finally { setBusy(false); }
   }
