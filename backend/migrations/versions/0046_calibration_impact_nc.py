@@ -24,6 +24,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_index("ix_equipment_calibration_impact_nonconformities_nonconformity_id", table_name="equipment_calibration_impact_nonconformities")
-    op.drop_index("ix_equipment_calibration_impact_nonconformities_assessment_id", table_name="equipment_calibration_impact_nonconformities")
+    op.drop_index("ix_cal_impact_nc_ncid", table_name="equipment_calibration_impact_nonconformities")
+    op.drop_index("ix_cal_impact_nc_assessment", table_name="equipment_calibration_impact_nonconformities")
     op.drop_table("equipment_calibration_impact_nonconformities")
