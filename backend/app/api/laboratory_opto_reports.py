@@ -7,7 +7,7 @@ from xml.sax.saxutils import escape
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from reportlab.lib import colors
@@ -81,6 +81,12 @@ class ReportDeliveryCreate(BaseModel):
             return None
         value = value.strip()
         return value or None
+
+    @model_validator(mode="after")
+    def require_email_for_email_channel(self):
+        if self.channel == "email" and not self.recipient_email:
+            raise ValueError("An email address is required for email delivery")
+        return self
 
 
 class ReviewDecision(BaseModel):
