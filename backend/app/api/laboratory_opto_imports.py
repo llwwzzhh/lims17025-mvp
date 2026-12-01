@@ -75,11 +75,17 @@ def _read_export_file(filename: str, data: bytes) -> tuple[list[str], list[list[
         elif suffix == ".xlsx":
             workbook = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
             sheet = workbook.active
-            rows = [list(row) for row in sheet.iter_rows(values_only=True)]
+            rows = []
+            for row_number, row in enumerate(sheet.iter_rows(values_only=True)):
+                if row_number > MAX_ROWS + 1:
+                    raise ValueError(f"单次最多允许 {MAX_ROWS} 条检测记录")
+                rows.append(list(row))
             workbook.close()
         else:
             workbook = xlrd.open_workbook(file_contents=data, on_demand=True)
             sheet = workbook.sheet_by_index(0)
+            if sheet.nrows > MAX_ROWS + 1:
+                raise ValueError(f"单次最多允许 {MAX_ROWS} 条检测记录")
             rows = [sheet.row_values(index) for index in range(sheet.nrows)]
             workbook.release_resources()
     except Exception as exc:
