@@ -19,10 +19,10 @@ from app.db import get_db
 from app.models.core import ControlledDocument, Sample, TestTask, TestTemplate
 from app.api.personnel import require_current_authorization
 from app.models.identity import AuditLog, User
-from app.models.quality import CAPAAction, DataCorrection, Nonconformity, NonconformityEvent, NonconformityEvidence, CAPADueDateExtension, RawDataRecord, Report, SystemValidationRecord, WorkflowReview
+from app.models.quality import CAPAAction, DataCorrection, Nonconformity, NonconformityEvent, NonconformityEvidence, CAPADueDateExtension, CAPAEvidenceLink, RawDataRecord, Report, SystemValidationRecord, WorkflowReview
 from app.models.laboratory_reliability import LaboratoryReliabilityObservationCorrection
 from app.schemas_quality import (
-    AuditView, CAPAActionApproval, CAPAActionCreate, CAPAActionImplementation, CAPAActionVerification, CAPAActionView, CAPADueDateExtensionCreate, CAPADueDateExtensionReview, CAPADueDateExtensionView, DataCorrectionCreate, DataCorrectionView, NonconformityCreate,
+    AuditView, CAPAActionApproval, CAPAActionCreate, CAPAActionImplementation, CAPAActionVerification, CAPAActionView, CAPADueDateExtensionCreate, CAPADueDateExtensionReview, CAPADueDateExtensionView, CAPAEvidenceLinkCreate, CAPAEvidenceLinkView, DataCorrectionCreate, DataCorrectionView, NonconformityCreate,
     NonconformityEffectivenessVerification, NonconformityReopen, NonconformityUpdate, NonconformityView, RawDataCreate, RawDataView,
     ReportCreate, ReportRevisionCreate, ReportView, ReviewCreate, ReviewView, NonconformityEventView,
     ValidationCreate, ValidationView,
@@ -742,6 +742,72 @@ async def download_nonconformity_evidence(
     return FileResponse(path, media_type=item.media_type, filename=item.original_filename,
         content_disposition_type="attachment",
         headers={"X-Content-SHA256": item.sha256, "X-Content-Type-Options": "nosniff"})
+
+
+@router.post("/capa-actions/{action_id}/evidence", response_model=CAPAEvidenceLinkView, status_code=201)
+async def link_capa_evidence(
+    action_id: int,
+    payload: CAPAEvidenceLinkCreate,
+    actor: Annotated[User, Depends(require_permission("nonconformities.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    action = await db.get(CAPAAction, action_id)
+    if action is None:
+        raise HTTPException(404, "CAPA action not found")
+    if action.status not in {"approved", "implemented"}:
+        raise HTTPException(409, "Evidence can only be linked to an approved or implemented CAPA action")
+    evidence = await db.get(NonconformityEvidence, payload.evidence_id)
+    if evidence is None:
+        raise HTTPException(404, "Nonconformity evidence not found")
+    if evidence.nonconformity_id != action.nonconformity_id:
+        raise HTTPException(422, "Evidence must belong to the same nonconformity as the CAPA action")
+    duplicate = await db.scalar(select(CAPAEvidenceLink).where(
+        CAPAEvidenceLink.action_id == action.id,
+        CAPAEvidenceLink.evidence_id == evidence.id,
+    ))
+    if duplicate is not None:
+        raise HTTPException(409, "This evidence is already linked to the CAPA action")
+    link = CAPAEvidenceLink(
+        action_id=action.id, evidence_id=evidence.id, link_type=payload.link_type,
+        note=payload.note, linked_by=actor.id,
+    )
+    db.add(link)
+    await db.flush()
+    _append_nonconformity_event(db, nonconformity_id=action.nonconformity_id,
+        event_type="capa_evidence_linked", actor_id=actor.id,
+        details={"action_id": action.id, "evidence_id": evidence.id,
+                 "filename": evidence.original_filename, "sha256": evidence.sha256,
+                 "link_type": payload.link_type, "note": payload.note})
+    await write_audit(db, actor_user_id=actor.id, action="capa_action.evidence_link",
+        entity_type="capa_evidence_link", entity_id=str(link.id),
+        details={"action_id": action.id, "evidence_id": evidence.id, "sha256": evidence.sha256})
+    await db.commit()
+    result = {**{key: getattr(link, key) for key in ("id", "action_id", "evidence_id", "link_type", "note", "linked_by", "linked_at")},
+              "original_filename": evidence.original_filename, "media_type": evidence.media_type,
+              "size_bytes": evidence.size_bytes, "sha256": evidence.sha256, "evidence_type": evidence.evidence_type}
+    return result
+
+
+@router.get("/capa-actions/{action_id}/evidence", response_model=list[CAPAEvidenceLinkView])
+async def list_capa_evidence(
+    action_id: int,
+    _: Annotated[User, Depends(require_permission("nonconformities.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    if await db.get(CAPAAction, action_id) is None:
+        raise HTTPException(404, "CAPA action not found")
+    rows = (await db.execute(
+        select(CAPAEvidenceLink, NonconformityEvidence)
+        .join(NonconformityEvidence, NonconformityEvidence.id == CAPAEvidenceLink.evidence_id)
+        .where(CAPAEvidenceLink.action_id == action_id)
+        .order_by(CAPAEvidenceLink.linked_at, CAPAEvidenceLink.id)
+    )).all()
+    return [
+        {**{key: getattr(link, key) for key in ("id", "action_id", "evidence_id", "link_type", "note", "linked_by", "linked_at")},
+         "original_filename": evidence.original_filename, "media_type": evidence.media_type,
+         "size_bytes": evidence.size_bytes, "sha256": evidence.sha256, "evidence_type": evidence.evidence_type}
+        for link, evidence in rows
+    ]
 
 
 @router.get("/capa-actions/overdue", response_model=list[CAPAActionView])
