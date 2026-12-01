@@ -13,9 +13,9 @@ def upgrade() -> None:
         "laboratory_optocoupler_test_records",
         sa.Column("import_batch_id", sa.Integer(), sa.ForeignKey("laboratory_optocoupler_import_batches.id"), nullable=True),
     )
-    op.create_index("ix_laboratory_opto_test_import_batch", "laboratory_optocoupler_test_records", ["import_batch_id"])
+    op.create_index("ix_laboratory_optocoupler_test_records_import_batch_id", "laboratory_optocoupler_test_records", ["import_batch_id"])
 
 
 def downgrade() -> None:
-    op.drop_index("ix_laboratory_opto_test_import_batch", table_name="laboratory_optocoupler_test_records")
+    op.drop_index("ix_laboratory_optocoupler_test_records_import_batch_id", table_name="laboratory_optocoupler_test_records")
     op.drop_column("laboratory_optocoupler_test_records", "import_batch_id")
