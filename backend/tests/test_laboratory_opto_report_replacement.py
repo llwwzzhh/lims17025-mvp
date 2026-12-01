@@ -74,6 +74,14 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
                     check_supersession_notice(**{**args, **changes})
                 self.assertEqual(ctx.exception.status_code, status)
 
+    def test_notice_type_supports_supersession_and_recall(self):
+        base = dict(replacement_report_id=11, original_delivery_id=20,
+                    channel="portal", evidence_reference="NOTICE-2026-01")
+        self.assertEqual(ReportSupersessionNoticeCreate(**base).notice_type, "superseded")
+        self.assertEqual(ReportSupersessionNoticeCreate(**base, notice_type="recalled").notice_type, "recalled")
+        with self.assertRaises(ValidationError):
+            ReportSupersessionNoticeCreate(**base, notice_type="deleted")
+
     def test_delivery_and_notice_payloads_require_traceable_fields(self):
         delivery = ReportDeliveryCreate(
             channel="portal", recipient_name="Customer QA",
