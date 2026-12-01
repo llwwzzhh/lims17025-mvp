@@ -195,6 +195,7 @@ class SampleView(ORMModel):
     quantity: int
     condition_on_receipt: str | None
     receipt_status: str
+    current_location: str | None
     status: str
     received_at: datetime
     created_by: int
