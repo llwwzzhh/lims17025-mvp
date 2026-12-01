@@ -188,6 +188,7 @@ type ReliabilityStudyRow = { id: number; study_number: string; product_id: numbe
 type ReliabilityScheduleRow = { unit_identifier: string; observation_time_hours: number; status: 'recorded' | 'due' | 'upcoming'; result?: string | null; observation_id?: number | null; observed_at?: string | null };
 type ReliabilitySchedule = { study_id: number; elapsed_hours: number; sample_quantity: number; observed_unit_count: number; unassigned_sample_count: number; missing_due_count: number; checkpoints: ReliabilityScheduleRow[] };
 type ReliabilityReportRow = { id: number; report_code: string; version: number; study_id: number; status: string; content: { study?: { study_number?: string }; summary?: { sample_count?: number; observation_count?: number; pass_count?: number; fail_count?: number; invalid_count?: number } }; created_by: number; technical_reviewed_by?: number | null; approved_by?: number | null; created_at: string; revision_reason?: string | null; supersedes_report_id?: number | null };
+type PackageInspectionProfileRow = { id:number; profile_code:string; revision:string; package_type:string; inspection_items:{code:string;name:string;unit:string;acceptance_criteria:Record<string,unknown>;required:boolean}[]; change_reason:string; status:string; created_by:number; approved_by?:number|null };
 type ControlledMethodOption = { id: number; document_code: string; title: string; document_type: string; current_version: string; status: string };
 type PackageInspectionRow = { id: number; product_id: number; lot_id: number; unit_identifier: string; package_type: string; inspection_item: string; result: string; defect_code?: string | null; method_document_id?: number | null; method_version?: string | null; equipment_id?: number | null; nonconformity_id?: number | null; inspected_at: string; disposition: string };
 type FailureCaseRow = { id: number; case_number: string; product_id: number; lot_id?: number | null; unit_identifier: string; failure_symptom: string; failure_mode?: string | null; root_cause?: string | null; corrective_action?: string | null; status: string };
@@ -212,6 +213,8 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
   const [reliabilityReportForm, setReliabilityReportForm] = useState({study_id:'',report_code:''});
   const [faCases, setFaCases] = useState<FailureCaseRow[]>([]);
   const [packageInspections, setPackageInspections] = useState<PackageInspectionRow[]>([]);
+  const [packageProfiles, setPackageProfiles] = useState<PackageInspectionProfileRow[]>([]);
+  const [packageProfileForm, setPackageProfileForm] = useState({profile_code:'OPTO-DIP4',revision:'A',package_type:'DIP-4',change_reason:'初版封装检查标准',inspection_items:'[{\"code\":\"VISUAL\",\"name\":\"外观检查\",\"unit\":\"等级\",\"acceptance_criteria\":{\"criteria\":\"无裂纹、污染、变形及标识错误\"},\"required\":true},{\"code\":\"LEAD_COPLANARITY\",\"name\":\"引脚共面度\",\"unit\":\"um\",\"acceptance_criteria\":{\"max\":100},\"required\":true}]'});
   const [packageMethods, setPackageMethods] = useState<ControlledMethodOption[]>([]);
   const [packageEquipment, setPackageEquipment] = useState<Equipment[]>([]);
   const [packageForm, setPackageForm] = useState({product_id:'',lot_id:'',unit_identifier:'',package_type:'DIP-4',inspection_item:'外观检查',result:'pass',defect_code:'',evidence_reference:'',inspection_data:'{}',method_document_id:'',method_version:'',equipment_id:''});
@@ -229,7 +232,7 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
   const [test, setTest] = useState({ product_id: '', lot_id: '', unit_identifier: '', parameter_code: 'CTR', measured_value: '', unit: '%', specification_revision: 'A', method_document_id: '', method_version: '', equipment_id: '' });
   const [ctrConditions, setCtrConditions] = useState({ led_forward_current_ma: '', collector_emitter_voltage_v: '', ambient_temperature_c: '' });
   const [batchText, setBatchText] = useState('');
-  const [tab, setTab] = useState<'overview' | 'retest' | 'product' | 'lot' | 'spec' | 'test' | 'package' | 'reliability' | 'fa' | 'reports'>('overview');
+  const [tab, setTab] = useState<'overview' | 'retest' | 'product' | 'lot' | 'spec' | 'test' | 'package' | 'packageProfiles' | 'reliability' | 'fa' | 'reports'>('overview');
   const [studyForm, setStudyForm] = useState({study_number:'',product_id:'',lot_id:'',test_standard:'',test_type:'temperature_cycle',sample_quantity:'1',planned_duration_hours:'100',planned_observation_hours:'24, 72, 100',stress_conditions:'{}',equipment_id:'',method_document_id:'',method_version:''});
   const [observation, setObservation] = useState({study_id:'',observation_time_hours:'',unit_identifier:'',result:'pass',measurements:'{}',notes:''});
   const [faForm, setFaForm] = useState({case_number:'',product_id:'',lot_id:'',unit_identifier:'',failure_symptom:''});
@@ -247,6 +250,7 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
     ]);
     setProducts(results[0].filter(x => x.device_family.toLowerCase().includes("opto"))); setLots(results[1]); setRecords(results[2]); setStatistics(results[3]); setIssueStatistics(results[4]); setStudies(results[5]); setFaCases(results[6]);
     setPackageInspections(await api<PackageInspectionRow[]>('/api/ic/quality/package-inspections', token).catch(() => []));
+    setPackageProfiles(await api<PackageInspectionProfileRow[]>('/api/ic/quality/package-inspection-profiles', token).catch(() => []));
     const methodRows = await api<ControlledMethodOption[]>('/api/documents', token).catch(() => []);
     setPackageMethods(methodRows.filter(x => x.status === 'active' && /method|procedure|test/i.test(x.document_type + ' ' + x.document_code)));
     setPackageEquipment(await api<Equipment[]>('/api/equipment', token).catch(() => []));
@@ -597,6 +601,25 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
     finally { setBusy(false); }
   }
 
+  async function createPackageProfile() {
+    let items: PackageInspectionProfileRow['inspection_items'];
+    try { items = JSON.parse(packageProfileForm.inspection_items); if (!Array.isArray(items) || items.length===0) throw new Error(); }
+    catch { setError('检查项目必须是有效的非空 JSON 数组'); return; }
+    setBusy(true); setError('');
+    try {
+      await api('/api/ic/quality/package-inspection-profiles', token, {method:'POST',body:JSON.stringify({...packageProfileForm,inspection_items:items})});
+      await load(); setError('封装检查标准草稿已建立，需由另一名有批准权限的人员批准后才能生效。');
+    } catch(e) { setError(e instanceof Error ? e.message : '创建封装检查标准失败'); }
+    finally { setBusy(false); }
+  }
+
+  async function approvePackageProfile(id:number) {
+    setBusy(true); setError('');
+    try { await api('/api/ic/quality/package-inspection-profiles/'+id+'/approve',token,{method:'POST'}); await load(); setError('封装检查标准已批准并生效，旧的同代码有效版本已转为 superseded。'); }
+    catch(e) { setError(e instanceof Error ? e.message : '批准封装检查标准失败'); }
+    finally { setBusy(false); }
+  }
+
   async function createPackageInspection() {
     if (!packageForm.product_id || !packageForm.lot_id || !packageForm.method_document_id || !packageForm.method_version.trim()) {
       setError('请完整选择产品、批次、受控方法和方法版本'); return;
@@ -629,7 +652,7 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
   }
   return <div className="opto-workspace">
     <div className="opto-tabs">
-      {(['overview','retest','product','lot','spec','test','package','reliability','fa','reports'] as const).map(key => <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>{({overview:'业务总览',retest:'异常复测',product:'产品建档',lot:'批次登记',spec:'规格版本',test:'单颗检测',package:'封装检查',reliability:'可靠性试验',fa:'失效分析 FA',reports:'检测报告'})[key]}</button>)}
+      {(['overview','retest','product','lot','spec','test','package','reliability','fa','reports'] as const).map(key => <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>{({overview:'业务总览',retest:'异常复测',product:'产品建档',lot:'批次登记',spec:'规格版本',test:'单颗检测',package:'封装检查',packageProfiles:'封装标准库',reliability:'可靠性试验',fa:'失效分析 FA',reports:'检测报告'})[key]}</button>)}
     </div>
     {error && <div className="error-banner" role="alert">{error}<button onClick={() => setError('')}>关闭</button></div>}
     {tab === 'reports' && <article className="panel opto-form">
@@ -749,6 +772,18 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
           </div>
         </section>
         <div className="form-grid"><label>选择试验 ID<input type="number" value={observation.study_id} onChange={e=>{setObservation({...observation,study_id:e.target.value});loadReliabilitySchedule(e.target.value);}}/></label></div><div className="opto-tabs"><button disabled={!canExecute || busy || !observation.study_id || !studies.some(x=>x.id===Number(observation.study_id)&&x.status==='planned')} onClick={()=>submit('/api/ic/quality/reliability-studies/'+observation.study_id+'/start',{})}>启动试验</button><button disabled={!canExecute || busy || !observation.study_id || !studies.some(x=>x.id===Number(observation.study_id)&&x.status==='in_progress')} onClick={()=>submit('/api/ic/quality/reliability-studies/'+observation.study_id+'/complete',{})}>完成试验</button></div>
+      </article>
+    </>}
+    {tab === 'packageProfiles' && <>
+      <article className="panel opto-form"><h2>光耦封装检查标准库</h2><p className="muted">按封装类型建立受控检查项目和验收准则。创建者不能批准自己的标准；只有批准后状态为 active 的版本才能作为有效标准。修改标准请创建新 revision，批准后旧版本自动 superseded。</p><div className="form-grid">
+        <label>标准代码<input value={packageProfileForm.profile_code} onChange={e=>setPackageProfileForm({...packageProfileForm,profile_code:e.target.value})}/></label>
+        <label>版本<input value={packageProfileForm.revision} onChange={e=>setPackageProfileForm({...packageProfileForm,revision:e.target.value})}/></label>
+        <label>封装类型<input value={packageProfileForm.package_type} onChange={e=>setPackageProfileForm({...packageProfileForm,package_type:e.target.value})}/></label>
+        <label>变更原因<input value={packageProfileForm.change_reason} onChange={e=>setPackageProfileForm({...packageProfileForm,change_reason:e.target.value})}/></label>
+        <label className="wide">检查项目及验收准则（JSON 数组）<textarea rows={8} value={packageProfileForm.inspection_items} onChange={e=>setPackageProfileForm({...packageProfileForm,inspection_items:e.target.value})}/></label>
+      </div><button className="primary" disabled={!canManage || busy} onClick={createPackageProfile}>保存标准草稿</button></article>
+      <article className="panel"><h3>标准版本台账</h3><DataTable columns={['ID','标准代码','版本','封装类型','检查项目数','状态','创建人','批准人']} rows={packageProfiles.map(x=>[String(x.id),x.profile_code,x.revision,x.package_type,String(x.inspection_items?.length??0),label(x.status),String(x.created_by),x.approved_by?String(x.approved_by):'—'])} empty="暂无封装检查标准"/>
+      {packageProfiles.filter(x=>x.status==='draft').map(x=><div className="form-actions" key={x.id}><span>{x.profile_code} / {x.revision} · {x.package_type}</span><button disabled={!canApproveSpec || busy} onClick={()=>approvePackageProfile(x.id)}>批准并生效</button></div>)}
       </article>
     </>}
     {tab === 'package' && <>
