@@ -76,3 +76,8 @@ FA cases now support append-only evidence links to approved controlled-document 
 ### Independent laboratory impartiality risk register
 
 The laboratory governance API provides an auditable impartiality risk register at `/api/laboratory/impartiality-risks`. Risks capture activity scope, source, affected party, inherent likelihood/impact, existing controls, proposed actions, owner, residual assessment, and review decision. The assessor cannot independently review their own risk. A risk marked controlled must have a residual score no higher than its inherent score. This is a recordkeeping control, not an automatic determination that the laboratory is impartial; the laboratory must identify its actual risks, review them continuously, and implement the controls.
+
+
+### Independent laboratory confidentiality controls
+
+The confidentiality workflow at `/api/laboratory/confidentiality-records` records personnel confidentiality undertakings, customer confidentiality agreements, and authorized disclosures. Each entry references its signed agreement or authorization evidence, defines the information scope and effective period, and requires approval by someone other than its creator. Authorized disclosure requires a documented purpose or legal basis. The LIMS stores the evidence reference and approval trail; it does not treat the reference as the signed document itself, and the laboratory remains responsible for access control, secure document retention, and honoring applicable legal/customer confidentiality obligations.
