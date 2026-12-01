@@ -1,5 +1,6 @@
 """Customer-sample reliability testing records for an independent laboratory."""
 from datetime import datetime, timezone
+from typing import Any
 
 from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, JSON, LargeBinary, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
