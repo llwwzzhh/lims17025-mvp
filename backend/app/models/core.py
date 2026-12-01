@@ -327,3 +327,32 @@ class EquipmentCalibrationImpactNonconformity(Base):
     linkage_reason: Mapped[str] = mapped_column(Text)
     linked_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     linked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class EquipmentCalibrationImpactReportAction(Base):
+    """Controlled, report-by-report disposition resulting from calibration impact review."""
+    __tablename__ = "equipment_calibration_impact_report_actions"
+    __table_args__ = (
+        UniqueConstraint("assessment_id", "report_id", name="uq_cal_impact_report_action"),
+        Index("ix_cal_impact_report_assessment", "assessment_id"),
+        Index("ix_cal_impact_report_report", "report_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    assessment_id: Mapped[int] = mapped_column(
+        ForeignKey("equipment_calibration_impact_assessments.id", ondelete="RESTRICT")
+    )
+    report_id: Mapped[int] = mapped_column(
+        ForeignKey("laboratory_optocoupler_reports.id", ondelete="RESTRICT")
+    )
+    action_type: Mapped[str] = mapped_column(String(30))
+    status: Mapped[str] = mapped_column(String(20), default="planned", index=True)
+    rationale: Mapped[str] = mapped_column(Text)
+    evidence_reference: Mapped[str | None] = mapped_column(String(1000))
+    replacement_report_id: Mapped[int | None] = mapped_column(
+        ForeignKey("laboratory_optocoupler_reports.id", ondelete="RESTRICT")
+    )
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    completed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
