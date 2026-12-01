@@ -19,6 +19,9 @@ from app.api.laboratory_reliability import (
     ReliabilityReportDeliveryCreate,
     ReliabilityReportNoticeNotification,
     ReliabilityReportNoticeAcknowledgement,
+    _initial_correction_impact_status,
+    _validate_correction_impact_decision,
+    ReliabilityCorrectionImpactAssessment,
 )
 
 
@@ -137,6 +140,11 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
             reason="复核原始测试文件确认该测量值录入错误",
             evidence_reference="RAW-EXPORT-SHA256-001",
             requested_by=1, reviewed_by=2, approved_by=3,
+            nonconformity_id=None, impact_assessment_status="assessed_no_additional_nc",
+            impact_assessment_decision="no_additional_nc",
+            impact_assessment_notes="已评估测量偏差不改变符合性结论",
+            impact_assessment_evidence_reference="TECH-REVIEW-001",
+            impact_assessed_by=4, impact_assessed_at=datetime(2026, 12, 1, tzinfo=timezone.utc),
         )
         revised = _apply_approved_reliability_corrections(
             source, [correction], original, "依据原始测试文件更正 CTR 数值",
@@ -207,6 +215,38 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
     def test_measurements_reject_non_finite_values(self):
         with self.assertRaises(ValueError):
             _finite_tree({"CTR": float("nan")})
+
+    def test_result_and_measurement_corrections_require_impact_assessment(self):
+        self.assertEqual(_initial_correction_impact_status("result"), "pending_assessment")
+        self.assertEqual(_initial_correction_impact_status("measurements.CTR"), "pending_assessment")
+        self.assertEqual(_initial_correction_impact_status("notes"), "not_required")
+
+    def test_impact_assessment_decisions_must_match_existing_nc_linkage(self):
+        _validate_correction_impact_decision(decision="no_additional_nc", has_nonconformity=False)
+        _validate_correction_impact_decision(decision="existing_nc_sufficient", has_nonconformity=True)
+        _validate_correction_impact_decision(decision="follow_up_required", has_nonconformity=True)
+        _validate_correction_impact_decision(decision="new_nc_required", has_nonconformity=False)
+        for decision, linked in [
+            ("no_additional_nc", True),
+            ("existing_nc_sufficient", False),
+            ("follow_up_required", False),
+            ("new_nc_required", True),
+        ]:
+            with self.assertRaises(HTTPException):
+                _validate_correction_impact_decision(decision=decision, has_nonconformity=linked)
+
+    def test_impact_assessment_requires_notes_and_traceable_evidence(self):
+        payload = ReliabilityCorrectionImpactAssessment(
+            decision="existing_nc_sufficient",
+            notes="现有不符合项已覆盖该观察记录的调查与纠正措施",
+            evidence_reference="NC-INVESTIGATION-2026-021",
+        )
+        self.assertEqual(payload.decision, "existing_nc_sufficient")
+        with self.assertRaises(ValueError):
+            ReliabilityCorrectionImpactAssessment(
+                decision="no_additional_nc", notes="无",
+                evidence_reference="EV-001",
+            )
 
 
 if __name__ == "__main__":
