@@ -9,6 +9,7 @@ type CAPAActionRow = { id:number; nonconformity_id:number; action_type:string; d
 type CAPADueExtensionRow = { id:number; action_id:number; previous_due_at:string; requested_due_at:string; reason:string; evidence_reference:string; status:string; requested_by:number; requested_at:string; reviewed_by:number|null; reviewed_at:string|null; review_notes:string|null };
 type NonconformityEvidenceRow = { id: number; nonconformity_id: number; event_id: number | null; original_filename: string; media_type: string; size_bytes: number; sha256: string; evidence_type: string; description: string | null; uploaded_by: number; uploaded_at: string };
 type CAPAEvidenceLinkRow = { id:number; action_id:number; evidence_id:number; link_type:string; note:string|null; linked_by:number; linked_at:string; original_filename:string; media_type:string; size_bytes:number; sha256:string; evidence_type:string };
+type CAPAEscalationRow = { action_id:number; nonconformity_id:number; description:string; owner_id:number; due_at:string; days_overdue:number; status:string };
 type CAPAReminderRow = { id:number; action_id:number; recipient_id:number; reminder_type:string; due_at_snapshot:string; message:string; created_at:string; read_at:string|null };
 type CAPAEvidenceLinkRow = { id:number; action_id:number; evidence_id:number; link_type:string; note:string|null; linked_by:number; linked_at:string; original_filename:string; media_type:string; size_bytes:number; sha256:string; evidence_type:string };
 
@@ -75,6 +76,7 @@ function App() {
   const [overdueCapa, setOverdueCapa] = useState<CAPAActionRow[]>([]);
   const [pendingCapaExtensions, setPendingCapaExtensions] = useState<CAPADueExtensionRow[]>([]);
   const [capaReminders, setCapaReminders] = useState<CAPAReminderRow[]>([]);
+  const [capaEscalations, setCapaEscalations] = useState<CAPAEscalationRow[]>([]);
   const [capaExtensionActionId, setCapaExtensionActionId] = useState('');
   const [capaExtensionDueAt, setCapaExtensionDueAt] = useState('');
   const [capaExtensionReason, setCapaExtensionReason] = useState('');
@@ -140,6 +142,32 @@ function App() {
     }).catch(() => { if (!cancelled) { setOverdueCapa([]); setPendingCapaExtensions([]); } });
     return () => { cancelled = true; };
   }, [token, refresh]);
+
+  useEffect(() => {
+    if (!token || !user?.roles.includes('quality_manager')) { setCapaEscalations([]); return; }
+    let cancelled = false;
+    api<CAPAEscalationRow[]>('/api/capa-actions/escalation-queue', token)
+      .then(rows => { if (!cancelled) setCapaEscalations(rows); })
+      .catch(() => { if (!cancelled) setCapaEscalations([]); });
+    return () => { cancelled = true; };
+  }, [token, user, refresh]);
+
+  async function reviewCapaEscalation(actionId:number) {
+    const assessment = window.prompt('质量风险评估（至少20字，包含影响范围和客户/检测风险）');
+    if (!assessment || assessment.trim().length < 20) return;
+    const actionPlan = window.prompt('立即处置计划（至少10字，需明确措施和责任跟进）');
+    if (!actionPlan || actionPlan.trim().length < 10) return;
+    const riskLevel = window.prompt('风险等级：low / medium / high / critical', 'high');
+    if (!riskLevel || !['low','medium','high','critical'].includes(riskLevel.trim())) { setError('风险等级只能是 low / medium / high / critical'); return; }
+    setBusy(true); setError('');
+    try {
+      await api('/api/capa-actions/'+actionId+'/escalation-review', token, {method:'POST', body:JSON.stringify({risk_level:riskLevel.trim(),assessment:assessment.trim(),action_plan:actionPlan.trim()})});
+      setCapaEscalations(await api<CAPAEscalationRow[]>('/api/capa-actions/escalation-queue',token));
+      if (selectedNcId) setNcEvents(await api<NonconformityEventRow[]>('/api/nonconformities/'+selectedNcId+'/events',token));
+      setError('质量负责人升级评审已追加到不符合项时间线。');
+    } catch(e) { setError(e instanceof Error ? e.message : '升级评审提交失败'); }
+    finally { setBusy(false); }
+  }
 
   async function generateCapaReminders() {
     setBusy(true); setError('');
@@ -318,6 +346,11 @@ function App() {
               <div className="panel-head"><div><h3>我的 CAPA 期限提醒</h3><p>责任人和提出人收到站内提醒；未读提醒可在此确认</p></div><button className="secondary" disabled={busy || !can('nonconformities.manage')} onClick={()=>void generateCapaReminders()}>立即扫描并生成提醒</button></div>
               <DataTable columns={['CAPA','提醒级别','提醒内容','生成时间','状态','操作']} rows={capaReminders.map(x=>[x.action_id,({due_soon:'提前3天',due_today:'今日到期',overdue:'已逾期',overdue_escalated:'逾期升级（质量负责人）'} as Record<string,string>)[x.reminder_type] ?? x.reminder_type,x.message,new Date(x.created_at).toLocaleString(),x.read_at?'已读':'未读',x.read_at?'—':<button className="secondary" disabled={busy} onClick={()=>void markCapaReminderRead(x.id)}>标记已读</button>])} empty="暂无 CAPA 期限提醒"/>
             </div>
+            {user.roles.includes('quality_manager') && <section className="panel">
+              <div className="panel-head"><div><h3>质量负责人逾期升级评审</h3><p>CAPA 逾期满 3 天进入队列；评审记录追加到关联不符合项时间线，未评审前禁止关闭异常</p></div><button className="secondary" disabled={busy} onClick={()=>setRefresh(x=>x+1)}>刷新队列</button></div>
+              <DataTable columns={['CAPA','不符合项','责任人','逾期天数','当前期限','状态','操作']} rows={capaEscalations.map(x=>[x.action_id,x.nonconformity_id,x.owner_id,String(x.days_overdue),new Date(x.due_at).toLocaleString(),x.status,<button className="primary" disabled={busy} onClick={()=>void reviewCapaEscalation(x.action_id)}>填写风险评估并评审</button>])} empty="暂无待质量负责人评审的升级 CAPA" />
+            </section>}
+
             <DataTable columns={['CAPA编号','不符合项','责任人','当前期限','状态']} rows={overdueCapa.map(x=>[x.id,x.nonconformity_id,x.owner_id,new Date(x.due_at).toLocaleString(),x.status])} empty="当前没有逾期 CAPA" />
             <div className="form-grid">
               <label>CAPA 编号<input value={capaExtensionActionId} onChange={e=>setCapaExtensionActionId(e.target.value)} placeholder="输入措施编号"/></label>
