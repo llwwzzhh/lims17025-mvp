@@ -13,10 +13,18 @@ from app.api.quality import (
     _validate_capa_due_date_extension,
     _check_capa_extension_reviewer,
     _validate_capa_evidence_scope,
+    _classify_capa_reminder,
 )
 
 
 class CAPAActionWorkflowTests(unittest.TestCase):
+    def test_capa_reminder_timing_windows(self):
+        now = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
+        self.assertEqual(_classify_capa_reminder(due_at=datetime(2026, 11, 30, tzinfo=timezone.utc), now=now), "overdue")
+        self.assertEqual(_classify_capa_reminder(due_at=datetime(2026, 12, 1, 23, 59, tzinfo=timezone.utc), now=now), "due_today")
+        self.assertEqual(_classify_capa_reminder(due_at=datetime(2026, 12, 4, 9, 0, tzinfo=timezone.utc), now=now), "due_soon")
+        self.assertIsNone(_classify_capa_reminder(due_at=datetime(2026, 12, 5, 9, 1, tzinfo=timezone.utc), now=now))
+
     def test_nonconformity_cannot_close_with_unverified_capa(self):
         with self.assertRaises(HTTPException) as ctx:
             _check_capa_closure([(1, "verified", None), (2, "implemented", None)])
