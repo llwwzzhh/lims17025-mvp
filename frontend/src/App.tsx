@@ -1673,6 +1673,8 @@ type LabOptoReport = {id:number;report_code:string;version:number;sample_id:numb
 type LabOptoDelivery = {id:number;report_id:number;channel:string;recipient_name:string;recipient_email:string|null;delivered_at:string;evidence_reference:string;notes:string|null;delivered_by:number;replaces_delivery_id?:number|null};
 type LabOptoNotice = {id:number;original_report_id:number;replacement_report_id:number;original_delivery_id:number;replacement_delivery_id:number;notice_type:string;channel:string;recipient_name:string;recipient_email:string|null;notified_at:string;evidence_reference:string;notes:string|null;notified_by:number};
 
+type LabOptoImportBatch = {id:number;original_filename:string;file_format:string;file_size:number;sha256:string;sample_id:number;row_count:number;valid_count:number;invalid_count:number;status:string;rows:Array<{source_row:number;unit_identifier:string;parameter_code:string;measured_value:number|null;unit:string;verdict:string|null;valid?:boolean;errors:string[]}>};
+
 function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadReport,canCreateReport,canReviewReport,canApproveReport,canDeliverReport,canReadComplaints,canReviewCorrection}:{token:string;canExecute:boolean;userId:number;canReadReport:boolean;canCreateReport:boolean;canReviewReport:boolean;canApproveReport:boolean;canDeliverReport:boolean;canReadComplaints:boolean;canReviewCorrection:boolean}){
   const [samples,setSamples]=useState<LabSampleOption[]>([]);
   const [products,setProducts]=useState<LabProductOption[]>([]);
@@ -1693,6 +1695,9 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
   const [unitIdentifier,setUnitIdentifier]=useState('');
   const [measuredValue,setMeasuredValue]=useState('');
   const [rawReadingInput,setRawReadingInput]=useState('');
+  const [importFile,setImportFile]=useState<File|null>(null);
+  const [importBatch,setImportBatch]=useState<LabOptoImportBatch|null>(null);
+  const [importColumnMapping,setImportColumnMapping]=useState('{}');
   const [equipmentId,setEquipmentId]=useState('');
   const [methodId,setMethodId]=useState('');
   const [conditions,setConditions]=useState('{"led_forward_current_ma":10,"collector_emitter_voltage_v":5,"ambient_temperature_c":25}');
@@ -1741,11 +1746,48 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
     }catch(e){setError(e instanceof Error?e.message:'保存光耦检测结果失败');}
     finally{setBusy(false);}
   }
+  async function previewExportImport(event:React.FormEvent){
+    event.preventDefault();
+    if(!importFile||!sampleId||!productId||!spec||!equipmentId||!selectedMethod)return;
+    setBusy(true);setError('');setImportBatch(null);
+    try{
+      const form=new FormData();
+      form.append('file',importFile);form.append('sample_id',sampleId);form.append('product_id',productId);
+      form.append('equipment_id',equipmentId);form.append('method_document_id',methodId);
+      form.append('method_version',selectedMethod.current_version);form.append('specification_revision',spec.specification_revision);
+      form.append('column_mapping',importColumnMapping||'{}');
+      const response=await fetch((import.meta.env.VITE_API_BASE??'')+'/api/laboratory/optocoupler-tests/imports/preview',{method:'POST',headers:{Authorization:'Bearer '+token},body:form});
+      const body=await response.json().catch(()=>({}));
+      if(!response.ok)throw new Error(body.detail??'测试系统文件预览失败');
+      setImportBatch(body as LabOptoImportBatch);
+    }catch(e){setError(e instanceof Error?e.message:'测试系统文件预览失败');}
+    finally{setBusy(false);}
+  }
+  async function commitExportImport(){
+    if(!importBatch)return;
+    setBusy(true);setError('');
+    try{
+      const result=await api<LabOptoImportBatch>('/api/laboratory/optocoupler-tests/imports/'+importBatch.id+'/commit',token,{method:'POST'});
+      setImportBatch(result);await loadRecords(sampleId);
+    }catch(e){setError(e instanceof Error?e.message:'确认导入失败');}
+    finally{setBusy(false);}
+  }
+  async function downloadImportSource(){
+    if(!importBatch)return;
+    setBusy(true);setError('');
+    try{
+      const response=await fetch((import.meta.env.VITE_API_BASE??'')+'/api/laboratory/optocoupler-tests/imports/'+importBatch.id+'/source',{headers:{Authorization:'Bearer '+token}});
+      if(!response.ok){const body=await response.json().catch(()=>({}));throw new Error(body.detail??'下载原始导出文件失败');}
+      const blob=await response.blob();const url=URL.createObjectURL(blob);const anchor=document.createElement('a');
+      anchor.href=url;anchor.download=importBatch.original_filename;document.body.appendChild(anchor);anchor.click();anchor.remove();URL.revokeObjectURL(url);
+    }catch(e){setError(e instanceof Error?e.message:'下载原始导出文件失败');}
+    finally{setBusy(false);}
+  }
   return <div className="dashboard-grid">
     {error&&<div className="error-banner wide" role="alert">{error}<button onClick={()=>setError('')}>关闭</button></div>}
     <article className="panel opto-form">
       <h2>客户送检样品 · 光耦电性检测</h2>
-      <p className="muted">此流程直接关联客户委托合同和实验室收样编号，不要求建立工厂内部生产批次，也不依赖制造 MES 或 ATE。只有收样检验已接受的样品可以进入检测；检测失败生成实验室不符合项，不会自动宣告客户整批报废或执行制造端批次 HOLD。</p>
+      <p className="muted">此流程面向独立实验室客户送检样品。检测结果可由测试系统导出 CSV、XLSX 或 XLS 后批量导入，也支持受控人工补录；不要求连接 ATE、制造 MES 或生产线。只有收样检验已接受的样品可以进入检测；检测失败生成实验室不符合项，不会自动宣告客户整批报废或执行制造端批次 HOLD。</p>
       <form className="form-grid" onSubmit={submit}>
         <label>客户样品编号<select required value={sampleId} onChange={e=>setSampleId(e.target.value)}><option value="">选择已接收样品</option>{availableSamples.map(x=><option key={x.id} value={x.id}>{x.sample_code} · {x.model} · {x.quantity} pcs</option>)}</select></label>
         <label>实验室产品目录<select required value={productId} onChange={e=>{setProductId(e.target.value);void loadSpec(e.target.value);}}><option value="">选择光耦型号</option>{optoProducts.map(x=><option key={x.id} value={x.id}>{x.product_code} · {x.product_name}</option>)}</select></label>
@@ -1754,7 +1796,7 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
         <label>规格单位<input readOnly value={selectedLimit?.unit??''}/></label>
         <label>单颗编号<input required maxLength={120} value={unitIdentifier} onChange={e=>setUnitIdentifier(e.target.value)} placeholder="客户提供的序列号/实验室单颗号"/></label>
         <label>最终实测值<input type="number" step="any" required value={measuredValue} onChange={e=>setMeasuredValue(e.target.value)}/></label>
-        <label className="wide">原始读数（人工抄录，可选）<input value={rawReadingInput} onChange={e=>setRawReadingInput(e.target.value)} placeholder="例如：124.8, 125.1, 125.0"/><small className="muted">由检测人员从人工操作仪器读数后录入；系统不连接 ATE 或自动采集仪器。最终实测值按受控方法确定。</small></label>
+        <label className="wide">原始读数（人工抄录，可选）<input value={rawReadingInput} onChange={e=>setRawReadingInput(e.target.value)} placeholder="例如：124.8, 125.1, 125.0"/><small className="muted">手工录入的原始读数可选；测试系统导出数据请使用下方批量导入，以保留原始文件、哈希值和源文件行号。</small></label>
         <label>检测设备（人工操作仪器）<select required value={equipmentId} onChange={e=>setEquipmentId(e.target.value)}><option value="">选择在校准有效期内的设备</option>{equipment.filter(x=>x.status==='available').map(x=><option key={x.id} value={x.id}>{x.equipment_code} · {x.name}</option>)}</select></label>
         <label>受控检测方法<select required value={methodId} onChange={e=>setMethodId(e.target.value)}><option value="">选择有效方法</option>{methods.map(x=><option key={x.id} value={x.id}>{x.document_code} · {x.title} · {x.current_version}</option>)}</select></label>
         <label className="wide">测试条件 JSON<textarea rows={3} value={conditions} onChange={e=>setConditions(e.target.value)} placeholder='CTR 需记录 {"led_forward_current_ma":10,"collector_emitter_voltage_v":5,"ambient_temperature_c":25}'/></label>
@@ -1762,6 +1804,25 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
       </form>
       {!canExecute&&<p className="muted">当前账号没有客户样品光耦检测执行权限。</p>}
       {spec&&spec.status!=='approved'&&<p className="muted">当前规格尚未批准，禁止录入正式检测结果。</p>}
+    </article>
+    <article className="panel wide">
+      <div className="panel-head"><div><h2>测试系统导出文件批量导入</h2><p>支持 CSV、Excel XLSX 和旧版 XLS；先预览校验，再由授权检测人员确认写入</p></div></div>
+      <form className="form-grid" onSubmit={previewExportImport}>
+        <label className="wide">选择测试系统导出文件<input type="file" accept=".csv,.xlsx,.xls" required onChange={e=>{setImportFile(e.target.files?.[0]??null);setImportBatch(null);}}/><small className="muted">最大 20 MiB；保留原始文件内容及 SHA-256 摘要。</small></label>
+        <label className="wide">列标题映射 JSON（可选）<textarea rows={2} value={importColumnMapping} onChange={e=>setImportColumnMapping(e.target.value)} placeholder='例如 {"unit_identifier":"序列号","parameter_code":"测试项目","measured_value":"测量值","unit":"单位"}'/><small className="muted">默认识别 unit_identifier、parameter_code、measured_value、unit；可将系统实际列标题映射到这些字段。测试条件列可使用 test_conditions JSON，或直接使用标准条件字段列名。</small></label>
+        <button className="primary" type="submit" disabled={!canExecute||busy||!importFile||!sampleId||!productId||!spec||spec.status!=='approved'||!equipmentId||!selectedMethod}>预览并校验导出文件</button>
+      </form>
+      {importBatch&&<div className="stack">
+        <p><b>批次 #{importBatch.id}</b> · {importBatch.original_filename} · {Math.ceil(importBatch.file_size/1024)} KB</p>
+        <p className="muted">SHA-256：{importBatch.sha256}</p>
+        <p>共 {importBatch.row_count} 行；有效 {importBatch.valid_count} 行；异常 {importBatch.invalid_count} 行；状态：{importBatch.status==='committed'?'已导入':'待确认'}</p>
+        <DataTable columns={['源文件行','单颗编号','参数','实测值','单位','判定','校验结果']} rows={importBatch.rows.map(row=>[String(row.source_row),row.unit_identifier,row.parameter_code,String(row.measured_value??'—'),row.unit,row.verdict??'待计算',row.errors?.join('；')||'通过'])} empty="文件中没有可预览的检测行"/>
+        <div className="form-actions">
+          <button className="secondary" type="button" disabled={busy} onClick={()=>void downloadImportSource()}>下载原始文件</button>
+          {importBatch.status==='previewed'&&<button className="primary" type="button" disabled={busy||importBatch.invalid_count>0||importBatch.valid_count!==importBatch.row_count||!canExecute} onClick={()=>void commitExportImport()}>确认导入 {importBatch.valid_count} 条检测记录</button>}
+        </div>
+        {importBatch.invalid_count>0&&<p className="muted">存在校验异常，系统禁止提交。请修正源文件或列映射后重新预览。</p>}
+      </div>}
     </article>
     <article className="panel">
       <div className="panel-head"><div><h2>客户样品检测记录</h2><p>原始记录只追加，不覆盖</p></div><button className="secondary" onClick={()=>void loadRecords(sampleId)}>刷新</button></div>
