@@ -34,8 +34,23 @@ async def require_current_authorization(db: AsyncSession, *, user_id: int, test_
                 valid_until = valid_until.replace(tzinfo=timezone.utc)
             if valid_until < now:
                 continue
+        latest_assessment = await db.scalar(select(PersonnelCompetenceAssessment).where(
+            PersonnelCompetenceAssessment.user_id == user_id,
+            PersonnelCompetenceAssessment.test_type == test_type,
+            PersonnelCompetenceAssessment.method_code == method_code,
+        ).order_by(PersonnelCompetenceAssessment.assessed_at.desc(), PersonnelCompetenceAssessment.id.desc()).limit(1))
+        if latest_assessment is None or latest_assessment.outcome != "competent":
+            continue
+        assessed_at = latest_assessment.assessed_at
+        if assessed_at.tzinfo is None:
+            assessed_at = assessed_at.replace(tzinfo=timezone.utc)
+        review_due = latest_assessment.review_due_at
+        if review_due is not None and review_due.tzinfo is None:
+            review_due = review_due.replace(tzinfo=timezone.utc)
+        if assessed_at > now or (review_due is not None and review_due < now):
+            continue
         return authorization
-    raise HTTPException(status_code=403, detail="No current personnel authorization for this test type and method")
+    raise HTTPException(status_code=403, detail="No current authorization supported by a current competent assessment")
 
 
 
