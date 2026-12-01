@@ -4,6 +4,7 @@ import { api, type Contract, type Customer, type Equipment, type Nonconformity, 
 
 type Section = 'overview' | 'customers' | 'contracts' | 'samples' | 'tasks' | 'equipment' | 'reports' | 'quality' | 'impartiality' | 'confidentiality' | 'scope' | 'complaints' | 'sampleOptoTests' | 'reliability' | 'optocouplers';
 type LoginResponse = { access_token: string; token_type: string };
+type NonconformityEventRow = { id: number; event_type: string; details: Record<string, unknown>; actor_id: number; created_at: string };
 
 const sections: { key: Section; title: string; permission?: string }[] = [
   { key: 'overview', title: '工作台' },
@@ -54,6 +55,7 @@ function App() {
   const [reports, setReports] = useState<Report[]>([]); const [ncs, setNcs] = useState<Nonconformity[]>([]); const [rawData, setRawData] = useState<RawData[]>([]);
   const [modal, setModal] = useState<Section | null>(null);
   const [selectedNcId, setSelectedNcId] = useState('');
+  const [ncEvents, setNcEvents] = useState<NonconformityEventRow[]>([]);
   const [capaForm, setCapaForm] = useState({ immediate_action: '', root_cause: '', corrective_action: '', effectiveness_check: '', status: 'investigating' });
 
 
@@ -66,10 +68,20 @@ function App() {
       });
       const updated = await api<Nonconformity[]>('/api/nonconformities', token);
       setNcs(updated);
-      setError('质量异常处置记录已保存，所有修改均已写入审计日志。');
+      if (selectedNcId) setNcEvents(await api<NonconformityEventRow[]>(`/api/nonconformities/${selectedNcId}/events`, token));
+      setError('质量异常处置记录已保存，已追加到不符合项时间线。');
     } catch (e) { setError(e instanceof Error ? e.message : '保存质量处置失败'); }
     finally { setBusy(false); }
   }
+
+  useEffect(() => {
+    if (!token || !selectedNcId) { setNcEvents([]); return; }
+    let cancelled = false;
+    api<NonconformityEventRow[]>(`/api/nonconformities/${selectedNcId}/events`, token)
+      .then(rows => { if (!cancelled) setNcEvents(rows); })
+      .catch(() => { if (!cancelled) setNcEvents([]); });
+    return () => { cancelled = true; };
+  }, [token, selectedNcId, refresh]);
 
   function login(value: string, account: User) { setToken(value); setUser(account); setError(''); }
   function logout() { setToken(''); setUser(null); setSection('overview'); }
@@ -143,6 +155,10 @@ function App() {
               <label>处理阶段<select value={capaForm.status} onChange={e=>setCapaForm({...capaForm,status:e.target.value})}><option value="open">开放</option><option value="investigating">调查中</option><option value="action_pending">待采取措施</option><option value="effectiveness_check">效果确认</option><option value="closed">已关闭</option></select></label>
               <div className="wide"><button className="primary" disabled={!can('nonconformities.manage') || busy || ncs.find(x=>String(x.id)===selectedNcId)?.status==='closed'} onClick={saveCapa}>保存质量处置</button>{!can('nonconformities.manage') && <p className="muted">当前账号没有质量异常管理权限。</p>}</div></>}
             </div>
+          </article>
+          <article className="panel"><div className="panel-head"><div><h2>不符合项调查与 CAPA 时间线</h2><p>{selectedNcId ? `异常 #${selectedNcId} · ${ncEvents.length} 条追加记录` : '选择一条不符合项查看调查、措施和验证历史'}</p></div></div>
+            <DataTable columns={['时间','事件','操作人 ID','记录详情']} rows={ncEvents.map(x=>[new Date(x.created_at).toLocaleString(),({created:'创建异常',updated:'更新处置',reopened:'重新开启',effectiveness_verified:'有效性验证',capa_action_proposed:'提出 CAPA',capa_action_reviewed:'CAPA 审核',capa_action_implemented:'CAPA 实施',capa_action_verified:'CAPA 验证'} as Record<string,string>)[x.event_type] ?? x.event_type,String(x.actor_id),JSON.stringify(x.details)])} empty="该不符合项暂无时间线记录" />
+            <p className="muted">时间线为追加式记录；原调查、处置及验证历史不会因后续修改而覆盖。</p>
           </article>
           <article className="panel"><div className="panel-head"><div><h2>原始数据</h2><p>检测记录数量 {rawData.length}</p></div></div><DataTable columns={['记录 ID','任务 ID','类型','记录时间']} rows={rawData.slice(0,8).map(x=>[String(x.id),String(x.task_id),x.record_type,new Date(x.recorded_at).toLocaleString()])} empty="暂无原始数据" /></article>
         </div>}
