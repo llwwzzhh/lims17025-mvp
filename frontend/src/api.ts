@@ -72,3 +72,10 @@ export type LaboratoryTechnicalScope = {
   measurement_uncertainty?:string|null; decision_rule:string; status:string; change_reason:string;
   created_by:number; approved_by?:number|null; approved_at?:string|null; created_at:string;
 };
+
+export type SampleRetentionPlan = {
+  id: number; sample_id: number; aliquot_id?: number | null; revision: number;
+  retention_until: string; storage_location: string; storage_conditions: string;
+  responsible_user_id: number; change_reason: string; status: string;
+  created_by: number; created_at: string; approved_by?: number | null; approved_at?: string | null;
+};
