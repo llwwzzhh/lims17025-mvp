@@ -734,6 +734,16 @@ async def list_overdue_capa_actions(
     )).all())
 
 
+@router.get("/capa-due-date-extensions/pending", response_model=list[CAPADueDateExtensionView])
+async def list_pending_capa_due_date_extensions(
+    _: Annotated[User, Depends(require_permission("nonconformities.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    return list((await db.scalars(select(CAPADueDateExtension)
+        .where(CAPADueDateExtension.status == "pending")
+        .order_by(CAPADueDateExtension.requested_at, CAPADueDateExtension.id))).all())
+
+
 @router.post("/capa-actions/{action_id}/due-date-extensions", response_model=CAPADueDateExtensionView, status_code=201)
 async def request_capa_due_date_extension(
     action_id: int,
