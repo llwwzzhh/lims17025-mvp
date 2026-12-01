@@ -56,6 +56,11 @@ def _validate_capa_due_date_extension(*, status_value: str, current_due_at: date
     return current_due, requested_due
 
 
+def _validate_capa_evidence_scope(*, action_nonconformity_id: int, evidence_nonconformity_id: int) -> None:
+    if action_nonconformity_id != evidence_nonconformity_id:
+        raise HTTPException(422, "Evidence must belong to the same nonconformity as the CAPA action")
+
+
 def _validate_nonconformity_risk(*, risk_level: str, risk_assessment: str | None, due_at: datetime | None) -> None:
     """Require a documented assessment and controlled response deadline for high risks."""
     if risk_level not in {"low", "medium", "high", "critical"}:
@@ -759,8 +764,7 @@ async def link_capa_evidence(
     evidence = await db.get(NonconformityEvidence, payload.evidence_id)
     if evidence is None:
         raise HTTPException(404, "Nonconformity evidence not found")
-    if evidence.nonconformity_id != action.nonconformity_id:
-        raise HTTPException(422, "Evidence must belong to the same nonconformity as the CAPA action")
+    _validate_capa_evidence_scope(action_nonconformity_id=action.nonconformity_id, evidence_nonconformity_id=evidence.nonconformity_id)
     duplicate = await db.scalar(select(CAPAEvidenceLink).where(
         CAPAEvidenceLink.action_id == action.id,
         CAPAEvidenceLink.evidence_id == evidence.id,
