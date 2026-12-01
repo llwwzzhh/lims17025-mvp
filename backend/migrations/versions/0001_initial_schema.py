@@ -18,7 +18,6 @@ POST_BASELINE_TABLES = {
     "laboratory_impartiality_risks",
     "laboratory_confidentiality_records",
     "laboratory_technical_scopes",
-    "laboratory_test_capabilities",
     "sample_receipt_inspections",
     "sample_custody_transfers",
     "sample_aliquots",
