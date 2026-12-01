@@ -28,6 +28,7 @@ POST_BASELINE_TABLES = {
     "laboratory_optocoupler_data_corrections",
     "laboratory_optocoupler_report_notices",
     "laboratory_optocoupler_import_batches",
+    "laboratory_optocoupler_import_templates",
     "sample_receipt_inspections",
     "sample_custody_transfers",
     "sample_aliquots",
