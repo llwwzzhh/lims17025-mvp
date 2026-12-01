@@ -27,6 +27,7 @@ from app.models.laboratory_reliability import (
     LaboratoryReliabilityImportBatch,
     LaboratoryReliabilityObservation,
     LaboratoryReliabilityStudy,
+    LaboratoryReliabilityEvent,
 )
 
 router = APIRouter(prefix="/api/laboratory/reliability", tags=["independent laboratory reliability testing"])
@@ -53,6 +54,19 @@ def _finite_tree(value: Any, path: str = "measurements") -> None:
             _finite_tree(child, f"{path}[{index}]")
         return
     raise ValueError(f"{path} 仅支持 JSON 可序列化的数据类型")
+
+
+
+class ReliabilityInterruptionRequest(BaseModel):
+    reason: str = Field(min_length=10, max_length=4000)
+
+    @field_validator("reason")
+    @classmethod
+    def clean_reason(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 10:
+            raise ValueError("中断/恢复说明至少填写 10 个字符")
+        return value
 
 
 class ReliabilityStudyCreate(BaseModel):
@@ -297,8 +311,14 @@ async def get_laboratory_reliability_study(
         raise HTTPException(404, "可靠性试验任务不存在")
     observations = list((await db.scalars(select(LaboratoryReliabilityObservation).where(LaboratoryReliabilityObservation.study_id == study.id).order_by(LaboratoryReliabilityObservation.unit_identifier, LaboratoryReliabilityObservation.observation_time_hours))).all())
     batches = list((await db.scalars(select(LaboratoryReliabilityImportBatch).where(LaboratoryReliabilityImportBatch.study_id == study.id).order_by(LaboratoryReliabilityImportBatch.id.desc()))).all())
+    events = list((await db.scalars(select(LaboratoryReliabilityEvent).where(LaboratoryReliabilityEvent.study_id == study.id).order_by(LaboratoryReliabilityEvent.created_at, LaboratoryReliabilityEvent.id))).all())
     return {
         "study": _study_view(study),
+        "events": [{
+            "id": event.id, "event_type": event.event_type, "reason": event.reason,
+            "event_data": event.event_data, "actor_user_id": event.actor_user_id,
+            "created_at": event.created_at,
+        } for event in events],
         "observations": [{
             "id": row.id, "unit_identifier": row.unit_identifier, "observation_time_hours": row.observation_time_hours,
             "result": row.result, "measurements": row.measurements, "notes": row.notes,
@@ -324,7 +344,54 @@ async def start_laboratory_reliability_study(
         raise HTTPException(409, "只有计划状态的可靠性试验可以启动")
     await _validate_study_context(db, study, actor)
     study.status, study.started_at = "in_progress", datetime.now(timezone.utc)
+    db.add(LaboratoryReliabilityEvent(study_id=study.id, event_type="started", actor_user_id=actor.id, event_data={"status_from": "planned", "status_to": "in_progress"}))
     await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.study.start", entity_type="laboratory_reliability_study", entity_id=str(study.id))
+    await db.commit()
+    await db.refresh(study)
+    return _study_view(study)
+
+
+
+@router.post("/studies/{study_id}/pause")
+async def pause_laboratory_reliability_study(
+    study_id: int,
+    payload: ReliabilityInterruptionRequest,
+    actor: Annotated[User, Depends(require_permission("laboratory.reliability.execute"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    study = await db.scalar(select(LaboratoryReliabilityStudy).where(LaboratoryReliabilityStudy.id == study_id).with_for_update())
+    if study is None or study.status != "in_progress":
+        raise HTTPException(409, "只有进行中的可靠性试验可以登记中断并暂停")
+    study.status = "paused"
+    db.add(LaboratoryReliabilityEvent(
+        study_id=study.id, event_type="paused", reason=payload.reason,
+        event_data={"status_from": "in_progress", "status_to": "paused"},
+        actor_user_id=actor.id,
+    ))
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.study.pause", entity_type="laboratory_reliability_study", entity_id=str(study.id), details={"reason": payload.reason})
+    await db.commit()
+    await db.refresh(study)
+    return _study_view(study)
+
+
+@router.post("/studies/{study_id}/resume")
+async def resume_laboratory_reliability_study(
+    study_id: int,
+    payload: ReliabilityInterruptionRequest,
+    actor: Annotated[User, Depends(require_permission("laboratory.reliability.execute"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    study = await db.scalar(select(LaboratoryReliabilityStudy).where(LaboratoryReliabilityStudy.id == study_id).with_for_update())
+    if study is None or study.status != "paused":
+        raise HTTPException(409, "只有已暂停的可靠性试验可以恢复")
+    await _validate_study_context(db, study, actor)
+    study.status = "in_progress"
+    db.add(LaboratoryReliabilityEvent(
+        study_id=study.id, event_type="resumed", reason=payload.reason,
+        event_data={"status_from": "paused", "status_to": "in_progress", "equipment_id": study.equipment_id, "method_document_id": study.method_document_id, "method_version": study.method_version},
+        actor_user_id=actor.id,
+    ))
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.study.resume", entity_type="laboratory_reliability_study", entity_id=str(study.id), details={"reason": payload.reason})
     await db.commit()
     await db.refresh(study)
     return _study_view(study)
