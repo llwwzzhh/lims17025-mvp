@@ -183,6 +183,41 @@ class SampleCustodyTransferView(ORMModel):
     created_at: datetime
 
 
+
+class SampleAliquotCreate(BaseModel):
+    aliquot_code: str = Field(min_length=1, max_length=100)
+    quantity: int = Field(gt=0)
+    unit: str = Field(default="pcs", pattern="^pcs$")
+    purpose: str = Field(min_length=1, max_length=240)
+    preparation_method_document_id: int = Field(gt=0)
+    preparation_method_version: str = Field(min_length=1, max_length=40)
+    preparation_condition: str = Field(min_length=1, max_length=2000)
+    storage_location: str = Field(min_length=1, max_length=200)
+
+    @field_validator("aliquot_code", "purpose", "preparation_method_version", "preparation_condition", "storage_location", mode="before")
+    @classmethod
+    def trim_aliquot_fields(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
+class SampleAliquotView(ORMModel):
+    id: int
+    sample_id: int
+    aliquot_code: str
+    quantity: int
+    unit: str
+    purpose: str
+    preparation_method_document_id: int
+    preparation_method_version: str
+    preparation_condition: str
+    storage_location: str
+    status: str
+    prepared_by: int
+    prepared_at: datetime
+    approved_by: int | None
+    approved_at: datetime | None
+
+
 class SampleEventCreate(BaseModel):
     event_type: str = Field(min_length=1, max_length=40)
     location: str | None = None
