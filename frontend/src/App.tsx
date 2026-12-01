@@ -327,7 +327,7 @@ function App() {
         {section === 'samples' && <SampleReceiptWorkspace token={token} canManage={can('samples.manage')} samples={samples} userId={user?.id ?? 0} onReviewed={() => setRefresh(value => value + 1)} />}
         {section === 'tasks' && <DataTable columns={['任务编号', '样品 ID', '模板 ID', '状态', '创建时间']} rows={tasks.map(x => [x.task_code, String(x.sample_id), String(x.template_id), label(x.status), new Date(x.created_at).toLocaleDateString()])} empty="暂无试验任务" />}
         {section === 'personnel' && <PersonnelWorkspace token={token} canManage={can('personnel.manage')} />}
-        {section === 'qualityManagement' && <QualityManagementWorkspace token={token} canAudit={can('laboratory.audit.manage')} canReview={can('laboratory.management_review.manage')} />}
+        {section === 'qualityManagement' && <QualityManagementWorkspace token={token} canAudit={can('laboratory.audit.manage')} canReview={can('laboratory.management_review.manage')} canConvert={can('nonconformities.manage')} />}
         {section === 'qualityObjectives' && <QualityObjectivesWorkspace token={token} canManage={can('laboratory.quality_objectives.manage')} />}
         {section === 'laboratoryRisk' && <LaboratoryRiskWorkspace token={token} canManage={can('laboratory.risk.manage')} canReview={can('laboratory.risk.review')} /> }
         {section === 'methodValidation' && <MethodValidationWorkspace token={token} canManage={can('laboratory.methods.manage')} canReview={can('laboratory.methods.review')} />}
