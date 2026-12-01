@@ -177,8 +177,12 @@ def test_capa_escalation_review_payload_requires_assessment_and_action_plan():
     from pydantic import ValidationError
     from app.schemas_quality import CAPAEscalationReviewCreate
 
-    with pytest.raises(ValidationError):
+    try:
         CAPAEscalationReviewCreate(risk_level="high", assessment="short", action_plan="short")
+    except ValidationError:
+        pass
+    else:
+        raise AssertionError("short escalation assessment and action plan must be rejected")
 
     payload = CAPAEscalationReviewCreate(
         risk_level="high",
