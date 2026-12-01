@@ -126,6 +126,57 @@ class SampleReceiptInspectionView(ORMModel):
     reviewed_at: datetime
 
 
+
+class SampleCustodyTransferCreate(BaseModel):
+    from_location: str = Field(min_length=1, max_length=200)
+    to_location: str = Field(min_length=1, max_length=200)
+    recipient_user_id: int = Field(gt=0)
+    dispatch_condition: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("from_location", "to_location", "dispatch_condition", mode="before")
+    @classmethod
+    def trim_custody_text(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def validate_locations(self):
+        if self.from_location.casefold() == self.to_location.casefold():
+            raise ValueError("Custody transfer source and destination must differ")
+        return self
+
+
+class SampleCustodyTransferDecision(BaseModel):
+    decision: str = Field(pattern="^(accepted|rejected)$")
+    received_condition: str = Field(min_length=1, max_length=2000)
+    decision_notes: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("received_condition", "decision_notes", mode="before")
+    @classmethod
+    def trim_decision_text(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def require_rejection_reason(self):
+        if self.decision == "rejected" and not (self.decision_notes or "").strip():
+            raise ValueError("A rejected handover requires a reason")
+        return self
+
+
+class SampleCustodyTransferView(ORMModel):
+    id: int
+    sample_id: int
+    from_location: str
+    to_location: str
+    sender_user_id: int
+    recipient_user_id: int
+    status: str
+    dispatch_condition: str
+    received_condition: str | None
+    decision_notes: str | None
+    confirmed_at: datetime | None
+    created_at: datetime
+
+
 class SampleEventCreate(BaseModel):
     event_type: str = Field(min_length=1, max_length=40)
     location: str | None = None
