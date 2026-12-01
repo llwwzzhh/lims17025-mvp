@@ -20,7 +20,7 @@ def upgrade() -> None:
         ["replacement_delivery_id"], ["id"],
     )
     op.create_index(
-        "ix_laboratory_reliability_report_notices_replacement_delivery_id",
+        "ix_lab_rel_notice_redelivery_id",
         "laboratory_reliability_report_notices",
         ["replacement_delivery_id"],
         unique=True,
@@ -28,6 +28,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_index("ix_laboratory_reliability_report_notices_replacement_delivery_id", table_name="laboratory_reliability_report_notices")
+    op.drop_index("ix_lab_rel_notice_redelivery_id", table_name="laboratory_reliability_report_notices")
     op.drop_constraint("fk_lab_rel_notice_replacement_delivery", "laboratory_reliability_report_notices", type_="foreignkey")
     op.drop_column("laboratory_reliability_report_notices", "replacement_delivery_id")
