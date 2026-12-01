@@ -1,0 +1,58 @@
+"""Manual environmental condition monitoring with automatic NC on excursions."""
+from datetime import datetime,timezone
+from typing import Annotated
+from fastapi import APIRouter,Depends,HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.audit import write_audit
+from app.core.security import require_permission
+from app.db import get_db
+from app.models.identity import User
+from app.models.environmental_conditions import EnvironmentalConditionLimit,EnvironmentalConditionReading
+from app.models.quality import Nonconformity,NonconformityEvent
+from app.schemas_environmental_conditions import EnvironmentalLimitCreate,EnvironmentalLimitReview,EnvironmentalLimitView,EnvironmentalReadingCreate,EnvironmentalReadingView
+router=APIRouter(prefix="/api/environmental-conditions",tags=["laboratory environment monitoring"])
+def as_utc(value:datetime)->datetime:
+ return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+@router.post("/limits",response_model=EnvironmentalLimitView,status_code=201)
+async def create_limit(payload:EnvironmentalLimitCreate,actor:Annotated[User,Depends(require_permission("laboratory.environment.manage"))],db:Annotated[AsyncSession,Depends(get_db)]):
+ if await db.scalar(select(EnvironmentalConditionLimit.id).where(EnvironmentalConditionLimit.limit_code==payload.limit_code)):raise HTTPException(409,"Limit code already exists")
+ item=EnvironmentalConditionLimit(**payload.model_dump(),created_by=actor.id,status="draft")
+ db.add(item);await db.flush()
+ await write_audit(db,actor_user_id=actor.id,action="laboratory.environment.limit.create",entity_type="environmental_limit",entity_id=str(item.id),details={"code":item.limit_code,"location":item.location,"parameter":item.parameter})
+ await db.commit();await db.refresh(item);return item
+@router.get("/limits",response_model=list[EnvironmentalLimitView])
+async def list_limits(_:Annotated[User,Depends(require_permission("laboratory.environment.read"))],db:Annotated[AsyncSession,Depends(get_db)]):
+ return list((await db.scalars(select(EnvironmentalConditionLimit).order_by(EnvironmentalConditionLimit.location,EnvironmentalConditionLimit.parameter).limit(500))).all())
+@router.post("/limits/{limit_id}/review",response_model=EnvironmentalLimitView)
+async def review_limit(limit_id:int,payload:EnvironmentalLimitReview,actor:Annotated[User,Depends(require_permission("laboratory.environment.review"))],db:Annotated[AsyncSession,Depends(get_db)]):
+ item=await db.get(EnvironmentalConditionLimit,limit_id)
+ if item is None:raise HTTPException(404,"Environmental limit not found")
+ if item.status!="draft":raise HTTPException(409,"Only draft limits can be reviewed")
+ if actor.id==item.created_by:raise HTTPException(403,"Limit author cannot independently approve the limit")
+ item.status=payload.status;item.reviewed_by=actor.id;item.reviewed_at=datetime.now(timezone.utc)
+ await write_audit(db,actor_user_id=actor.id,action="laboratory.environment.limit.review",entity_type="environmental_limit",entity_id=str(item.id),details={"status":item.status,"conclusion":payload.conclusion})
+ await db.commit();await db.refresh(item);return item
+@router.post("/readings",response_model=EnvironmentalReadingView,status_code=201)
+async def record_reading(payload:EnvironmentalReadingCreate,actor:Annotated[User,Depends(require_permission("laboratory.environment.manage"))],db:Annotated[AsyncSession,Depends(get_db)]):
+ limit=await db.get(EnvironmentalConditionLimit,payload.limit_id)
+ if limit is None or limit.status!="approved":raise HTTPException(409,"Reading requires an approved environmental limit")
+ measured=as_utc(payload.measured_at);start=as_utc(limit.effective_from)
+ if measured<start or (limit.effective_until and measured>as_utc(limit.effective_until)):raise HTTPException(422,"Measurement timestamp is outside the approved limit effective period")
+ within=(limit.minimum_value is None or payload.measured_value>=limit.minimum_value) and (limit.maximum_value is None or payload.measured_value<=limit.maximum_value)
+ nc=None
+ if not within:
+  code=f"ENV-{limit.limit_code}-{measured.strftime('%Y%m%d%H%M%S')}"[:80]
+  nc=Nonconformity(nc_code=code,title=f"环境条件超限：{limit.location} {limit.parameter}",description=f"监测值 {payload.measured_value} {limit.unit} 超出批准范围 [{limit.minimum_value},{limit.maximum_value}]。仪器/记录引用：{payload.instrument_reference}。说明：{payload.notes or '无'}",source="environmental_condition",risk_level="medium",risk_assessment="环境条件偏离受控范围，需评估其对同期光电耦合器样品、检测设备、原始数据和结果有效性的影响。",immediate_action="暂停受影响区域内可能受环境条件影响的检测活动，标识并隔离相关样品和记录，完成影响评估后再恢复。",owner_id=actor.id,created_by=actor.id,status="open")
+  db.add(nc);await db.flush()
+  db.add(NonconformityEvent(nonconformity_id=nc.id,event_type="environmental_excursion_detected",details={"limit_id":limit.id,"limit_code":limit.limit_code,"location":limit.location,"parameter":limit.parameter,"measured_value":payload.measured_value,"unit":limit.unit,"minimum_value":limit.minimum_value,"maximum_value":limit.maximum_value,"measured_at":measured.isoformat(),"instrument_reference":payload.instrument_reference},actor_id=actor.id))
+ reading=EnvironmentalConditionReading(limit_id=limit.id,measured_value=payload.measured_value,measured_at=payload.measured_at,instrument_reference=payload.instrument_reference,notes=payload.notes,within_limits=within,nonconformity_id=nc.id if nc else None,recorded_by=actor.id)
+ db.add(reading);await db.flush()
+ await write_audit(db,actor_user_id=actor.id,action="laboratory.environment.reading.record",entity_type="environmental_reading",entity_id=str(reading.id),details={"limit_id":limit.id,"within_limits":within,"nonconformity_id":nc.id if nc else None})
+ await db.commit();await db.refresh(reading);return reading
+@router.get("/readings",response_model=list[EnvironmentalReadingView])
+async def list_readings(_:Annotated[User,Depends(require_permission("laboratory.environment.read"))],db:Annotated[AsyncSession,Depends(get_db)],limit_id:int|None=None,excursions_only:bool=False):
+ q=select(EnvironmentalConditionReading).order_by(EnvironmentalConditionReading.measured_at.desc()).limit(1000)
+ if limit_id is not None:q=q.where(EnvironmentalConditionReading.limit_id==limit_id)
+ if excursions_only:q=q.where(EnvironmentalConditionReading.within_limits.is_(False))
+ return list((await db.scalars(q)).all())
