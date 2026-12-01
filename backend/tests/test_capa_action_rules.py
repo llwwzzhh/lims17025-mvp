@@ -22,6 +22,7 @@ class CAPAActionWorkflowTests(unittest.TestCase):
     def test_capa_reminder_timing_windows(self):
         now = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
         self.assertEqual(_classify_capa_reminder(due_at=datetime(2026, 11, 30, tzinfo=timezone.utc), now=now), "overdue")
+        self.assertEqual(_classify_capa_reminder(due_at=datetime(2026, 11, 27, 9, 0, tzinfo=timezone.utc), now=now), "overdue_escalated")
         self.assertEqual(_classify_capa_reminder(due_at=datetime(2026, 12, 1, 23, 59, tzinfo=timezone.utc), now=now), "due_today")
         self.assertEqual(_classify_capa_reminder(due_at=datetime(2026, 12, 4, 9, 0, tzinfo=timezone.utc), now=now), "due_soon")
         self.assertIsNone(_classify_capa_reminder(due_at=datetime(2026, 12, 5, 9, 1, tzinfo=timezone.utc), now=now))
