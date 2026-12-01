@@ -24,7 +24,7 @@ from app.core.security import require_permission
 from app.db import get_db
 from app.models.core import Contract, Customer, Equipment, Sample, ControlledDocument
 from app.models.identity import User
-from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerDataCorrection
+from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerDataCorrection, LaboratoryOptocouplerReportNotice
 from app.models.laboratory_complaints import LaboratoryComplaint
 from app.models.semiconductor import ICProduct
 
@@ -50,6 +50,7 @@ class ReportDeliveryCreate(BaseModel):
     recipient_email: str | None = Field(default=None, max_length=320)
     evidence_reference: str = Field(min_length=3, max_length=1000)
     notes: str | None = Field(default=None, max_length=2000)
+    replaces_delivery_id: int | None = Field(default=None, gt=0)
 
     @field_validator("channel")
     @classmethod
@@ -481,6 +482,25 @@ async def record_report_delivery(
         raise HTTPException(409, "Only approved reports can be delivered to customers")
     if payload.channel == "email" and not payload.recipient_email:
         raise HTTPException(422, "An email address is required for email delivery")
+    if report.supersedes_report_id is not None:
+        if payload.replaces_delivery_id is None:
+            raise HTTPException(422, "A replacement report delivery must reference the exact predecessor delivery being replaced")
+        old_delivery = await db.get(LaboratoryOptocouplerReportDelivery, payload.replaces_delivery_id)
+        if old_delivery is None or old_delivery.report_id != report.supersedes_report_id:
+            raise HTTPException(422, "The predecessor delivery does not belong to the report being superseded")
+        if old_delivery.recipient_name.strip().casefold() != payload.recipient_name.strip().casefold():
+            raise HTTPException(422, "Replacement report recipient must match the predecessor delivery recipient")
+        old_email = (old_delivery.recipient_email or "").strip().casefold()
+        new_email = (payload.recipient_email or "").strip().casefold()
+        if old_email != new_email:
+            raise HTTPException(422, "Replacement report recipient email must match the predecessor delivery")
+        existing_replacement = await db.scalar(select(LaboratoryOptocouplerReportDelivery.id).where(
+            LaboratoryOptocouplerReportDelivery.replaces_delivery_id == old_delivery.id
+        ).limit(1))
+        if existing_replacement is not None:
+            raise HTTPException(409, "This predecessor delivery already has a replacement delivery")
+    elif payload.replaces_delivery_id is not None:
+        raise HTTPException(422, "Only a revised report can replace a predecessor delivery")
     item = LaboratoryOptocouplerReportDelivery(
         report_id=report.id,
         channel=payload.channel,
@@ -490,6 +510,7 @@ async def record_report_delivery(
         evidence_reference=payload.evidence_reference,
         notes=payload.notes,
         delivered_by=actor.id,
+        replaces_delivery_id=payload.replaces_delivery_id,
     )
     db.add(item)
     await db.flush()
@@ -504,11 +525,99 @@ async def record_report_delivery(
             "recipient_name": item.recipient_name,
             "recipient_email": item.recipient_email,
             "evidence_reference": item.evidence_reference,
+            "replaces_delivery_id": item.replaces_delivery_id,
         },
     )
     await db.commit()
     await db.refresh(item)
     return item
+
+
+class ReportSupersessionNoticeCreate(BaseModel):
+    replacement_report_id: int = Field(gt=0)
+    original_delivery_id: int = Field(gt=0)
+    channel: str
+    evidence_reference: str = Field(min_length=3, max_length=1000)
+    notes: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("channel")
+    @classmethod
+    def valid_notice_channel(cls, value: str) -> str:
+        value = value.strip().lower()
+        if value not in {"email", "portal", "physical"}:
+            raise ValueError("Notice channel must be email, portal or physical")
+        return value
+
+    @field_validator("evidence_reference")
+    @classmethod
+    def required_notice_evidence(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("A traceable customer notice evidence reference is required")
+        return value
+
+
+@router.post("/{report_id}/supersession-notices", status_code=201)
+async def record_report_supersession_notice(
+    report_id: int,
+    payload: ReportSupersessionNoticeCreate,
+    actor: Annotated[User, Depends(require_permission("reports.deliver"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    original = await _report_or_404(db, report_id)
+    replacement = await _report_or_404(db, payload.replacement_report_id)
+    if original.status != "superseded" or replacement.status != "approved":
+        raise HTTPException(409, "The predecessor must be superseded and its replacement report approved")
+    if replacement.supersedes_report_id != original.id or replacement.report_code != original.report_code:
+        raise HTTPException(422, "Replacement report must be the approved next version of this report")
+    original_delivery = await db.get(LaboratoryOptocouplerReportDelivery, payload.original_delivery_id)
+    if original_delivery is None or original_delivery.report_id != original.id:
+        raise HTTPException(422, "Original delivery does not belong to the superseded report")
+    replacement_delivery = await db.scalar(select(LaboratoryOptocouplerReportDelivery).where(
+        LaboratoryOptocouplerReportDelivery.replaces_delivery_id == original_delivery.id,
+        LaboratoryOptocouplerReportDelivery.report_id == replacement.id,
+    ))
+    if replacement_delivery is None:
+        raise HTTPException(409, "The replacement report must first be delivered to this exact customer recipient")
+    existing = await db.scalar(select(LaboratoryOptocouplerReportNotice.id).where(
+        LaboratoryOptocouplerReportNotice.original_delivery_id == original_delivery.id
+    ).limit(1))
+    if existing is not None:
+        raise HTTPException(409, "A customer supersession notice is already recorded for this original delivery")
+    item = LaboratoryOptocouplerReportNotice(
+        original_report_id=original.id, replacement_report_id=replacement.id,
+        original_delivery_id=original_delivery.id, replacement_delivery_id=replacement_delivery.id,
+        notice_type="superseded", channel=payload.channel,
+        recipient_name=original_delivery.recipient_name,
+        recipient_email=original_delivery.recipient_email,
+        notified_at=datetime.now(timezone.utc), evidence_reference=payload.evidence_reference,
+        notes=payload.notes, notified_by=actor.id,
+    )
+    db.add(item)
+    await db.flush()
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.optocoupler_report.supersession_notice",
+        entity_type="laboratory_optocoupler_report", entity_id=str(original.id),
+        details={"replacement_report_id": replacement.id, "original_delivery_id": original_delivery.id,
+                 "replacement_delivery_id": replacement_delivery.id, "notice_id": item.id,
+                 "recipient_name": item.recipient_name, "channel": item.channel,
+                 "evidence_reference": item.evidence_reference})
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.get("/{report_id}/supersession-notices")
+async def list_report_supersession_notices(
+    report_id: int,
+    _: Annotated[User, Depends(require_permission("reports.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    await _report_or_404(db, report_id)
+    query = select(LaboratoryOptocouplerReportNotice).where(
+        LaboratoryOptocouplerReportNotice.original_report_id == report_id
+    ).order_by(LaboratoryOptocouplerReportNotice.notified_at.desc(),
+               LaboratoryOptocouplerReportNotice.id.desc())
+    return list((await db.scalars(query)).all())
 
 
 @router.get("/{report_id}/deliveries")
