@@ -1,7 +1,8 @@
 import unittest
 from fastapi import HTTPException
+from types import SimpleNamespace
 
-from app.api.laboratory_opto_reports import check_approval, check_revision, check_technical_review
+from app.api.laboratory_opto_reports import build_report_pdf, check_approval, check_revision, check_technical_review
 
 
 class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
@@ -26,6 +27,37 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as ctx:
             check_approval(status="draft", created_by=10, technical_reviewer_id=None, actor_id=12)
         self.assertEqual(ctx.exception.status_code, 409)
+
+
+    def test_pdf_export_requires_approved_report_and_contains_pdf_signature(self):
+        draft = SimpleNamespace(status="draft")
+        with self.assertRaises(HTTPException) as ctx:
+            build_report_pdf(draft)
+        self.assertEqual(ctx.exception.status_code, 409)
+
+        approved = SimpleNamespace(
+            status="approved", report_code="OPTO-LAB-001", version=1,
+            specification_revision="A",
+            content={
+                "customer": {"name": "测试客户"},
+                "contract": {"code": "CT-001"},
+                "sample": {"code": "S-001", "model": "EL817"},
+                "product": {"code": "EL817", "name": "光电耦合器"},
+                "observation_count": 1, "pass_count": 1, "fail_count": 0,
+                "observations": [{
+                    "unit_identifier": "U001", "parameter_code": "CTR",
+                    "measured_value": 125.0, "unit": "%",
+                    "lower_limit": 100.0, "upper_limit": 200.0,
+                    "verdict": "pass", "method_version": "A",
+                    "equipment_code": "EQ-01",
+                    "test_conditions": {"led_forward_current_ma": 10, "ambient_temperature_c": 25},
+                }],
+                "disclaimer": "结果仅适用于本次客户送检样品。",
+            },
+        )
+        pdf = build_report_pdf(approved)
+        self.assertTrue(pdf.startswith(b"%PDF"))
+        self.assertGreater(len(pdf), 1000)
 
     def test_only_approved_report_can_be_revised(self):
         with self.assertRaises(HTTPException) as ctx:
