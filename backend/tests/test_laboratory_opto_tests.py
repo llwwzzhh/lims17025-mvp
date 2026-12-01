@@ -48,7 +48,7 @@ class IndependentLaboratoryOptocouplerTests(unittest.TestCase):
             min_samples=3, product_id=12, parameter_code=" rise_time_max ",
             failure_category="optical",
         )
-        sql = str(query.compile(dialect=sqlite.dialect()))
+        sql = str(query.compile(dialect=sqlite.dialect(), compile_kwargs={"literal_binds": True}))
         self.assertLess(sql.index("WHERE"), sql.index("GROUP BY"))
         self.assertIn("product_id", sql)
         self.assertIn("RISE_TIME_MAX", sql)
@@ -59,7 +59,7 @@ class IndependentLaboratoryOptocouplerTests(unittest.TestCase):
         from datetime import datetime, timezone
         since = datetime(2026, 1, 1, tzinfo=timezone.utc)
         until = datetime(2026, 2, 1, tzinfo=timezone.utc)
-        sql = str(_repeated_failure_query(min_samples=2, since=since, until=until).compile(dialect=sqlite.dialect()))
+        sql = str(_repeated_failure_query(min_samples=2, since=since, until=until).compile(dialect=sqlite.dialect(), compile_kwargs={"literal_binds": True}))
         self.assertIn("measured_at >=", sql)
         self.assertIn("measured_at <=", sql)
         self.assertLess(sql.index("WHERE"), sql.index("GROUP BY"))
