@@ -96,6 +96,8 @@ class NonconformityCreate(BaseModel):
     immediate_action: str | None = None
     owner_id: int | None = None
     due_at: datetime | None = None
+    risk_level: str = Field(default="medium", pattern="^(low|medium|high|critical)$")
+    risk_assessment: str | None = Field(default=None, max_length=4000)
 
 
 class NonconformityEffectivenessVerification(BaseModel):
@@ -114,6 +116,8 @@ class NonconformityUpdate(BaseModel):
     corrective_action: str | None = None
     effectiveness_check: str | None = None
     due_at: datetime | None = None
+    risk_level: str | None = Field(default=None, pattern="^(low|medium|high|critical)$")
+    risk_assessment: str | None = Field(default=None, max_length=4000)
     status: str = Field(pattern="^(open|investigating|action_pending|effectiveness_check|closed)$")
 
 
@@ -132,6 +136,8 @@ class NonconformityView(ORMModel):
     corrective_action: str | None
     effectiveness_check: str | None
     due_at: datetime | None
+    risk_level: str
+    risk_assessment: str | None
     effectiveness_verified_by: int | None
     effectiveness_verified_at: datetime | None
     effectiveness_outcome: str | None
