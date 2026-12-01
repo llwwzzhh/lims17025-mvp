@@ -2,7 +2,7 @@
 
 from app.models.base import Base
 from app.models.laboratory_governance import LaboratoryConfidentialityRecord, LaboratoryImpartialityRisk
-from app.models.core import Contract, ControlledDocument, Customer, DocumentVersion, Equipment, EquipmentCalibration, EquipmentCheck, EquipmentMaintenance, Sample, SampleEvent, TestTask, TestTemplate
+from app.models.core import Contract, ControlledDocument, Customer, DocumentVersion, Equipment, EquipmentCalibration, EquipmentCheck, EquipmentMaintenance, Sample, SampleEvent, SampleReceiptInspection, TestTask, TestTemplate
 from app.models.identity import AuditLog, Role, User
 from app.models.personnel import PersonnelAuthorization
 from app.models.semiconductor import ICProduct, ICLot, ICTestProgram, ICTestRun, ICTestResult
@@ -10,4 +10,4 @@ from app.models.semiconductor_quality import ICReliabilityStudy, ICReliabilityOb
 from app.models.optocoupler import ICOptocouplerSpecification, ICOptocouplerTestRecord, ICOptocouplerRetest, ICOptocouplerReport
 from app.models.quality import DataCorrection, Nonconformity, RawDataRecord, Report, SystemValidationRecord, WorkflowReview
 
-__all__ = ["Base", "User", "Role", "AuditLog", "Customer", "Contract", "Sample", "SampleEvent", "ControlledDocument", "DocumentVersion", "Equipment", "EquipmentCalibration", "EquipmentCheck", "EquipmentMaintenance", "TestTemplate", "TestTask", "RawDataRecord", "DataCorrection", "WorkflowReview", "Report", "Nonconformity", "SystemValidationRecord", "PersonnelAuthorization", "ICProduct", "ICLot", "ICTestProgram", "ICTestRun", "ICTestResult", "ICReliabilityStudy", "ICReliabilityObservation", "ICReliabilityReport", "ICElectricalMeasurement", "ICPackageInspection", "ICPackageInspectionProfile", "ICPackageInspectionReport", "ICFailureAnalysisCase", "ICFailureAnalysisEvent", "ICFailureAnalysisEvidence", "ICFailureAnalysisAttachment", "ICOptocouplerSpecification", "ICOptocouplerTestRecord", "ICOptocouplerRetest", "ICOptocouplerReport", "LaboratoryImpartialityRisk", "LaboratoryConfidentialityRecord"]
+__all__ = ["Base", "User", "Role", "AuditLog", "Customer", "Contract", "Sample", "SampleEvent", "SampleReceiptInspection", "ControlledDocument", "DocumentVersion", "Equipment", "EquipmentCalibration", "EquipmentCheck", "EquipmentMaintenance", "TestTemplate", "TestTask", "RawDataRecord", "DataCorrection", "WorkflowReview", "Report", "Nonconformity", "SystemValidationRecord", "PersonnelAuthorization", "ICProduct", "ICLot", "ICTestProgram", "ICTestRun", "ICTestResult", "ICReliabilityStudy", "ICReliabilityObservation", "ICReliabilityReport", "ICElectricalMeasurement", "ICPackageInspection", "ICPackageInspectionProfile", "ICPackageInspectionReport", "ICFailureAnalysisCase", "ICFailureAnalysisEvent", "ICFailureAnalysisEvidence", "ICFailureAnalysisAttachment", "ICOptocouplerSpecification", "ICOptocouplerTestRecord", "ICOptocouplerRetest", "ICOptocouplerReport", "LaboratoryImpartialityRisk", "LaboratoryConfidentialityRecord"]
