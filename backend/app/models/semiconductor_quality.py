@@ -180,3 +180,20 @@ class ICFailureAnalysisAttachment(Base):
     storage_key: Mapped[str] = mapped_column(String(100), unique=True)
     uploaded_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ICPackageInspectionProfile(Base):
+    __tablename__ = "ic_package_inspection_profiles"
+    __table_args__ = (UniqueConstraint("profile_code", "revision", name="uq_pkg_inspection_profile_revision"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    profile_code: Mapped[str] = mapped_column(String(80), index=True)
+    revision: Mapped[str] = mapped_column(String(40))
+    package_type: Mapped[str] = mapped_column(String(100), index=True)
+    inspection_items: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    change_reason: Mapped[str] = mapped_column(String(1000))
+    status: Mapped[str] = mapped_column(String(20), default="draft", index=True)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
