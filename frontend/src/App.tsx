@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
+import LaboratoryReliabilityWorkspace from './LaboratoryReliabilityWorkspace';
 import { api, type Contract, type Customer, type Equipment, type Nonconformity, type RawData, type Report, type Sample, type Task, type Template, type User, type SampleCustodyTransfer, type SampleCustodian, type SampleAliquot, type SamplePreparationMethod, type SampleRetentionPlan, type SampleDisposition, type LaboratoryTechnicalScope, type LaboratoryComplaint, type LaboratoryComplaintEvent, type LaboratoryOptocouplerTestRecord, type LabOptoCorrection, label } from './api';
 
-type Section = 'overview' | 'customers' | 'contracts' | 'samples' | 'tasks' | 'equipment' | 'reports' | 'quality' | 'impartiality' | 'confidentiality' | 'scope' | 'complaints' | 'sampleOptoTests' | 'optocouplers';
+type Section = 'overview' | 'customers' | 'contracts' | 'samples' | 'tasks' | 'equipment' | 'reports' | 'quality' | 'impartiality' | 'confidentiality' | 'scope' | 'complaints' | 'sampleOptoTests' | 'reliability' | 'optocouplers';
 type LoginResponse = { access_token: string; token_type: string };
 
 const sections: { key: Section; title: string; permission?: string }[] = [
@@ -18,6 +19,7 @@ const sections: { key: Section; title: string; permission?: string }[] = [
   { key: 'scope', title: '检测能力范围', permission: 'laboratory.scope.read' },
   { key: 'complaints', title: '客户投诉与申诉', permission: 'laboratory.complaints.read' },
   { key: 'sampleOptoTests', title: '客户样品光耦检测', permission: 'laboratory.opto_tests.read' },
+  { key: 'reliability', title: '客户样品可靠性试验', permission: 'laboratory.reliability.read' },
   { key: 'optocouplers', title: '光耦检测', permission: 'ic.read' },
 ];
 
@@ -124,6 +126,7 @@ function App() {
         {section === 'impartiality' && <ImpartialityWorkspace token={token} canManage={can('laboratory.impartiality.manage')} canReview={can('laboratory.impartiality.review')} />}
         {section === 'confidentiality' && <ConfidentialityWorkspace token={token} canManage={can('laboratory.confidentiality.manage')} canReview={can('laboratory.confidentiality.review')} />}
         {section === 'sampleOptoTests' && <LaboratoryOptocouplerTestWorkspace token={token} canExecute={can('laboratory.opto_tests.execute')} userId={user.id} canReadReport={can('reports.read')} canCreateReport={can('reports.create')} canReviewReport={can('reports.review')} canApproveReport={can('reports.approve')} canDeliverReport={can('reports.deliver')} canReadComplaints={can('laboratory.complaints.read')} canReviewCorrection={can('laboratory.complaints.review')} canReadImportTemplates={can('laboratory.opto_import_templates.read')} canManageImportTemplates={can('laboratory.opto_import_templates.manage')} />}
+        {section === 'reliability' && <LaboratoryReliabilityWorkspace token={token} canManage={can('laboratory.reliability.manage')} canExecute={can('laboratory.reliability.execute')} />}
         {section === 'scope' && <LaboratoryTechnicalScopeWorkspace token={token} canManage={can('laboratory.scope.manage')} canApprove={can('laboratory.scope.approve')} />}
         {section === 'complaints' && <LaboratoryComplaintWorkspace token={token} customers={customers} samples={samples} userId={user.id} canManage={can('laboratory.complaints.manage')} canInvestigate={can('laboratory.complaints.investigate')} canReview={can('laboratory.complaints.review')} canClose={can('laboratory.complaints.close')} canReopen={can('laboratory.complaints.reopen')} />}
         {section === 'optocouplers' && <OptocouplerWorkspace token={token} canManage={can('ic.manage')} canExecute={can('ic.execute')} canApproveSpec={can('ic.specifications.approve')} canManageQuality={can('nonconformities.manage')} canCreateReport={can('reports.create')} canReviewReport={can('reports.review')} canApproveReport={can('reports.approve')} />}
