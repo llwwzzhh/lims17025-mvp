@@ -16,6 +16,15 @@ from app.models.laboratory_governance import LaboratoryImpartialityRisk
 router = APIRouter(prefix="/api/laboratory", tags=["independent laboratory governance"])
 
 
+def _validate_impartiality_risk_review(*, status: str, created_by: int, actor_id: int, decision: str, inherent_likelihood: int, inherent_impact: int, residual_likelihood: int, residual_impact: int) -> None:
+    if status in {"controlled", "accepted"}:
+        raise HTTPException(409, "A reviewed risk cannot be overwritten; create a new assessment or review cycle")
+    if created_by == actor_id:
+        raise HTTPException(403, "The risk assessor cannot independently review their own assessment")
+    if decision == "controlled" and residual_likelihood * residual_impact > inherent_likelihood * inherent_impact:
+        raise HTTPException(422, "A controlled risk cannot have a higher residual score than its inherent score")
+
+
 class ImpartialityRiskCreate(BaseModel):
     risk_code: str = Field(min_length=1, max_length=80)
     category: str = Field(min_length=1, max_length=60)
@@ -119,12 +128,18 @@ async def review_impartiality_risk(
     item = await db.get(LaboratoryImpartialityRisk, risk_id)
     if item is None:
         raise HTTPException(404, "Impartiality risk not found")
-    if item.status in {"controlled", "accepted"}:
-        raise HTTPException(409, "A reviewed risk cannot be overwritten; create a new assessment or review cycle")
-    if item.created_by == actor.id:
-        raise HTTPException(403, "The risk assessor cannot independently review their own assessment")
-    if payload.decision == "controlled" and payload.residual_likelihood * payload.residual_impact > item.inherent_likelihood * item.inherent_impact:
-        raise HTTPException(422, "A controlled risk cannot have a higher residual score than its inherent score")
+    if not payload.review_notes:
+        raise HTTPException(422, "Review notes cannot be blank")
+    _validate_impartiality_risk_review(
+        status=item.status,
+        created_by=item.created_by,
+        actor_id=actor.id,
+        decision=payload.decision,
+        inherent_likelihood=item.inherent_likelihood,
+        inherent_impact=item.inherent_impact,
+        residual_likelihood=payload.residual_likelihood,
+        residual_impact=payload.residual_impact,
+    )
     item.residual_likelihood = payload.residual_likelihood
     item.residual_impact = payload.residual_impact
     item.review_decision = payload.decision
