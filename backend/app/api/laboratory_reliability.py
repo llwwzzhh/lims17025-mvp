@@ -1378,8 +1378,7 @@ async def list_reliability_report_notices(
     if report is None:
         raise HTTPException(404, "可靠性报告不存在")
     rows = (await db.scalars(select(LaboratoryReliabilityReportNotice).where(
-        (LaboratoryReliabilityReportNotice.original_report_id == report_id) |
-        (LaboratoryReliabilityReportNotice.replacement_report_id == report_id)
+        LaboratoryReliabilityReportNotice.original_report_id == report_id
     ).order_by(LaboratoryReliabilityReportNotice.created_at, LaboratoryReliabilityReportNotice.id))).all()
     return [_reliability_report_notice_view(row) for row in rows]
 
