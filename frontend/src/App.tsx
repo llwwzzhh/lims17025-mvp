@@ -1180,7 +1180,7 @@ function SampleReceiptWorkspace({ token, canManage, samples, userId, onReviewed 
     if (!sampleId) { setTransfers([]); return; }
     api<SampleCustodyTransfer[]>('/api/samples/'+sampleId+'/custody-transfers',token)
       .then(setTransfers).catch(e=>setError(e instanceof Error ? e.message : '加载样品交接记录失败'));
-  }, [sampleId, token, refresh]);
+  }, [sampleId, token]);
   async function refreshTransfers() {
     if (!sampleId) return;
     setTransfers(await api<SampleCustodyTransfer[]>('/api/samples/'+sampleId+'/custody-transfers',token));
@@ -1267,13 +1267,13 @@ function SampleReceiptWorkspace({ token, canManage, samples, userId, onReviewed 
       <p className="muted">交接发起人记录发出位置、目标位置和样品状态；指定接收人本人确认后，系统才更新当前保管位置。交接未确认期间，不会提前变更保管位置。</p>
       <label className="wide">选择已接收样品<select value={sampleId} onChange={e=>{const id=e.target.value;setSampleId(id);const item=samples.find(x=>String(x.id)===id);setFromLocation(item?.current_location || '');setToLocation('');setRecipientId('');setDispatchCondition('');setSelectedTransferId('');setReceivedCondition('');setTransferNotes('');}}><option value="">请选择样品</option>{samples.filter(x=>x.receipt_status==='accepted').map(x=><option key={x.id} value={x.id}>{x.sample_code} · {x.model} · {x.current_location || '未登记位置'}</option>)}</select></label>
       {selected && <>
-        <div className="form-grid">
+        <form className="form-grid" onSubmit={dispatchCustody}>
           <label>发出位置<input required maxLength={200} value={fromLocation} onChange={e=>setFromLocation(e.target.value)} placeholder="如：样品接收区 A 柜"/></label>
           <label>目标位置<input required maxLength={200} value={toLocation} onChange={e=>setToLocation(e.target.value)} placeholder="如：可靠性实验室 2 号柜"/></label>
           <label>指定接收人用户 ID<input required type="number" min="1" value={recipientId} onChange={e=>setRecipientId(e.target.value)} placeholder="填写实验室用户 ID"/></label>
           <label className="wide">发出时样品状态<textarea required rows={2} maxLength={2000} value={dispatchCondition} onChange={e=>setDispatchCondition(e.target.value)} placeholder="记录数量、包装、封签、ESD 防护、样品外观及附件"/></label>
-          <button className="primary" disabled={!canManage || busy || !fromLocation.trim() || !toLocation.trim() || !recipientId || Number(recipientId)===userId || !dispatchCondition.trim()} onClick={dispatchCustody}>发起双人交接</button>
-        </div>
+          <button className="primary" type="submit" disabled={!canManage || busy || !fromLocation.trim() || !toLocation.trim() || !recipientId || Number(recipientId)===userId || !dispatchCondition.trim()}>发起双人交接</button>
+        </form>
         <div className="table-wrap"><DataTable columns={['交接编号','起点','终点','发出人','接收人','状态','发出时状态','接收时状态']} rows={transfers.map(x=>[String(x.id),x.from_location,x.to_location,String(x.sender_user_id),String(x.recipient_user_id),label(x.status),x.dispatch_condition,x.received_condition || '待接收确认'])} empty="该样品暂无交接记录"/></div>
         {incomingPending.length>0 && <form className="form-grid" onSubmit={confirmCustody}>
           <h3 className="wide">待你本人确认的交接</h3>
