@@ -66,7 +66,11 @@ def _read_export_file(filename: str, data: bytes) -> tuple[list[str], list[list[
                 decoded = data.decode("utf-8-sig")
             except UnicodeDecodeError:
                 decoded = data.decode("gb18030")
-            rows = list(csv.reader(io.StringIO(decoded, newline="")))
+            try:
+                dialect = csv.Sniffer().sniff(decoded[:4096], delimiters=",;\\t")
+            except csv.Error:
+                dialect = csv.excel
+            rows = list(csv.reader(io.StringIO(decoded, newline=""), dialect=dialect))
         elif suffix == ".xlsx":
             workbook = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
             sheet = workbook.active
@@ -120,6 +124,17 @@ def _parse_conditions(value: Any, row: dict[str, Any]) -> dict[str, Any]:
     return conditions
 
 
+def _parse_numeric_cell(value: Any) -> float:
+    if isinstance(value, str):
+        value = value.strip()
+        if value.count(",") == 1 and "." not in value:
+            value = value.replace(",", ".")
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("测量值必须是有限数值")
+    return number
+
+
 def _parse_raw_readings(value: Any) -> list[float]:
     if value in (None, ""):
         return []
@@ -128,7 +143,13 @@ def _parse_raw_readings(value: Any) -> list[float]:
     elif isinstance(value, list):
         values = value
     else:
-        values = str(value).replace("，", ",").replace("；", ",").replace(";", ",").split(",")
+        text_value = str(value).strip().replace("；", ";")
+        if ";" in text_value:
+            values = [part.strip().replace(",", ".") if "," in part and "." not in part else part.strip() for part in text_value.split(";")]
+        elif text_value.count(",") == 1 and "." not in text_value:
+            values = [text_value.replace(",", ".")]
+        else:
+            values = text_value.replace("，", ",").split(",")
     if len(values) > 100:
         raise ValueError("单条记录最多允许 100 个原始读数")
     result = []
@@ -173,7 +194,7 @@ def _map_export_rows(headers: list[str], rows: list[list[Any]], mapping: dict[st
                 sample_id=1, product_id=1,
                 unit_identifier=str(raw.get("unit_identifier") or "").strip(),
                 parameter_code=str(raw.get("parameter_code") or "").strip(),
-                measured_value=float(raw.get("measured_value")),
+                measured_value=_parse_numeric_cell(raw.get("measured_value")),
                 raw_readings=readings,
                 unit=str(raw.get("unit") or "").strip(),
                 test_conditions=conditions,
@@ -321,7 +342,7 @@ async def preview_test_system_export(
     data = await file.read(MAX_FILE_SIZE + 1)
     if not data or len(data) > MAX_FILE_SIZE:
         raise HTTPException(413, "导入文件必须非空且不超过 20 MiB")
-    filename = PurePosixPath((file.filename or "").replace("\\", "/")).name[:255].replace("\\r", "").replace("\\n", "").replace('"', "_")
+    filename = PurePosixPath((file.filename or "").replace("\\", "/")).name[:255].replace(chr(13), "").replace(chr(10), "").replace('"', "_")
     suffix = PurePosixPath(filename).suffix.casefold()
     if suffix not in ALLOWED_FORMATS:
         raise HTTPException(415, "仅支持 CSV、XLSX 和 XLS 文件")
