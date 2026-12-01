@@ -174,6 +174,15 @@ async def list_sample_receipt_inspections(
 
 
 
+async def _ensure_no_open_sample_tasks(db: AsyncSession, sample_id: int) -> None:
+    open_task = await db.scalar(select(TestTask.id).where(
+        TestTask.sample_id == sample_id,
+        TestTask.status.in_(["planned", "in_progress"]),
+    ).limit(1))
+    if open_task is not None:
+        raise HTTPException(409, "The sample has an open test task and cannot be returned or destroyed")
+
+
 def _validate_sample_disposition_approval(*, status: str, requested_by: int, actor_id: int) -> None:
     if status != "requested":
         raise HTTPException(409, "Only requested dispositions can be approved")
@@ -202,6 +211,7 @@ async def create_sample_disposition(
         raise HTTPException(404, "Sample not found")
     if sample.receipt_status != "accepted" or sample.status in {"rejected", "quarantined", "destroyed", "returned"}:
         raise HTTPException(409, "Only accepted samples still held by the laboratory can be disposed or returned")
+    await _ensure_no_open_sample_tasks(db, sample.id)
     if payload.aliquot_id is not None:
         aliquot = await db.get(SampleAliquot, payload.aliquot_id)
         if aliquot is None or aliquot.sample_id != sample.id or aliquot.status != "available":
@@ -257,6 +267,7 @@ async def approve_sample_disposition(
     _validate_sample_disposition_approval(status=item.status, requested_by=item.requested_by, actor_id=actor.id)
     if sample.receipt_status != "accepted" or sample.status in {"rejected", "quarantined", "destroyed", "returned"}:
         raise HTTPException(409, "Parent sample is no longer eligible for disposition")
+    await _ensure_no_open_sample_tasks(db, sample.id)
     if item.aliquot_id is not None:
         aliquot = await db.get(SampleAliquot, item.aliquot_id)
         if aliquot is None or aliquot.status != "available":
@@ -299,6 +310,7 @@ async def complete_sample_disposition(
         if witness is None or not witness.is_active:
             raise HTTPException(409, "Destruction witness must remain active at completion")
     outcome = "returned" if item.action == "return_to_customer" else "destroyed"
+    await _ensure_no_open_sample_tasks(db, sample.id)
     if item.aliquot_id is not None:
         aliquot = await db.get(SampleAliquot, item.aliquot_id)
         if aliquot is None or aliquot.sample_id != sample.id or aliquot.status != "available":
@@ -311,12 +323,6 @@ async def complete_sample_disposition(
         ).limit(1))
         if open_aliquot is not None:
             raise HTTPException(409, "Prepared aliquots remain in laboratory custody")
-        open_task = await db.scalar(select(TestTask.id).where(
-            TestTask.sample_id == sample.id,
-            TestTask.status.in_(["planned", "in_progress"]),
-        ).limit(1))
-        if open_task is not None:
-            raise HTTPException(409, "The sample has an open test task")
         sample.status = outcome
     item.status = "completed"
     item.completed_by = actor.id
