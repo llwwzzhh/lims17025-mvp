@@ -114,7 +114,6 @@ async def create_report(
         raise HTTPException(409, "The product referenced by test records no longer exists")
     if await db.scalar(select(LaboratoryOptocouplerReport.id).where(
         LaboratoryOptocouplerReport.report_code == payload.report_code,
-        LaboratoryOptocouplerReport.version == 1,
     )) is not None:
         raise HTTPException(409, "Report code already exists; use a new report code")
 
@@ -214,10 +213,9 @@ async def technically_review_report(
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     item = await _report_or_404(db, report_id)
+    check_technical_review(status="draft" if item.status == "technical_review" else item.status, created_by=item.created_by, actor_id=actor.id)
     if item.status != "technical_review":
         raise HTTPException(409, "Report is not awaiting technical review")
-    if item.created_by == actor.id:
-        raise HTTPException(403, "The report author cannot technically review their own report")
     if payload.decision not in {"accepted", "rejected"}:
         raise HTTPException(422, "Technical review decision must be accepted or rejected")
     if payload.decision == "rejected":
@@ -241,10 +239,7 @@ async def approve_report(
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     item = await _report_or_404(db, report_id)
-    if item.status != "technically_reviewed":
-        raise HTTPException(409, "Only technically reviewed reports can be approved")
-    if actor.id in {item.created_by, item.technical_reviewed_by}:
-        raise HTTPException(403, "The report author and technical reviewer cannot approve this report")
+    check_approval(status=item.status, created_by=item.created_by, technical_reviewer_id=item.technical_reviewed_by, actor_id=actor.id)
     item.status = "approved"
     item.approved_by = actor.id
     item.approved_at = datetime.now(timezone.utc)
@@ -262,8 +257,7 @@ async def create_report_revision(
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     original = await _report_or_404(db, report_id)
-    if original.status != "approved":
-        raise HTTPException(409, "Only an approved report can be revised")
+    check_revision(status=original.status, reason=payload.reason)
     latest = await db.scalar(select(LaboratoryOptocouplerReport).where(
         LaboratoryOptocouplerReport.report_code == original.report_code
     ).order_by(LaboratoryOptocouplerReport.version.desc()).limit(1))
