@@ -1,0 +1,36 @@
+import unittest
+from pydantic import ValidationError
+
+from app.schemas_core import SampleCustodyTransferCreate, SampleCustodyTransferDecision
+
+
+class SampleCustodyTransferSchemaTests(unittest.TestCase):
+    def test_transfer_requires_distinct_locations(self):
+        with self.assertRaises(ValidationError):
+            SampleCustodyTransferCreate(
+                from_location="Cabinet A", to_location=" cabinet a ",
+                recipient_user_id=2, dispatch_condition="Sealed ESD bag",
+            )
+
+    def test_transfer_trims_location_and_condition(self):
+        payload = SampleCustodyTransferCreate(
+            from_location=" Cabinet A ", to_location=" Test Lab ",
+            recipient_user_id=2, dispatch_condition=" Sealed ESD bag ",
+        )
+        self.assertEqual(payload.from_location, "Cabinet A")
+        self.assertEqual(payload.to_location, "Test Lab")
+        self.assertEqual(payload.dispatch_condition, "Sealed ESD bag")
+
+    def test_rejected_handover_requires_reason(self):
+        with self.assertRaises(ValidationError):
+            SampleCustodyTransferDecision(
+                decision="rejected", received_condition="Seal broken",
+            )
+
+    def test_accepted_handover_requires_received_condition(self):
+        with self.assertRaises(ValidationError):
+            SampleCustodyTransferDecision(decision="accepted", received_condition="  ")
+
+
+if __name__ == "__main__":
+    unittest.main()
