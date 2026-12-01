@@ -122,6 +122,7 @@ function App() {
         {section === 'reports' && <DataTable columns={['报告编号', '任务 ID', '版本', '状态', '创建时间']} rows={reports.map(x => [x.report_code, String(x.task_id), `v${x.version}`, label(x.status), new Date(x.created_at).toLocaleDateString()])} empty="暂无报告" />}
         {section === 'impartiality' && <ImpartialityWorkspace token={token} canManage={can('laboratory.impartiality.manage')} canReview={can('laboratory.impartiality.review')} />}
         {section === 'confidentiality' && <ConfidentialityWorkspace token={token} canManage={can('laboratory.confidentiality.manage')} canReview={can('laboratory.confidentiality.review')} />}
+        {section === 'sampleOptoTests' && <LaboratoryOptocouplerTestWorkspace token={token} canExecute={can('laboratory.opto_tests.execute')} />}
         {section === 'scope' && <LaboratoryTechnicalScopeWorkspace token={token} canManage={can('laboratory.scope.manage')} canApprove={can('laboratory.scope.approve')} />}
         {section === 'complaints' && <LaboratoryComplaintWorkspace token={token} customers={customers} samples={samples} userId={user.id} canManage={can('laboratory.complaints.manage')} canInvestigate={can('laboratory.complaints.investigate')} canReview={can('laboratory.complaints.review')} canClose={can('laboratory.complaints.close')} />}
         {section === 'optocouplers' && <OptocouplerWorkspace token={token} canManage={can('ic.manage')} canExecute={can('ic.execute')} canApproveSpec={can('ic.specifications.approve')} canManageQuality={can('nonconformities.manage')} canCreateReport={can('reports.create')} canReviewReport={can('reports.review')} canApproveReport={can('reports.approve')} />}
@@ -1566,6 +1567,95 @@ function LaboratoryComplaintWorkspace({token,customers,samples,userId,canManage,
           <button className="primary" disabled={busy||!closureNotes.trim()||selected.created_by===userId||selected.assigned_to===userId||selected.response_reviewed_by===userId||selected.response_sent_by===userId} onClick={()=>void action('close',{closure_notes:closureNotes})}>独立关闭投诉</button>
         </div>}
       </>}
+    </article>
+  </div>;
+}
+
+
+type LabSampleOption = {id:number;sample_code:string;model:string;quantity:number;receipt_status:string;status:string};
+type LabProductOption = {id:number;product_code:string;product_name:string;device_family:string};
+type LabEquipmentOption = {id:number;equipment_code:string;name:string;status:string;calibration_due_at:string|null;maintenance_due_at:string|null};
+type LabMethodOption = {id:number;document_code:string;title:string;current_version:string;status:string};
+type LabOptoSpecification = {specification_revision:string;status:string;acceptance_limits:Record<string,{lower?:number|null;upper?:number|null;unit:string}>;required_test_parameters:string[]};
+
+function LaboratoryOptocouplerTestWorkspace({token,canExecute}:{token:string;canExecute:boolean}){
+  const [samples,setSamples]=useState<LabSampleOption[]>([]);
+  const [products,setProducts]=useState<LabProductOption[]>([]);
+  const [equipment,setEquipment]=useState<LabEquipmentOption[]>([]);
+  const [methods,setMethods]=useState<LabMethodOption[]>([]);
+  const [records,setRecords]=useState<LaboratoryOptocouplerTestRecord[]>([]);
+  const [sampleId,setSampleId]=useState('');
+  const [productId,setProductId]=useState('');
+  const [spec,setSpec]=useState<LabOptoSpecification|null>(null);
+  const [parameter,setParameter]=useState('CTR');
+  const [unitIdentifier,setUnitIdentifier]=useState('');
+  const [measuredValue,setMeasuredValue]=useState('');
+  const [equipmentId,setEquipmentId]=useState('');
+  const [methodId,setMethodId]=useState('');
+  const [conditions,setConditions]=useState('{"led_forward_current_ma":10,"collector_emitter_voltage_v":5,"ambient_temperature_c":25}');
+  const [busy,setBusy]=useState(false);const [error,setError]=useState('');
+  const availableSamples=samples.filter(x=>x.receipt_status==='accepted' && ['accepted_for_testing','in_testing'].includes(x.status));
+  const optoProducts=products.filter(x=>x.device_family.toLowerCase().includes('opto'));
+  const selectedLimit=spec?.acceptance_limits?.[parameter];
+  const selectedMethod=methods.find(x=>String(x.id)===methodId);
+  async function loadRecords(id:string){setRecords(id?await api<LaboratoryOptocouplerTestRecord[]>('/api/laboratory/optocoupler-tests?sample_id='+id,token):[]);}
+  async function loadSpec(id:string){
+    setSpec(null);setParameter('CTR');
+    if(!id)return;
+    try{const value=await api<LabOptoSpecification>('/api/ic/optocouplers/'+id+'/specification',token);setSpec(value);const first=value.required_test_parameters?.[0]??Object.keys(value.acceptance_limits??{})[0]??'CTR';setParameter(first);}
+    catch(e){setError(e instanceof Error?e.message:'该型号尚无有效规格版本');}
+  }
+  useEffect(()=>{
+    Promise.all([
+      api<LabSampleOption[]>('/api/samples',token),
+      api<LabProductOption[]>('/api/ic/products',token),
+      api<LabEquipmentOption[]>('/api/equipment',token),
+      api<LabMethodOption[]>('/api/documents',token),
+    ]).then(([s,p,e,m])=>{setSamples(s);setProducts(p);setEquipment(e);setMethods(m.filter(x=>x.status==='active'));})
+      .catch(e=>setError(e instanceof Error?e.message:'加载独立实验室检测资源失败'));
+  },[token]);
+  useEffect(()=>{void loadRecords(sampleId).catch(e=>setError(e instanceof Error?e.message:'加载样品检测记录失败'));},[sampleId,token]);
+  async function submit(event:React.FormEvent){
+    event.preventDefault();
+    if(!sampleId||!productId||!spec||!selectedLimit||!equipmentId||!selectedMethod)return;
+    setBusy(true);setError('');
+    try{
+      let parsed:Record<string,unknown>={};
+      try{parsed=conditions.trim()?JSON.parse(conditions):{};}catch{throw new Error('CTR/测试条件必须是有效 JSON');}
+      await api<LaboratoryOptocouplerTestRecord>('/api/laboratory/optocoupler-tests',token,{method:'POST',body:JSON.stringify({
+        sample_id:Number(sampleId),product_id:Number(productId),unit_identifier:unitIdentifier.trim(),
+        parameter_code:parameter,measured_value:Number(measuredValue),unit:selectedLimit.unit,
+        test_conditions:parsed,equipment_id:Number(equipmentId),method_document_id:Number(methodId),
+        method_version:selectedMethod.current_version,specification_revision:spec.specification_revision,
+      })});
+      setMeasuredValue('');setUnitIdentifier('');await loadRecords(sampleId);
+    }catch(e){setError(e instanceof Error?e.message:'保存光耦检测结果失败');}
+    finally{setBusy(false);}
+  }
+  return <div className="dashboard-grid">
+    {error&&<div className="error-banner wide" role="alert">{error}<button onClick={()=>setError('')}>关闭</button></div>}
+    <article className="panel opto-form">
+      <h2>客户送检样品 · 光耦电性检测</h2>
+      <p className="muted">此流程直接关联客户委托合同和实验室收样编号，不要求建立工厂内部生产批次，也不依赖制造 MES 或 ATE。只有收样检验已接受的样品可以进入检测；检测失败生成实验室不符合项，不会自动宣告客户整批报废或执行制造端批次 HOLD。</p>
+      <form className="form-grid" onSubmit={submit}>
+        <label>客户样品编号<select required value={sampleId} onChange={e=>setSampleId(e.target.value)}><option value="">选择已接收样品</option>{availableSamples.map(x=><option key={x.id} value={x.id}>{x.sample_code} · {x.model} · {x.quantity} pcs</option>)}</select></label>
+        <label>实验室产品目录<select required value={productId} onChange={e=>{setProductId(e.target.value);void loadSpec(e.target.value);}}><option value="">选择光耦型号</option>{optoProducts.map(x=><option key={x.id} value={x.id}>{x.product_code} · {x.product_name}</option>)}</select></label>
+        {spec&&<p className="muted wide">采用已批准规格版本：{spec.specification_revision} · {label(spec.status)}</p>}
+        <label>检测参数<select required value={parameter} onChange={e=>setParameter(e.target.value)} disabled={!spec}>{Object.keys(spec?.acceptance_limits??{}).map(code=><option key={code} value={code}>{code}</option>)}</select></label>
+        <label>规格单位<input readOnly value={selectedLimit?.unit??''}/></label>
+        <label>单颗编号<input required maxLength={120} value={unitIdentifier} onChange={e=>setUnitIdentifier(e.target.value)} placeholder="客户提供的序列号/实验室单颗号"/></label>
+        <label>实测值<input type="number" step="any" required value={measuredValue} onChange={e=>setMeasuredValue(e.target.value)}/></label>
+        <label>检测设备<select required value={equipmentId} onChange={e=>setEquipmentId(e.target.value)}><option value="">选择在校准有效期内的设备</option>{equipment.filter(x=>x.status==='available').map(x=><option key={x.id} value={x.id}>{x.equipment_code} · {x.name}</option>)}</select></label>
+        <label>受控检测方法<select required value={methodId} onChange={e=>setMethodId(e.target.value)}><option value="">选择有效方法</option>{methods.map(x=><option key={x.id} value={x.id}>{x.document_code} · {x.title} · {x.current_version}</option>)}</select></label>
+        <label className="wide">测试条件 JSON<textarea rows={3} value={conditions} onChange={e=>setConditions(e.target.value)} placeholder='CTR 需记录 {"led_forward_current_ma":10,"collector_emitter_voltage_v":5,"ambient_temperature_c":25}'/></label>
+        <button className="primary" type="submit" disabled={!canExecute||busy||!selectedLimit||!spec||spec.status!=='approved'||!unitIdentifier.trim()||!measuredValue||!selectedMethod}>{busy?'保存中…':'保存客户样品检测结果'}</button>
+      </form>
+      {!canExecute&&<p className="muted">当前账号没有客户样品光耦检测执行权限。</p>}
+      {spec&&spec.status!=='approved'&&<p className="muted">当前规格尚未批准，禁止录入正式检测结果。</p>}
+    </article>
+    <article className="panel">
+      <div className="panel-head"><div><h2>客户样品检测记录</h2><p>原始记录只追加，不覆盖</p></div><button className="secondary" onClick={()=>void loadRecords(sampleId)}>刷新</button></div>
+      <DataTable columns={['记录 ID','样品 ID','单颗编号','参数','实测值','单位','限值','判定','方法版本','时间']} rows={records.map(x=>[String(x.id),String(x.sample_id),x.unit_identifier,x.parameter_code,String(x.measured_value),x.unit,(x.lower_limit??'—')+' ～ '+(x.upper_limit??'—'),x.verdict.toUpperCase(),x.method_version,new Date(x.measured_at).toLocaleString()])} empty="请选择样品查看检测记录"/>
     </article>
   </div>;
 }
