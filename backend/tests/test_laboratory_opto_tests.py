@@ -68,6 +68,16 @@ class IndependentLaboratoryOptocouplerTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             LaboratoryOptocouplerTestCreate(**self.base_payload(measured_value=float("inf")))
 
+    def test_manual_raw_readings_are_preserved_and_validated(self):
+        payload = LaboratoryOptocouplerTestCreate(**self.base_payload(raw_readings=[124.8, 125.1, 125.0]))
+        self.assertEqual(payload.raw_readings, [124.8, 125.1, 125.0])
+        with self.assertRaises(ValidationError):
+            LaboratoryOptocouplerTestCreate(**self.base_payload(raw_readings=[125.0, float("nan")]))
+        with self.assertRaises(ValidationError):
+            LaboratoryOptocouplerTestCreate(**self.base_payload(raw_readings=[True]))
+        with self.assertRaises(ValidationError):
+            LaboratoryOptocouplerTestCreate(**self.base_payload(raw_readings=[1.0] * 101))
+
 
 if __name__ == "__main__":
     unittest.main()
