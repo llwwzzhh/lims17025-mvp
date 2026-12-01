@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api, type Contract, type Customer, type Equipment, type Nonconformity, type RawData, type Report, type Sample, type Task, type Template, type User, label } from './api';
 
-type Section = 'overview' | 'customers' | 'contracts' | 'samples' | 'tasks' | 'equipment' | 'reports' | 'quality' | 'optocouplers';
+type Section = 'overview' | 'customers' | 'contracts' | 'samples' | 'tasks' | 'equipment' | 'reports' | 'quality' | 'impartiality' | 'optocouplers';
 type LoginResponse = { access_token: string; token_type: string };
 
 const sections: { key: Section; title: string; permission?: string }[] = [
@@ -13,6 +13,7 @@ const sections: { key: Section; title: string; permission?: string }[] = [
   { key: 'equipment', title: '设备', permission: 'equipment.read' },
   { key: 'reports', title: '报告', permission: 'reports.read' },
   { key: 'quality', title: '质量管理', permission: 'nonconformities.read' },
+  { key: 'impartiality', title: '公正性风险', permission: 'laboratory.impartiality.read' },
   { key: 'optocouplers', title: '光耦检测', permission: 'ic.read' },
 ];
 
@@ -116,6 +117,7 @@ function App() {
         {section === 'tasks' && <DataTable columns={['任务编号', '样品 ID', '模板 ID', '状态', '创建时间']} rows={tasks.map(x => [x.task_code, String(x.sample_id), String(x.template_id), label(x.status), new Date(x.created_at).toLocaleDateString()])} empty="暂无试验任务" />}
         {section === 'equipment' && <DataTable columns={['设备编号', '设备名称', '状态', '校准到期']} rows={equipment.map(x => [x.equipment_code, x.name, label(x.status), x.calibration_due_at ? new Date(x.calibration_due_at).toLocaleDateString() : '未设置'])} empty="暂无设备" />}
         {section === 'reports' && <DataTable columns={['报告编号', '任务 ID', '版本', '状态', '创建时间']} rows={reports.map(x => [x.report_code, String(x.task_id), `v${x.version}`, label(x.status), new Date(x.created_at).toLocaleDateString()])} empty="暂无报告" />}
+        {section === 'impartiality' && <ImpartialityWorkspace token={token} canManage={can('laboratory.impartiality.manage')} canReview={can('laboratory.impartiality.review')} />}
         {section === 'optocouplers' && <OptocouplerWorkspace token={token} canManage={can('ic.manage')} canExecute={can('ic.execute')} canApproveSpec={can('ic.specifications.approve')} canManageQuality={can('nonconformities.manage')} canCreateReport={can('reports.create')} canReviewReport={can('reports.review')} canApproveReport={can('reports.approve')} />}
         {section === 'quality' && <div className="dashboard-grid">
           <article className="panel">
@@ -894,6 +896,111 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
       <article className="panel opto-panel"><div className="panel-head"><div><h2>FA 案件台账</h2><p>失效现象、根因、纠正措施及状态</p></div></div><DataTable columns={['案件编号','产品 ID','单颗编号','失效现象','失效模式','状态']} rows={faCases.map(x=>[x.case_number,String(x.product_id),x.unit_identifier,x.failure_symptom,x.failure_mode??'—',label(x.status)])} empty="暂无 FA 案件"/></article>
     </>}
     <div className="panel opto-panel"><div className="panel-head"><div><h2>批次追溯</h2><p>产品型号与生产批次关联</p></div></div><DataTable columns={['批次号','产品 ID','数量','阶段','状态']} rows={lots.map(x=>[x.lot_number,String(x.product_id),String(x.quantity),label(x.sample_stage),label(x.status)])} empty="暂无批次" /></div>
+  </div>;
+}
+
+type ImpartialityRiskRow = {
+  id: number; risk_code: string; category: string; activity_scope: string;
+  risk_source: string; risk_description: string; affected_party: string | null;
+  inherent_likelihood: number; inherent_impact: number; existing_controls: string;
+  proposed_actions: string | null; residual_likelihood: number | null; residual_impact: number | null;
+  status: string; owner_user_id: number | null; created_by: number;
+  reviewed_by: number | null; review_decision: string | null; review_notes: string | null;
+  reviewed_at: string | null; created_at: string;
+};
+
+function ImpartialityWorkspace({ token, canManage, canReview }: { token: string; canManage: boolean; canReview: boolean }) {
+  const [items, setItems] = useState<ImpartialityRiskRow[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [form, setForm] = useState({
+    risk_code: '', category: 'customer_relationship', activity_scope: 'Optocoupler testing',
+    risk_source: '', risk_description: '', affected_party: '',
+    inherent_likelihood: '3', inherent_impact: '3', existing_controls: '',
+    proposed_actions: '', owner_user_id: '',
+  });
+  const [review, setReview] = useState({ id: '', decision: 'controlled', residual_likelihood: '1', residual_impact: '1', review_notes: '' });
+  async function load() {
+    try { setItems(await api<ImpartialityRiskRow[]>('/api/laboratory/impartiality-risks', token)); }
+    catch (e) { setError(e instanceof Error ? e.message : '无法加载公正性风险'); }
+  }
+  useEffect(() => { void load(); }, [token]);
+  async function createRisk(event: React.FormEvent) {
+    event.preventDefault(); setBusy(true); setError('');
+    try {
+      await api<ImpartialityRiskRow>('/api/laboratory/impartiality-risks', token, {
+        method: 'POST',
+        body: JSON.stringify({
+          ...form, inherent_likelihood: Number(form.inherent_likelihood),
+          inherent_impact: Number(form.inherent_impact),
+          owner_user_id: form.owner_user_id ? Number(form.owner_user_id) : null,
+        }),
+      });
+      setForm({ risk_code: '', category: 'customer_relationship', activity_scope: 'Optocoupler testing', risk_source: '', risk_description: '', affected_party: '', inherent_likelihood: '3', inherent_impact: '3', existing_controls: '', proposed_actions: '', owner_user_id: '' });
+      await load();
+    } catch (e) { setError(e instanceof Error ? e.message : '创建风险记录失败'); }
+    finally { setBusy(false); }
+  }
+  async function submitReview(event: React.FormEvent) {
+    event.preventDefault(); setBusy(true); setError('');
+    try {
+      await api<ImpartialityRiskRow>(`/api/laboratory/impartiality-risks/${review.id}/review`, token, {
+        method: 'POST',
+        body: JSON.stringify({
+          decision: review.decision,
+          residual_likelihood: Number(review.residual_likelihood),
+          residual_impact: Number(review.residual_impact),
+          review_notes: review.review_notes,
+        }),
+      });
+      setReview({ id: '', decision: 'controlled', residual_likelihood: '1', residual_impact: '1', review_notes: '' });
+      await load();
+    } catch (e) { setError(e instanceof Error ? e.message : '风险评审失败'); }
+    finally { setBusy(false); }
+  }
+  return <div className="dashboard-grid">
+    {error && <div className="error-banner" role="alert">{error}<button onClick={() => setError('')}>关闭</button></div>}
+    <article className="panel opto-form">
+      <h2>实验室公正性风险识别</h2>
+      <p className="muted">围绕独立检测实验室的实际活动识别风险，例如客户压力、经济利益、人员关系、外包活动、咨询关系或结果偏倚。请按本实验室真实情况填写，不要直接照搬示例。</p>
+      <form className="form-grid" onSubmit={createRisk}>
+        <label>风险编号<input required value={form.risk_code} onChange={e=>setForm({...form,risk_code:e.target.value})} placeholder="IMP-001"/></label>
+        <label>风险类别<select value={form.category} onChange={e=>setForm({...form,category:e.target.value})}><option value="customer_relationship">客户关系 / 客户压力</option><option value="financial_interest">经济利益</option><option value="personnel_relationship">人员关系</option><option value="outsourcing">外包活动</option><option value="consultancy">咨询 / 关联服务</option><option value="management_pressure">管理层压力</option><option value="other">其他</option></select></label>
+        <label>涉及实验室活动<input required value={form.activity_scope} onChange={e=>setForm({...form,activity_scope:e.target.value})}/></label>
+        <label>风险来源<input required value={form.risk_source} onChange={e=>setForm({...form,risk_source:e.target.value})}/></label>
+        <label className="wide">风险描述<textarea required rows={3} value={form.risk_description} onChange={e=>setForm({...form,risk_description:e.target.value})}/></label>
+        <label>受影响方（可选）<input value={form.affected_party} onChange={e=>setForm({...form,affected_party:e.target.value})}/></label>
+        <label>责任人用户 ID（可选）<input type="number" min="1" value={form.owner_user_id} onChange={e=>setForm({...form,owner_user_id:e.target.value})}/></label>
+        <label>固有可能性（1–5）<select value={form.inherent_likelihood} onChange={e=>setForm({...form,inherent_likelihood:e.target.value})}>{[1,2,3,4,5].map(v=><option key={v}>{v}</option>)}</select></label>
+        <label>固有影响程度（1–5）<select value={form.inherent_impact} onChange={e=>setForm({...form,inherent_impact:e.target.value})}>{[1,2,3,4,5].map(v=><option key={v}>{v}</option>)}</select></label>
+        <label className="wide">现有控制措施<textarea required rows={3} value={form.existing_controls} onChange={e=>setForm({...form,existing_controls:e.target.value})}/></label>
+        <label className="wide">拟采取的进一步措施<textarea rows={2} value={form.proposed_actions} onChange={e=>setForm({...form,proposed_actions:e.target.value})}/></label>
+        <button className="primary" type="submit" disabled={!canManage || busy}>登记公正性风险</button>
+      </form>
+      {!canManage && <p className="muted">当前账号没有风险登记权限。</p>}
+    </article>
+    <article className="panel">
+      <div className="panel-head"><div><h2>公正性风险台账</h2><p>独立评审、控制措施和残余风险记录</p></div><button className="secondary" onClick={()=>void load()}>刷新</button></div>
+      <DataTable columns={['编号','类别','活动范围','固有分值','残余分值','状态','责任人','审核人']} rows={items.map(x=>[
+        x.risk_code,x.category,x.activity_scope,`${x.inherent_likelihood}×${x.inherent_impact}=${x.inherent_likelihood*x.inherent_impact}`,
+        x.residual_likelihood!==null && x.residual_impact!==null ? `${x.residual_likelihood}×${x.residual_impact}=${x.residual_likelihood*x.residual_impact}` : '待评审',
+        label(x.status),x.owner_user_id?String(x.owner_user_id):'—',x.reviewed_by?String(x.reviewed_by):'—'
+      ])} empty="暂无公正性风险记录"/>
+      {items.map(x=><div className="form-actions" key={x.id}>
+        <span><b>{x.risk_code}</b> · {x.risk_description}</span>
+        {(x.status==='identified' || x.status==='action_required') && canReview && <button className="secondary" onClick={()=>setReview({id:String(x.id),decision:'controlled',residual_likelihood:String(x.residual_likelihood??x.inherent_likelihood),residual_impact:String(x.residual_impact??x.inherent_impact),review_notes:''})}>独立评审</button>}
+      </div>)}
+    </article>
+    {review.id && <article className="panel opto-form">
+      <h2>独立评审：{items.find(x=>String(x.id)===review.id)?.risk_code}</h2>
+      <form className="form-grid" onSubmit={submitReview}>
+        <label>评审结论<select value={review.decision} onChange={e=>setReview({...review,decision:e.target.value})}><option value="controlled">控制措施有效 / 风险受控</option><option value="action_required">需要进一步采取措施</option><option value="accepted">经论证接受残余风险</option></select></label>
+        <label>残余可能性（1–5）<select value={review.residual_likelihood} onChange={e=>setReview({...review,residual_likelihood:e.target.value})}>{[1,2,3,4,5].map(v=><option key={v}>{v}</option>)}</select></label>
+        <label>残余影响程度（1–5）<select value={review.residual_impact} onChange={e=>setReview({...review,residual_impact:e.target.value})}>{[1,2,3,4,5].map(v=><option key={v}>{v}</option>)}</select></label>
+        <label className="wide">独立评审依据与结论<textarea required rows={3} value={review.review_notes} onChange={e=>setReview({...review,review_notes:e.target.value})}/></label>
+        <button className="primary" type="submit" disabled={!canReview || busy}>提交独立评审</button>
+      </form>
+    </article>}
   </div>;
 }
 
