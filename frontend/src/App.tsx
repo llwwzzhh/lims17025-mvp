@@ -9,6 +9,7 @@ type CAPAActionRow = { id:number; nonconformity_id:number; action_type:string; d
 type CAPADueExtensionRow = { id:number; action_id:number; previous_due_at:string; requested_due_at:string; reason:string; evidence_reference:string; status:string; requested_by:number; requested_at:string; reviewed_by:number|null; reviewed_at:string|null; review_notes:string|null };
 type NonconformityEvidenceRow = { id: number; nonconformity_id: number; event_id: number | null; original_filename: string; media_type: string; size_bytes: number; sha256: string; evidence_type: string; description: string | null; uploaded_by: number; uploaded_at: string };
 type CAPAEvidenceLinkRow = { id:number; action_id:number; evidence_id:number; link_type:string; note:string|null; linked_by:number; linked_at:string; original_filename:string; media_type:string; size_bytes:number; sha256:string; evidence_type:string };
+type CAPAReminderRow = { id:number; action_id:number; recipient_id:number; reminder_type:string; due_at_snapshot:string; message:string; created_at:string; read_at:string|null };
 type CAPAEvidenceLinkRow = { id:number; action_id:number; evidence_id:number; link_type:string; note:string|null; linked_by:number; linked_at:string; original_filename:string; media_type:string; size_bytes:number; sha256:string; evidence_type:string };
 
 const sections: { key: Section; title: string; permission?: string }[] = [
@@ -73,6 +74,7 @@ function App() {
   const [capaEvidenceNote, setCapaEvidenceNote] = useState('');
   const [overdueCapa, setOverdueCapa] = useState<CAPAActionRow[]>([]);
   const [pendingCapaExtensions, setPendingCapaExtensions] = useState<CAPADueExtensionRow[]>([]);
+  const [capaReminders, setCapaReminders] = useState<CAPAReminderRow[]>([]);
   const [capaExtensionActionId, setCapaExtensionActionId] = useState('');
   const [capaExtensionDueAt, setCapaExtensionDueAt] = useState('');
   const [capaExtensionReason, setCapaExtensionReason] = useState('');
@@ -119,6 +121,15 @@ function App() {
     return () => { cancelled = true; };
   }, [token, selectedCapaActionId, refresh]);
   useEffect(() => {
+    if (!token) { setCapaReminders([]); return; }
+    let cancelled = false;
+    api<CAPAReminderRow[]>('/api/capa-reminders/mine', token)
+      .then(rows => { if (!cancelled) setCapaReminders(rows); })
+      .catch(() => { if (!cancelled) setCapaReminders([]); });
+    return () => { cancelled = true; };
+  }, [token, refresh]);
+
+  useEffect(() => {
     if (!token) { setOverdueCapa([]); setPendingCapaExtensions([]); return; }
     let cancelled = false;
     Promise.all([
@@ -129,6 +140,25 @@ function App() {
     }).catch(() => { if (!cancelled) { setOverdueCapa([]); setPendingCapaExtensions([]); } });
     return () => { cancelled = true; };
   }, [token, refresh]);
+
+  async function generateCapaReminders() {
+    setBusy(true); setError('');
+    try {
+      const result = await api<{created:number; evaluated_actions:number}>('/api/capa-reminders/sweep', token, {method:'POST'});
+      setCapaReminders(await api<CAPAReminderRow[]>('/api/capa-reminders/mine',token));
+      setError(`提醒扫描完成：检查 ${result.evaluated_actions} 项 CAPA，新增 ${result.created} 条站内提醒。`);
+    } catch(e) { setError(e instanceof Error ? e.message : '提醒生成失败'); }
+    finally { setBusy(false); }
+  }
+
+  async function markCapaReminderRead(id:number) {
+    setBusy(true); setError('');
+    try {
+      await api<CAPAReminderRow>(`/api/capa-reminders/${id}/read`,token,{method:'POST',body:JSON.stringify({read:true})});
+      setCapaReminders(await api<CAPAReminderRow[]>('/api/capa-reminders/mine',token));
+    } catch(e) { setError(e instanceof Error ? e.message : '提醒状态更新失败'); }
+    finally { setBusy(false); }
+  }
 
   async function requestCapaExtension() {
     if (!capaExtensionActionId || !capaExtensionDueAt || capaExtensionReason.trim().length < 10 || capaExtensionEvidence.trim().length < 3) {
@@ -284,6 +314,10 @@ function App() {
             <p className="muted">时间线为追加式记录；原调查、处置及验证历史不会因后续修改而覆盖。</p>
           </article>
           <article className="panel wide"><div className="panel-head"><div><h2>CAPA 逾期跟踪与期限变更审批</h2><p>只统计已批准或已实施且超过当前批准期限的措施；延期必须有理由、证据并经独立人员批准</p></div></div>
+            <div className="panel">
+              <div className="panel-head"><div><h3>我的 CAPA 期限提醒</h3><p>责任人和提出人收到站内提醒；未读提醒可在此确认</p></div><button className="secondary" disabled={busy || !can('nonconformities.manage')} onClick={()=>void generateCapaReminders()}>立即扫描并生成提醒</button></div>
+              <DataTable columns={['CAPA','提醒级别','提醒内容','生成时间','状态','操作']} rows={capaReminders.map(x=>[x.action_id,({due_soon:'提前3天',due_today:'今日到期',overdue:'已逾期'} as Record<string,string>)[x.reminder_type] ?? x.reminder_type,x.message,new Date(x.created_at).toLocaleString(),x.read_at?'已读':'未读',x.read_at?'—':<button className="secondary" disabled={busy} onClick={()=>void markCapaReminderRead(x.id)}>标记已读</button>])} empty="暂无 CAPA 期限提醒"/>
+            </div>
             <DataTable columns={['CAPA编号','不符合项','责任人','当前期限','状态']} rows={overdueCapa.map(x=>[x.id,x.nonconformity_id,x.owner_id,new Date(x.due_at).toLocaleString(),x.status])} empty="当前没有逾期 CAPA" />
             <div className="form-grid">
               <label>CAPA 编号<input value={capaExtensionActionId} onChange={e=>setCapaExtensionActionId(e.target.value)} placeholder="输入措施编号"/></label>
