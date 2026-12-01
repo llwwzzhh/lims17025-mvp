@@ -35,3 +35,25 @@ class LaboratoryImpartialityRisk(Base):
     review_notes: Mapped[str | None] = mapped_column(Text)
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class LaboratoryConfidentialityRecord(Base):
+    __tablename__ = "laboratory_confidentiality_records"
+    __table_args__ = (UniqueConstraint("record_code", name="uq_laboratory_confidentiality_record_code"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    record_code: Mapped[str] = mapped_column(String(80), index=True)
+    record_type: Mapped[str] = mapped_column(String(50), index=True)
+    subject_name: Mapped[str] = mapped_column(String(240))
+    subject_reference: Mapped[str | None] = mapped_column(String(160))
+    information_scope: Mapped[str] = mapped_column(Text)
+    purpose_or_legal_basis: Mapped[str | None] = mapped_column(Text)
+    evidence_reference: Mapped[str] = mapped_column(String(500))
+    effective_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(30), default="draft", index=True)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    review_notes: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
