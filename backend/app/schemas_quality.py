@@ -182,3 +182,50 @@ class AuditView(ORMModel):
     entity_id: str | None
     details: dict[str, Any]
     created_at: datetime
+
+
+class CAPAActionCreate(BaseModel):
+    action_type: str = Field(pattern="^(correction|corrective|preventive)$")
+    description: str = Field(min_length=10, max_length=4000)
+    owner_id: int
+    due_at: datetime
+
+
+class CAPAActionApproval(BaseModel):
+    decision: str = Field(pattern="^(approved|rejected)$")
+    notes: str = Field(min_length=5, max_length=2000)
+
+
+class CAPAActionImplementation(BaseModel):
+    summary: str = Field(min_length=10, max_length=4000)
+    evidence_reference: str = Field(min_length=3, max_length=1000)
+
+
+class CAPAActionVerification(BaseModel):
+    outcome: str = Field(pattern="^(effective|ineffective)$")
+    evidence_reference: str = Field(min_length=3, max_length=1000)
+    notes: str = Field(min_length=10, max_length=4000)
+
+
+class CAPAActionView(ORMModel):
+    id: int
+    nonconformity_id: int
+    action_type: str
+    description: str
+    owner_id: int
+    due_at: datetime
+    status: str
+    proposed_by: int
+    proposed_at: datetime
+    approved_by: int | None
+    approved_at: datetime | None
+    approval_notes: str | None
+    implementation_summary: str | None
+    implementation_evidence: str | None
+    implemented_by: int | None
+    implemented_at: datetime | None
+    verification_outcome: str | None
+    verification_evidence: str | None
+    verification_notes: str | None
+    verified_by: int | None
+    verified_at: datetime | None
