@@ -214,10 +214,10 @@ def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
             source_files[observation["import_batch_id"]] = observation
     if source_files:
         content_flow.extend([Spacer(1, 4*mm), Paragraph("测试系统导出文件来源追溯", heading_style)])
-        source_rows = [[Paragraph(escape(value), body_style) for value in ["导入批次", "原始文件名", "SHA-256"]]]
+        source_rows = [[Paragraph(escape(value), body_style) for value in ["导入批次", "原始文件名", "SHA-256", "映射模板版本"]]]
         for batch_id, observation in sorted(source_files.items()):
-            source_rows.append([Paragraph(escape(str(value or "—")), body_style) for value in [batch_id, observation.get("source_filename"), observation.get("source_file_sha256")]])
-        source_table = Table(source_rows, repeatRows=1, colWidths=[25*mm, 75*mm, 115*mm])
+            source_rows.append([Paragraph(escape(str(value or "—")), body_style) for value in [batch_id, observation.get("source_filename"), observation.get("source_file_sha256"), ((observation.get("source_template") or {}).get("name") or "手工列映射") + ((" v" + str((observation.get("source_template") or {}).get("version"))) if (observation.get("source_template") or {}).get("version") else "")]])
+        source_table = Table(source_rows, repeatRows=1, colWidths=[20*mm, 55*mm, 85*mm, 55*mm])
         source_table.setStyle(TableStyle([("FONTNAME", (0,0), (-1,-1), "STSong-Light"), ("BACKGROUND", (0,0), (-1,0), colors.lightgrey), ("GRID", (0,0), (-1,-1), 0.35, colors.grey), ("VALIGN", (0,0), (-1,-1), "MIDDLE")]))
         content_flow.extend([source_table])
     content_flow.extend([Spacer(1, 5*mm), Paragraph(escape(str(content.get("disclaimer", ""))), body_style)])
@@ -314,6 +314,7 @@ async def create_report(
             "import_batch_id": row.import_batch_id,
             "source_filename": import_batch.original_filename if import_batch else None,
             "source_file_sha256": import_batch.sha256 if import_batch else None,
+            "source_template": import_batch.template_snapshot if import_batch else {},
             "source_file_row": row.source_file_row,
             "measurement_time_basis": row.measurement_time_basis,
             "source_verdict": row.source_verdict,
