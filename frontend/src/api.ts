@@ -37,7 +37,7 @@ export type Nonconformity = {
 };
 
 export const statusLabel: Record<string, string> = {
-  pending: '待评审', received: '新收到', response_review: '待回复审核', response_approved: '回复已批准', response_sent: '已回复客户', pending_extension: '扩项待确认', non_accredited: '非认可项目', accredited: '已认可项目', suspended: '暂停', rejected: '已退回', accepted: '已通过', conditional: '条件接受', quarantined: '隔离待处理', accepted_for_testing: '已接收可检测', custody_transfer_dispatched: '已发出待交接', custody_transfer_accepted: '交接已确认', custody_transfer_rejected: '交接被拒绝', needs_clarification: '需澄清',
+  pending: '待评审', requested: '待审批', returned: '已归还客户', destroyed: '已销毁', disposed: '已处置', received: '新收到', response_review: '待回复审核', response_approved: '回复已批准', response_sent: '已回复客户', pending_extension: '扩项待确认', non_accredited: '非认可项目', accredited: '已认可项目', suspended: '暂停', rejected: '已退回', accepted: '已通过', conditional: '条件接受', quarantined: '隔离待处理', accepted_for_testing: '已接收可检测', custody_transfer_dispatched: '已发出待交接', custody_transfer_accepted: '交接已确认', custody_transfer_rejected: '交接被拒绝', needs_clarification: '需澄清',
   planned: '待执行', in_progress: '进行中', completed: '已完成', reviewed: '已审核', technical_reviewed: '技术审核通过', approved: '已批准', active: '有效', superseded: '已被新版本替代', draft: '草稿',
   open: '开放', investigating: '调查中', action_pending: '待采取措施', effectiveness_check: '效果确认', closed: '已关闭',
   available: '可用', in_use: '使用中', out_of_service: '停用', retired: '退役',
