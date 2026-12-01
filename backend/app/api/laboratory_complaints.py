@@ -92,6 +92,15 @@ class ComplaintResponseDispatch(BaseModel):
         return _clean_required(value) if isinstance(value, str) else value
 
 
+class ComplaintReopen(BaseModel):
+    reason: str = Field(min_length=10, max_length=4000)
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def trim_reason(cls, value):
+        return _clean_required(value) if isinstance(value, str) else value
+
+
 class ComplaintClosure(BaseModel):
     closure_notes: str = Field(min_length=5, max_length=4000)
 
@@ -171,6 +180,13 @@ def _check_complaint_closure(*, status: str, created_by: int, assigned_to: int |
         raise HTTPException(409, "Customer response must be sent before complaint closure")
     if actor_id in {created_by, assigned_to, reviewed_by, sent_by}:
         raise HTTPException(403, "Complaint closure requires an independent person")
+
+
+def _check_complaint_reopen(*, status: str, created_by: int, assigned_to: int | None, reviewed_by: int | None, sent_by: int | None, closed_by: int | None, actor_id: int) -> None:
+    if status != "closed":
+        raise HTTPException(409, "Only a closed complaint can be reopened")
+    if actor_id in {created_by, assigned_to, reviewed_by, sent_by, closed_by}:
+        raise HTTPException(403, "Complaint reopening requires an independent quality authority")
 
 
 def _check_superseded_report_closure(*, report_status: str, deliveries: list, notices: list) -> None:
@@ -397,6 +413,45 @@ async def close_complaint(
     item.closed_by = actor.id
     item.closed_at = datetime.now(timezone.utc)
     await _event(db, item, actor.id, "closed", old, payload.closure_notes)
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.post("/complaints/{complaint_id}/reopen", response_model=ComplaintView)
+async def reopen_complaint(
+    complaint_id: int,
+    payload: ComplaintReopen,
+    actor: Annotated[User, Depends(require_permission("laboratory.complaints.reopen"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    item = await db.get(LaboratoryComplaint, complaint_id)
+    if item is None:
+        raise HTTPException(404, "Complaint not found")
+    _check_complaint_reopen(
+        status=item.status, created_by=item.created_by, assigned_to=item.assigned_to,
+        reviewed_by=item.response_reviewed_by, sent_by=item.response_sent_by,
+        closed_by=item.closed_by, actor_id=actor.id,
+    )
+    old = item.status
+    # Preserve the closed cycle in the immutable event/audit history; clear active-cycle data.
+    item.status = "received"
+    item.assigned_to = None
+    item.investigation_summary = None
+    item.root_cause = None
+    item.corrective_action = None
+    item.proposed_response = None
+    item.response_reviewed_by = None
+    item.response_reviewed_at = None
+    item.response_review_notes = None
+    item.response_sent_by = None
+    item.response_sent_at = None
+    item.response_delivery_method = None
+    item.response_evidence_reference = None
+    item.closure_notes = None
+    item.closed_by = None
+    item.closed_at = None
+    await _event(db, item, actor.id, "reopened", old, payload.reason)
     await db.commit()
     await db.refresh(item)
     return item
