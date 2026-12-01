@@ -30,7 +30,7 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
         self.assertEqual(parsed[0]["errors"], [])
 
     def test_semicolon_csv_supports_decimal_comma(self):
-        source = 'unit_identifier;parameter_code;measured_value;unit;raw_readings\\nU003;VCE;1,42;V;"1,40;1,42;1,43"\\n'.encode("utf-8")
+        source = 'unit_identifier;parameter_code;measured_value;unit;raw_readings\nU003;VCE;1,42;V;"1,40;1,42;1,43"\n'.encode("utf-8")
         headers, rows = _read_export_file("locale.csv", source)
         parsed = _map_export_rows(headers, rows, {})
         self.assertEqual(parsed[0]["measured_value"], 1.42)
