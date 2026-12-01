@@ -93,5 +93,35 @@ class OptocouplerNonconformityTransitionTests(unittest.TestCase):
         _validate_optocoupler_nc_transition(**values)
 
 
+class NonconformityRiskClassificationTests(unittest.TestCase):
+    def test_high_risk_requires_due_date(self):
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_nonconformity_risk(
+                risk_level="high", risk_assessment="Potential customer impact", due_at=None,
+            )
+        self.assertEqual(ctx.exception.status_code, 422)
+
+    def test_critical_risk_requires_substantive_assessment(self):
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_nonconformity_risk(
+                risk_level="critical", risk_assessment="  too short ", due_at=datetime.now(timezone.utc),
+            )
+        self.assertEqual(ctx.exception.status_code, 422)
+
+    def test_high_risk_with_due_date_and_assessment_is_allowed(self):
+        _validate_nonconformity_risk(
+            risk_level="high", risk_assessment="Potential customer impact assessed",
+            due_at=datetime.now(timezone.utc),
+        )
+
+    def test_low_risk_does_not_require_assessment_or_due_date(self):
+        _validate_nonconformity_risk(risk_level="low", risk_assessment=None, due_at=None)
+
+    def test_blank_optional_assessment_is_rejected(self):
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_nonconformity_risk(risk_level="medium", risk_assessment="   ", due_at=None)
+        self.assertEqual(ctx.exception.status_code, 422)
+
+
 if __name__ == "__main__":
     unittest.main()
