@@ -264,6 +264,10 @@ def _validate_import_rows(rows: list[dict[str, Any]], spec: ICOptocouplerSpecifi
             lower, upper = limit.get("lower"), limit.get("upper")
             if lower is None and upper is None:
                 errors.append("批准规格必须至少定义一个上下限")
+            elif any(bound is not None and (isinstance(bound, bool) or not isinstance(bound, (int, float)) or not math.isfinite(bound)) for bound in (lower, upper)):
+                errors.append("批准规格上下限必须是有限数值")
+            elif lower is not None and upper is not None and lower > upper:
+                errors.append("批准规格下限不能大于上限")
             elif isinstance(item.get("measured_value"), (int, float)):
                 if lower is not None and item["measured_value"] < lower:
                     item["verdict"] = "fail"
@@ -328,6 +332,16 @@ async def preview_test_system_export(
     if not isinstance(mapping, dict) or set(mapping) - ALLOWED_MAPPING_FIELDS or any(not isinstance(v, str) or not v.strip() for v in mapping.values()):
         raise HTTPException(422, "列映射必须是允许字段到非空列标题的 JSON 对象")
     headers, source_rows = _read_export_file(filename, data)
+    # Fail fast for missing foreign-key targets; a preview batch must always be traceable to real master data.
+    if await db.get(Sample, sample_id) is None or await db.get(ICProduct, product_id) is None:
+        raise HTTPException(404, "客户样品或实验室产品目录不存在")
+    if await db.get(Equipment, equipment_id) is None or await db.get(ControlledDocument, method_document_id) is None:
+        raise HTTPException(404, "检测设备或受控检测方法不存在")
+    if await db.scalar(select(ICOptocouplerSpecification.id).where(
+        ICOptocouplerSpecification.product_id == product_id,
+        ICOptocouplerSpecification.specification_revision == specification_revision.strip(),
+    )) is None:
+        raise HTTPException(404, "指定产品规格版本不存在")
     rows = _map_export_rows(headers, source_rows, {**DEFAULT_MAPPING, **mapping})
     prior = await db.scalar(select(LaboratoryOptocouplerImportBatch.id).where(
         LaboratoryOptocouplerImportBatch.sha256 == hashlib.sha256(data).hexdigest(),
