@@ -128,6 +128,16 @@ def _parse_conditions(value: Any, row: dict[str, Any]) -> dict[str, Any]:
                 conditions[key] = float(row[key])
             except (TypeError, ValueError) as exc:
                 raise ValueError(f"{key} 必须是数字") from exc
+    def check_finite(value: Any, path: str = "test_conditions") -> None:
+        if isinstance(value, float) and not math.isfinite(value):
+            raise ValueError(f"{path} 中不能包含 NaN 或无穷大")
+        if isinstance(value, dict):
+            for child_key, child_value in value.items():
+                check_finite(child_value, f"{path}.{child_key}")
+        elif isinstance(value, list):
+            for index, child_value in enumerate(value):
+                check_finite(child_value, f"{path}[{index}]")
+    check_finite(conditions)
     return conditions
 
 
