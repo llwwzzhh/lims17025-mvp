@@ -115,3 +115,30 @@ class SystemValidationRecord(Base):
     approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     performed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class CAPAAction(Base):
+    """Controlled corrective/preventive action with independent approval and verification."""
+    __tablename__ = "capa_actions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    nonconformity_id: Mapped[int] = mapped_column(ForeignKey("nonconformities.id", ondelete="RESTRICT"), index=True)
+    action_type: Mapped[str] = mapped_column(String(20), index=True)
+    description: Mapped[str] = mapped_column(Text)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    status: Mapped[str] = mapped_column(String(20), default="proposed", index=True)
+    proposed_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    proposed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    approval_notes: Mapped[str | None] = mapped_column(Text)
+    implementation_summary: Mapped[str | None] = mapped_column(Text)
+    implementation_evidence: Mapped[str | None] = mapped_column(String(1000))
+    implemented_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    implemented_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    verification_outcome: Mapped[str | None] = mapped_column(String(20))
+    verification_evidence: Mapped[str | None] = mapped_column(String(1000))
+    verification_notes: Mapped[str | None] = mapped_column(Text)
+    verified_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
