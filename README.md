@@ -106,3 +106,8 @@ For accepted laboratory samples, staff can create traceable aliquots with a uniq
 ### Sample retention plans and due-date monitoring
 
 Sample and approved aliquot retention plans record a deadline, storage location, storage conditions, responsible staff member, and documented reason/contractual basis. Plans are versioned: changes create a new draft revision, an independent reviewer approves it, and only then is the previous active revision superseded. The system rechecks that the parent sample remains accepted, the retention deadline is still in the future, and the responsible person is active. The due register lists active plans that are overdue or due within the next 30 days. The reminder is an in-system register; external notifications/scheduled delivery are not implied.
+
+
+### Customer sample return and destruction
+
+A sample or an approved aliquot can be returned to the customer or destroyed only through a controlled disposition record. Every request includes the reason and a customer authorization reference. Return requests record the recipient; destruction requests record the approved destruction method and a designated witness. Requester, approver, and completion operator are separated; the destruction witness must also be independent. Actual completion requires a receipt/destruction evidence reference. The system blocks disposition while test tasks remain open; whole-sample disposition also requires all prepared aliquots to have been separately returned or disposed. Completion updates the aliquot or sample lifecycle state and writes sample timeline and audit evidence.
