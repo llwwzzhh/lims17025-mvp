@@ -30,7 +30,7 @@ async def review_limit(limit_id:int,payload:EnvironmentalLimitReview,actor:Annot
  if item is None:raise HTTPException(404,"Environmental limit not found")
  if item.status!="draft":raise HTTPException(409,"Only draft limits can be reviewed")
  if actor.id==item.created_by:raise HTTPException(403,"Limit author cannot independently approve the limit")
- item.status=payload.status;item.reviewed_by=actor.id;item.reviewed_at=datetime.now(timezone.utc)
+ item.status=payload.status;item.reviewed_by=actor.id;item.reviewed_at=datetime.now(timezone.utc);item.review_conclusion=payload.conclusion
  await write_audit(db,actor_user_id=actor.id,action="laboratory.environment.limit.review",entity_type="environmental_limit",entity_id=str(item.id),details={"status":item.status,"conclusion":payload.conclusion})
  await db.commit();await db.refresh(item);return item
 @router.post("/readings",response_model=EnvironmentalReadingView,status_code=201)
