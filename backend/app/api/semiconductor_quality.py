@@ -576,14 +576,14 @@ async def list_failure_cases(_: Annotated[User, Depends(require_permission("ic.r
 
 _ALLOWED_FA_UPLOADS = {
     ".pdf": ("application/pdf", b"%PDF-"),
-    ".png": ("image/png", b"\\x89PNG\\r\\n\\x1a\\n"),
-    ".jpg": ("image/jpeg", b"\\xff\\xd8\\xff"),
-    ".jpeg": ("image/jpeg", b"\\xff\\xd8\\xff"),
+    ".png": ("image/png", bytes.fromhex("89504e470d0a1a0a")),
+    ".jpg": ("image/jpeg", bytes.fromhex("ffd8ff")),
+    ".jpeg": ("image/jpeg", bytes.fromhex("ffd8ff")),
 }
 
 
 def _safe_attachment_name(filename: str | None) -> str:
-    name = Path(filename or "attachment").name.replace("\\r", "").replace("\\n", "").strip()
+    name = Path(filename or "attachment").name.replace(chr(13), "").replace(chr(10), "").strip()
     if not name or len(name) > 255 or name in {".", ".."}:
         raise HTTPException(422, "Invalid attachment filename")
     return name
