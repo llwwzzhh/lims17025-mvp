@@ -107,9 +107,13 @@ class ICPackageInspection(Base):
     defect_code: Mapped[str | None] = mapped_column(String(60))
     evidence_reference: Mapped[str | None] = mapped_column(String(500))
     inspection_data: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    method_document_id: Mapped[int] = mapped_column(ForeignKey("controlled_documents.id"))
+    method_version: Mapped[str] = mapped_column(String(40))
+    equipment_id: Mapped[int | None] = mapped_column(ForeignKey("equipment.id"))
     inspected_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     inspected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     disposition: Mapped[str] = mapped_column(String(30), default="pending")
+    nonconformity_id: Mapped[int | None] = mapped_column(ForeignKey("nonconformities.id"))
 
 
 class ICFailureAnalysisCase(Base):
