@@ -579,6 +579,13 @@ async def preview_test_system_export(
             raise HTTPException(422, "复测原因至少填写 10 个字符")
         if len(rows) != 1 or (rows[0].get("unit_identifier"), rows[0].get("parameter_code")) != (retest_target.unit_identifier, retest_target.parameter_code):
             raise HTTPException(422, "复测导入文件必须且只能包含与首次失败记录相同单颗编号、检测参数的一条结果")
+        if rows[0].get("measured_at"):
+            retest_time = datetime.fromisoformat(rows[0]["measured_at"])
+            original_time = retest_target.measured_at
+            if original_time.tzinfo is None:
+                original_time = original_time.replace(tzinfo=timezone.utc)
+            if retest_time < original_time:
+                raise HTTPException(422, "复测测试时间不能早于首次失败记录时间")
     elif retest_reason and retest_reason.strip():
         raise HTTPException(422, "填写复测原因时必须同时指定首次失败记录")
     prior = await db.scalar(select(LaboratoryOptocouplerImportBatch.id).where(
@@ -688,6 +695,14 @@ async def commit_import_batch(
     if batch.invalid_count or batch.valid_count != batch.row_count:
         raise HTTPException(409, "批次存在校验失败行，必须先修正源文件并重新预览")
     sample, _, _, _, spec = await _validate_batch_context(db, batch, actor)
+    prior_committed_file = await db.scalar(select(LaboratoryOptocouplerImportBatch.id).where(
+        LaboratoryOptocouplerImportBatch.sample_id == batch.sample_id,
+        LaboratoryOptocouplerImportBatch.sha256 == batch.sha256,
+        LaboratoryOptocouplerImportBatch.status == "committed",
+        LaboratoryOptocouplerImportBatch.id != batch.id,
+    ))
+    if prior_committed_file is not None:
+        raise HTTPException(409, "该原始文件已对当前样品成功导入，禁止通过其他预览批次重复提交")
     retest_target = None
     retest_target_key = None
     if batch.retest_of_record_id is not None:
