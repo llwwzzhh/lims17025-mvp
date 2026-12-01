@@ -24,7 +24,7 @@ from app.core.security import require_permission
 from app.db import get_db
 from app.models.core import Contract, Customer, Equipment, Sample, ControlledDocument
 from app.models.identity import User
-from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerDataCorrection, LaboratoryOptocouplerReportNotice
+from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerDataCorrection, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerImportBatch
 from app.models.laboratory_complaints import LaboratoryComplaint
 from app.models.semiconductor import ICProduct
 
@@ -288,12 +288,17 @@ async def create_report(
     for row in records:
         method = await db.get(ControlledDocument, row.method_document_id)
         equipment = await db.get(Equipment, row.equipment_id)
+        import_batch = await db.get(LaboratoryOptocouplerImportBatch, row.import_batch_id) if row.import_batch_id else None
         observations.append({
             "record_id": row.id,
             "unit_identifier": row.unit_identifier,
             "parameter_code": row.parameter_code,
             "measured_value": row.measured_value,
             "raw_readings": row.raw_readings or [],
+            "import_batch_id": row.import_batch_id,
+            "source_filename": import_batch.original_filename if import_batch else None,
+            "source_file_sha256": import_batch.sha256 if import_batch else None,
+            "source_file_row": None,
             "unit": row.unit,
             "lower_limit": row.lower_limit,
             "upper_limit": row.upper_limit,
