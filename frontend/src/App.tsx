@@ -1108,7 +1108,7 @@ type ContractReviewItem = {
   created_by: number; created_at: string;
 };
 
-function ContractReviewWorkspace({ token, canReview, contracts, onReviewed }: { token: string; canReview: boolean; contracts: ContractReviewItem[]; onReviewed: () => void }) {
+function ContractReviewWorkspace({ token, canReview, contracts, onReviewed }: { token: string; canReview: boolean; contracts: Contract[]; onReviewed: () => void }) {
   const [selected, setSelected] = useState('');
   const [decision, setDecision] = useState('accepted');
   const [notes, setNotes] = useState('');
