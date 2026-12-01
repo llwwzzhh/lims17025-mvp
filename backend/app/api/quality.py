@@ -38,6 +38,18 @@ def _normalize_capa_datetime(value: datetime) -> datetime:
     return value.astimezone(timezone.utc)
 
 
+def _classify_capa_reminder(*, due_at: datetime, now: datetime) -> str | None:
+    due = _normalize_capa_datetime(due_at)
+    current = _normalize_capa_datetime(now)
+    if due.date() < current.date():
+        return "overdue"
+    if due.date() == current.date():
+        return "due_today"
+    if due <= current + timedelta(days=3):
+        return "due_soon"
+    return None
+
+
 def _check_capa_extension_reviewer(*, requested_by: int, action_owner_id: int, action_proposed_by: int, actor_id: int) -> None:
     if actor_id in {requested_by, action_owner_id, action_proposed_by}:
         raise HTTPException(403, "Extension requester, CAPA owner, and CAPA proposer cannot review the extension")
@@ -828,14 +840,12 @@ async def generate_capa_reminders(
     created = 0
     for action in actions:
         due = _normalize_capa_datetime(action.due_at)
-        if due.date() < today:
-            reminder_type = "overdue"
+        reminder_type = _classify_capa_reminder(due_at=due, now=now)
+        if reminder_type == "overdue":
             message = f"CAPA #{action.id} 已逾期，请责任人尽快更新处理进展"
-        elif due.date() == today:
-            reminder_type = "due_today"
+        elif reminder_type == "due_today":
             message = f"CAPA #{action.id} 今日到期，请按期完成并提交证据"
-        elif due <= now + timedelta(days=3):
-            reminder_type = "due_soon"
+        elif reminder_type == "due_soon":
             message = f"CAPA #{action.id} 将于 {due.date().isoformat()} 到期，请提前安排"
         else:
             continue
