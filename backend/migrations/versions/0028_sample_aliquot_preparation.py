@@ -27,7 +27,6 @@ def upgrade() -> None:
             sa.Column("prepared_at", sa.DateTime(timezone=True), nullable=False),
             sa.Column("approved_by", sa.Integer(), sa.ForeignKey("users.id"), nullable=True),
             sa.Column("approved_at", sa.DateTime(timezone=True), nullable=True),
-            sa.UniqueConstraint("aliquot_code", name="uq_sample_aliquots_aliquot_code"),
         )
         op.create_index("ix_sample_aliquots_sample_id", "sample_aliquots", ["sample_id"])
         op.create_index("ix_sample_aliquots_aliquot_code", "sample_aliquots", ["aliquot_code"], unique=True)
