@@ -28,7 +28,7 @@ from app.api.semiconductor_quality import (
 class SemiconductorQualityValidationTests(unittest.TestCase):
     def test_package_inspection_requires_trimmed_method_and_inspection_fields(self):
         payload = PackageInspectionCreate(
-            product_id=1, lot_id=2, unit_identifier="  U001  ",
+            product_id=1, lot_id=2, profile_id=9, unit_identifier="  U001  ",
             package_type=" DIP ", inspection_item=" Lead coplanarity ",
             result="pass", method_document_id=3, method_version=" A.1 ",
             inspection_data={"coplanarity_um": 12.5},
@@ -39,7 +39,7 @@ class SemiconductorQualityValidationTests(unittest.TestCase):
         self.assertEqual(payload.method_version, "A.1")
         for field in ("unit_identifier", "package_type", "inspection_item", "method_version"):
             values = {
-                "product_id": 1, "lot_id": 2, "unit_identifier": "U001",
+                "product_id": 1, "lot_id": 2, "profile_id": 9, "unit_identifier": "U001",
                 "package_type": "DIP", "inspection_item": "Visual",
                 "result": "pass", "method_document_id": 3, "method_version": "A",
             }
@@ -48,7 +48,7 @@ class SemiconductorQualityValidationTests(unittest.TestCase):
                 PackageInspectionCreate(**values)
 
     def test_package_inspection_rejects_invalid_result_and_disposition(self):
-        base = dict(product_id=1, lot_id=2, unit_identifier="U001", package_type="DIP",
+        base = dict(product_id=1, lot_id=2, profile_id=9, unit_identifier="U001", package_type="DIP",
                     inspection_item="Visual", method_document_id=3, method_version="A")
         with self.assertRaises(ValidationError):
             PackageInspectionCreate(**base, result="unknown")
@@ -146,7 +146,7 @@ class SemiconductorQualityValidationTests(unittest.TestCase):
             )
 
     def test_failed_package_inspection_cannot_be_accepted(self):
-        base = dict(product_id=1, lot_id=2, unit_identifier="U1", package_type="DIP-4", inspection_item="Visual", result="fail", method_document_id=3, method_version="A")
+        base = dict(product_id=1, lot_id=2, profile_id=9, unit_identifier="U1", package_type="DIP-4", inspection_item="Visual", result="fail", method_document_id=3, method_version="A")
         for disposition in ("accept", "use_as_is"):
             with self.subTest(disposition=disposition), self.assertRaises(ValidationError):
                 PackageInspectionCreate(**base, disposition=disposition)
