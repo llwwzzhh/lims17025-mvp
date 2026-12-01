@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { api, type Contract, type Customer, type Equipment, type Nonconformity, type RawData, type Report, type Sample, type Task, type Template, type User, type SampleCustodyTransfer, label } from './api';
+import { api, type Contract, type Customer, type Equipment, type Nonconformity, type RawData, type Report, type Sample, type Task, type Template, type User, type SampleCustodyTransfer, type SampleCustodian, label } from './api';
 
 type Section = 'overview' | 'customers' | 'contracts' | 'samples' | 'tasks' | 'equipment' | 'reports' | 'quality' | 'impartiality' | 'confidentiality' | 'optocouplers';
 type LoginResponse = { access_token: string; token_type: string };
@@ -1167,6 +1167,7 @@ function SampleReceiptWorkspace({ token, canManage, samples, userId, onReviewed 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [transfers, setTransfers] = useState<SampleCustodyTransfer[]>([]);
+  const [custodians, setCustodians] = useState<SampleCustodian[]>([]);
   const [fromLocation, setFromLocation] = useState('');
   const [toLocation, setToLocation] = useState('');
   const [recipientId, setRecipientId] = useState('');
@@ -1176,6 +1177,9 @@ function SampleReceiptWorkspace({ token, canManage, samples, userId, onReviewed 
   const [transferDecision, setTransferDecision] = useState<'accepted'|'rejected'>('accepted');
   const [transferNotes, setTransferNotes] = useState('');
   const selected = samples.find(x=>String(x.id)===sampleId);
+  useEffect(() => {
+    if (canManage) api<SampleCustodian[]>('/api/sample-custodians',token).then(setCustodians).catch(()=>setCustodians([]));
+  }, [token, canManage]);
   useEffect(() => {
     if (!sampleId) { setTransfers([]); return; }
     api<SampleCustodyTransfer[]>('/api/samples/'+sampleId+'/custody-transfers',token)
@@ -1270,7 +1274,7 @@ function SampleReceiptWorkspace({ token, canManage, samples, userId, onReviewed 
         <form className="form-grid" onSubmit={dispatchCustody}>
           <label>发出位置<input required maxLength={200} value={fromLocation} onChange={e=>setFromLocation(e.target.value)} placeholder="如：样品接收区 A 柜"/></label>
           <label>目标位置<input required maxLength={200} value={toLocation} onChange={e=>setToLocation(e.target.value)} placeholder="如：可靠性实验室 2 号柜"/></label>
-          <label>指定接收人用户 ID<input required type="number" min="1" value={recipientId} onChange={e=>setRecipientId(e.target.value)} placeholder="填写实验室用户 ID"/></label>
+          <label>指定接收人<select required value={recipientId} onChange={e=>setRecipientId(e.target.value)}><option value="">选择实验室接收人员</option>{custodians.filter(x=>x.id!==userId).map(x=><option key={x.id} value={x.id}>{x.full_name}（{x.username}）</option>)}</select></label>
           <label className="wide">发出时样品状态<textarea required rows={2} maxLength={2000} value={dispatchCondition} onChange={e=>setDispatchCondition(e.target.value)} placeholder="记录数量、包装、封签、ESD 防护、样品外观及附件"/></label>
           <button className="primary" type="submit" disabled={!canManage || busy || !fromLocation.trim() || !toLocation.trim() || !recipientId || Number(recipientId)===userId || !dispatchCondition.trim()}>发起双人交接</button>
         </form>
