@@ -113,7 +113,7 @@ function App() {
         {busy && <div className="loading">正在载入实验室记录…</div>}
         {section === 'overview' && <><div className="stats-grid">{stats.map(x => <article className="stat-card" key={x.title}><div className={`stat-icon ${x.color}`} /><p>{x.title}</p><strong>{x.value}</strong></article>)}</div><div className="dashboard-grid"><article className="panel"><div className="panel-head"><div><h2>近期任务</h2><p>检测执行状态</p></div>{can('tasks.read') && <button className="text-button" onClick={() => setSection('tasks')}>查看全部 →</button>}</div><DataTable columns={['任务编号', '样品', '状态', '创建时间']} rows={tasks.slice(0, 5).map(x => [x.task_code, String(x.sample_id), label(x.status), new Date(x.created_at).toLocaleDateString()])} empty="暂无任务记录" /></article><article className="panel"><div className="panel-head"><div><h2>待关注事项</h2><p>质量管理提示</p></div></div><div className="attention-list"><div><span className="attention-icon amber">!</span><p><b>{contracts.filter(x => x.review_status === 'pending').length} 份合同待评审</b><small>通过评审后方可登记样品</small></p></div><div><span className="attention-icon rose">!</span><p><b>{ncs.filter(x => x.status !== 'closed').length} 个开放不符合项</b><small>需跟进调查与纠正措施</small></p></div><div><span className="attention-icon mint">✓</span><p><b>{equipment.filter(x => x.status === 'available').length} 台设备可用</b><small>创建任务前请核对校准有效期</small></p></div></div></article></div></>}
         {section === 'customers' && <DataTable columns={['客户编号', '客户名称', '联系人', '邮箱', '电话']} rows={customers.map(x => [x.customer_code, x.name, x.contact_name ?? '—', x.email ?? '—', x.phone ?? '—'])} empty="暂无客户，请创建一条记录" />}
-        {section === 'contracts' && <DataTable columns={['合同编号', '客户 ID', '检测范围', '评审状态', '创建时间']} rows={contracts.map(x => [x.contract_code, String(x.customer_id), x.scope, label(x.review_status), new Date(x.created_at).toLocaleDateString()])} empty="暂无合同记录" />}
+        {section === 'contracts' && <ContractReviewWorkspace token={token} canReview={can('contracts.review')} contracts={contracts} />}
         {section === 'samples' && <DataTable columns={['样品编号', '型号', '数量', '合同 ID', '状态', '接收时间']} rows={samples.map(x => [x.sample_code, x.model, String(x.quantity), String(x.contract_id), label(x.status), new Date(x.received_at).toLocaleDateString()])} empty="暂无样品记录" />}
         {section === 'tasks' && <DataTable columns={['任务编号', '样品 ID', '模板 ID', '状态', '创建时间']} rows={tasks.map(x => [x.task_code, String(x.sample_id), String(x.template_id), label(x.status), new Date(x.created_at).toLocaleDateString()])} empty="暂无试验任务" />}
         {section === 'equipment' && <DataTable columns={['设备编号', '设备名称', '状态', '校准到期']} rows={equipment.map(x => [x.equipment_code, x.name, label(x.status), x.calibration_due_at ? new Date(x.calibration_due_at).toLocaleDateString() : '未设置'])} empty="暂无设备" />}
@@ -1086,6 +1086,70 @@ function ConfidentialityWorkspace({ token, canManage, canReview }: { token: stri
         <span><b>{x.record_code}</b> · {x.subject_name}</span>
         {canReview && <><button className="secondary" disabled={busy} onClick={()=>reviewRecord(x,'approved')}>独立批准</button><button disabled={busy} onClick={()=>reviewRecord(x,'rejected')}>退回</button></>}
       </div>)}
+    </article>
+  </div>;
+}
+
+const contractReviewChecks = [
+  ['scope_defined', '检测范围、项目和样品数量/批次已明确'],
+  ['method_and_version_available', '适用检测方法及受控版本可获得且适用'],
+  ['personnel_authorized', '拟安排人员具备当前有效的项目授权'],
+  ['equipment_and_calibration_available', '所需设备可用，校准/核查状态满足要求'],
+  ['sample_requirements_defined', '样品数量、状态、制备及留样要求已明确'],
+  ['decision_rule_agreed', '符合性声明及判定规则已与客户约定（如适用）'],
+  ['subcontracting_addressed', '分包需求、能力和客户告知/批准已处理（如适用）'],
+  ['turnaround_agreed', '周期、交付物和报告语言/格式已确认'],
+  ['deviations_and_customer_requirements_recorded', '偏离、特殊要求和沟通记录已登记'],
+] as const;
+
+type ContractReviewItem = {
+  id: number; contract_code: string; customer_id: number; scope: string;
+  review_status: string; review_notes: string | null; review_checklist: Record<string, boolean>;
+  created_by: number; created_at: string;
+};
+
+function ContractReviewWorkspace({ token, canReview, contracts }: { token: string; canReview: boolean; contracts: ContractReviewItem[] }) {
+  const [selected, setSelected] = useState('');
+  const [decision, setDecision] = useState('accepted');
+  const [notes, setNotes] = useState('');
+  const [checks, setChecks] = useState<Record<string, boolean>>({});
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const pending = contracts.filter(x => x.review_status === 'pending' || x.review_status === 'needs_clarification');
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!selected) return;
+    setBusy(true); setError('');
+    try {
+      await api<ContractReviewItem>(`/api/contracts/${selected}/review`, token, {
+        method: 'POST',
+        body: JSON.stringify({status: decision, notes, checklist: checks}),
+      });
+      setSelected(''); setNotes(''); setChecks({});
+      window.location.reload();
+    } catch (e) { setError(e instanceof Error ? e.message : '合同评审提交失败'); }
+    finally { setBusy(false); }
+  }
+  return <div className="dashboard-grid">
+    <article className="panel">
+      <div className="panel-head"><div><h2>委托合同与技术评审</h2><p>独立检测实验室受理前确认能力、方法、资源和客户要求</p></div></div>
+      <DataTable columns={['合同编号','客户 ID','委托检测范围','评审状态','创建时间']} rows={contracts.map(x=>[x.contract_code,String(x.customer_id),x.scope,label(x.review_status),new Date(x.created_at).toLocaleDateString()])} empty="暂无合同记录"/>
+      <p className="muted">只有完成适用性评审的合同才能用于登记样品。评审人必须独立于合同创建人。客户或合同有重大变更时，应重新评审并保留变更沟通证据。</p>
+    </article>
+    <article className="panel opto-form">
+      <h2>合同受理评审清单</h2>
+      {error && <p className="error" role="alert">{error}</p>}
+      {!canReview && <p className="muted">当前账号没有合同评审权限。</p>}
+      <form className="form-grid" onSubmit={submit}>
+        <label className="wide">选择待评审合同<select required value={selected} onChange={e=>{setSelected(e.target.value);setChecks({});setNotes('');}}><option value="">请选择合同</option>{pending.map(x=><option key={x.id} value={x.id}>{x.contract_code} · {x.scope.slice(0,90)}</option>)}</select></label>
+        <div className="wide">
+          <p><b>评审项目</b></p>
+          {contractReviewChecks.map(([key,title])=><label key={key} className="check-row"><input type="checkbox" checked={checks[key]===true} onChange={e=>setChecks({...checks,[key]:e.target.checked})}/>{title}</label>)}
+        </div>
+        <label>评审结论<select value={decision} onChange={e=>setDecision(e.target.value)}><option value="accepted">接受委托</option><option value="needs_clarification">待客户澄清</option><option value="rejected">不接受委托</option></select></label>
+        <label className="wide">评审意见 / 与客户沟通记录<textarea rows={3} value={notes} onChange={e=>setNotes(e.target.value)} placeholder="记录能力边界、方法适用性、偏离/特殊要求、客户确认等"/></label>
+        <button className="primary" type="submit" disabled={!canReview || busy || !selected || !notes.trim() || (decision==='accepted' && contractReviewChecks.some(([key])=>checks[key]!==true))}>{busy?'提交中…':'提交合同评审'}</button>
+      </form>
     </article>
   </div>;
 }
