@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { api, type Contract, type Customer, type Equipment, type Nonconformity, type RawData, type Report, type Sample, type Task, type Template, type User, type SampleCustodyTransfer, type SampleCustodian, type SampleAliquot, type SamplePreparationMethod, type SampleRetentionPlan, type LaboratoryTechnicalScope, label } from './api';
+import { api, type Contract, type Customer, type Equipment, type Nonconformity, type RawData, type Report, type Sample, type Task, type Template, type User, type SampleCustodyTransfer, type SampleCustodian, type SampleAliquot, type SamplePreparationMethod, type SampleRetentionPlan, type LaboratoryTechnicalScope, type LaboratoryComplaint, label } from './api';
 
-type Section = 'overview' | 'customers' | 'contracts' | 'samples' | 'tasks' | 'equipment' | 'reports' | 'quality' | 'impartiality' | 'confidentiality' | 'scope' | 'optocouplers';
+type Section = 'overview' | 'customers' | 'contracts' | 'samples' | 'tasks' | 'equipment' | 'reports' | 'quality' | 'impartiality' | 'confidentiality' | 'scope' | 'complaints' | 'optocouplers';
 type LoginResponse = { access_token: string; token_type: string };
 
 const sections: { key: Section; title: string; permission?: string }[] = [
@@ -16,6 +16,7 @@ const sections: { key: Section; title: string; permission?: string }[] = [
   { key: 'impartiality', title: '公正性风险', permission: 'laboratory.impartiality.read' },
   { key: 'confidentiality', title: '保密管理', permission: 'laboratory.confidentiality.read' },
   { key: 'scope', title: '检测能力范围', permission: 'laboratory.scope.read' },
+  { key: 'complaints', title: '客户投诉与申诉', permission: 'laboratory.complaints.read' },
   { key: 'optocouplers', title: '光耦检测', permission: 'ic.read' },
 ];
 
@@ -122,6 +123,7 @@ function App() {
         {section === 'impartiality' && <ImpartialityWorkspace token={token} canManage={can('laboratory.impartiality.manage')} canReview={can('laboratory.impartiality.review')} />}
         {section === 'confidentiality' && <ConfidentialityWorkspace token={token} canManage={can('laboratory.confidentiality.manage')} canReview={can('laboratory.confidentiality.review')} />}
         {section === 'scope' && <LaboratoryTechnicalScopeWorkspace token={token} canManage={can('laboratory.scope.manage')} canApprove={can('laboratory.scope.approve')} />}
+        {section === 'complaints' && <LaboratoryComplaintWorkspace token={token} customers={customers} samples={samples} userId={user.id} canManage={can('laboratory.complaints.manage')} canInvestigate={can('laboratory.complaints.investigate')} canReview={can('laboratory.complaints.review')} canClose={can('laboratory.complaints.close')} />}
         {section === 'optocouplers' && <OptocouplerWorkspace token={token} canManage={can('ic.manage')} canExecute={can('ic.execute')} canApproveSpec={can('ic.specifications.approve')} canManageQuality={can('nonconformities.manage')} canCreateReport={can('reports.create')} canReviewReport={can('reports.review')} canApproveReport={can('reports.approve')} />}
         {section === 'quality' && <div className="dashboard-grid">
           <article className="panel">
@@ -1487,6 +1489,84 @@ function LaboratoryTechnicalScopeWorkspace({token,canManage,canApprove}:{token:s
     </article>
 
 
+  </div>;
+}
+
+
+function LaboratoryComplaintWorkspace({token,customers,samples,userId,canManage,canInvestigate,canReview,canClose}:{token:string;customers:Customer[];samples:Sample[];userId:number;canManage:boolean;canInvestigate:boolean;canReview:boolean;canClose:boolean}){
+  const now=new Date().toISOString().slice(0,16);
+  const [items,setItems]=useState<LaboratoryComplaint[]>([]);
+  const [code,setCode]=useState('');const [customerId,setCustomerId]=useState('');const [sampleId,setSampleId]=useState('');
+  const [reportId,setReportId]=useState('');const [source,setSource]=useState('customer');const [subject,setSubject]=useState('');
+  const [description,setDescription]=useState('');const [receivedAt,setReceivedAt]=useState(now);
+  const [selectedId,setSelectedId]=useState('');const [assignee,setAssignee]=useState('');
+  const [investigation,setInvestigation]=useState({investigation_summary:'',root_cause:'',corrective_action:'',proposed_response:''});
+  const [reviewNotes,setReviewNotes]=useState('');const [delivery,setDelivery]=useState('email');const [evidence,setEvidence]=useState('');
+  const [dispatchNotes,setDispatchNotes]=useState('');const [closureNotes,setClosureNotes]=useState('');
+  const [busy,setBusy]=useState(false);const [error,setError]=useState('');
+  const selected=items.find(x=>String(x.id)===selectedId);
+  async function load(){setItems(await api<LaboratoryComplaint[]>('/api/laboratory/complaints',token));}
+  useEffect(()=>{void load().catch(e=>setError(e instanceof Error?e.message:'加载投诉台账失败'));},[token]);
+  async function create(event:React.FormEvent){event.preventDefault();setBusy(true);setError('');try{
+    await api<LaboratoryComplaint>('/api/laboratory/complaints',token,{method:'POST',body:JSON.stringify({
+      complaint_code:code,customer_id:Number(customerId),sample_id:sampleId?Number(sampleId):null,
+      report_id:reportId?Number(reportId):null,source,subject,description,received_at:new Date(receivedAt).toISOString(),
+    })});setCode('');setSubject('');setDescription('');setSampleId('');setReportId('');await load();
+  }catch(e){setError(e instanceof Error?e.message:'登记投诉失败');}finally{setBusy(false);}}
+  async function action(path:string,body:unknown){if(!selected)return;setBusy(true);setError('');try{
+    await api<LaboratoryComplaint>('/api/laboratory/complaints/'+selected.id+'/'+path,token,{method:'POST',body:JSON.stringify(body)});
+    await load();
+  }catch(e){setError(e instanceof Error?e.message:'投诉流程操作失败');}finally{setBusy(false);}}
+  return <div className="dashboard-grid">
+    {error&&<div className="error-banner wide" role="alert">{error}<button onClick={()=>setError('')}>关闭</button></div>}
+    <article className="panel opto-form"><h2>登记客户投诉 / 检测申诉</h2>
+      <p className="muted">适用于客户对检测过程、样品处理、报告内容或服务提出的投诉/申诉。投诉登记、调查、回复审核、客户回复和关闭分岗留痕。</p>
+      <form className="form-grid" onSubmit={create}>
+        <label>投诉编号<input required value={code} onChange={e=>setCode(e.target.value)} placeholder="CMP-2026-001"/></label>
+        <label>客户<select required value={customerId} onChange={e=>{setCustomerId(e.target.value);setSampleId('');}}><option value="">选择客户</option>{customers.map(x=><option key={x.id} value={x.id}>{x.customer_code} · {x.name}</option>)}</select></label>
+        <label>关联样品（可选）<select value={sampleId} onChange={e=>setSampleId(e.target.value)}><option value="">不关联样品</option>{samples.filter(x=>!customerId||x.customer_id===Number(customerId)).map(x=><option key={x.id} value={x.id}>{x.sample_code} · {x.model}</option>)}</select></label>
+        <label>关联报告 ID（可选）<input type="number" min="1" value={reportId} onChange={e=>setReportId(e.target.value)}/></label>
+        <label>来源<select value={source} onChange={e=>setSource(e.target.value)}><option value="customer">客户</option><option value="regulatory">监管 / 认可相关方</option><option value="other">其他</option></select></label>
+        <label>收到时间<input type="datetime-local" required value={receivedAt} onChange={e=>setReceivedAt(e.target.value)}/></label>
+        <label className="wide">投诉 / 申诉主题<input required value={subject} onChange={e=>setSubject(e.target.value)}/></label>
+        <label className="wide">事实描述<textarea required minLength={5} rows={3} value={description} onChange={e=>setDescription(e.target.value)}/></label>
+        <button className="primary" type="submit" disabled={!canManage||busy||!customerId}>{busy?'保存中…':'登记投诉'}</button>
+      </form>{!canManage&&<p className="muted">当前账号没有投诉登记权限。</p>}
+    </article>
+    <article className="panel"><div className="panel-head"><div><h2>投诉 / 申诉台账</h2><p>当前 {items.length} 条记录</p></div><button className="secondary" onClick={()=>void load()}>刷新</button></div>
+      <DataTable columns={['编号','客户 ID','主题','关联样品','状态','调查人']} rows={items.map(x=>[x.complaint_code,String(x.customer_id),x.subject,x.sample_id?String(x.sample_id):'—',label(x.status),x.assigned_to?String(x.assigned_to):'待分派'])} empty="暂无投诉记录"/>
+      <label className="wide">选择处理记录<select value={selectedId} onChange={e=>setSelectedId(e.target.value)}><option value="">请选择投诉</option>{items.map(x=><option key={x.id} value={x.id}>{x.complaint_code} · {x.subject} · {label(x.status)}</option>)}</select></label>
+      {selected&&<>
+        <p className="muted">登记人用户 ID：{selected.created_by}；当前状态：{label(selected.status)}</p>
+        {selected.status==='received'&&canManage&&<div className="form-grid">
+          <label>指定调查人用户 ID<input type="number" min="1" value={assignee} onChange={e=>setAssignee(e.target.value)}/></label>
+          <label className="wide">分派说明<textarea rows={2} id="complaint-assignment-notes" placeholder="说明调查范围、时限和保密要求"/></label>
+          <button className="primary" disabled={busy||!assignee||Number(assignee)===selected.created_by} onClick={()=>{const el=document.getElementById('complaint-assignment-notes') as HTMLTextAreaElement|null;void action('assign',{assigned_to:Number(assignee),assignment_notes:el?.value||'Assigned for investigation'});}}>分派调查</button>
+        </div>}
+        {selected.status==='investigating'&&canInvestigate&&selected.assigned_to===userId&&<div className="form-grid">
+          <label className="wide">调查摘要<textarea rows={2} value={investigation.investigation_summary} onChange={e=>setInvestigation({...investigation,investigation_summary:e.target.value})}/></label>
+          <label className="wide">根本原因<textarea rows={2} value={investigation.root_cause} onChange={e=>setInvestigation({...investigation,root_cause:e.target.value})}/></label>
+          <label className="wide">纠正措施<textarea rows={2} value={investigation.corrective_action} onChange={e=>setInvestigation({...investigation,corrective_action:e.target.value})}/></label>
+          <label className="wide">拟回复客户内容<textarea rows={2} value={investigation.proposed_response} onChange={e=>setInvestigation({...investigation,proposed_response:e.target.value})}/></label>
+          <button className="primary" disabled={busy||Object.values(investigation).some(v=>!v.trim())} onClick={()=>void action('investigation',investigation)}>提交调查结果</button>
+        </div>}
+        {selected.status==='response_review'&&canReview&&<div className="form-grid">
+          <label className="wide">回复审核意见<textarea rows={2} value={reviewNotes} onChange={e=>setReviewNotes(e.target.value)}/></label>
+          <button className="primary" disabled={busy||!reviewNotes.trim()} onClick={()=>void action('response-review',{decision:'approved',review_notes:reviewNotes})}>批准回复</button>
+          <button disabled={busy||!reviewNotes.trim()} onClick={()=>void action('response-review',{decision:'rejected',review_notes:reviewNotes})}>退回调查</button>
+        </div>}
+        {selected.status==='response_approved'&&canManage&&<div className="form-grid">
+          <label>回复方式<select value={delivery} onChange={e=>setDelivery(e.target.value)}><option value="email">电子邮件</option><option value="customer_portal">客户门户</option><option value="letter">书面函件</option><option value="other">其他</option></select></label>
+          <label>发送证据编号<input value={evidence} onChange={e=>setEvidence(e.target.value)}/></label>
+          <label className="wide">发送记录<textarea rows={2} value={dispatchNotes} onChange={e=>setDispatchNotes(e.target.value)}/></label>
+          <button className="primary" disabled={busy||!evidence.trim()||!dispatchNotes.trim()} onClick={()=>void action('send-response',{delivery_method:delivery,evidence_reference:evidence,dispatch_notes:dispatchNotes})}>登记已回复客户</button>
+        </div>}
+        {selected.status==='response_sent'&&canClose&&<div className="form-grid">
+          <label className="wide">独立关闭确认<textarea rows={2} value={closureNotes} onChange={e=>setClosureNotes(e.target.value)} placeholder="确认回复证据、后续措施及关闭依据"/></label>
+          <button className="primary" disabled={busy||!closureNotes.trim()||selected.created_by===userId||selected.assigned_to===userId||selected.response_reviewed_by===userId||selected.response_sent_by===userId} onClick={()=>void action('close',{closure_notes:closureNotes})}>独立关闭投诉</button>
+        </div>}
+      </>}
+    </article>
   </div>;
 }
 
