@@ -24,7 +24,7 @@ from app.core.security import require_permission
 from app.db import get_db
 from app.models.core import Contract, Customer, Equipment, Sample, ControlledDocument
 from app.models.identity import User
-from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerDataCorrection, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerImportBatch
+from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerDataCorrection, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerImportBatch, LaboratoryOptocouplerRetest
 from app.models.laboratory_complaints import LaboratoryComplaint
 from app.models.semiconductor import ICProduct
 
@@ -208,6 +208,25 @@ def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
         ("TOPPADDING", (0,0), (-1,-1), 4), ("BOTTOMPADDING", (0,0), (-1,-1), 4),
     ]))
     content_flow.extend([result_table])
+    retest_rows = [row for row in content.get("observations", []) if row.get("retest_link")]
+    if retest_rows:
+        content_flow.extend([Spacer(1, 4*mm), Paragraph("首次失败与复测关联记录", heading_style)])
+        history_rows = [[Paragraph(escape(value), body_style) for value in ["复测记录 ID", "首次失败记录 ID", "复测原因", "首次结果", "复测结果", "复测时间"]]]
+        for row in retest_rows:
+            link = row["retest_link"]
+            history_rows.append([Paragraph(escape(str(value or "—")), body_style) for value in [
+                row.get("record_id", ""), link.get("original_test_record_id", ""),
+                link.get("reason", ""), "FAIL", str(row.get("verdict", "")).upper(),
+                link.get("created_at", ""),
+            ]])
+        history_table = Table(history_rows, repeatRows=1, colWidths=[25*mm, 28*mm, 75*mm, 18*mm, 18*mm, 40*mm])
+        history_table.setStyle(TableStyle([
+            ("FONTNAME", (0,0), (-1,-1), "STSong-Light"),
+            ("BACKGROUND", (0,0), (-1,0), colors.lightgrey),
+            ("GRID", (0,0), (-1,-1), 0.35, colors.grey),
+            ("VALIGN", (0,0), (-1,-1), "MIDDLE"),
+        ]))
+        content_flow.append(history_table)
     source_files = {}
     for observation in content.get("observations", []):
         if observation.get("import_batch_id"):
@@ -305,6 +324,7 @@ async def create_report(
         method = await db.get(ControlledDocument, row.method_document_id)
         equipment = await db.get(Equipment, row.equipment_id)
         import_batch = await db.get(LaboratoryOptocouplerImportBatch, row.import_batch_id) if row.import_batch_id else None
+        retest_link = await db.scalar(select(LaboratoryOptocouplerRetest).where(LaboratoryOptocouplerRetest.retest_test_record_id == row.id))
         observations.append({
             "record_id": row.id,
             "unit_identifier": row.unit_identifier,
@@ -316,6 +336,7 @@ async def create_report(
             "source_file_sha256": import_batch.sha256 if import_batch else None,
             "source_template": import_batch.template_snapshot if import_batch else {},
             "source_file_row": row.source_file_row,
+            "retest_link": ({"original_test_record_id": retest_link.original_test_record_id, "reason": retest_link.reason, "initiated_by": retest_link.initiated_by, "created_at": retest_link.created_at.isoformat()} if retest_link else None),
             "measurement_time_basis": row.measurement_time_basis,
             "source_verdict": row.source_verdict,
             "unit": row.unit,
