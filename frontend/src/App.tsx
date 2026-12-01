@@ -180,7 +180,7 @@ function CreateModal({ section, token, customers, contracts, samples, templates,
 type ICProductRow = { id: number; product_code: string; product_name: string; device_family: string; package_type?: string | null; lifecycle_status: string };
 type ICLotRow = { id: number; lot_number: string; product_id: number; quantity: number; sample_stage: string; status: string; hold_nc_id?: number | null; hold_reason?: string | null; held_at?: string | null; hold_previous_status?: string | null; release_reason?: string | null; released_at?: string | null; quality_release_reason?: string | null; quality_released_at?: string | null; quality_released_by?: number | null };
 type OptoTestRow = { id: number; product_id: number; lot_id: number; unit_identifier: string; parameter_code: string; measured_value: number; unit: string; lower_limit?: number | null; upper_limit?: number | null; verdict: string; specification_revision: string; measured_at: string };
-type OptoRetestRow = { id: number; original_test_record_id: number; retest_test_record_id: number; reason: string; initiated_by: number; created_at: string };
+type OptoRetestRow = { id: number; original_test_record_id: number; retest_test_record_id: number; reason: string; initiated_by: number; created_at: string; revision_reason?: string | null; supersedes_report_id?: number | null };
 type OptoStatisticRow = { product_id: number; lot_id: number; parameter_code: string; specification_revision: string; unit: string; total_count: number; pass_count: number; fail_count: number; below_limit_count: number; within_limit_count: number; above_limit_count: number; mean_value: number; min_value: number; max_value: number; yield_percent: number };
 type OptoReportRow = { id: number; report_code: string; version: number; product_id: number; lot_id: number; specification_revision: string; status: string; content: { summary?: { total?: number; pass?: number; fail?: number }; lot?: { lot_number?: string }; product?: { product_code?: string } }; revision_reason?: string | null; created_by: number; technical_reviewed_by?: number | null; approved_by?: number | null; created_at: string };
 type OptoIssueStatisticRow = { product_id: number; lot_id: number; parameter_code: string; total_count: number; fail_count: number; issue_count: number; open_issue_count: number; retest_count: number; retest_pass_count: number; retest_pass_rate: number | null };
@@ -276,6 +276,41 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
       await load();
       setError(action === 'technical-review' ? '可靠性报告技术审核已完成。' : '可靠性报告已最终批准。');
     } catch (e) { setError(e instanceof Error ? e.message : '可靠性报告审批操作失败'); }
+    finally { setBusy(false); }
+  }
+
+  async function createReliabilityReportRevision(reportId: number) {
+    const reason = window.prompt('请输入本次报告修订原因（必填）');
+    if (!reason || reason.trim().length < 5) { setError('修订已取消：请填写至少 5 个字符的修订原因。'); return; }
+    setBusy(true); setError('');
+    try {
+      await api(`/api/ic/quality/reliability-reports/${reportId}/revisions`, token, {
+        method: 'POST', body: JSON.stringify({ revision_reason: reason.trim() }),
+      });
+      await load();
+      setError('已创建新的可靠性报告修订草稿；原批准版本保持不变。');
+    } catch (e) { setError(e instanceof Error ? e.message : '创建可靠性报告修订失败'); }
+    finally { setBusy(false); }
+  }
+
+  async function downloadReliabilityReportPdf(row: ReliabilityReportRow) {
+    setBusy(true); setError('');
+    try {
+      const response = await fetch('/api/ic/quality/reliability-reports/' + row.id + '/pdf', {
+        headers: { Authorization: 'Bearer ' + token },
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.detail || 'PDF 导出失败 (' + response.status + ')');
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = row.report_code + '-v' + row.version + '.pdf';
+      anchor.click();
+      URL.revokeObjectURL(url);
+    } catch (e) { setError(e instanceof Error ? e.message : '可靠性报告 PDF 导出失败'); }
     finally { setBusy(false); }
   }
 
@@ -673,6 +708,9 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
               <div><b>{row.report_code} · v{row.version}</b><div className="muted small">编制人 #{row.created_by} · 技术审核人 #{row.technical_reviewed_by??'—'} · 批准人 #{row.approved_by??'—'}</div></div>
               {canReviewReport && row.status==='draft' && <button className="secondary" disabled={busy} onClick={()=>actOnReliabilityReport(row.id,'technical-review')}>技术审核</button>}
               {canApproveReport && row.status==='technical_reviewed' && <button className="primary" disabled={busy} onClick={()=>actOnReliabilityReport(row.id,'approve')}>最终批准</button>}
+              {row.status==='approved' && <button className="secondary" disabled={busy} onClick={()=>downloadReliabilityReportPdf(row)}>导出 PDF</button>}
+              {canCreateReport && row.status==='approved' && <button className="secondary" disabled={busy} onClick={()=>createReliabilityReportRevision(row.id)}>创建修订版</button>}
+              {row.revision_reason && <div className="muted small wide">修订原因：{row.revision_reason} · 来源版本报告 ID：{row.supersedes_report_id??'—'}</div>}
             </div>)}
           </div>
         </section>
