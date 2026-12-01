@@ -10,6 +10,7 @@ from app.api.equipment import (
     _calibration_impact_query,
     _reports_referencing_test_records,
     _validate_impact_assessment_review,
+    _validate_calibration_impact_nc_link,
 )
 
 
@@ -62,6 +63,18 @@ class EquipmentCalibrationImpactQueryTests(unittest.TestCase):
         self.assertIn("equipment_id = 7", sql)
         self.assertIn("measured_at <=", sql)
         self.assertNotIn("measured_at >=", sql)
+
+    def test_calibration_impact_nc_link_requires_review_and_open_nc(self):
+        with self.assertRaises(HTTPException) as pending:
+            _validate_calibration_impact_nc_link(assessment_status="pending", nc_status="open", already_linked=False)
+        self.assertEqual(pending.exception.status_code, 409)
+        with self.assertRaises(HTTPException) as closed:
+            _validate_calibration_impact_nc_link(assessment_status="reviewed", nc_status="closed", already_linked=False)
+        self.assertEqual(closed.exception.status_code, 409)
+        with self.assertRaises(HTTPException) as duplicate:
+            _validate_calibration_impact_nc_link(assessment_status="reviewed", nc_status="open", already_linked=True)
+        self.assertEqual(duplicate.exception.status_code, 409)
+        _validate_calibration_impact_nc_link(assessment_status="reviewed", nc_status="open", already_linked=False)
 
 
 if __name__ == "__main__":
