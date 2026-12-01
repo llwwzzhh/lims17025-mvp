@@ -9,7 +9,8 @@ type SpecOption = {specification_revision:string;status:string};
 type Study = {id:number;study_number:string;sample_id:number;product_id:number;sample_quantity:number;test_standard:string;test_type:string;stress_conditions:Record<string,unknown>;planned_duration_hours:number;planned_observation_hours:number[];specification_revision:string;equipment_id:number;method_document_id:number;method_version:string;status:string;started_at:string|null;completed_at:string|null};
 type Observation = {id:number;unit_identifier:string;observation_time_hours:number;result:string;measurements:Record<string,unknown>;notes:string|null;observed_at:string;measurement_time_basis:string;import_batch_id:number|null;source_file_row:number|null;recorded_by:number};
 type ImportBatch = {id:number;original_filename:string;sha256:string;row_count:number;valid_count:number;invalid_count:number;status:string;imported_at:string;committed_at:string|null};
-type StudyDetail = {study:Study;observations:Observation[];import_batches:ImportBatch[]};
+type ReliabilityEvent = {id:number;event_type:string;reason:string|null;event_data:Record<string,unknown>;actor_user_id:number;created_at:string};
+type StudyDetail = {study:Study;events:ReliabilityEvent[];observations:Observation[];import_batches:ImportBatch[]};
 type Preview = {id:number;study_id:number;original_filename:string;sha256:string;row_count:number;valid_count:number;invalid_count:number;status:string;rows:Array<{source_row:number;unit_identifier:string;observation_time_hours:number|null;result:string|null;measurements:Record<string,unknown>;errors:string[]}>};
 
 export default function LaboratoryReliabilityWorkspace({token,canManage,canExecute}:{token:string;canManage:boolean;canExecute:boolean}){
@@ -87,10 +88,10 @@ export default function LaboratoryReliabilityWorkspace({token,canManage,canExecu
     }catch(e){setError(e instanceof Error?e.message:'创建可靠性试验失败');}
     finally{setBusy(false);}
   }
-  async function action(path:string){
+  async function action(path:string, body?:Record<string,unknown>){
     setBusy(true);setError('');
     try{
-      await api('/api/laboratory/reliability/'+path,token,{method:'POST'});
+      await api('/api/laboratory/reliability/'+path,token,{method:'POST',...(body?{body:JSON.stringify(body)}:{})});
       await loadStudies();
       if(selectedStudyId)await loadDetail(selectedStudyId);
     }catch(e){setError(e instanceof Error?e.message:'操作失败');}
@@ -159,8 +160,9 @@ export default function LaboratoryReliabilityWorkspace({token,canManage,canExecu
         <h3>试验详情：{selected.study_number}</h3>
         <p className="muted">客户样品 #{selected.sample_id} · 规格 {selected.specification_revision} · 设备 #{selected.equipment_id} · 方法 #{selected.method_document_id} v{selected.method_version}</p>
         {selected.status==='planned'&&canExecute&&<button className="primary" disabled={busy} onClick={()=>void action('studies/'+selected.id+'/start')}>启动试验</button>}
-        {selected.status==='in_progress'&&<button className="secondary" disabled={busy} onClick={()=>void action('studies/'+selected.id+'/complete')}>完成试验（检查全部观察点）</button>}
-        {detail&&<><h4>观察记录与时间节点</h4><div className="table-wrap"><table><thead><tr><th>单颗编号</th><th>时间点(h)</th><th>判定</th><th>测量数据</th><th>导入批次</th><th>源文件行</th><th>记录时间</th></tr></thead><tbody>{detail.observations.map(x=><tr key={x.id}><td>{x.unit_identifier}</td><td>{x.observation_time_hours}</td><td>{x.result.toUpperCase()}</td><td><code>{JSON.stringify(x.measurements)}</code></td><td>{x.import_batch_id??'人工记录'}</td><td>{x.source_file_row??'—'}</td><td>{new Date(x.observed_at).toLocaleString()}</td></tr>)}</tbody></table></div>
+        {selected.status==='in_progress'&&canExecute&&<div className="form-actions"><button className="secondary" disabled={busy} onClick={()=>{const reason=window.prompt('填写中断原因（至少 10 个字符），例如设备故障、停电、环境条件异常或样品异常');if(reason?.trim())void action('studies/'+selected.id+'/pause',{reason:reason.trim()});}}>登记中断并暂停</button><button className="primary" disabled={busy} onClick={()=>void action('studies/'+selected.id+'/complete')}>完成试验（检查全部观察点）</button></div>}
+        {selected.status==='paused'&&canExecute&&<button className="primary" disabled={busy} onClick={()=>{const reason=window.prompt('填写恢复依据（至少 10 个字符），说明异常已排除及设备/环境恢复情况');if(reason?.trim())void action('studies/'+selected.id+'/resume',{reason:reason.trim()});}}>核验后恢复试验</button>}
+        {detail&&<><h4>试验生命周期与中断记录</h4><div className="table-wrap"><table><thead><tr><th>时间</th><th>事件</th><th>操作人 ID</th><th>原因 / 恢复依据</th></tr></thead><tbody>{detail.events.map(event=><tr key={event.id}><td>{new Date(event.created_at).toLocaleString()}</td><td>{({started:'启动',paused:'中断并暂停',resumed:'核验后恢复'} as Record<string,string>)[event.event_type]??event.event_type}</td><td>{event.actor_user_id}</td><td>{event.reason??'—'}</td></tr>)}</tbody></table></div><h4>观察记录与时间节点</h4><div className="table-wrap"><table><thead><tr><th>单颗编号</th><th>时间点(h)</th><th>判定</th><th>测量数据</th><th>导入批次</th><th>源文件行</th><th>记录时间</th></tr></thead><tbody>{detail.observations.map(x=><tr key={x.id}><td>{x.unit_identifier}</td><td>{x.observation_time_hours}</td><td>{x.result.toUpperCase()}</td><td><code>{JSON.stringify(x.measurements)}</code></td><td>{x.import_batch_id??'人工记录'}</td><td>{x.source_file_row??'—'}</td><td>{new Date(x.observed_at).toLocaleString()}</td></tr>)}</tbody></table></div>
         <h4>测试系统文件导入（CSV / XLSX / XLS）</h4>
         {selected.status==='in_progress'&&canExecute&&<form className="form-grid" onSubmit={previewImport}>
           <label className="wide">选择可靠性测试系统导出文件<input type="file" accept=".csv,.xlsx,.xls" required onChange={e=>{setFile(e.target.files?.[0]??null);setPreview(null);}}/><small className="muted">原始文件会保留并计算 SHA-256；预览校验通过后才能提交。</small></label>
