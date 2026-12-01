@@ -245,3 +245,22 @@ class SampleAliquot(Base):
     prepared_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class SampleRetentionPlan(Base):
+    __tablename__ = "sample_retention_plans"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    sample_id: Mapped[int] = mapped_column(ForeignKey("samples.id"), index=True)
+    aliquot_id: Mapped[int | None] = mapped_column(ForeignKey("sample_aliquots.id"), index=True)
+    revision: Mapped[int] = mapped_column(Integer)
+    retention_until: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    storage_location: Mapped[str] = mapped_column(String(200))
+    storage_conditions: Mapped[str] = mapped_column(Text)
+    responsible_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    change_reason: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(30), default="draft", index=True)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
