@@ -1056,7 +1056,13 @@ def _build_reliability_report_pdf(report: LaboratoryReliabilityReport) -> bytes:
         correction_headers = ["更正 ID", "观察 ID", "字段", "原值", "批准值", "原因 / 证据"]
         correction_rows = [[Paragraph(escape(x), body) for x in correction_headers]]
         for item in c.get("applied_data_corrections", []):
-            detail_text = f'{item.get("reason", "")}；证据：{item.get("evidence_reference", "")}'
+            detail_text = (
+                f'{item.get("reason", "")}；更正证据：{item.get("evidence_reference", "")}；'
+                f'影响评估：{item.get("impact_assessment_decision") or item.get("impact_assessment_status")}；'
+                f'评估说明：{item.get("impact_assessment_notes") or "—"}；'
+                f'评估证据：{item.get("impact_assessment_evidence_reference") or "—"}；'
+                f'关联不符合项：{item.get("nonconformity_id") or "无"}'
+            )
             vals = [item.get("correction_id"), item.get("observation_id"), item.get("field_name"),
                     json.dumps(item.get("original_value"), ensure_ascii=False),
                     json.dumps(item.get("approved_value"), ensure_ascii=False), detail_text]
