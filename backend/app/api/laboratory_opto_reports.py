@@ -312,6 +312,7 @@ async def create_report(
             "source_filename": import_batch.original_filename if import_batch else None,
             "source_file_sha256": import_batch.sha256 if import_batch else None,
             "source_file_row": row.source_file_row,
+            "measurement_time_basis": row.measurement_time_basis,
             "unit": row.unit,
             "lower_limit": row.lower_limit,
             "upper_limit": row.upper_limit,
