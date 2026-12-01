@@ -17,6 +17,7 @@ depends_on = None
 POST_BASELINE_TABLES = {
     "laboratory_impartiality_risks",
     "laboratory_confidentiality_records",
+    "sample_receipt_inspections",
     "personnel_authorizations",
     "equipment_calibrations",
     "equipment_checks",
