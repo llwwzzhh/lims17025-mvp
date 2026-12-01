@@ -133,3 +133,26 @@ class LaboratoryOptocouplerTestRecord(Base):
     specification_revision: Mapped[str] = mapped_column(String(40))
     recorded_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     measured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class LaboratoryOptocouplerReport(Base):
+    """Immutable, revision-controlled test report for a customer-submitted sample."""
+    __tablename__ = "laboratory_optocoupler_reports"
+    __table_args__ = (UniqueConstraint("report_code", "version", name="uq_laboratory_opto_report_code_version"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    report_code: Mapped[str] = mapped_column(String(80), index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    sample_id: Mapped[int] = mapped_column(ForeignKey("samples.id"), index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("ic_products.id"), index=True)
+    specification_revision: Mapped[str] = mapped_column(String(40))
+    status: Mapped[str] = mapped_column(String(30), default="draft", index=True)
+    content: Mapped[dict] = mapped_column(JSON, nullable=False)
+    revision_reason: Mapped[str | None] = mapped_column(Text)
+    supersedes_report_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_optocoupler_reports.id"), index=True)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    technical_reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    technical_reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
