@@ -1673,7 +1673,7 @@ type LabOptoReport = {id:number;report_code:string;version:number;sample_id:numb
 type LabOptoDelivery = {id:number;report_id:number;channel:string;recipient_name:string;recipient_email:string|null;delivered_at:string;evidence_reference:string;notes:string|null;delivered_by:number;replaces_delivery_id?:number|null};
 type LabOptoNotice = {id:number;original_report_id:number;replacement_report_id:number;original_delivery_id:number;replacement_delivery_id:number;notice_type:string;channel:string;recipient_name:string;recipient_email:string|null;notified_at:string;evidence_reference:string;notes:string|null;notified_by:number};
 
-type LabOptoImportBatch = {id:number;original_filename:string;file_format:string;file_size:number;sha256:string;sample_id:number;row_count:number;valid_count:number;invalid_count:number;status:string;rows:Array<{source_row:number;unit_identifier:string;parameter_code:string;measured_value:number|null;unit:string;verdict:string|null;valid?:boolean;errors:string[]}>};
+type LabOptoImportBatch = {id:number;original_filename:string;file_format:string;file_size:number;sha256:string;sample_id:number;row_count:number;valid_count:number;invalid_count:number;status:string;rows:Array<{source_row:number;unit_identifier:string;parameter_code:string;measured_value:number|null;unit:string;verdict:string|null;source_verdict?:string|null;valid?:boolean;errors:string[]}>};
 
 function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadReport,canCreateReport,canReviewReport,canApproveReport,canDeliverReport,canReadComplaints,canReviewCorrection}:{token:string;canExecute:boolean;userId:number;canReadReport:boolean;canCreateReport:boolean;canReviewReport:boolean;canApproveReport:boolean;canDeliverReport:boolean;canReadComplaints:boolean;canReviewCorrection:boolean}){
   const [samples,setSamples]=useState<LabSampleOption[]>([]);
@@ -1818,7 +1818,7 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
         <p><b>批次 #{importBatch.id}</b> · {importBatch.original_filename} · {Math.ceil(importBatch.file_size/1024)} KB</p>
         <p className="muted">SHA-256：{importBatch.sha256}</p>
         <p>共 {importBatch.row_count} 行；有效 {importBatch.valid_count} 行；异常 {importBatch.invalid_count} 行；状态：{importBatch.status==='committed'?'已导入':'待确认'}</p>
-        <DataTable columns={['源文件行','单颗编号','参数','实测值','单位','判定','校验结果']} rows={importBatch.rows.map(row=>[String(row.source_row),row.unit_identifier,row.parameter_code,String(row.measured_value??'—'),row.unit,row.verdict??'待计算',row.errors?.join('；')||'通过'])} empty="文件中没有可预览的检测行"/>
+        <DataTable columns={['源文件行','单颗编号','参数','实测值','单位','系统判定','LIMS判定','校验结果']} rows={importBatch.rows.map(row=>[String(row.source_row),row.unit_identifier,row.parameter_code,String(row.measured_value??'—'),row.unit,row.source_verdict?.toUpperCase()??'—',row.verdict??'待计算',row.errors?.join('；')||'通过'])} empty="文件中没有可预览的检测行"/>
         <div className="form-actions">
           <button className="secondary" type="button" disabled={busy} onClick={()=>void downloadImportSource()}>下载原始文件</button>
           {importBatch.status==='previewed'&&<button className="primary" type="button" disabled={busy||importBatch.invalid_count>0||importBatch.valid_count!==importBatch.row_count||!canExecute} onClick={()=>void commitExportImport()}>确认导入 {importBatch.valid_count} 条检测记录</button>}
