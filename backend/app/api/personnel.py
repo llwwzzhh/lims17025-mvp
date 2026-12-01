@@ -10,8 +10,8 @@ from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
 from app.models.identity import User
-from app.models.personnel import PersonnelAuthorization
-from app.schemas_personnel import AuthorizationCreate, AuthorizationView
+from app.models.personnel import PersonnelAuthorization, PersonnelCompetenceAssessment
+from app.schemas_personnel import AuthorizationCreate, AuthorizationView, CompetenceAssessmentCreate, CompetenceAssessmentView
 
 router = APIRouter(prefix="/api/personnel-authorizations", tags=["personnel competence"])
 
@@ -50,6 +50,22 @@ async def create_authorization(
         raise HTTPException(404, "User not found")
     if not target.is_active:
         raise HTTPException(409, "Cannot authorize an inactive user")
+    latest_assessment = await db.scalar(select(PersonnelCompetenceAssessment).where(
+        PersonnelCompetenceAssessment.user_id == payload.user_id,
+        PersonnelCompetenceAssessment.test_type == payload.test_type,
+        PersonnelCompetenceAssessment.method_code == payload.method_code,
+    ).order_by(PersonnelCompetenceAssessment.assessed_at.desc(), PersonnelCompetenceAssessment.id.desc()).limit(1))
+    now = datetime.now(timezone.utc)
+    if latest_assessment is None or latest_assessment.outcome != "competent":
+        raise HTTPException(409, "A current competent assessment is required before issuing this method authorization")
+    assessed_at = latest_assessment.assessed_at
+    if assessed_at.tzinfo is None:
+        assessed_at = assessed_at.replace(tzinfo=timezone.utc)
+    review_due = latest_assessment.review_due_at
+    if review_due is not None and review_due.tzinfo is None:
+        review_due = review_due.replace(tzinfo=timezone.utc)
+    if assessed_at > now or (review_due is not None and review_due < now):
+        raise HTTPException(409, "The latest competence assessment is not currently effective")
     item = PersonnelAuthorization(**payload.model_dump(), authorized_by=actor.id)
     db.add(item)
     await db.flush()
@@ -90,3 +106,43 @@ async def revoke_authorization(
     await db.commit()
     await db.refresh(item)
     return item
+
+
+@router.post("/competence-assessments", response_model=CompetenceAssessmentView, status_code=201)
+async def create_competence_assessment(
+    payload: CompetenceAssessmentCreate,
+    actor: Annotated[User, Depends(require_permission("personnel.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    target = await db.get(User, payload.user_id)
+    if target is None:
+        raise HTTPException(404, "User not found")
+    if not target.is_active:
+        raise HTTPException(409, "Cannot assess an inactive user")
+    if target.id == actor.id:
+        raise HTTPException(403, "A person cannot assess their own competence")
+    item = PersonnelCompetenceAssessment(**payload.model_dump(), assessor_id=actor.id)
+    db.add(item)
+    await db.flush()
+    await write_audit(db, actor_user_id=actor.id, action="personnel.competence_assessment.create",
+        entity_type="personnel_competence_assessment", entity_id=str(item.id),
+        details={"user_id": item.user_id, "test_type": item.test_type, "method_code": item.method_code,
+                 "assessment_type": item.assessment_type, "outcome": item.outcome,
+                 "evidence_reference": item.evidence_reference})
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.get("/competence-assessments", response_model=list[CompetenceAssessmentView])
+async def list_competence_assessments(
+    _: Annotated[User, Depends(require_permission("personnel.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    user_id: int | None = None,
+):
+    query = select(PersonnelCompetenceAssessment).order_by(
+        PersonnelCompetenceAssessment.assessed_at.desc(), PersonnelCompetenceAssessment.id.desc()
+    ).limit(500)
+    if user_id is not None:
+        query = query.where(PersonnelCompetenceAssessment.user_id == user_id)
+    return list((await db.scalars(query)).all())
