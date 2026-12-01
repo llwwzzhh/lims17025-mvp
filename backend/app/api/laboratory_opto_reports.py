@@ -604,9 +604,18 @@ async def record_report_delivery(
 class ReportSupersessionNoticeCreate(BaseModel):
     replacement_report_id: int = Field(gt=0)
     original_delivery_id: int = Field(gt=0)
+    notice_type: str = "superseded"
     channel: str
     evidence_reference: str = Field(min_length=3, max_length=1000)
     notes: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("notice_type")
+    @classmethod
+    def valid_notice_type(cls, value: str) -> str:
+        value = value.strip().lower()
+        if value not in {"superseded", "recalled"}:
+            raise ValueError("Notice type must be superseded or recalled")
+        return value
 
     @field_validator("channel")
     @classmethod
@@ -655,7 +664,7 @@ async def record_report_supersession_notice(
     item = LaboratoryOptocouplerReportNotice(
         original_report_id=original.id, replacement_report_id=replacement.id,
         original_delivery_id=original_delivery.id, replacement_delivery_id=replacement_delivery.id,
-        notice_type="superseded", channel=payload.channel,
+        notice_type=payload.notice_type, channel=payload.channel,
         recipient_name=original_delivery.recipient_name,
         recipient_email=original_delivery.recipient_email,
         notified_at=datetime.now(timezone.utc), evidence_reference=payload.evidence_reference,
@@ -667,7 +676,7 @@ async def record_report_supersession_notice(
         entity_type="laboratory_optocoupler_report", entity_id=str(original.id),
         details={"replacement_report_id": replacement.id, "original_delivery_id": original_delivery.id,
                  "replacement_delivery_id": replacement_delivery.id, "notice_id": item.id,
-                 "recipient_name": item.recipient_name, "channel": item.channel,
+                 "notice_type": item.notice_type, "recipient_name": item.recipient_name, "channel": item.channel,
                  "evidence_reference": item.evidence_reference})
     await db.commit()
     await db.refresh(item)
