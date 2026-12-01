@@ -1716,6 +1716,7 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
     try{const value=await api<LabOptoSpecification>('/api/ic/optocouplers/'+id+'/specification',token);setSpec(value);const first=value.required_test_parameters?.[0]??Object.keys(value.acceptance_limits??{})[0]??'CTR';setParameter(first);}
     catch(e){setError(e instanceof Error?e.message:'该型号尚无有效规格版本');}
   }
+  useEffect(()=>{setImportBatch(null);},[sampleId,productId,equipmentId,methodId,spec?.specification_revision]);
   useEffect(()=>{
     Promise.all([
       api<LabSampleOption[]>('/api/samples',token),
