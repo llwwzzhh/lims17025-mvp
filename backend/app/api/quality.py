@@ -589,7 +589,7 @@ _ALLOWED_NC_EVIDENCE = {
 
 
 def _safe_nc_evidence_name(filename: str | None) -> str:
-    name = Path(filename or "evidence").name.replace(chr(13), "").replace(chr(10), "").strip()
+    name = Path((filename or "evidence").replace("\\\\", "/")).name.replace(chr(13), "").replace(chr(10), "").strip()
     if not name or len(name) > 255 or name in {".", ".."}:
         raise HTTPException(422, "Invalid evidence filename")
     return name
