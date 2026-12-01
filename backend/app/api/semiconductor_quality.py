@@ -4,7 +4,7 @@ import math
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -460,6 +460,17 @@ class FailureCaseEvidenceCreate(BaseModel):
     electrical_measurement_id: int | None = None
     package_inspection_id: int | None = None
     description: str = Field(min_length=3, max_length=500)
+
+    @model_validator(mode="after")
+    def require_exactly_one_source(self):
+        source_ids = (
+            self.document_version_id, self.raw_data_record_id,
+            self.reliability_observation_id, self.electrical_measurement_id,
+            self.package_inspection_id,
+        )
+        if sum(value is not None for value in source_ids) != 1:
+            raise ValueError("Exactly one controlled source record must be linked")
+        return self
 
     @field_validator("description")
     @classmethod
