@@ -4,20 +4,20 @@ from datetime import datetime, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import write_audit
 from app.core.security import current_user, require_permission
 from app.db import get_db
-from app.models.core import Contract, ControlledDocument, Customer, DocumentVersion, Equipment, Sample, SampleEvent, SampleReceiptInspection, SampleCustodyTransfer, TestTask, TestTemplate
+from app.models.core import Contract, ControlledDocument, Customer, DocumentVersion, Equipment, Sample, SampleEvent, SampleReceiptInspection, SampleCustodyTransfer, SampleAliquot, TestTask, TestTemplate
 from app.models.identity import User
 from app.api.personnel import require_current_authorization
 from app.schemas_core import (
     ContractCreate, ContractReview, ContractView, CustomerCreate, CustomerView,
     DocumentCreate, DocumentVersionCreate, DocumentVersionView, DocumentView,
     EquipmentCreate, EquipmentStatusUpdate, EquipmentView, SampleCreate,
-    SampleEventCreate, SampleEventView, SampleReceiptInspectionCreate, SampleReceiptInspectionView, SampleCustodyTransferCreate, SampleCustodyTransferDecision, SampleCustodyTransferView, SampleCustodianView, SampleView, TaskCreate, TaskView,
+    SampleEventCreate, SampleEventView, SampleReceiptInspectionCreate, SampleReceiptInspectionView, SampleCustodyTransferCreate, SampleCustodyTransferDecision, SampleCustodyTransferView, SampleCustodianView, SampleAliquotCreate, SampleAliquotView, SampleView, TaskCreate, TaskView,
     TemplateCreate, TemplateView,
 )
 
@@ -167,6 +167,113 @@ async def list_sample_receipt_inspections(
     )).all())
 
 
+
+
+
+async def _validate_sample_aliquot_method(db: AsyncSession, document_id: int, version: str) -> ControlledDocument:
+    document = await db.get(ControlledDocument, document_id)
+    if document is None or document.status != "active" or document.current_version != version:
+        raise HTTPException(422, "Sample preparation method must be the current active controlled document version")
+    method_version = await db.scalar(select(DocumentVersion).where(
+        DocumentVersion.document_id == document_id,
+        DocumentVersion.version == version,
+        DocumentVersion.status == "approved",
+    ))
+    if method_version is None:
+        raise HTTPException(422, "Sample preparation method version must have an approved version record")
+    return document
+
+
+@router.post("/samples/{sample_id}/aliquots", response_model=SampleAliquotView, status_code=201)
+async def create_sample_aliquot(
+    sample_id: int,
+    payload: SampleAliquotCreate,
+    actor: Annotated[User, Depends(require_permission("samples.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    sample = await db.scalar(select(Sample).where(Sample.id == sample_id).with_for_update())
+    if sample is None:
+        raise HTTPException(404, "Sample not found")
+    if sample.receipt_status != "accepted" or sample.status in {"rejected", "quarantined", "destroyed", "returned"}:
+        raise HTTPException(409, "Only accepted samples can be prepared into aliquots")
+    if await db.scalar(select(SampleAliquot.id).where(SampleAliquot.aliquot_code == payload.aliquot_code)):
+        raise HTTPException(409, "Aliquot code already exists")
+    await _validate_sample_aliquot_method(db, payload.preparation_method_document_id, payload.preparation_method_version)
+    allocated = await db.scalar(select(func.coalesce(func.sum(SampleAliquot.quantity), 0)).where(SampleAliquot.sample_id == sample.id))
+    if int(allocated or 0) + payload.quantity > sample.quantity:
+        raise HTTPException(409, f"Aliquot quantity exceeds unallocated sample quantity ({sample.quantity - int(allocated or 0)} pcs remaining)")
+    item = SampleAliquot(
+        sample_id=sample.id,
+        prepared_by=actor.id,
+        status="draft",
+        **payload.model_dump(),
+    )
+    db.add(item)
+    await db.flush()
+    db.add(SampleEvent(
+        sample_id=sample.id, event_type="aliquot_prepared",
+        location=payload.storage_location,
+        notes=f"Aliquot {item.aliquot_code} prepared: {item.quantity} pcs; awaiting independent review",
+        actor_user_id=actor.id,
+    ))
+    await write_audit(
+        db, actor_user_id=actor.id, action="sample.aliquot.prepare",
+        entity_type="sample_aliquot", entity_id=str(item.id),
+        details={"sample_id": sample.id, "aliquot_code": item.aliquot_code, "quantity": item.quantity, "method_document_id": payload.preparation_method_document_id, "method_version": payload.preparation_method_version},
+    )
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.post("/samples/{sample_id}/aliquots/{aliquot_id}/approve", response_model=SampleAliquotView)
+async def approve_sample_aliquot(
+    sample_id: int,
+    aliquot_id: int,
+    actor: Annotated[User, Depends(require_permission("samples.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    sample = await db.get(Sample, sample_id)
+    item = await db.get(SampleAliquot, aliquot_id)
+    if sample is None or item is None or item.sample_id != sample_id:
+        raise HTTPException(404, "Sample aliquot not found")
+    if item.status != "draft":
+        raise HTTPException(409, "Only draft aliquots can be independently approved")
+    if item.prepared_by == actor.id:
+        raise HTTPException(403, "The preparer cannot approve their own sample aliquot")
+    if sample.receipt_status != "accepted" or sample.status in {"rejected", "quarantined", "destroyed", "returned"}:
+        raise HTTPException(409, "Parent sample is not eligible for aliquot approval")
+    await _validate_sample_aliquot_method(db, item.preparation_method_document_id, item.preparation_method_version)
+    item.status = "available"
+    item.approved_by = actor.id
+    item.approved_at = datetime.now(timezone.utc)
+    db.add(SampleEvent(
+        sample_id=sample.id, event_type="aliquot_approved",
+        location=item.storage_location,
+        notes=f"Aliquot {item.aliquot_code} independently approved and available",
+        actor_user_id=actor.id,
+    ))
+    await write_audit(
+        db, actor_user_id=actor.id, action="sample.aliquot.approve",
+        entity_type="sample_aliquot", entity_id=str(item.id),
+        details={"sample_id": sample.id, "aliquot_code": item.aliquot_code, "prepared_by": item.prepared_by},
+    )
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.get("/samples/{sample_id}/aliquots", response_model=list[SampleAliquotView])
+async def list_sample_aliquots(
+    sample_id: int,
+    _: Annotated[User, Depends(require_permission("samples.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    if await db.get(Sample, sample_id) is None:
+        raise HTTPException(404, "Sample not found")
+    return list((await db.scalars(
+        select(SampleAliquot).where(SampleAliquot.sample_id == sample_id).order_by(SampleAliquot.prepared_at.desc(), SampleAliquot.id.desc())
+    )).all())
 
 
 @router.get("/sample-custodians", response_model=list[SampleCustodianView])
