@@ -1673,8 +1673,9 @@ type LabOptoReport = {id:number;report_code:string;version:number;sample_id:numb
 type LabOptoDelivery = {id:number;report_id:number;channel:string;recipient_name:string;recipient_email:string|null;delivered_at:string;evidence_reference:string;notes:string|null;delivered_by:number;replaces_delivery_id?:number|null};
 type LabOptoNotice = {id:number;original_report_id:number;replacement_report_id:number;original_delivery_id:number;replacement_delivery_id:number;notice_type:string;channel:string;recipient_name:string;recipient_email:string|null;notified_at:string;evidence_reference:string;notes:string|null;notified_by:number};
 
-type LabOptoImportBatch = {id:number;original_filename:string;file_format:string;file_size:number;sha256:string;sample_id:number;source_headers:string[];template_id?:number|null;template_snapshot?:{id:number;template_code:string;name:string;source_system:string;file_format:string;version:number};row_count:number;valid_count:number;invalid_count:number;status:string;rows:Array<{source_row:number;unit_identifier:string;parameter_code:string;measured_value:number|null;unit:string;verdict:string|null;source_verdict?:string|null;valid?:boolean;errors:string[]}>};
+type LabOptoImportBatch = {id:number;original_filename:string;file_format:string;file_size:number;sha256:string;sample_id:number;source_headers:string[];template_id?:number|null;template_snapshot?:{id:number;template_code:string;name:string;source_system:string;file_format:string;version:number};retest_of_record_id?:number|null;retest_reason?:string|null;row_count:number;valid_count:number;invalid_count:number;status:string;rows:Array<{source_row:number;unit_identifier:string;parameter_code:string;measured_value:number|null;unit:string;verdict:string|null;source_verdict?:string|null;valid?:boolean;errors:string[]}>};
 type LabOptoImportTemplate = {id:number;template_code:string;name:string;source_system:string;file_format:string;version:number;column_mapping:Record<string,string>;status:string};
+type LabOptoRetestHistory = {record_id:number;is_original_failed_record:boolean;retests:Array<{id:number;original_test_record_id:number;retest_test_record_id:number;reason:string;initiated_by:number;created_at:string;original_verdict:string|null;retest_verdict:string|null;retest_measured_value:number|null;retest_unit:string|null;retest_import_batch_id:number|null;retest_source_file_row:number|null}>};
 
 function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadReport,canCreateReport,canReviewReport,canApproveReport,canDeliverReport,canReadComplaints,canReviewCorrection,canReadImportTemplates,canManageImportTemplates}:{token:string;canExecute:boolean;userId:number;canReadReport:boolean;canCreateReport:boolean;canReviewReport:boolean;canApproveReport:boolean;canDeliverReport:boolean;canReadComplaints:boolean;canReviewCorrection:boolean;canReadImportTemplates:boolean;canManageImportTemplates:boolean}){
   const [samples,setSamples]=useState<LabSampleOption[]>([]);
@@ -1701,6 +1702,9 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
   const [importHistory,setImportHistory]=useState<LabOptoImportBatch[]>([]);
   const [importTemplates,setImportTemplates]=useState<LabOptoImportTemplate[]>([]);
   const [selectedImportTemplateId,setSelectedImportTemplateId]=useState('');
+  const [selectedRetestRecordId,setSelectedRetestRecordId]=useState('');
+  const [retestReason,setRetestReason]=useState('');
+  const [retestHistory,setRetestHistory]=useState<LabOptoRetestHistory|null>(null);
   const [templateCode,setTemplateCode]=useState('');
   const [templateName,setTemplateName]=useState('');
   const [templateSourceSystem,setTemplateSourceSystem]=useState('');
@@ -1725,6 +1729,7 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
   }
   useEffect(()=>{setImportBatch(null);},[sampleId,productId,equipmentId,methodId,spec?.specification_revision]);
   useEffect(()=>{if(!canReadImportTemplates)return;api<LabOptoImportTemplate[]>('/api/laboratory/optocoupler-tests/imports/templates',token).then(setImportTemplates).catch(e=>setError(e instanceof Error?e.message:'加载导入模板失败'));},[token,canReadImportTemplates]);
+  useEffect(()=>{if(!selectedRetestRecordId){setRetestHistory(null);return;}api<LabOptoRetestHistory>('/api/laboratory/optocoupler-tests/retests/'+selectedRetestRecordId,token).then(setRetestHistory).catch(e=>setError(e instanceof Error?e.message:'加载复测历史失败'));},[token,selectedRetestRecordId]);
   useEffect(()=>{
     Promise.all([
       api<LabSampleOption[]>('/api/samples',token),
@@ -1782,6 +1787,7 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
       form.append('method_version',selectedMethod.current_version);form.append('specification_revision',spec.specification_revision);
       form.append('column_mapping',importColumnMapping||'{}');
       if(selectedImportTemplateId)form.append('template_id',selectedImportTemplateId);
+      if(selectedRetestRecordId){form.append('retest_of_record_id',selectedRetestRecordId);form.append('retest_reason',retestReason.trim());}
       const response=await fetch((import.meta.env.VITE_API_BASE??'')+'/api/laboratory/optocoupler-tests/imports/preview',{method:'POST',headers:{Authorization:'Bearer '+token},body:form});
       const body=await response.json().catch(()=>({}));
       if(!response.ok)throw new Error(body.detail??'测试系统文件预览失败');
