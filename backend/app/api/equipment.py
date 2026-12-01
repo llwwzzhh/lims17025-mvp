@@ -434,7 +434,11 @@ async def calibration_impact_assessment_candidates(
             "measured_value": row.LaboratoryOptocouplerTestRecord.measured_value,
             "unit": row.LaboratoryOptocouplerTestRecord.unit,
             "verdict": row.LaboratoryOptocouplerTestRecord.verdict,
+            "source_verdict": row.LaboratoryOptocouplerTestRecord.source_verdict,
             "measured_at": row.LaboratoryOptocouplerTestRecord.measured_at,
+            "measurement_time_basis": row.LaboratoryOptocouplerTestRecord.measurement_time_basis,
+            "import_batch_id": row.LaboratoryOptocouplerTestRecord.import_batch_id,
+            "source_file_row": row.LaboratoryOptocouplerTestRecord.source_file_row,
             "method_version": row.LaboratoryOptocouplerTestRecord.method_version,
             "specification_revision": row.LaboratoryOptocouplerTestRecord.specification_revision,
         }
@@ -466,7 +470,7 @@ async def calibration_impact_assessment_candidates(
         "affected_issued_report_count": len(issued_reports),
         "affected_issued_report_candidates": issued_reports,
         "assessment_status": "technical_review_required",
-        "notice": "These are candidate records only. A competent person must assess measurement impact, uncertainty, affected reports and customer notification; this endpoint does not declare results invalid or automatically notify customers.",
+        "notice": "These are candidate records only. A competent person must assess measurement impact, uncertainty, affected reports and customer notification; this endpoint does not declare results invalid or automatically notify customers. Records marked import_time_fallback use the file-import time rather than a verified test-system measurement time; verify the original export before making a calibration-impact decision.",
         "candidate_records": candidates,
     }
 
