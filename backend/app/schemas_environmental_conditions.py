@@ -1,0 +1,38 @@
+from datetime import datetime
+from pydantic import BaseModel,ConfigDict,Field,model_validator
+class EnvironmentalLimitCreate(BaseModel):
+ limit_code:str=Field(min_length=3,max_length=80)
+ location:str=Field(min_length=2,max_length=160)
+ parameter:str=Field(min_length=2,max_length=80)
+ unit:str=Field(min_length=1,max_length=40)
+ minimum_value:float|None=None
+ maximum_value:float|None=None
+ effective_from:datetime
+ effective_until:datetime|None=None
+ method_reference:str=Field(min_length=5,max_length=3000)
+ @model_validator(mode="after")
+ def validate_bounds(self):
+  if self.minimum_value is None and self.maximum_value is None:raise ValueError("At least one environmental limit bound is required")
+  if self.minimum_value is not None and self.maximum_value is not None and self.minimum_value>=self.maximum_value:raise ValueError("Minimum must be below maximum")
+  if self.effective_from.tzinfo is None or (self.effective_until and self.effective_until.tzinfo is None):raise ValueError("Effective dates must include timezone")
+  if self.effective_until and self.effective_until<=self.effective_from:raise ValueError("Effective end must be after start")
+  return self
+class EnvironmentalReadingCreate(BaseModel):
+ limit_id:int
+ measured_value:float
+ measured_at:datetime
+ instrument_reference:str=Field(min_length=2,max_length=160)
+ notes:str|None=Field(default=None,max_length=3000)
+ @model_validator(mode="after")
+ def aware(self):
+  if self.measured_at.tzinfo is None:raise ValueError("Measurement timestamp must include timezone")
+  return self
+class EnvironmentalLimitReview(BaseModel):
+ status:str=Field(pattern="^(approved|rejected)$")
+ conclusion:str=Field(min_length=20,max_length=3000)
+class EnvironmentalLimitView(BaseModel):
+ model_config=ConfigDict(from_attributes=True)
+ id:int;limit_code:str;location:str;parameter:str;unit:str;minimum_value:float|None;maximum_value:float|None;effective_from:datetime;effective_until:datetime|None;method_reference:str;status:str;created_by:int;reviewed_by:int|None;reviewed_at:datetime|None;created_at:datetime
+class EnvironmentalReadingView(BaseModel):
+ model_config=ConfigDict(from_attributes=True)
+ id:int;limit_id:int;measured_value:float;measured_at:datetime;instrument_reference:str;notes:str|None;within_limits:bool;nonconformity_id:int|None;recorded_by:int;recorded_at:datetime
