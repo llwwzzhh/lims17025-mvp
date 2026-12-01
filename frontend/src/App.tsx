@@ -1676,7 +1676,7 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
   const [deliveries,setDeliveries]=useState<Record<number,LabOptoDelivery[]>>({});
   const [corrections,setCorrections]=useState<LabOptoCorrection[]>([]);
   const [complaints,setComplaints]=useState<LaboratoryComplaint[]>([]);
-  const [correctionForm,setCorrectionForm]=useState({reportId:'',complaintId:'',recordId:'',value:'',reason:''});
+  const [correctionForm,setCorrectionForm]=useState({reportId:'',complaintId:'',recordId:'',value:'',reason:'',evidenceReference:''});
   const [reportCode,setReportCode]=useState('');
   const [sampleId,setSampleId]=useState('');
   const [productId,setProductId]=useState('');
@@ -1802,7 +1802,7 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
         {canCreateReport&&<form className="form-grid" onSubmit={async event=>{
           event.preventDefault();const report=reports.find(x=>String(x.id)===correctionForm.reportId);const complaint=complaints.find(x=>String(x.id)===correctionForm.complaintId);if(!report||!complaint)return;
           setBusy(true);setError('');
-          try{await api<LabOptoCorrection>('/api/laboratory/optocoupler-tests/corrections',token,{method:'POST',body:JSON.stringify({report_id:report.id,complaint_id:complaint.id,test_record_id:Number(correctionForm.recordId),corrected_measured_value:Number(correctionForm.value),reason:correctionForm.reason})});setCorrectionForm({reportId:'',complaintId:'',recordId:'',value:'',reason:''});await loadReports(sampleId);}
+          try{await api<LabOptoCorrection>('/api/laboratory/optocoupler-tests/corrections',token,{method:'POST',body:JSON.stringify({report_id:report.id,complaint_id:complaint.id,test_record_id:Number(correctionForm.recordId),corrected_measured_value:Number(correctionForm.value),reason:correctionForm.reason,evidence_reference:correctionForm.evidenceReference})});setCorrectionForm({reportId:'',complaintId:'',recordId:'',value:'',reason:'',evidenceReference:''});await loadReports(sampleId);}
           catch(e){setError(e instanceof Error?e.message:'提交检测数据更正申请失败');}finally{setBusy(false);}
         }}>
           <label>被更正的已批准报告<select required value={correctionForm.reportId} onChange={e=>setCorrectionForm({...correctionForm,reportId:e.target.value,complaintId:'',recordId:''})}><option value="">选择报告</option>{reports.filter(x=>x.status==='approved').map(x=><option key={x.id} value={x.id}>{x.report_code} v{x.version}</option>)}</select></label>
@@ -1810,7 +1810,8 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
           <label>报告中的原始检测记录<select required value={correctionForm.recordId} onChange={e=>setCorrectionForm({...correctionForm,recordId:e.target.value})}><option value="">选择待更正记录</option>{(reports.find(x=>String(x.id)===correctionForm.reportId)?.content?.observations??[]).map((row:any)=><option key={row.record_id} value={row.record_id}>记录 #{row.record_id} · {row.unit_identifier} · {row.parameter_code} · 原值 {row.measured_value} {row.unit}</option>)}</select></label>
           <label>更正后的实测值<input type="number" step="any" required value={correctionForm.value} onChange={e=>setCorrectionForm({...correctionForm,value:e.target.value})}/></label>
           <label className="wide">更正依据与原因<textarea required minLength={5} rows={2} value={correctionForm.reason} onChange={e=>setCorrectionForm({...correctionForm,reason:e.target.value})} placeholder="引用原始仪器日志、复核证据或录入差错调查结论"/></label>
-          <button className="primary" type="submit" disabled={busy||!correctionForm.reportId||!correctionForm.complaintId||!correctionForm.recordId||!correctionForm.value||!correctionForm.reason.trim()}>提交数据更正申请</button>
+          <label className="wide">原始证据编号 / 可追溯位置<input required minLength={3} maxLength={1000} value={correctionForm.evidenceReference} onChange={e=>setCorrectionForm({...correctionForm,evidenceReference:e.target.value})} placeholder="例如：仪器原始日志文件编号、复核记录编号或受控附件位置"/></label>
+          <button className="primary" type="submit" disabled={busy||!correctionForm.reportId||!correctionForm.complaintId||!correctionForm.recordId||!correctionForm.value||!correctionForm.reason.trim()||!correctionForm.evidenceReference.trim()}>提交数据更正申请</button>
         </form>}
         <DataTable columns={['申请 ID','报告 ID','异议 ID','原始记录 ID','原值 → 更正值','状态','申请人','审核人']} rows={corrections.map(c=>[String(c.id),String(c.report_id),String(c.complaint_id),String(c.test_record_id),String(c.previous_values.measured_value)+' → '+String(c.corrected_values.measured_value),label(c.status),String(c.requested_by),c.reviewed_by?String(c.reviewed_by):'待审核'])} empty="暂无数据更正申请"/>
         {corrections.map(c=><div className="form-actions" key={'correction-'+c.id}>
