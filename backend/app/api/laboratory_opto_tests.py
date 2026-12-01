@@ -21,6 +21,26 @@ from app.models.semiconductor import ICProduct
 router = APIRouter(prefix="/api/laboratory/optocoupler-tests", tags=["independent laboratory optocoupler testing"])
 
 
+def _classify_opto_failure(parameter_code: str) -> str:
+    """Classify the failed characteristic for trending; it never changes the measured verdict."""
+    code = parameter_code.strip().upper().replace("-", "_")
+    groups = {
+        "optical": {"CTR", "CMTI", "RISE_TIME", "FALL_TIME", "PROPAGATION_DELAY", "T_ON", "T_OFF"},
+        "insulation": {"ISOLATION_VOLTAGE", "WITHSTAND_VOLTAGE", "ISOLATION_RESISTANCE", "IR", "CLEARANCE", "CREEPAGE"},
+        "thermal": {"OPERATING_TEMPERATURE", "STORAGE_TEMPERATURE", "THERMAL_RESISTANCE"},
+        "mechanical": {"DIMENSION", "LEAD_SPACING", "PACKAGE_DIMENSION", "SHEAR", "PULL"},
+        "visual": {"VISUAL", "APPEARANCE", "MARKING", "CRACK", "DELAMINATION"},
+    }
+    for category, codes in groups.items():
+        if code in codes or any(code.startswith(prefix + "_") for prefix in codes):
+            return category
+    if code in {"VF", "IF", "VR", "VCE", "ICE", "IC", "ICEO", "BVCEO", "VCE_SAT", "DARK_CURRENT"}:
+        return "electrical"
+    if code.startswith(("VF_", "IF_", "VCE_", "IC_", "ICEO_", "BV_", "DARK_CURRENT_")):
+        return "electrical"
+    return "other"
+
+
 class LaboratoryOptocouplerTestCreate(BaseModel):
     sample_id: int = Field(gt=0)
     product_id: int = Field(gt=0)
@@ -71,6 +91,7 @@ class LaboratoryOptocouplerTestView(BaseModel):
     lower_limit: float | None
     upper_limit: float | None
     verdict: str
+    failure_category: str
     test_conditions: dict[str, Any]
     equipment_id: int
     method_document_id: int
@@ -163,18 +184,18 @@ async def create_laboratory_optocoupler_test(
     item = LaboratoryOptocouplerTestRecord(
         sample_id=sample.id, product_id=product.id, unit_identifier=payload.unit_identifier,
         parameter_code=payload.parameter_code, measured_value=payload.measured_value, unit=payload.unit,
-        lower_limit=lower, upper_limit=upper, verdict=verdict, test_conditions=payload.test_conditions,
+        lower_limit=lower, upper_limit=upper, verdict=verdict, failure_category=_classify_opto_failure(payload.parameter_code) if verdict == "fail" else "none", test_conditions=payload.test_conditions,
         equipment_id=equipment.id, method_document_id=method.id, method_version=payload.method_version,
         specification_revision=spec.specification_revision, recorded_by=actor.id,
     )
     db.add(item)
     await db.flush()
-    await write_audit(db, actor_user_id=actor.id, action="laboratory.optocoupler_test.record", entity_type="laboratory_optocoupler_test_record", entity_id=str(item.id), details={"sample_id": sample.id, "sample_code": sample.sample_code, "unit": item.unit_identifier, "parameter": item.parameter_code, "verdict": verdict})
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.optocoupler_test.record", entity_type="laboratory_optocoupler_test_record", entity_id=str(item.id), details={"sample_id": sample.id, "sample_code": sample.sample_code, "unit": item.unit_identifier, "parameter": item.parameter_code, "verdict": verdict, "failure_category": item.failure_category})
     if verdict == "fail":
         nc = Nonconformity(
             nc_code=f"LAB-OPTO-NC-{item.id:08d}",
             title=f"客户送检光耦检测不符合：{sample.sample_code} / {item.unit_identifier} / {item.parameter_code}",
-            description=f"由独立实验室光耦检测记录 #{item.id} 触发。客户样品={sample.sample_code}，型号={sample.model}，单颗={item.unit_identifier}，参数={item.parameter_code}，实测值={item.measured_value} {item.unit}，批准限值={lower}～{upper} {item.unit}。该结果不自动代表客户整批报废或自动执行制造端隔离。",
+            description=f"由独立实验室光耦检测记录 #{item.id} 触发。客户样品={sample.sample_code}，型号={sample.model}，单颗={item.unit_identifier}，参数={item.parameter_code}，失效分类={item.failure_category}，实测值={item.measured_value} {item.unit}，批准限值={lower}～{upper} {item.unit}。该结果不自动代表客户整批报废或自动执行制造端隔离。",
             source="laboratory_optocoupler_test",
             sample_id=sample.id,
             laboratory_optocoupler_test_record_id=item.id,
