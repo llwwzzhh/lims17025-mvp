@@ -38,9 +38,20 @@ class ReliabilityStudyCreate(BaseModel):
     sample_quantity: int = Field(gt=0)
     stress_conditions: dict[str, Any] = Field(min_length=1)
     planned_duration_hours: float = Field(gt=0, allow_inf_nan=False)
+    planned_observation_hours: list[float] = Field(default_factory=list, max_length=100)
     equipment_id: int
     method_document_id: int
     method_version: str = Field(min_length=1, max_length=40)
+
+    @model_validator(mode="after")
+    def normalize_observation_schedule(self):
+        schedule = self.planned_observation_hours or [self.planned_duration_hours]
+        if any(not math.isfinite(point) or point < 0 or point > self.planned_duration_hours for point in schedule):
+            raise ValueError("Observation schedule points must be finite and within the planned duration")
+        if schedule != sorted(set(schedule)):
+            raise ValueError("Observation schedule points must be unique and in ascending order")
+        self.planned_observation_hours = schedule
+        return self
 
     @field_validator("study_number", "test_standard", "test_type", "method_version")
     @classmethod
@@ -315,9 +326,19 @@ async def complete_reliability_study(study_id: int, actor: Annotated[User, Depen
     covered_units = {o.unit_identifier for o in observations}
     if len(covered_units) < item.sample_quantity:
         raise HTTPException(409, f"Cannot complete: {len(covered_units)} distinct units observed, {item.sample_quantity} required")
-    last_time_by_unit = {unit: max(o.observation_time_hours for o in observations if o.unit_identifier == unit) for unit in covered_units}
-    if any(last_time < item.planned_duration_hours for last_time in last_time_by_unit.values()):
-        raise HTTPException(409, "Cannot complete before every sample reaches the planned duration")
+    recorded_points = {(o.unit_identifier, o.observation_time_hours) for o in observations}
+    missing_points = [
+        (unit, point)
+        for unit in covered_units
+        for point in item.planned_observation_hours
+        if (unit, point) not in recorded_points
+    ]
+    if missing_points:
+        preview = ", ".join(f"{unit}@{point:g}h" for unit, point in missing_points[:10])
+        suffix = " ..." if len(missing_points) > 10 else ""
+        raise HTTPException(409, f"Cannot complete: {len(missing_points)} scheduled observations are missing ({preview}{suffix})")
+    if len(covered_units) < item.sample_quantity:
+        raise HTTPException(409, "The study does not cover the required sample quantity")
     item.status, item.completed_at = "completed", datetime.now(timezone.utc)
     await write_audit(db, actor_user_id=actor.id, action="ic.reliability.complete", entity_type="ic_reliability_study", entity_id=str(item.id))
     await db.commit()
