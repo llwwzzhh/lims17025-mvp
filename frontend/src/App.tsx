@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { api, type Contract, type Customer, type Equipment, type Nonconformity, type RawData, type Report, type Sample, type Task, type Template, type User, type SampleCustodyTransfer, type SampleCustodian, type SampleAliquot, type SamplePreparationMethod, type LaboratoryTechnicalScope, label } from './api';
+import { api, type Contract, type Customer, type Equipment, type Nonconformity, type RawData, type Report, type Sample, type Task, type Template, type User, type SampleCustodyTransfer, type SampleCustodian, type SampleAliquot, type SamplePreparationMethod, type SampleRetentionPlan, type LaboratoryTechnicalScope, label } from './api';
 
 type Section = 'overview' | 'customers' | 'contracts' | 'samples' | 'tasks' | 'equipment' | 'reports' | 'quality' | 'impartiality' | 'confidentiality' | 'scope' | 'optocouplers';
 type LoginResponse = { access_token: string; token_type: string };
@@ -1414,6 +1414,24 @@ function SampleReceiptWorkspace({ token, canManage, samples, userId, onReviewed 
       {!selected && <p className="muted">请先在上方选择已通过接收检验的样品。</p>}
       {selected && prepMethods.length===0 && <p className="muted">当前账号无法读取受控文件，或尚无有效受控文件；请先建立并批准适用的制样方法。</p>}
     </article>
+    <article className="panel opto-form wide">
+      <h2>样品留存期限与到期预警</h2>
+      <p className="muted">留存计划按母样或已批准分样单元管理。每次调整生成新修订版，原有效版本保留；制订人与批准人必须分离。到期预警显示已过期及未来 30 天内到期的有效计划。</p>
+      {selected && <form className="form-grid" onSubmit={createRetentionPlan}>
+        <label>留存对象<select value={retentionAliquotId} onChange={e=>setRetentionAliquotId(e.target.value)}><option value="">母样整体</option>{aliquots.filter(x=>x.status==='available').map(x=><option key={x.id} value={x.id}>{x.aliquot_code} · {x.quantity} pcs</option>)}</select></label>
+        <label>留存截止时间<input type="datetime-local" required value={retentionUntil} onChange={e=>setRetentionUntil(e.target.value)}/></label>
+        <label>保管责任人<select required value={retentionOwnerId} onChange={e=>setRetentionOwnerId(e.target.value)}><option value="">选择责任人</option>{custodians.map(x=><option key={x.id} value={x.id}>{x.full_name}（{x.username}）</option>)}</select></label>
+        <label>存放位置<input required maxLength={200} value={retentionLocation} onChange={e=>setRetentionLocation(e.target.value)} placeholder="样品柜 / ESD 区 / 冷藏柜"/></label>
+        <label className="wide">保管条件<textarea required rows={2} maxLength={2000} value={retentionConditions} onChange={e=>setRetentionConditions(e.target.value)} placeholder="按合同/方法要求记录温湿度、ESD、防潮、防尘、避光等"/></label>
+        <label className="wide">设定 / 变更原因<textarea required rows={2} maxLength={2000} value={retentionReason} onChange={e=>setRetentionReason(e.target.value)} placeholder="记录合同约定、客户要求或变更依据"/></label>
+        <button className="primary" type="submit" disabled={!canManage || busy || !retentionUntil || !retentionOwnerId || !retentionLocation.trim() || !retentionConditions.trim() || !retentionReason.trim()}>提交留存计划草稿</button>
+      </form>}
+      <DataTable columns={['修订','对象','留存截止','位置','保管责任人','状态','制订人','批准人']} rows={retentionPlans.map(x=>[String(x.revision),x.aliquot_id?('分样 #'+x.aliquot_id):'母样',new Date(x.retention_until).toLocaleString(),x.storage_location,String(x.responsible_user_id),label(x.status),String(x.created_by),x.approved_by?String(x.approved_by):'待独立批准'])} empty="尚未建立留存计划"/>
+      {retentionPlans.filter(x=>x.status==='draft' && x.created_by!==userId).map(x=><button key={x.id} className="secondary" disabled={!canManage || busy} onClick={()=>approveRetentionPlan(x.id)}>独立批准留存计划 R{x.revision}</button>)}
+      <h3>未来 30 天到期 / 已逾期计划</h3>
+      <DataTable columns={['样品 ID','计划修订','留存截止','存放位置','责任人','状态']} rows={retentionDue.map(x=>[String(x.sample_id),'R'+x.revision,new Date(x.retention_until).toLocaleString(),x.storage_location,String(x.responsible_user_id),new Date(x.retention_until).getTime()<Date.now()?'已逾期':'即将到期'])} empty="暂无即将到期或逾期的有效留存计划"/>
+      {!selected && <p className="muted">请选择样品以制定或查看其留存计划。</p>}
+    </article>
   </div>;
 }
 
@@ -1468,24 +1486,7 @@ function LaboratoryTechnicalScopeWorkspace({token,canManage,canApprove}:{token:s
       {items.filter(x=>x.status==='draft').map(x=><div className="form-actions" key={x.id}><b>{x.scope_code} R{x.revision} · {x.parameter_code}</b>{canApprove&&<button className="secondary" disabled={busy} onClick={()=>void approve(x)}>独立批准</button>}</div>)}
     </article>
 
-    <article className="panel opto-form wide">
-      <h2>样品留存期限与到期预警</h2>
-      <p className="muted">留存计划按母样或已批准分样单元管理。每次调整生成新修订版，原有效版本保留；制订人与批准人必须分离。到期预警显示已过期及未来 30 天内到期的有效计划。</p>
-      {selected && <form className="form-grid" onSubmit={createRetentionPlan}>
-        <label>留存对象<select value={retentionAliquotId} onChange={e=>setRetentionAliquotId(e.target.value)}><option value="">母样整体</option>{aliquots.filter(x=>x.status==='available').map(x=><option key={x.id} value={x.id}>{x.aliquot_code} · {x.quantity} pcs</option>)}</select></label>
-        <label>留存截止时间<input type="datetime-local" required value={retentionUntil} onChange={e=>setRetentionUntil(e.target.value)}/></label>
-        <label>保管责任人<select required value={retentionOwnerId} onChange={e=>setRetentionOwnerId(e.target.value)}><option value="">选择责任人</option>{custodians.map(x=><option key={x.id} value={x.id}>{x.full_name}（{x.username}）</option>)}</select></label>
-        <label>存放位置<input required maxLength={200} value={retentionLocation} onChange={e=>setRetentionLocation(e.target.value)} placeholder="样品柜 / ESD 区 / 冷藏柜"/></label>
-        <label className="wide">保管条件<textarea required rows={2} maxLength={2000} value={retentionConditions} onChange={e=>setRetentionConditions(e.target.value)} placeholder="按合同/方法要求记录温湿度、ESD、防潮、防尘、避光等"/></label>
-        <label className="wide">设定 / 变更原因<textarea required rows={2} maxLength={2000} value={retentionReason} onChange={e=>setRetentionReason(e.target.value)} placeholder="记录合同约定、客户要求或变更依据"/></label>
-        <button className="primary" type="submit" disabled={!canManage || busy || !retentionUntil || !retentionOwnerId || !retentionLocation.trim() || !retentionConditions.trim() || !retentionReason.trim()}>提交留存计划草稿</button>
-      </form>}
-      <DataTable columns={['修订','对象','留存截止','位置','保管责任人','状态','制订人','批准人']} rows={retentionPlans.map(x=>[String(x.revision),x.aliquot_id?('分样 #'+x.aliquot_id):'母样',new Date(x.retention_until).toLocaleString(),x.storage_location,String(x.responsible_user_id),label(x.status),String(x.created_by),x.approved_by?String(x.approved_by):'待独立批准'])} empty="尚未建立留存计划"/>
-      {retentionPlans.filter(x=>x.status==='draft' && x.created_by!==userId).map(x=><button key={x.id} className="secondary" disabled={!canManage || busy} onClick={()=>approveRetentionPlan(x.id)}>独立批准留存计划 R{x.revision}</button>)}
-      <h3>未来 30 天到期 / 已逾期计划</h3>
-      <DataTable columns={['样品 ID','计划修订','留存截止','存放位置','责任人','状态']} rows={retentionDue.map(x=>[String(x.sample_id),'R'+x.revision,new Date(x.retention_until).toLocaleString(),x.storage_location,String(x.responsible_user_id),new Date(x.retention_until).getTime()<Date.now()?'已逾期':'即将到期'])} empty="暂无即将到期或逾期的有效留存计划"/>
-      {!selected && <p className="muted">请选择样品以制定或查看其留存计划。</p>}
-    </article>
+
   </div>;
 }
 
