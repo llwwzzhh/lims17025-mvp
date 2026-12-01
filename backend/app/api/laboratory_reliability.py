@@ -750,7 +750,7 @@ async def create_reliability_report(
     events = list((await db.scalars(select(LaboratoryReliabilityEvent).where(LaboratoryReliabilityEvent.study_id == study.id).order_by(LaboratoryReliabilityEvent.created_at, LaboratoryReliabilityEvent.id))).all())
     batches = {row.id: row for row in (await db.scalars(select(LaboratoryReliabilityImportBatch).where(LaboratoryReliabilityImportBatch.study_id == study.id))).all()}
     content = {
-        "study": _study_view(study),
+        "study": {**_study_view(study), "started_at": study.started_at.isoformat() if study.started_at else None, "completed_at": study.completed_at.isoformat() if study.completed_at else None, "created_at": study.created_at.isoformat() if study.created_at else None},
         "pass_count": sum(row.result == "pass" for row in observations),
         "fail_count": sum(row.result == "fail" for row in observations),
         "observations": [{
