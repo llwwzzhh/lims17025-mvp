@@ -1,0 +1,38 @@
+import pytest
+from fastapi import HTTPException
+from app.api.laboratory_scope import TechnicalScopeCreate, _validate_scope_approval
+
+
+def valid_payload(**overrides):
+    values = {
+        "scope_code": "OPTO-CTR", "revision": 1, "product_family": "Optocoupler",
+        "test_stage": "final", "test_item": "Current transfer ratio", "parameter_code": "CTR",
+        "method_document_id": 1, "method_version": "A", "range_min": 0, "range_max": 600,
+        "unit": "%", "facility": "Electrical laboratory",
+        "measurement_uncertainty": "To be established and approved",
+        "decision_rule": "Apply the agreed customer decision rule",
+        "change_reason": "Initial capability definition",
+    }
+    values.update(overrides)
+    return values
+
+
+def test_technical_scope_requires_ordered_range_and_explicit_decision_rule():
+    payload = TechnicalScopeCreate(**valid_payload())
+    assert payload.parameter_code == "CTR"
+    with pytest.raises(ValueError):
+        TechnicalScopeCreate(**valid_payload(range_min=10, range_max=1))
+    with pytest.raises(ValueError):
+        TechnicalScopeCreate(**valid_payload(decision_rule="   "))
+
+
+def test_scope_author_cannot_approve_own_scope():
+    with pytest.raises(HTTPException) as exc:
+        _validate_scope_approval(status="draft", created_by=7, actor_id=7)
+    assert exc.value.status_code == 403
+
+
+def test_only_draft_scope_can_be_approved():
+    with pytest.raises(HTTPException) as exc:
+        _validate_scope_approval(status="active", created_by=7, actor_id=8)
+    assert exc.value.status_code == 409
