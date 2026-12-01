@@ -31,6 +31,7 @@ from app.models.optocoupler import (
     ICOptocouplerSpecification,
     LaboratoryOptocouplerImportBatch,
     LaboratoryOptocouplerImportTemplate,
+    LaboratoryOptocouplerRetest,
     LaboratoryOptocouplerTestRecord,
 )
 from app.models.quality import Nonconformity
@@ -368,7 +369,7 @@ async def _validate_batch_context(db: AsyncSession, batch: LaboratoryOptocoupler
     return sample, product, method, equipment, spec
 
 
-def _validate_import_rows(rows: list[dict[str, Any]], spec: ICOptocouplerSpecification, sample: Sample, db_existing: set[tuple[str, str]]) -> list[dict[str, Any]]:
+def _validate_import_rows(rows: list[dict[str, Any]], spec: ICOptocouplerSpecification, sample: Sample, db_existing: set[tuple[str, str]], retest_target_key: tuple[str, str] | None = None) -> list[dict[str, Any]]:
     seen: set[tuple[str, str]] = set()
     result = []
     for row in rows:
@@ -378,8 +379,8 @@ def _validate_import_rows(rows: list[dict[str, Any]], spec: ICOptocouplerSpecifi
         if key in seen:
             errors.append("文件内存在重复的单颗编号与检测参数")
         seen.add(key)
-        if key in db_existing:
-            errors.append("数据库中已存在该样品、单颗编号和检测参数的原始结果")
+        if key in db_existing and key != retest_target_key:
+            errors.append("数据库中已存在该样品、单颗编号和检测参数的原始结果；如为复测必须明确关联首次失败记录")
         limit = spec.acceptance_limits.get(item.get("parameter_code"))
         if not isinstance(limit, dict) or not isinstance(limit.get("unit"), str):
             errors.append("批准规格中没有该参数的结构化限值")
@@ -428,7 +429,8 @@ def _batch_view(batch: LaboratoryOptocouplerImportBatch) -> dict[str, Any]:
         "row_count": batch.row_count, "valid_count": batch.valid_count, "invalid_count": batch.invalid_count,
         "status": batch.status, "imported_by": batch.imported_by, "imported_at": batch.imported_at,
         "committed_by": batch.committed_by, "committed_at": batch.committed_at,
-        "rows": batch.parsed_rows,
+        "rows": batch.parsed_rows, "retest_of_record_id": batch.retest_of_record_id,
+        "retest_reason": batch.retest_reason,
     }
 
 
@@ -520,6 +522,8 @@ async def preview_test_system_export(
     db: Annotated[AsyncSession, Depends(get_db)],
     column_mapping: Annotated[str, Form()] = "{}",
     template_id: Annotated[int | None, Form(gt=0)] = None,
+    retest_of_record_id: Annotated[int | None, Form(gt=0)] = None,
+    retest_reason: Annotated[str | None, Form(max_length=1000)] = None,
 ):
     data = await file.read(MAX_FILE_SIZE + 1)
     if not data or len(data) > MAX_FILE_SIZE:
@@ -558,6 +562,23 @@ async def preview_test_system_export(
     )) is None:
         raise HTTPException(404, "指定产品规格版本不存在")
     rows = _map_export_rows(headers, source_rows, {**DEFAULT_MAPPING, **mapping})
+    retest_target = None
+    if retest_of_record_id is not None:
+        retest_target = await db.scalar(select(LaboratoryOptocouplerTestRecord).where(
+            LaboratoryOptocouplerTestRecord.id == retest_of_record_id,
+        ))
+        if retest_target is None:
+            raise HTTPException(404, "首次检测记录不存在")
+        if retest_target.sample_id != sample_id or retest_target.product_id != product_id:
+            raise HTTPException(422, "复测记录必须属于同一客户样品和产品")
+        if retest_target.verdict != "fail":
+            raise HTTPException(409, "只有首次判定为 FAIL 的检测记录可以发起复测")
+        if not retest_reason or len(retest_reason.strip()) < 10:
+            raise HTTPException(422, "复测原因至少填写 10 个字符")
+        if len(rows) != 1 or (rows[0].get("unit_identifier"), rows[0].get("parameter_code")) != (retest_target.unit_identifier, retest_target.parameter_code):
+            raise HTTPException(422, "复测导入文件必须且只能包含与首次失败记录相同单颗编号、检测参数的一条结果")
+    elif retest_reason and retest_reason.strip():
+        raise HTTPException(422, "填写复测原因时必须同时指定首次失败记录")
     prior = await db.scalar(select(LaboratoryOptocouplerImportBatch.id).where(
         LaboratoryOptocouplerImportBatch.sha256 == hashlib.sha256(data).hexdigest(),
         LaboratoryOptocouplerImportBatch.sample_id == sample_id,
@@ -571,6 +592,8 @@ async def preview_test_system_export(
         column_mapping={**DEFAULT_MAPPING, **mapping}, source_headers=headers,
         template_id=template.id if template else None,
         template_snapshot=({"id": template.id, "template_code": template.template_code, "name": template.name, "source_system": template.source_system, "file_format": template.file_format, "version": template.version} if template else {}),
+        retest_of_record_id=retest_target.id if retest_target else None,
+        retest_reason=retest_reason.strip() if retest_reason else None,
         sample_id=sample_id, product_id=product_id,
         equipment_id=equipment_id, method_document_id=method_document_id, method_version=method_version.strip(),
         specification_revision=specification_revision.strip(), parsed_rows=rows, row_count=len(rows),
@@ -578,12 +601,25 @@ async def preview_test_system_export(
     )
     try:
         sample, _, _, _, spec = await _validate_batch_context(db, batch, actor)
+    retest_target = None
+    retest_target_key = None
+    if batch.retest_of_record_id is not None:
+        retest_target = await db.scalar(select(LaboratoryOptocouplerTestRecord).where(
+            LaboratoryOptocouplerTestRecord.id == batch.retest_of_record_id,
+        ).with_for_update())
+        if retest_target is None or retest_target.verdict != "fail":
+            raise HTTPException(409, "首次失败记录不存在或已不再满足复测条件")
+        if (retest_target.sample_id, retest_target.product_id) != (batch.sample_id, batch.product_id):
+            raise HTTPException(409, "复测批次与首次失败记录的样品或产品不一致")
+        if not batch.retest_reason or len(batch.retest_reason.strip()) < 10:
+            raise HTTPException(409, "复测批次缺少有效复测原因")
+        retest_target_key = (retest_target.unit_identifier, retest_target.parameter_code)
         existing_result = await db.execute(select(
             LaboratoryOptocouplerTestRecord.unit_identifier,
             LaboratoryOptocouplerTestRecord.parameter_code,
         ).where(LaboratoryOptocouplerTestRecord.sample_id == sample.id))
         existing = {(record[0], record[1]) for record in existing_result.all()}
-        rows = _validate_import_rows(rows, spec, sample, existing)
+        rows = _validate_import_rows(rows, spec, sample, existing, (retest_target.unit_identifier, retest_target.parameter_code) if retest_target else None)
     except HTTPException as exc:
         for row in rows:
             row["errors"].append(str(exc.detail))
@@ -668,7 +704,7 @@ async def commit_import_batch(
         LaboratoryOptocouplerTestRecord.parameter_code,
     ).where(LaboratoryOptocouplerTestRecord.sample_id == sample.id))
     existing = {(record[0], record[1]) for record in existing_result.all()}
-    checked = _validate_import_rows(batch.parsed_rows, spec, sample, existing)
+    checked = _validate_import_rows(batch.parsed_rows, spec, sample, existing, retest_target_key)
     if any(not row.get("valid") for row in checked):
         batch.parsed_rows = checked
         batch.valid_count = sum(1 for row in checked if row.get("valid"))
@@ -689,6 +725,12 @@ async def commit_import_batch(
         )
         db.add(item)
         await db.flush()
+        if retest_target is not None:
+            db.add(LaboratoryOptocouplerRetest(
+                original_test_record_id=retest_target.id, retest_test_record_id=item.id,
+                reason=batch.retest_reason, initiated_by=actor.id, created_at=now,
+            ))
+            await write_audit(db, actor_user_id=actor.id, action="laboratory.opto_retest.imported", entity_type="laboratory_optocoupler_retest", entity_id=str(item.id), details={"original_record_id": retest_target.id, "retest_record_id": item.id, "reason": batch.retest_reason, "import_batch_id": batch.id, "source_row": row["source_row"]})
         if item.verdict == "fail":
             nc = Nonconformity(
                 nc_code=f"LAB-OPTO-NC-{item.id:08d}",
