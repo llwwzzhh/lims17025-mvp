@@ -42,10 +42,10 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.UniqueConstraint("original_delivery_id", name="uq_lab_opto_notice_original_delivery"),
     )
-    op.create_index("ix_laboratory_optocoupler_report_notices_original_report_id", "laboratory_optocoupler_report_notices", ["original_report_id"])
-    op.create_index("ix_laboratory_optocoupler_report_notices_replacement_report_id", "laboratory_optocoupler_report_notices", ["replacement_report_id"])
-    op.create_index("ix_laboratory_optocoupler_report_notices_original_delivery_id", "laboratory_optocoupler_report_notices", ["original_delivery_id"])
-    op.create_index("ix_laboratory_optocoupler_report_notices_replacement_delivery_id", "laboratory_optocoupler_report_notices", ["replacement_delivery_id"])
+    op.create_index("ix_opto_notice_orig_report", "laboratory_optocoupler_report_notices", ["original_report_id"])
+    op.create_index("ix_opto_notice_repl_report", "laboratory_optocoupler_report_notices", ["replacement_report_id"])
+    op.create_index("ix_opto_notice_orig_delivery", "laboratory_optocoupler_report_notices", ["original_delivery_id"])
+    op.create_index("ix_opto_notice_repl_delivery", "laboratory_optocoupler_report_notices", ["replacement_delivery_id"])
 
 
 def downgrade() -> None:
