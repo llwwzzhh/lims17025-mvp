@@ -23,6 +23,7 @@ class ICReliabilityStudy(Base):
     sample_quantity: Mapped[int] = mapped_column(Integer)
     stress_conditions: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     planned_duration_hours: Mapped[float] = mapped_column(Float)
+    planned_observation_hours: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     status: Mapped[str] = mapped_column(String(30), default="planned", index=True)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
