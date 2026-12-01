@@ -826,7 +826,7 @@ def _apply_approved_reliability_corrections(
         current = _correction_field_value(observation, field_name)
         if current != correction.original_value:
             raise HTTPException(409, "更正原值与当前报告快照不一致，必须重新核对")
-        if field_name == "result" and correction.proposed_value not in {"pass", "fail"}:
+        if field_name == "result" and correction.proposed_value not in ("pass", "fail"):
             raise HTTPException(422, "result 更正值只能是 pass 或 fail")
         if field_name == "notes" and correction.proposed_value is not None and not isinstance(correction.proposed_value, str):
             raise HTTPException(422, "notes 更正值必须是文本或 null")
@@ -1064,6 +1064,10 @@ async def request_reliability_observation_correction(
     if observation is None:
         raise HTTPException(404, "指定观察记录不属于该报告快照")
     original_value = _correction_field_value(observation, payload.field_name)
+    if payload.field_name == "result" and payload.proposed_value not in ("pass", "fail"):
+        raise HTTPException(422, "result 更正值只能是 pass 或 fail")
+    if payload.field_name == "notes" and payload.proposed_value is not None and not isinstance(payload.proposed_value, str):
+        raise HTTPException(422, "notes 更正值必须是文本或 null")
     if original_value == payload.proposed_value:
         raise HTTPException(422, "拟更正值与原值相同，无需发起更正")
     existing = await db.scalar(select(LaboratoryReliabilityObservationCorrection.id).where(
@@ -1159,6 +1163,12 @@ async def approve_reliability_observation_correction(
     ).order_by(LaboratoryReliabilityReport.version.desc()).limit(1))
     if latest is None or latest.id != report.id:
         raise HTTPException(409, "原报告已有更新版本，不能批准更正")
+    canonical = json.dumps(report.content, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    if hashlib.sha256(canonical).hexdigest() != report.snapshot_sha256:
+        raise HTTPException(409, "原报告快照完整性校验失败，不能批准更正")
+    snapshot_observation = next((row for row in report.content.get("observations", []) if row.get("id") == correction.observation_id), None)
+    if snapshot_observation is None or _correction_field_value(snapshot_observation, correction.field_name) != correction.original_value:
+        raise HTTPException(409, "更正原值已与报告快照不一致，不能批准")
     correction.status = "approved"
     correction.approved_by = actor.id
     correction.approved_at = datetime.now(timezone.utc)
