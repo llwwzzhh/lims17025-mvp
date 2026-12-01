@@ -19,8 +19,8 @@ def upgrade() -> None:
         sa.Column("linked_at", sa.DateTime(timezone=True), nullable=False),
         sa.UniqueConstraint("assessment_id", "nonconformity_id", name="uq_calibration_impact_nc"),
     )
-    op.create_index("ix_equipment_calibration_impact_nonconformities_assessment_id", "equipment_calibration_impact_nonconformities", ["assessment_id"])
-    op.create_index("ix_equipment_calibration_impact_nonconformities_nonconformity_id", "equipment_calibration_impact_nonconformities", ["nonconformity_id"])
+    op.create_index("ix_cal_impact_nc_assessment", "equipment_calibration_impact_nonconformities", ["assessment_id"])
+    op.create_index("ix_cal_impact_nc_ncid", "equipment_calibration_impact_nonconformities", ["nonconformity_id"])
 
 
 def downgrade() -> None:
