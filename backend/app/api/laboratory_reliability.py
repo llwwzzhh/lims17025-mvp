@@ -1413,6 +1413,48 @@ async def record_reliability_report_supersession_notice(
     return _reliability_report_notice_view(notice)
 
 
+
+
+@router.post("/notices/{notice_id}/replacement-delivery", status_code=201)
+async def deliver_replacement_reliability_report(
+    notice_id: int,
+    payload: ReliabilityReportDeliveryCreate,
+    actor: Annotated[User, Depends(require_permission("reports.deliver"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    notice = await db.scalar(select(LaboratoryReliabilityReportNotice).where(
+        LaboratoryReliabilityReportNotice.id == notice_id
+    ).with_for_update())
+    if notice is None:
+        raise HTTPException(404, "客户报告替代通知不存在")
+    if notice.status not in {"notified", "acknowledged"}:
+        raise HTTPException(409, "必须先登记旧报告替代通知，才能登记新版报告重新交付")
+    if notice.replacement_delivery_id is not None:
+        raise HTTPException(409, "该客户通知已关联新版报告交付记录")
+    report = await db.scalar(select(LaboratoryReliabilityReport).where(
+        LaboratoryReliabilityReport.id == notice.replacement_report_id
+    ).with_for_update())
+    if report is None or report.status != "approved":
+        raise HTTPException(409, "替代报告必须处于已批准状态")
+    if payload.recipient_name != notice.recipient_name:
+        raise HTTPException(422, "新版报告接收人必须与原报告交付接收人一致")
+    if notice.recipient_email and payload.recipient_email and payload.recipient_email.lower() != notice.recipient_email.lower():
+        raise HTTPException(422, "新版报告接收邮箱必须与原交付邮箱一致")
+    delivery = LaboratoryReliabilityReportDelivery(
+        report_id=report.id, channel=payload.channel, recipient_name=notice.recipient_name,
+        recipient_email=payload.recipient_email or notice.recipient_email,
+        evidence_reference=payload.evidence_reference, notes=payload.notes,
+        delivered_by=actor.id,
+    )
+    db.add(delivery)
+    await db.flush()
+    notice.replacement_delivery_id = delivery.id
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.report.replacement_deliver", entity_type="laboratory_reliability_report_notice", entity_id=str(notice.id), details={"original_report_id": notice.original_report_id, "replacement_report_id": report.id, "original_delivery_id": notice.original_delivery_id, "replacement_delivery_id": delivery.id, "evidence_reference": payload.evidence_reference})
+    await db.commit()
+    await db.refresh(notice)
+    return {"notice": _reliability_report_notice_view(notice), "delivery": _reliability_report_delivery_view(delivery)}
+
+
 @router.post("/notices/{notice_id}/acknowledge")
 async def record_reliability_report_notice_acknowledgement(
     notice_id: int,
@@ -1441,7 +1483,7 @@ async def record_reliability_report_notice_acknowledgement(
 def _reliability_report_notice_view(row: LaboratoryReliabilityReportNotice) -> dict[str, Any]:
     return {
         "id": row.id, "original_report_id": row.original_report_id,
-        "replacement_report_id": row.replacement_report_id, "original_delivery_id": row.original_delivery_id,
+        "replacement_report_id": row.replacement_report_id, "original_delivery_id": row.original_delivery_id, "replacement_delivery_id": row.replacement_delivery_id,
         "recipient_name": row.recipient_name, "recipient_email": row.recipient_email,
         "channel": row.channel, "status": row.status, "notified_at": row.notified_at,
         "notification_evidence_reference": row.notification_evidence_reference,
