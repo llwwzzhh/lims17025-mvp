@@ -24,7 +24,7 @@ from app.models.semiconductor import ICProduct, ICLot, ICTestRun
 from app.models.optocoupler import ICOptocouplerSpecification
 from app.models.quality import Nonconformity, RawDataRecord
 from app.models.semiconductor_quality import ICFailureAnalysisEvidence, ICFailureAnalysisEvent, ICFailureAnalysisAttachment
-from app.models.semiconductor_quality import ICReliabilityStudy, ICReliabilityObservation, ICElectricalMeasurement, ICPackageInspection, ICFailureAnalysisCase
+from app.models.semiconductor_quality import ICReliabilityStudy, ICReliabilityObservation, ICReliabilityReport, ICElectricalMeasurement, ICPackageInspection, ICFailureAnalysisCase
 
 router = APIRouter(prefix="/api/ic/quality", tags=["IC quality"])
 
@@ -60,6 +60,45 @@ class ReliabilityStudyCreate(BaseModel):
         if not value:
             raise ValueError("A non-empty study field is required")
         return value
+
+
+class ReliabilityReportCreate(BaseModel):
+    report_code: str = Field(min_length=3, max_length=80)
+
+    @field_validator("report_code")
+    @classmethod
+    def clean_report_code(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Report code is required")
+        return value
+
+
+def _validate_reliability_report_technical_review(*, status: str, created_by: int, actor_id: int) -> None:
+    if status != "draft":
+        raise HTTPException(409, "Only draft reliability reports can enter technical review")
+    if created_by == actor_id:
+        raise HTTPException(403, "Reliability report author cannot review their own report")
+
+
+def _validate_reliability_report_approval(
+    *, status: str, created_by: int, technical_reviewed_by: int | None, actor_id: int
+) -> None:
+    if status != "technical_reviewed" or technical_reviewed_by is None:
+        raise HTTPException(409, "Technical review is required before final reliability report approval")
+    if actor_id in {created_by, technical_reviewed_by}:
+        raise HTTPException(403, "Final approver must be independent of report author and technical reviewer")
+
+
+def _reliability_report_view(item: ICReliabilityReport) -> dict[str, Any]:
+    return {
+        "id": item.id, "report_code": item.report_code, "version": item.version,
+        "study_id": item.study_id, "status": item.status, "content": item.content,
+        "created_by": item.created_by, "technical_reviewed_by": item.technical_reviewed_by,
+        "technical_reviewed_at": item.technical_reviewed_at,
+        "approved_by": item.approved_by, "approved_at": item.approved_at,
+        "created_at": item.created_at,
+    }
 
 
 class ReliabilityObservationCreate(BaseModel):
