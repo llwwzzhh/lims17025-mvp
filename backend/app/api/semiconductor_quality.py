@@ -553,7 +553,8 @@ async def list_failure_case_evidence(case_id: int, _: Annotated[User, Depends(re
         raise HTTPException(404, "Failure case not found")
     return list((await db.scalars(select(ICFailureAnalysisEvidence).where(ICFailureAnalysisEvidence.case_id == case_id).order_by(ICFailureAnalysisEvidence.linked_at, ICFailureAnalysisEvidence.id))).all())
 
-\n@router.get("/failure-cases/{case_id}/events")
+
+@router.get("/failure-cases/{case_id}/events")
 async def list_failure_case_events(case_id: int, _: Annotated[User, Depends(require_permission("ic.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
     case = await db.get(ICFailureAnalysisCase, case_id)
     if case is None:
