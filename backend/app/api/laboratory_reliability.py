@@ -674,3 +674,209 @@ async def complete_laboratory_reliability_study(
     await db.commit()
     await db.refresh(study)
     return _study_view(study)
+
+
+
+def _reliability_report_view(report: LaboratoryReliabilityReport) -> dict[str, Any]:
+    return {
+        "id": report.id, "report_code": report.report_code, "version": report.version,
+        "study_id": report.study_id, "status": report.status, "content": report.content,
+        "snapshot_sha256": report.snapshot_sha256, "revision_reason": report.revision_reason,
+        "created_by": report.created_by, "technical_reviewed_by": report.technical_reviewed_by,
+        "technical_reviewed_at": report.technical_reviewed_at, "approved_by": report.approved_by,
+        "approved_at": report.approved_at, "created_at": report.created_at,
+    }
+
+
+def _build_reliability_report_pdf(report: LaboratoryReliabilityReport) -> bytes:
+    if report.status not in {"approved", "superseded"}:
+        raise HTTPException(409, "只有已批准的可靠性报告可以导出正式 PDF")
+    canonical = json.dumps(report.content, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    if hashlib.sha256(canonical).hexdigest() != report.snapshot_sha256:
+        raise HTTPException(409, "报告快照完整性校验失败，禁止导出")
+    pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
+    buffer = BytesIO()
+    doc = SimpleDocTemplate(buffer, pagesize=landscape(A4), rightMargin=12*mm, leftMargin=12*mm, topMargin=12*mm, bottomMargin=12*mm, title=report.report_code, author="Independent Laboratory LIMS")
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle("ReliabilityTitle", parent=styles["Title"], fontName="STSong-Light", fontSize=17, leading=22, alignment=TA_CENTER)
+    body = ParagraphStyle("ReliabilityBody", parent=styles["BodyText"], fontName="STSong-Light", fontSize=8, leading=11)
+    heading = ParagraphStyle("ReliabilityHeading", parent=styles["Heading2"], fontName="STSong-Light", fontSize=10, leading=14)
+    c = report.content
+    study = c.get("study", {})
+    summary = [
+        ["报告编号", f"{report.report_code} / v{report.version}", "试验编号", study.get("study_number", "")],
+        ["样品 ID", study.get("sample_id", ""), "产品 ID", study.get("product_id", "")],
+        ["试验类型", study.get("test_type", ""), "试验标准", study.get("test_standard", "")],
+        ["规格版本", study.get("specification_revision", ""), "方法版本", study.get("method_version", "")],
+        ["计划数量", study.get("sample_quantity", ""), "观察记录", len(c.get("observations", []))],
+        ["PASS / FAIL", f'{c.get("pass_count", 0)} / {c.get("fail_count", 0)}', "快照 SHA-256", report.snapshot_sha256],
+    ]
+    table = Table([[Paragraph(escape(str(v)), body) for v in row] for row in summary], colWidths=[25*mm, 90*mm, 25*mm, 105*mm])
+    table.setStyle(TableStyle([("FONTNAME",(0,0),(-1,-1),"STSong-Light"),("BACKGROUND",(0,0),(0,-1),colors.whitesmoke),("BACKGROUND",(2,0),(2,-1),colors.whitesmoke),("GRID",(0,0),(-1,-1),0.4,colors.grey),("VALIGN",(0,0),(-1,-1),"MIDDLE")]))
+    story = [Paragraph("独立实验室可靠性试验报告", title_style), Spacer(1,5*mm), table, Spacer(1,5*mm), Paragraph("可靠性试验观察结果", heading)]
+    headers = ["样品单元", "时间点(h)", "判定", "测量数据", "观察时间", "时间依据", "导入批次", "源文件行"]
+    rows = [[Paragraph(escape(x), body) for x in headers]]
+    for row in c.get("observations", []):
+        vals = [row.get("unit_identifier"), row.get("observation_time_hours"), str(row.get("result", "")).upper(), json.dumps(row.get("measurements") or {}, ensure_ascii=False, sort_keys=True), row.get("observed_at"), row.get("measurement_time_basis"), row.get("import_batch_id") or "人工录入", row.get("source_file_row") or "—"]
+        rows.append([Paragraph(escape(str(v if v is not None else "—")), body) for v in vals])
+    detail = Table(rows, repeatRows=1, colWidths=[28*mm,18*mm,15*mm,65*mm,36*mm,28*mm,22*mm,18*mm])
+    detail.setStyle(TableStyle([("FONTNAME",(0,0),(-1,-1),"STSong-Light"),("BACKGROUND",(0,0),(-1,0),colors.lightgrey),("GRID",(0,0),(-1,-1),0.35,colors.grey),("VALIGN",(0,0),(-1,-1),"MIDDLE")]))
+    story.extend([detail, Spacer(1,4*mm), Paragraph("试验中断及恢复记录", heading)])
+    event_rows = [[Paragraph(escape(x), body) for x in ["时间", "事件", "原因 / 恢复依据", "操作人"]]]
+    for event in c.get("events", []):
+        event_rows.append([Paragraph(escape(str(v or "—")), body) for v in [event.get("created_at"), event.get("event_type"), event.get("reason"), event.get("actor_user_id")]])
+    event_table = Table(event_rows, repeatRows=1, colWidths=[42*mm,35*mm,145*mm,20*mm])
+    event_table.setStyle(TableStyle([("FONTNAME",(0,0),(-1,-1),"STSong-Light"),("BACKGROUND",(0,0),(-1,0),colors.lightgrey),("GRID",(0,0),(-1,-1),0.35,colors.grey),("VALIGN",(0,0),(-1,-1),"TOP")]))
+    story.extend([event_table, Spacer(1,4*mm), Paragraph("本报告仅对本次委托接收并实际测试的客户样品及所列单元负责，不自动代表未测试样品或整个生产批次。", body)])
+    doc.build(story)
+    return buffer.getvalue()
+
+
+@router.post("/studies/{study_id}/reports", status_code=201)
+async def create_reliability_report(
+    study_id: int,
+    actor: Annotated[User, Depends(require_permission("reports.create"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    study = await db.get(LaboratoryReliabilityStudy, study_id)
+    if study is None:
+        raise HTTPException(404, "可靠性试验不存在")
+    if study.status != "completed":
+        raise HTTPException(409, "只有已完成的可靠性试验可以生成正式报告快照")
+    existing = await db.scalar(select(LaboratoryReliabilityReport.id).where(LaboratoryReliabilityReport.study_id == study.id))
+    if existing is not None:
+        raise HTTPException(409, "该试验已生成报告；请通过受控修订流程处理，不得覆盖原快照")
+    observations = list((await db.scalars(select(LaboratoryReliabilityObservation).where(LaboratoryReliabilityObservation.study_id == study.id).order_by(LaboratoryReliabilityObservation.observation_time_hours, LaboratoryReliabilityObservation.unit_identifier))).all())
+    events = list((await db.scalars(select(LaboratoryReliabilityEvent).where(LaboratoryReliabilityEvent.study_id == study.id).order_by(LaboratoryReliabilityEvent.created_at, LaboratoryReliabilityEvent.id))).all())
+    batches = {row.id: row for row in (await db.scalars(select(LaboratoryReliabilityImportBatch).where(LaboratoryReliabilityImportBatch.study_id == study.id))).all()}
+    content = {
+        "study": _study_view(study),
+        "pass_count": sum(row.result == "pass" for row in observations),
+        "fail_count": sum(row.result == "fail" for row in observations),
+        "observations": [{
+            "id": row.id, "unit_identifier": row.unit_identifier, "observation_time_hours": row.observation_time_hours,
+            "result": row.result, "measurements": row.measurements, "notes": row.notes,
+            "observed_at": row.observed_at.isoformat() if row.observed_at else None,
+            "measurement_time_basis": row.measurement_time_basis, "import_batch_id": row.import_batch_id,
+            "source_file_row": row.source_file_row, "recorded_by": row.recorded_by,
+            "source_filename": batches[row.import_batch_id].original_filename if row.import_batch_id in batches else None,
+            "source_file_sha256": batches[row.import_batch_id].sha256 if row.import_batch_id in batches else None,
+        } for row in observations],
+        "events": [{
+            "id": e.id, "event_type": e.event_type, "reason": e.reason,
+            "event_data": e.event_data, "actor_user_id": e.actor_user_id,
+            "created_at": e.created_at.isoformat() if e.created_at else None,
+        } for e in events],
+        "disclaimer": "本报告仅对本次委托接收并实际测试的客户样品及所列单元负责。",
+    }
+    canonical = json.dumps(content, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    report = LaboratoryReliabilityReport(
+        report_code=f"{study.study_number}-RPT", version=1, study_id=study.id,
+        status="draft", content=content, snapshot_sha256=hashlib.sha256(canonical).hexdigest(),
+        created_by=actor.id,
+    )
+    db.add(report)
+    await db.flush()
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.report.create", entity_type="laboratory_reliability_report", entity_id=str(report.id), details={"study_id": study.id, "report_code": report.report_code, "snapshot_sha256": report.snapshot_sha256})
+    await db.commit()
+    await db.refresh(report)
+    return _reliability_report_view(report)
+
+
+@router.get("/reports")
+async def list_reliability_reports(
+    _: Annotated[User, Depends(require_permission("reports.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    study_id: int | None = None,
+):
+    query = select(LaboratoryReliabilityReport).order_by(LaboratoryReliabilityReport.created_at.desc()).limit(500)
+    if study_id is not None:
+        query = query.where(LaboratoryReliabilityReport.study_id == study_id)
+    return [_reliability_report_view(x) for x in (await db.scalars(query)).all()]
+
+
+@router.post("/reports/{report_id}/submit-technical-review")
+async def submit_reliability_report_review(
+    report_id: int,
+    actor: Annotated[User, Depends(require_permission("reports.create"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    report = await db.get(LaboratoryReliabilityReport, report_id)
+    if report is None:
+        raise HTTPException(404, "可靠性报告不存在")
+    if report.created_by != actor.id:
+        raise HTTPException(403, "只有报告编制人可以提交技术审核")
+    if report.status != "draft":
+        raise HTTPException(409, "只有草稿报告可以提交技术审核")
+    report.status = "technical_review"
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.report.submit_review", entity_type="laboratory_reliability_report", entity_id=str(report.id))
+    await db.commit()
+    await db.refresh(report)
+    return _reliability_report_view(report)
+
+
+@router.post("/reports/{report_id}/technical-review")
+async def technically_review_reliability_report(
+    report_id: int,
+    payload: ReliabilityReportDecision,
+    actor: Annotated[User, Depends(require_permission("reports.review"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    report = await db.get(LaboratoryReliabilityReport, report_id)
+    if report is None:
+        raise HTTPException(404, "可靠性报告不存在")
+    if report.status != "technical_review":
+        raise HTTPException(409, "报告当前不在技术审核状态")
+    if report.created_by == actor.id:
+        raise HTTPException(403, "报告编制人不得审核自己的报告")
+    if payload.decision not in {"accepted", "rejected"}:
+        raise HTTPException(422, "审核决定必须是 accepted 或 rejected")
+    if payload.decision == "rejected":
+        report.status = "draft"
+        report.revision_reason = payload.notes
+    else:
+        report.status = "technically_reviewed"
+        report.technical_reviewed_by = actor.id
+        report.technical_reviewed_at = datetime.now(timezone.utc)
+        report.revision_reason = payload.notes
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.report.technical_review", entity_type="laboratory_reliability_report", entity_id=str(report.id), details={"decision": payload.decision, "notes": payload.notes})
+    await db.commit()
+    await db.refresh(report)
+    return _reliability_report_view(report)
+
+
+@router.post("/reports/{report_id}/approve")
+async def approve_reliability_report(
+    report_id: int,
+    actor: Annotated[User, Depends(require_permission("reports.approve"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    report = await db.get(LaboratoryReliabilityReport, report_id)
+    if report is None:
+        raise HTTPException(404, "可靠性报告不存在")
+    if report.status != "technically_reviewed":
+        raise HTTPException(409, "只有完成技术审核的报告才能批准")
+    if actor.id in {report.created_by, report.technical_reviewed_by}:
+        raise HTTPException(403, "报告编制人和技术审核人不得批准该报告")
+    report.status = "approved"
+    report.approved_by = actor.id
+    report.approved_at = datetime.now(timezone.utc)
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.report.approve", entity_type="laboratory_reliability_report", entity_id=str(report.id), details={"snapshot_sha256": report.snapshot_sha256})
+    await db.commit()
+    await db.refresh(report)
+    return _reliability_report_view(report)
+
+
+@router.get("/reports/{report_id}/pdf")
+async def export_reliability_report_pdf(
+    report_id: int,
+    actor: Annotated[User, Depends(require_permission("reports.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    report = await db.get(LaboratoryReliabilityReport, report_id)
+    if report is None:
+        raise HTTPException(404, "可靠性报告不存在")
+    pdf = _build_reliability_report_pdf(report)
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.report.pdf.export", entity_type="laboratory_reliability_report", entity_id=str(report.id), details={"report_code": report.report_code, "version": report.version, "snapshot_sha256": report.snapshot_sha256})
+    await db.commit()
+    return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{report.report_code}-v{report.version}.pdf"'})
