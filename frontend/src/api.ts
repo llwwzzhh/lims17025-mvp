@@ -98,3 +98,11 @@ export type LaboratoryOptocouplerTestRecord = {
 };
 
 export type LaboratoryComplaintEvent = { id:number; complaint_id:number; action:string; from_status?:string|null; to_status:string; notes:string; actor_user_id:number; occurred_at:string; };
+
+export type SampleDisposition = {
+  id: number; sample_id: number; aliquot_id?: number | null; action: string;
+  reason: string; customer_authorization_reference: string; disposition_method?: string | null;
+  customer_recipient_name?: string | null; witness_user_id?: number | null; status: string;
+  requested_by: number; requested_at: string; approved_by?: number | null; approved_at?: string | null;
+  completed_by?: number | null; completed_at?: string | null; completion_evidence?: string | null;
+};
