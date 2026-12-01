@@ -5,7 +5,7 @@ from pydantic import ValidationError
 from app.api.laboratory_complaints import (
     ComplaintCreate, ComplaintInvestigation, ComplaintResponseReview,
     _check_investigation_assignment, _check_response_review,
-    _check_response_dispatch, _check_complaint_closure, _check_superseded_report_closure,
+    _check_response_dispatch, _check_complaint_closure, _check_superseded_report_closure, _check_complaint_reopen, ComplaintReopen,
 )
 
 
@@ -71,6 +71,21 @@ class IndependentLaboratoryComplaintTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as ctx:
             _check_superseded_report_closure(report_status="superseded", deliveries=deliveries, notices=notices)
         self.assertEqual(ctx.exception.status_code, 409)
+
+    def test_reopen_requires_closed_state_and_independent_actor(self):
+        with self.assertRaises(HTTPException) as ctx:
+            _check_complaint_reopen(status="investigating", created_by=1, assigned_to=2, reviewed_by=3, sent_by=4, closed_by=5, actor_id=6)
+        self.assertEqual(ctx.exception.status_code, 409)
+        with self.assertRaises(HTTPException) as ctx:
+            _check_complaint_reopen(status="closed", created_by=1, assigned_to=2, reviewed_by=3, sent_by=4, closed_by=5, actor_id=5)
+        self.assertEqual(ctx.exception.status_code, 403)
+        _check_complaint_reopen(status="closed", created_by=1, assigned_to=2, reviewed_by=3, sent_by=4, closed_by=5, actor_id=6)
+
+    def test_reopen_reason_is_mandatory_and_trimmed(self):
+        item = ComplaintReopen(reason="  Independent reassessment required after new evidence  ")
+        self.assertEqual(item.reason, "Independent reassessment required after new evidence")
+        with self.assertRaises(ValidationError):
+            ComplaintReopen(reason="  too short  ")
 
     def test_non_superseded_report_does_not_require_replacement_notice(self):
         _check_superseded_report_closure(report_status="approved", deliveries=[], notices=[])
