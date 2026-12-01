@@ -1,0 +1,535 @@
+"""Customer-sample reliability testing for an independent semiconductor laboratory."""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+from datetime import datetime, timezone
+from pathlib import PurePosixPath
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from pydantic import BaseModel, Field, field_validator, model_validator
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.laboratory_opto_imports import MAX_FILE_SIZE, _normalize_header, _parse_source_timestamp, _read_export_file
+from app.api.personnel import require_current_authorization
+from app.core.audit import write_audit
+from app.core.security import require_permission
+from app.db import get_db
+from app.models.core import Contract, ControlledDocument, Equipment, Sample
+from app.models.identity import User
+from app.models.optocoupler import ICOptocouplerSpecification
+from app.models.quality import Nonconformity
+from app.models.semiconductor import ICProduct
+from app.models.laboratory_reliability import (
+    LaboratoryReliabilityImportBatch,
+    LaboratoryReliabilityObservation,
+    LaboratoryReliabilityStudy,
+)
+
+router = APIRouter(prefix="/api/laboratory/reliability", tags=["independent laboratory reliability testing"])
+TEST_TYPES = {"high_temperature_storage", "high_temperature_operating", "temperature_cycle", "thermal_shock", "damp_heat", "humidity_bias", "life_test", "other"}
+IMPORT_FIELDS = {"unit_identifier", "observation_time_hours", "result", "measurements", "notes", "observed_at"}
+MAX_ROWS = 5000
+
+
+def _finite_tree(value: Any, path: str = "measurements") -> None:
+    if isinstance(value, bool):
+        return
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError(f"{path} 中不能包含 NaN 或无穷大")
+    if isinstance(value, dict):
+        for key, child in value.items():
+            _finite_tree(child, f"{path}.{key}")
+    elif isinstance(value, list):
+        for index, child in enumerate(value):
+            _finite_tree(child, f"{path}[{index}]")
+
+
+class ReliabilityStudyCreate(BaseModel):
+    study_number: str = Field(min_length=3, max_length=100)
+    sample_id: int = Field(gt=0)
+    product_id: int = Field(gt=0)
+    sample_quantity: int = Field(gt=0)
+    test_standard: str = Field(min_length=2, max_length=120)
+    test_type: str = Field(min_length=2, max_length=60)
+    stress_conditions: dict[str, Any] = Field(min_length=1)
+    planned_duration_hours: float = Field(gt=0, allow_inf_nan=False)
+    planned_observation_hours: list[float] = Field(min_length=1, max_length=100)
+    specification_revision: str = Field(min_length=1, max_length=40)
+    equipment_id: int = Field(gt=0)
+    method_document_id: int = Field(gt=0)
+    method_version: str = Field(min_length=1, max_length=40)
+
+    @field_validator("study_number", "test_standard", "test_type", "specification_revision", "method_version")
+    @classmethod
+    def trim_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("字段不能为空")
+        return value
+
+    @model_validator(mode="after")
+    def validate_plan(self):
+        if self.test_type not in TEST_TYPES:
+            raise ValueError("不支持的可靠性试验类型")
+        if any(not math.isfinite(point) or point < 0 or point > self.planned_duration_hours for point in self.planned_observation_hours):
+            raise ValueError("观察时间点必须是计划总时长内的有限非负数")
+        if self.planned_observation_hours != sorted(set(self.planned_observation_hours)):
+            raise ValueError("观察时间点必须唯一且按升序排列")
+        _finite_tree(self.stress_conditions)
+        return self
+
+
+class ReliabilityObservationCreate(BaseModel):
+    unit_identifier: str = Field(min_length=1, max_length=120)
+    observation_time_hours: float = Field(ge=0, allow_inf_nan=False)
+    result: str = Field(pattern="^(pass|fail)$")
+    measurements: dict[str, Any] = Field(default_factory=dict)
+    notes: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("unit_identifier")
+    @classmethod
+    def clean_unit(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("单颗编号不能为空")
+        return value
+
+    @field_validator("measurements")
+    @classmethod
+    def finite_measurements(cls, value: dict[str, Any]) -> dict[str, Any]:
+        _finite_tree(value)
+        return value
+
+
+def _as_utc(value: datetime | None) -> datetime | None:
+    if value is not None and value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value
+
+
+async def _validate_study_context(db: AsyncSession, study: LaboratoryReliabilityStudy, actor: User, *, authorize: bool = True):
+    sample = await db.scalar(select(Sample).where(Sample.id == study.sample_id).with_for_update())
+    product = await db.get(ICProduct, study.product_id)
+    if sample is None or product is None:
+        raise HTTPException(404, "客户样品或实验室产品目录不存在")
+    if sample.receipt_status != "accepted" or sample.status not in {"accepted_for_testing", "in_testing"}:
+        raise HTTPException(409, "客户样品必须已完成独立验收且允许检测")
+    contract = await db.get(Contract, sample.contract_id)
+    if contract is None or contract.customer_id != sample.customer_id or contract.review_status != "accepted":
+        raise HTTPException(409, "客户合同必须保持已接受状态")
+    if "opto" not in product.device_family.casefold() or sample.model.strip().casefold() not in {product.product_code.strip().casefold(), product.product_name.strip().casefold()}:
+        raise HTTPException(422, "可靠性试验产品必须与客户送检的光电耦合器型号一致")
+    if study.sample_quantity > sample.quantity:
+        raise HTTPException(409, "可靠性试验样品数量超过客户实际送检数量")
+    spec = await db.scalar(select(ICOptocouplerSpecification).where(
+        ICOptocouplerSpecification.product_id == product.id,
+        ICOptocouplerSpecification.specification_revision == study.specification_revision,
+    ))
+    if spec is None or spec.status != "approved":
+        raise HTTPException(409, "可靠性试验必须引用当前有效的已批准规格版本")
+    method = await db.get(ControlledDocument, study.method_document_id)
+    if method is None or method.status != "active" or method.current_version != study.method_version:
+        raise HTTPException(409, "可靠性试验方法必须是版本完全匹配的有效受控文件")
+    equipment = await db.get(Equipment, study.equipment_id)
+    now = datetime.now(timezone.utc)
+    due = _as_utc(equipment.calibration_due_at) if equipment else None
+    maintenance = _as_utc(equipment.maintenance_due_at) if equipment else None
+    if equipment is None or equipment.status != "available" or due is None or due < now or (maintenance and maintenance < now):
+        raise HTTPException(409, "可靠性试验设备必须可用、校准有效且处于维护周期内")
+    if authorize:
+        await require_current_authorization(db, user_id=actor.id, test_type="reliability", method_code=method.document_code)
+    return sample, product, method, equipment, spec
+
+
+def _parse_measurements(value: Any) -> dict[str, Any]:
+    if value in (None, ""):
+        return {}
+    if isinstance(value, dict):
+        result = value
+    elif isinstance(value, str):
+        try:
+            result = json.loads(value)
+        except json.JSONDecodeError as exc:
+            raise ValueError("measurements 列必须是有效 JSON 对象") from exc
+    else:
+        raise ValueError("measurements 必须是 JSON 对象或 JSON 文本")
+    if not isinstance(result, dict):
+        raise ValueError("measurements 必须是 JSON 对象")
+    _finite_tree(result)
+    return result
+
+
+def _parse_reliability_rows(headers: list[str], rows: list[list[Any]], mapping: dict[str, str]) -> list[dict[str, Any]]:
+    header_indexes = {_normalize_header(header): index for index, header in enumerate(headers)}
+    indexes: dict[str, int] = {}
+    for field in ("unit_identifier", "observation_time_hours", "result"):
+        header = mapping.get(field, field)
+        index = header_indexes.get(_normalize_header(header))
+        if index is None:
+            raise HTTPException(422, f"找不到必需列 {field}，请在列映射中指定对应标题")
+        indexes[field] = index
+    for field in ("measurements", "notes", "observed_at"):
+        header = mapping.get(field, field)
+        if _normalize_header(header) in header_indexes:
+            indexes[field] = header_indexes[_normalize_header(header)]
+    parsed = []
+    for source_row, values in enumerate(rows, start=2):
+        if not any(value not in (None, "") for value in values):
+            continue
+        raw = {field: values[index] if index < len(values) else None for field, index in indexes.items()}
+        item: dict[str, Any] = {"source_row": source_row, "unit_identifier": "", "observation_time_hours": None, "result": None, "measurements": {}, "notes": None, "observed_at": None, "measurement_time_basis": "import_time_fallback", "errors": []}
+        try:
+            unit = str(raw.get("unit_identifier") or "").strip()
+            if not unit:
+                raise ValueError("单颗编号不能为空")
+            timepoint = float(raw.get("observation_time_hours"))
+            if not math.isfinite(timepoint) or timepoint < 0:
+                raise ValueError("观察时间点必须是有限非负数")
+            result = str(raw.get("result") or "").strip().casefold()
+            result = {"passed": "pass", "ok": "pass", "合格": "pass", "通过": "pass", "failed": "fail", "ng": "fail", "不合格": "fail", "失败": "fail"}.get(result, result)
+            if result not in {"pass", "fail"}:
+                raise ValueError("判定列仅支持 PASS/FAIL、OK/NG、合格/不合格")
+            observed_at = _parse_source_timestamp(raw.get("observed_at"))
+            item.update({
+                "unit_identifier": unit, "observation_time_hours": timepoint,
+                "result": result, "measurements": _parse_measurements(raw.get("measurements")),
+                "notes": str(raw.get("notes")).strip() if raw.get("notes") not in (None, "") else None,
+                "observed_at": observed_at,
+                "measurement_time_basis": "source_export" if observed_at else "import_time_fallback",
+            })
+        except Exception as exc:
+            item["errors"].append(str(exc))
+        parsed.append(item)
+    if not parsed:
+        raise HTTPException(422, "导出文件没有有效数据行")
+    return parsed
+
+
+def _study_view(study: LaboratoryReliabilityStudy) -> dict[str, Any]:
+    return {
+        "id": study.id, "study_number": study.study_number, "sample_id": study.sample_id,
+        "product_id": study.product_id, "sample_quantity": study.sample_quantity,
+        "test_standard": study.test_standard, "test_type": study.test_type,
+        "stress_conditions": study.stress_conditions, "planned_duration_hours": study.planned_duration_hours,
+        "planned_observation_hours": study.planned_observation_hours,
+        "specification_revision": study.specification_revision, "equipment_id": study.equipment_id,
+        "method_document_id": study.method_document_id, "method_version": study.method_version,
+        "status": study.status, "started_at": study.started_at, "completed_at": study.completed_at,
+        "created_by": study.created_by, "created_at": study.created_at,
+    }
+
+
+@router.post("/studies", status_code=201)
+async def create_laboratory_reliability_study(
+    payload: ReliabilityStudyCreate,
+    actor: Annotated[User, Depends(require_permission("laboratory.reliability.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    sample = await db.get(Sample, payload.sample_id)
+    product = await db.get(ICProduct, payload.product_id)
+    if sample is None or product is None:
+        raise HTTPException(404, "客户样品或实验室产品目录不存在")
+    if sample.receipt_status != "accepted" or sample.status not in {"accepted_for_testing", "in_testing"}:
+        raise HTTPException(409, "只有已独立验收的客户样品可以建立可靠性试验")
+    if sample.customer_id != (await db.get(Contract, sample.contract_id)).customer_id:
+        raise HTTPException(409, "客户样品与合同客户不一致")
+    if "opto" not in product.device_family.casefold() or sample.model.strip().casefold() not in {product.product_code.strip().casefold(), product.product_name.strip().casefold()}:
+        raise HTTPException(422, "产品目录与客户送检光电耦合器型号不匹配")
+    if payload.sample_quantity > sample.quantity:
+        raise HTTPException(422, "试验样品数量不能超过客户实际送检数量")
+    if await db.scalar(select(LaboratoryReliabilityStudy.id).where(LaboratoryReliabilityStudy.study_number == payload.study_number)):
+        raise HTTPException(409, "可靠性试验编号已存在")
+    spec = await db.scalar(select(ICOptocouplerSpecification).where(ICOptocouplerSpecification.product_id == product.id, ICOptocouplerSpecification.specification_revision == payload.specification_revision, ICOptocouplerSpecification.status == "approved"))
+    if spec is None:
+        raise HTTPException(409, "必须选择已批准的光电耦合器规格版本")
+    method = await db.get(ControlledDocument, payload.method_document_id)
+    if method is None or method.status != "active" or method.current_version != payload.method_version:
+        raise HTTPException(409, "必须选择版本完全匹配的有效受控试验方法")
+    equipment = await db.get(Equipment, payload.equipment_id)
+    now = datetime.now(timezone.utc)
+    due = _as_utc(equipment.calibration_due_at) if equipment else None
+    maintenance = _as_utc(equipment.maintenance_due_at) if equipment else None
+    if equipment is None or equipment.status != "available" or due is None or due < now or (maintenance and maintenance < now):
+        raise HTTPException(409, "试验设备必须可用、校准有效且处于维护周期内")
+    item = LaboratoryReliabilityStudy(**payload.model_dump(), status="planned", created_by=actor.id)
+    db.add(item)
+    await db.flush()
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.study.create", entity_type="laboratory_reliability_study", entity_id=str(item.id), details={"study_number": item.study_number, "sample_id": sample.id, "test_type": item.test_type})
+    await db.commit()
+    await db.refresh(item)
+    return _study_view(item)
+
+
+@router.get("/studies")
+async def list_laboratory_reliability_studies(
+    _: Annotated[User, Depends(require_permission("laboratory.reliability.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    sample_id: int | None = None,
+):
+    query = select(LaboratoryReliabilityStudy).order_by(LaboratoryReliabilityStudy.created_at.desc(), LaboratoryReliabilityStudy.id.desc()).limit(500)
+    if sample_id is not None:
+        query = query.where(LaboratoryReliabilityStudy.sample_id == sample_id)
+    return [_study_view(row) for row in (await db.scalars(query)).all()]
+
+
+@router.get("/studies/{study_id}")
+async def get_laboratory_reliability_study(
+    study_id: int,
+    _: Annotated[User, Depends(require_permission("laboratory.reliability.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    study = await db.get(LaboratoryReliabilityStudy, study_id)
+    if study is None:
+        raise HTTPException(404, "可靠性试验任务不存在")
+    observations = list((await db.scalars(select(LaboratoryReliabilityObservation).where(LaboratoryReliabilityObservation.study_id == study.id).order_by(LaboratoryReliabilityObservation.unit_identifier, LaboratoryReliabilityObservation.observation_time_hours))).all())
+    batches = list((await db.scalars(select(LaboratoryReliabilityImportBatch).where(LaboratoryReliabilityImportBatch.study_id == study.id).order_by(LaboratoryReliabilityImportBatch.id.desc()))).all())
+    return {
+        "study": _study_view(study),
+        "observations": [{
+            "id": row.id, "unit_identifier": row.unit_identifier, "observation_time_hours": row.observation_time_hours,
+            "result": row.result, "measurements": row.measurements, "notes": row.notes,
+            "observed_at": row.observed_at, "measurement_time_basis": row.measurement_time_basis,
+            "import_batch_id": row.import_batch_id, "source_file_row": row.source_file_row, "recorded_by": row.recorded_by,
+        } for row in observations],
+        "import_batches": [{
+            "id": row.id, "original_filename": row.original_filename, "sha256": row.sha256,
+            "row_count": row.row_count, "valid_count": row.valid_count, "invalid_count": row.invalid_count,
+            "status": row.status, "imported_at": row.imported_at, "committed_at": row.committed_at,
+        } for row in batches],
+    }
+
+
+@router.post("/studies/{study_id}/start")
+async def start_laboratory_reliability_study(
+    study_id: int,
+    actor: Annotated[User, Depends(require_permission("laboratory.reliability.execute"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    study = await db.get(LaboratoryReliabilityStudy, study_id)
+    if study is None or study.status != "planned":
+        raise HTTPException(409, "只有计划状态的可靠性试验可以启动")
+    await _validate_study_context(db, study, actor)
+    study.status, study.started_at = "in_progress", datetime.now(timezone.utc)
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.study.start", entity_type="laboratory_reliability_study", entity_id=str(study.id))
+    await db.commit()
+    await db.refresh(study)
+    return _study_view(study)
+
+
+@router.get("/studies/{study_id}/schedule")
+async def get_laboratory_reliability_schedule(
+    study_id: int,
+    _: Annotated[User, Depends(require_permission("laboratory.reliability.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    study = await db.get(LaboratoryReliabilityStudy, study_id)
+    if study is None:
+        raise HTTPException(404, "可靠性试验任务不存在")
+    rows = list((await db.scalars(select(LaboratoryReliabilityObservation).where(LaboratoryReliabilityObservation.study_id == study.id).order_by(LaboratoryReliabilityObservation.unit_identifier, LaboratoryReliabilityObservation.observation_time_hours))).all())
+    units = sorted({row.unit_identifier for row in rows})
+    recorded = {(row.unit_identifier, row.observation_time_hours): row for row in rows}
+    started = _as_utc(study.started_at)
+    elapsed = max(0.0, (datetime.now(timezone.utc) - started).total_seconds() / 3600) if started else 0.0
+    checkpoints = []
+    for unit in units:
+        for point in study.planned_observation_hours:
+            row = recorded.get((unit, point))
+            checkpoints.append({
+                "unit_identifier": unit, "observation_time_hours": point,
+                "status": "recorded" if row else ("due" if elapsed >= point else "upcoming"),
+                "result": row.result if row else None, "observation_id": row.id if row else None,
+            })
+    return {
+        "study_id": study.id, "status": study.status, "elapsed_hours": round(elapsed, 3),
+        "sample_quantity": study.sample_quantity, "observed_unit_count": len(units),
+        "unassigned_sample_count": max(0, study.sample_quantity - len(units)),
+        "planned_observation_hours": study.planned_observation_hours,
+        "checkpoints": checkpoints,
+        "missing_due_count": sum(1 for item in checkpoints if item["status"] == "due"),
+    }
+
+
+async def _record_failure_nonconformity(db: AsyncSession, study: LaboratoryReliabilityStudy, observation: LaboratoryReliabilityObservation, actor: User):
+    nc = Nonconformity(
+        nc_code=f"LAB-REL-NC-{observation.id:08d}",
+        title=f"客户样品可靠性试验不合格：{study.study_number}/{observation.unit_identifier}",
+        description=f"独立实验室可靠性试验观察记录 #{observation.id} 判定 FAIL。客户样品 ID={study.sample_id}，试验类型={study.test_type}，标准={study.test_standard}，观察时间={observation.observation_time_hours} h，数据={observation.measurements}。请按实验室不符合工作流程评估影响并处置。",
+        source="laboratory_reliability_observation",
+        sample_id=study.sample_id,
+        created_by=actor.id,
+    )
+    db.add(nc)
+    await db.flush()
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.nonconformity.create", entity_type="nonconformity", entity_id=str(nc.id), details={"observation_id": observation.id, "study_id": study.id, "nc_code": nc.nc_code})
+    return nc
+
+
+@router.post("/studies/{study_id}/observations", status_code=201)
+async def add_laboratory_reliability_observation(
+    study_id: int,
+    payload: ReliabilityObservationCreate,
+    actor: Annotated[User, Depends(require_permission("laboratory.reliability.execute"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    study = await db.get(LaboratoryReliabilityStudy, study_id)
+    if study is None or study.status != "in_progress":
+        raise HTTPException(409, "只有进行中的可靠性试验可以记录观察结果")
+    await _validate_study_context(db, study, actor)
+    if not any(math.isclose(payload.observation_time_hours, point, abs_tol=1e-6) for point in study.planned_observation_hours):
+        raise HTTPException(422, "观察时间点不在批准的试验计划中")
+    existing_units = set((await db.scalars(select(LaboratoryReliabilityObservation.unit_identifier).where(LaboratoryReliabilityObservation.study_id == study.id))).all())
+    if payload.unit_identifier not in existing_units and len(existing_units) >= study.sample_quantity:
+        raise HTTPException(409, "已记录的单颗样品数量不能超过试验计划数量")
+    existing = await db.scalar(select(LaboratoryReliabilityObservation.id).where(LaboratoryReliabilityObservation.study_id == study.id, LaboratoryReliabilityObservation.unit_identifier == payload.unit_identifier, LaboratoryReliabilityObservation.observation_time_hours == payload.observation_time_hours))
+    if existing is not None:
+        raise HTTPException(409, "该单颗样品在此时间点已有记录；原始记录不可覆盖")
+    observed = LaboratoryReliabilityObservation(
+        study_id=study.id, recorded_by=actor.id, observed_at=datetime.now(timezone.utc),
+        measurement_time_basis="manual_entry", **payload.model_dump(),
+    )
+    db.add(observed)
+    await db.flush()
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.observation.create", entity_type="laboratory_reliability_observation", entity_id=str(observed.id), details={"study_id": study.id, "unit_identifier": observed.unit_identifier, "timepoint": observed.observation_time_hours, "result": observed.result})
+    if observed.result == "fail":
+        await _record_failure_nonconformity(db, study, observed, actor)
+    await db.commit()
+    await db.refresh(observed)
+    return {"id": observed.id, "study_id": observed.study_id, "unit_identifier": observed.unit_identifier, "observation_time_hours": observed.observation_time_hours, "result": observed.result, "measurements": observed.measurements, "observed_at": observed.observed_at}
+
+
+@router.post("/studies/{study_id}/imports/preview", status_code=201)
+async def preview_laboratory_reliability_export(
+    study_id: int,
+    file: Annotated[UploadFile, File()],
+    actor: Annotated[User, Depends(require_permission("laboratory.reliability.execute"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    column_mapping: Annotated[str, Form()] = "{}",
+):
+    study = await db.get(LaboratoryReliabilityStudy, study_id)
+    if study is None or study.status != "in_progress":
+        raise HTTPException(409, "只有进行中的可靠性试验可以导入测试系统数据")
+    await _validate_study_context(db, study, actor)
+    try:
+        mapping = json.loads(column_mapping or "{}")
+    except json.JSONDecodeError as exc:
+        raise HTTPException(422, "column_mapping 必须是 JSON 对象") from exc
+    if not isinstance(mapping, dict) or set(mapping) - IMPORT_FIELDS or any(not isinstance(value, str) or not value.strip() for value in mapping.values()):
+        raise HTTPException(422, "可靠性导入列映射包含不支持或空字段")
+    data = await file.read(MAX_FILE_SIZE + 1)
+    if not data or len(data) > MAX_FILE_SIZE:
+        raise HTTPException(413, "导入文件必须非空且不超过 20 MiB")
+    filename = PurePosixPath((file.filename or "").replace("\\", "/")).name[:255].replace(chr(13), "").replace(chr(10), "").replace('"', "_")
+    headers, source_rows = _read_export_file(filename, data)
+    parsed = _parse_reliability_rows(headers, source_rows, mapping)
+    seen = set()
+    existing_units = set((await db.scalars(select(LaboratoryReliabilityObservation.unit_identifier).where(LaboratoryReliabilityObservation.study_id == study.id))).all())
+    for row in parsed:
+        if row["errors"]:
+            continue
+        key = (row["unit_identifier"], row["observation_time_hours"])
+        if key in seen:
+            row["errors"].append("文件内存在重复的单颗编号与观察时间点")
+        seen.add(key)
+        if any(not math.isclose(row["observation_time_hours"], point, abs_tol=1e-6) for point in study.planned_observation_hours):
+            row["errors"].append("观察时间点不在批准的试验计划中")
+        if key in {(item.unit_identifier, item.observation_time_hours) for item in []}:
+            row["errors"].append("重复观察点")
+        if await db.scalar(select(LaboratoryReliabilityObservation.id).where(LaboratoryReliabilityObservation.study_id == study.id, LaboratoryReliabilityObservation.unit_identifier == row["unit_identifier"], LaboratoryReliabilityObservation.observation_time_hours == row["observation_time_hours"])):
+            row["errors"].append("数据库中已存在该单颗样品的该时间点记录")
+    new_units = existing_units | {row["unit_identifier"] for row in parsed if not row["errors"]}
+    if len(new_units) > study.sample_quantity:
+        for row in parsed:
+            if row["unit_identifier"] not in existing_units:
+                row["errors"].append("导入后单颗样品数量将超过试验计划数量")
+    sha = hashlib.sha256(data).hexdigest()
+    prior = await db.scalar(select(LaboratoryReliabilityImportBatch.id).where(LaboratoryReliabilityImportBatch.study_id == study.id, LaboratoryReliabilityImportBatch.sha256 == sha, LaboratoryReliabilityImportBatch.status == "committed"))
+    if prior is not None:
+        raise HTTPException(409, "该原始导出文件已成功导入此可靠性试验")
+    valid = sum(1 for row in parsed if not row["errors"])
+    batch = LaboratoryReliabilityImportBatch(
+        study_id=study.id, original_filename=filename, file_format=PurePosixPath(filename).suffix.casefold().lstrip("."),
+        content_type=file.content_type, file_size=len(data), sha256=sha, raw_file_data=data,
+        source_headers=headers, column_mapping=mapping, parsed_rows=parsed, row_count=len(parsed),
+        valid_count=valid, invalid_count=len(parsed)-valid, status="previewed", imported_by=actor.id,
+    )
+    db.add(batch)
+    await db.flush()
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.import.preview", entity_type="laboratory_reliability_import_batch", entity_id=str(batch.id), details={"study_id": study.id, "sha256": sha, "rows": len(parsed), "valid": valid})
+    await db.commit()
+    return {"id": batch.id, "study_id": study.id, "original_filename": filename, "sha256": sha, "row_count": batch.row_count, "valid_count": batch.valid_count, "invalid_count": batch.invalid_count, "status": batch.status, "rows": batch.parsed_rows}
+
+
+@router.post("/imports/{batch_id}/commit")
+async def commit_laboratory_reliability_import(
+    batch_id: int,
+    actor: Annotated[User, Depends(require_permission("laboratory.reliability.execute"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    batch = await db.scalar(select(LaboratoryReliabilityImportBatch).where(LaboratoryReliabilityImportBatch.id == batch_id).with_for_update())
+    if batch is None:
+        raise HTTPException(404, "可靠性导入批次不存在")
+    if batch.status != "previewed":
+        raise HTTPException(409, "只有待确认的可靠性导入批次可以提交")
+    study = await db.scalar(select(LaboratoryReliabilityStudy).where(LaboratoryReliabilityStudy.id == batch.study_id).with_for_update())
+    if study is None or study.status != "in_progress":
+        raise HTTPException(409, "可靠性试验已不处于进行中状态")
+    await _validate_study_context(db, study, actor)
+    if batch.invalid_count or batch.valid_count != batch.row_count:
+        raise HTTPException(422, "导入批次存在校验错误，不能部分写入；请修正导出文件后重新预览")
+    prior = await db.scalar(select(LaboratoryReliabilityImportBatch.id).where(LaboratoryReliabilityImportBatch.study_id == study.id, LaboratoryReliabilityImportBatch.sha256 == batch.sha256, LaboratoryReliabilityImportBatch.status == "committed", LaboratoryReliabilityImportBatch.id != batch.id))
+    if prior is not None:
+        raise HTTPException(409, "相同原始文件已成功导入，禁止重复提交")
+    existing_units = set((await db.scalars(select(LaboratoryReliabilityObservation.unit_identifier).where(LaboratoryReliabilityObservation.study_id == study.id))).all())
+    new_units = existing_units | {row["unit_identifier"] for row in batch.parsed_rows}
+    if len(new_units) > study.sample_quantity:
+        raise HTTPException(409, "提交后单颗样品数量将超过试验计划数量")
+    for row in batch.parsed_rows:
+        if await db.scalar(select(LaboratoryReliabilityObservation.id).where(LaboratoryReliabilityObservation.study_id == study.id, LaboratoryReliabilityObservation.unit_identifier == row["unit_identifier"], LaboratoryReliabilityObservation.observation_time_hours == row["observation_time_hours"])):
+            raise HTTPException(409, "预览后该单颗样品时间点已被其他记录占用，请重新预览")
+    now = datetime.now(timezone.utc)
+    for row in batch.parsed_rows:
+        observed_at = datetime.fromisoformat(row["observed_at"]) if row.get("observed_at") else now
+        observation = LaboratoryReliabilityObservation(
+            study_id=study.id, unit_identifier=row["unit_identifier"],
+            observation_time_hours=row["observation_time_hours"], result=row["result"],
+            measurements=row["measurements"], notes=row.get("notes"), observed_at=observed_at,
+            measurement_time_basis=row["measurement_time_basis"], import_batch_id=batch.id,
+            source_file_row=row["source_row"], recorded_by=actor.id,
+        )
+        db.add(observation)
+        await db.flush()
+        if observation.result == "fail":
+            await _record_failure_nonconformity(db, study, observation, actor)
+    batch.status, batch.committed_by, batch.committed_at = "committed", actor.id, now
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.import.commit", entity_type="laboratory_reliability_import_batch", entity_id=str(batch.id), details={"study_id": study.id, "rows": batch.row_count, "sha256": batch.sha256})
+    await db.commit()
+    return {"id": batch.id, "study_id": study.id, "status": batch.status, "imported_count": batch.row_count, "sha256": batch.sha256}
+
+
+@router.post("/studies/{study_id}/complete")
+async def complete_laboratory_reliability_study(
+    study_id: int,
+    actor: Annotated[User, Depends(require_permission("laboratory.reliability.execute"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    study = await db.scalar(select(LaboratoryReliabilityStudy).where(LaboratoryReliabilityStudy.id == study_id).with_for_update())
+    if study is None or study.status != "in_progress":
+        raise HTTPException(409, "只有进行中的可靠性试验可以完成")
+    await _validate_study_context(db, study, actor)
+    observations = list((await db.scalars(select(LaboratoryReliabilityObservation).where(LaboratoryReliabilityObservation.study_id == study.id))).all())
+    units = {row.unit_identifier for row in observations}
+    if len(units) != study.sample_quantity:
+        raise HTTPException(409, f"已观察 {len(units)} 颗样品，计划要求 {study.sample_quantity} 颗")
+    recorded = {(row.unit_identifier, row.observation_time_hours) for row in observations}
+    missing = [(unit, point) for unit in units for point in study.planned_observation_hours if (unit, point) not in recorded]
+    if missing:
+        raise HTTPException(409, f"尚有 {len(missing)} 个计划观察时间点未记录")
+    study.status, study.completed_at = "completed", datetime.now(timezone.utc)
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.study.complete", entity_type="laboratory_reliability_study", entity_id=str(study.id), details={"observation_count": len(observations), "fail_count": sum(1 for row in observations if row.result == "fail")})
+    await db.commit()
+    await db.refresh(study)
+    return _study_view(study)
