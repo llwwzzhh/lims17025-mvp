@@ -11,14 +11,16 @@ type Observation = {id:number;unit_identifier:string;observation_time_hours:numb
 type ImportBatch = {id:number;original_filename:string;sha256:string;row_count:number;valid_count:number;invalid_count:number;status:string;imported_at:string;committed_at:string|null};
 type ReliabilityEvent = {id:number;event_type:string;reason:string|null;event_data:Record<string,unknown>;actor_user_id:number;created_at:string};
 type StudyDetail = {study:Study;events:ReliabilityEvent[];observations:Observation[];import_batches:ImportBatch[]};
+type ReliabilityReport = {id:number;report_code:string;version:number;study_id:number;status:string;snapshot_sha256:string;revision_reason:string|null;created_by:number;technical_reviewed_by:number|null;approved_by:number|null;approved_at:string|null};
 type Preview = {id:number;study_id:number;original_filename:string;sha256:string;row_count:number;valid_count:number;invalid_count:number;status:string;rows:Array<{source_row:number;unit_identifier:string;observation_time_hours:number|null;result:string|null;measurements:Record<string,unknown>;errors:string[]}>};
 
-export default function LaboratoryReliabilityWorkspace({token,canManage,canExecute}:{token:string;canManage:boolean;canExecute:boolean}){
+export default function LaboratoryReliabilityWorkspace({token,canManage,canExecute,canCreateReport,canReviewReport,canApproveReport,canReadReports}:{token:string;canManage:boolean;canExecute:boolean;canCreateReport:boolean;canReviewReport:boolean;canApproveReport:boolean;canReadReports:boolean}){
   const [samples,setSamples]=useState<SampleOption[]>([]);
   const [products,setProducts]=useState<ProductOption[]>([]);
   const [equipment,setEquipment]=useState<EquipmentOption[]>([]);
   const [methods,setMethods]=useState<MethodOption[]>([]);
   const [studies,setStudies]=useState<Study[]>([]);
+  const [reports,setReports]=useState<ReliabilityReport[]>([]);
   const [detail,setDetail]=useState<StudyDetail|null>(null);
   const [selectedStudyId,setSelectedStudyId]=useState('');
   const [sampleId,setSampleId]=useState('');
@@ -47,6 +49,7 @@ export default function LaboratoryReliabilityWorkspace({token,canManage,canExecu
       if(!current)setSelectedStudyId('');
     }
   }
+  async function loadReports(id:string){if(!id||!canReadReports){setReports([]);return;}setReports(await api<ReliabilityReport[]>('/api/laboratory/reliability/reports?study_id='+id,token));}
   async function loadDetail(id:string){
     if(!id){setDetail(null);return;}
     setDetail(await api<StudyDetail>('/api/laboratory/reliability/studies/'+id,token));
@@ -68,7 +71,7 @@ export default function LaboratoryReliabilityWorkspace({token,canManage,canExecu
     api<SpecOption>('/api/ic/optocouplers/'+productId+'/specification',token)
       .then(setSpec).catch(e=>{setSpec(null);setError(e instanceof Error?e.message:'读取产品批准规格失败');});
   },[token,productId]);
-  useEffect(()=>{void loadDetail(selectedStudyId).catch(e=>setError(e instanceof Error?e.message:'加载可靠性试验详情失败'));},[token,selectedStudyId]);
+  useEffect(()=>{void loadDetail(selectedStudyId).catch(e=>setError(e instanceof Error?e.message:'加载可靠性试验详情失败'));void loadReports(selectedStudyId).catch(e=>setError(e instanceof Error?e.message:'加载可靠性报告失败'));},[token,selectedStudyId,canReadReports]);
   async function createStudy(event:React.FormEvent){
     event.preventDefault();setBusy(true);setError('');
     try{
@@ -95,6 +98,16 @@ export default function LaboratoryReliabilityWorkspace({token,canManage,canExecu
       await loadStudies();
       if(selectedStudyId)await loadDetail(selectedStudyId);
     }catch(e){setError(e instanceof Error?e.message:'操作失败');}
+    finally{setBusy(false);}
+  }
+
+  async function downloadReportPdf(id:number,filename:string){
+    setBusy(true);setError('');
+    try{
+      const response=await fetch((import.meta.env.VITE_API_BASE??'')+'/api/laboratory/reliability/reports/'+id+'/pdf',{headers:{Authorization:'Bearer '+token}});
+      if(!response.ok){const body=await response.json().catch(()=>({}));throw new Error(body.detail??'报告 PDF 下载失败');}
+      const blob=await response.blob();const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download=filename;link.click();URL.revokeObjectURL(url);
+    }catch(e){setError(e instanceof Error?e.message:'报告 PDF 下载失败');}
     finally{setBusy(false);}
   }
   async function previewImport(event:React.FormEvent){
@@ -162,7 +175,15 @@ export default function LaboratoryReliabilityWorkspace({token,canManage,canExecu
         {selected.status==='planned'&&canExecute&&<button className="primary" disabled={busy} onClick={()=>void action('studies/'+selected.id+'/start')}>启动试验</button>}
         {selected.status==='in_progress'&&canExecute&&<div className="form-actions"><button className="secondary" disabled={busy} onClick={()=>{const reason=window.prompt('填写中断原因（至少 10 个字符），例如设备故障、停电、环境条件异常或样品异常');if(reason?.trim())void action('studies/'+selected.id+'/pause',{reason:reason.trim()});}}>登记中断并暂停</button><button className="primary" disabled={busy} onClick={()=>void action('studies/'+selected.id+'/complete')}>完成试验（检查全部观察点）</button></div>}
         {selected.status==='paused'&&canExecute&&<button className="primary" disabled={busy} onClick={()=>{const reason=window.prompt('填写恢复依据（至少 10 个字符），说明异常已排除及设备/环境恢复情况');if(reason?.trim())void action('studies/'+selected.id+'/resume',{reason:reason.trim()});}}>核验后恢复试验</button>}
-        {detail&&<><h4>试验生命周期与中断记录</h4><div className="table-wrap"><table><thead><tr><th>时间</th><th>事件</th><th>操作人 ID</th><th>原因 / 恢复依据</th></tr></thead><tbody>{detail.events.map(event=><tr key={event.id}><td>{new Date(event.created_at).toLocaleString()}</td><td>{({started:'启动',paused:'中断并暂停',resumed:'核验后恢复'} as Record<string,string>)[event.event_type]??event.event_type}</td><td>{event.actor_user_id}</td><td>{event.reason??'—'}</td></tr>)}</tbody></table></div><h4>观察记录与时间节点</h4><div className="table-wrap"><table><thead><tr><th>单颗编号</th><th>时间点(h)</th><th>判定</th><th>测量数据</th><th>导入批次</th><th>源文件行</th><th>记录时间</th></tr></thead><tbody>{detail.observations.map(x=><tr key={x.id}><td>{x.unit_identifier}</td><td>{x.observation_time_hours}</td><td>{x.result.toUpperCase()}</td><td><code>{JSON.stringify(x.measurements)}</code></td><td>{x.import_batch_id??'人工记录'}</td><td>{x.source_file_row??'—'}</td><td>{new Date(x.observed_at).toLocaleString()}</td></tr>)}</tbody></table></div>
+ 
+       {selected.status==='completed'&&canCreateReport&&reports.length===0&&<button className="primary" disabled={busy} onClick={()=>void action('studies/'+selected.id+'/reports')}>生成不可覆盖的报告快照</button>}
+       {reports.length>0&&<section className="stack"><h4>可靠性报告审核与批准</h4>{reports.map(report=><div key={report.id} className="panel"><p><strong>{report.report_code} v{report.version}</strong> · {report.status} · SHA-256 {report.snapshot_sha256}</p>{report.revision_reason&&<p>审核意见：{report.revision_reason}</p>}
+         {report.status==='draft'&&canCreateReport&&<button className="secondary" disabled={busy} onClick={()=>void action('reports/'+report.id+'/submit-technical-review')}>提交技术审核</button>}
+         {report.status==='technical_review'&&canReviewReport&&<div className="form-actions"><button className="secondary" disabled={busy} onClick={()=>{const notes=window.prompt('填写技术审核意见（至少 3 个字符）');if(notes?.trim())void action('reports/'+report.id+'/technical-review',{decision:'accepted',notes:notes.trim()});}}>审核通过</button><button className="secondary" disabled={busy} onClick={()=>{const notes=window.prompt('填写退回修改意见（至少 3 个字符）');if(notes?.trim())void action('reports/'+report.id+'/technical-review',{decision:'rejected',notes:notes.trim()});}}>退回修改</button></div>}
+         {report.status==='technically_reviewed'&&canApproveReport&&<button className="primary" disabled={busy} onClick={()=>void action('reports/'+report.id+'/approve')}>独立批准报告</button>}
+         {report.status==='approved'&&canReadReports&&<button className="secondary" disabled={busy} onClick={()=>void downloadReportPdf(report.id,report.report_code+'-v'+report.version+'.pdf')}>下载正式 PDF</button>}
+       </div>)}</section>}
+       {detail&&<><h4>试验生命周期与中断记录</h4><div className="table-wrap"><table><thead><tr><th>时间</th><th>事件</th><th>操作人 ID</th><th>原因 / 恢复依据</th></tr></thead><tbody>{detail.events.map(event=><tr key={event.id}><td>{new Date(event.created_at).toLocaleString()}</td><td>{({started:'启动',paused:'中断并暂停',resumed:'核验后恢复'} as Record<string,string>)[event.event_type]??event.event_type}</td><td>{event.actor_user_id}</td><td>{event.reason??'—'}</td></tr>)}</tbody></table></div><h4>观察记录与时间节点</h4><div className="table-wrap"><table><thead><tr><th>单颗编号</th><th>时间点(h)</th><th>判定</th><th>测量数据</th><th>导入批次</th><th>源文件行</th><th>记录时间</th></tr></thead><tbody>{detail.observations.map(x=><tr key={x.id}><td>{x.unit_identifier}</td><td>{x.observation_time_hours}</td><td>{x.result.toUpperCase()}</td><td><code>{JSON.stringify(x.measurements)}</code></td><td>{x.import_batch_id??'人工记录'}</td><td>{x.source_file_row??'—'}</td><td>{new Date(x.observed_at).toLocaleString()}</td></tr>)}</tbody></table></div>
         <h4>测试系统文件导入（CSV / XLSX / XLS）</h4>
         {selected.status==='in_progress'&&canExecute&&<form className="form-grid" onSubmit={previewImport}>
           <label className="wide">选择可靠性测试系统导出文件<input type="file" accept=".csv,.xlsx,.xls" required onChange={e=>{setFile(e.target.files?.[0]??null);setPreview(null);}}/><small className="muted">原始文件会保留并计算 SHA-256；预览校验通过后才能提交。</small></label>
