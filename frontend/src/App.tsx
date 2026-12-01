@@ -114,7 +114,7 @@ function App() {
         {section === 'overview' && <><div className="stats-grid">{stats.map(x => <article className="stat-card" key={x.title}><div className={`stat-icon ${x.color}`} /><p>{x.title}</p><strong>{x.value}</strong></article>)}</div><div className="dashboard-grid"><article className="panel"><div className="panel-head"><div><h2>近期任务</h2><p>检测执行状态</p></div>{can('tasks.read') && <button className="text-button" onClick={() => setSection('tasks')}>查看全部 →</button>}</div><DataTable columns={['任务编号', '样品', '状态', '创建时间']} rows={tasks.slice(0, 5).map(x => [x.task_code, String(x.sample_id), label(x.status), new Date(x.created_at).toLocaleDateString()])} empty="暂无任务记录" /></article><article className="panel"><div className="panel-head"><div><h2>待关注事项</h2><p>质量管理提示</p></div></div><div className="attention-list"><div><span className="attention-icon amber">!</span><p><b>{contracts.filter(x => x.review_status === 'pending').length} 份合同待评审</b><small>通过评审后方可登记样品</small></p></div><div><span className="attention-icon rose">!</span><p><b>{ncs.filter(x => x.status !== 'closed').length} 个开放不符合项</b><small>需跟进调查与纠正措施</small></p></div><div><span className="attention-icon mint">✓</span><p><b>{equipment.filter(x => x.status === 'available').length} 台设备可用</b><small>创建任务前请核对校准有效期</small></p></div></div></article></div></>}
         {section === 'customers' && <DataTable columns={['客户编号', '客户名称', '联系人', '邮箱', '电话']} rows={customers.map(x => [x.customer_code, x.name, x.contact_name ?? '—', x.email ?? '—', x.phone ?? '—'])} empty="暂无客户，请创建一条记录" />}
         {section === 'contracts' && <ContractReviewWorkspace token={token} canReview={can('contracts.review')} contracts={contracts} onReviewed={() => setRefresh(value => value + 1)} />}
-        {section === 'samples' && <DataTable columns={['样品编号', '型号', '数量', '合同 ID', '状态', '接收时间']} rows={samples.map(x => [x.sample_code, x.model, String(x.quantity), String(x.contract_id), label(x.status), new Date(x.received_at).toLocaleDateString()])} empty="暂无样品记录" />}
+        {section === 'samples' && <SampleReceiptWorkspace token={token} canManage={can('samples.manage')} samples={samples} onReviewed={() => setRefresh(value => value + 1)} />}
         {section === 'tasks' && <DataTable columns={['任务编号', '样品 ID', '模板 ID', '状态', '创建时间']} rows={tasks.map(x => [x.task_code, String(x.sample_id), String(x.template_id), label(x.status), new Date(x.created_at).toLocaleDateString()])} empty="暂无试验任务" />}
         {section === 'equipment' && <DataTable columns={['设备编号', '设备名称', '状态', '校准到期']} rows={equipment.map(x => [x.equipment_code, x.name, label(x.status), x.calibration_due_at ? new Date(x.calibration_due_at).toLocaleDateString() : '未设置'])} empty="暂无设备" />}
         {section === 'reports' && <DataTable columns={['报告编号', '任务 ID', '版本', '状态', '创建时间']} rows={reports.map(x => [x.report_code, String(x.task_id), `v${x.version}`, label(x.status), new Date(x.created_at).toLocaleDateString()])} empty="暂无报告" />}
@@ -1149,6 +1149,65 @@ function ContractReviewWorkspace({ token, canReview, contracts, onReviewed }: { 
         <label>评审结论<select value={decision} onChange={e=>setDecision(e.target.value)}><option value="accepted">接受委托</option><option value="needs_clarification">待客户澄清</option><option value="rejected">不接受委托</option></select></label>
         <label className="wide">评审意见 / 与客户沟通记录<textarea rows={3} value={notes} onChange={e=>setNotes(e.target.value)} placeholder="记录能力边界、方法适用性、偏离/特殊要求、客户确认等"/></label>
         <button className="primary" type="submit" disabled={!canReview || busy || !selected || !notes.trim() || (decision==='accepted' && contractReviewChecks.some(([key])=>checks[key]!==true))}>{busy?'提交中…':'提交合同评审'}</button>
+      </form>
+    </article>
+  </div>;
+}
+
+type ReceiptDecision = 'accepted' | 'conditional' | 'rejected';
+function SampleReceiptWorkspace({ token, canManage, samples, onReviewed }: { token: string; canManage: boolean; samples: Sample[]; onReviewed: () => void }) {
+  const [sampleId, setSampleId] = useState('');
+  const [quantity, setQuantity] = useState('1');
+  const [packaging, setPackaging] = useState('intact');
+  const [seal, setSeal] = useState('intact');
+  const [identificationMatch, setIdentificationMatch] = useState(true);
+  const [decision, setDecision] = useState<ReceiptDecision>('accepted');
+  const [conditionNotes, setConditionNotes] = useState('');
+  const [discrepancyNotes, setDiscrepancyNotes] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const selected = samples.find(x=>String(x.id)===sampleId);
+  const reviewable = samples.filter(x=>x.receipt_status!=='accepted');
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!selected) return;
+    setBusy(true); setError('');
+    try {
+      await api('/api/samples/'+selected.id+'/receipt-inspections',token,{
+        method:'POST',
+        body:JSON.stringify({
+          quantity_received:Number(quantity), packaging_condition:packaging,
+          seal_condition:seal, identification_match:identificationMatch,
+          decision, condition_notes:conditionNotes || null,
+          discrepancy_notes:discrepancyNotes || null,
+        }),
+      });
+      setSampleId(''); setConditionNotes(''); setDiscrepancyNotes('');
+      onReviewed();
+    } catch(e) { setError(e instanceof Error ? e.message : '样品接收检验提交失败'); }
+    finally { setBusy(false); }
+  }
+  return <div className="dashboard-grid">
+    <article className="panel">
+      <div className="panel-head"><div><h2>实验室样品接收台账</h2><p>登记信息与独立接收检验分开，保留接收判定证据</p></div></div>
+      <DataTable columns={['样品编号','型号','申报数量','合同 ID','接收检验','样品状态']} rows={samples.map(x=>[x.sample_code,x.model,String(x.quantity),String(x.contract_id),label(x.receipt_status),label(x.status)])} empty="暂无样品记录"/>
+      <p className="muted">样品必须由不同于登记人的人员完成接收检验并作出接受判定，才允许创建检测任务。条件接收样品进入隔离状态，不能开始检测。</p>
+    </article>
+    <article className="panel opto-form">
+      <h2>样品接收检验与判定</h2>
+      {error && <p className="error" role="alert">{error}</p>}
+      {!canManage && <p className="muted">当前账号没有样品接收管理权限。</p>}
+      <form className="form-grid" onSubmit={submit}>
+        <label className="wide">选择待检样品<select required value={sampleId} onChange={e=>{const id=e.target.value;setSampleId(id);const item=samples.find(x=>String(x.id)===id);setQuantity(String(item?.quantity??1));setPackaging('intact');setSeal('intact');setIdentificationMatch(true);setDecision('accepted');setConditionNotes('');setDiscrepancyNotes('');}}><option value="">请选择样品</option>{reviewable.map(x=><option key={x.id} value={x.id}>{x.sample_code} · {x.model} · {label(x.receipt_status)}</option>)}</select></label>
+        {selected && <p className="muted wide">合同申报数量：{selected.quantity}；样品由独立接收人员核对。</p>}
+        <label>实际接收数量<input type="number" min="1" required value={quantity} onChange={e=>setQuantity(e.target.value)}/></label>
+        <label>外包装状态<select value={packaging} onChange={e=>setPackaging(e.target.value)}><option value="intact">完好</option><option value="damaged">破损</option><option value="unknown">无法确认</option></select></label>
+        <label>封签状态<select value={seal} onChange={e=>setSeal(e.target.value)}><option value="intact">完好</option><option value="broken">破损</option><option value="missing">缺失</option><option value="not_applicable">不适用</option><option value="unknown">无法确认</option></select></label>
+        <label className="check-row"><input type="checkbox" checked={identificationMatch} onChange={e=>setIdentificationMatch(e.target.checked)}/> 样品标识与委托资料一致</label>
+        <label>接收判定<select value={decision} onChange={e=>setDecision(e.target.value as ReceiptDecision)}><option value="accepted">接受，可安排检测</option><option value="conditional">条件接受，隔离待处理</option><option value="rejected">拒收</option></select></label>
+        <label className="wide">样品外观 / 状态描述<textarea rows={2} value={conditionNotes} onChange={e=>setConditionNotes(e.target.value)} placeholder="记录外观、包装、标识、ESD防护、受潮或其他观察"/></label>
+        <label className="wide">差异、异常及客户沟通记录{decision!=='accepted'?'（必填）':'（如有未解决差异请改为条件接受）'}<textarea rows={3} value={discrepancyNotes} onChange={e=>setDiscrepancyNotes(e.target.value)} placeholder="数量差异、封签异常、型号/批次不符、损坏及客户确认情况"/></label>
+        <button className="primary" type="submit" disabled={!canManage || busy || !selected || (decision!=='accepted' && !discrepancyNotes.trim()) || (decision==='accepted' && (Number(quantity)!==selected.quantity || packaging!=='intact' || seal==='broken' || !identificationMatch || !!discrepancyNotes.trim()))}>{busy?'提交中…':'保存接收检验判定'}</button>
       </form>
     </article>
   </div>;
