@@ -1,5 +1,5 @@
 """Personnel authorization API schemas."""
-from datetime import datetime
+from datetime import datetime, timezone
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -50,8 +50,13 @@ class CompetenceAssessmentCreate(BaseModel):
 
     @model_validator(mode="after")
     def validate_review_date(self):
-        if self.review_due_at and self.review_due_at <= self.assessed_at:
-            raise ValueError("review_due_at must be later than assessed_at")
+        assessed = self.assessed_at if self.assessed_at.tzinfo else self.assessed_at.replace(tzinfo=timezone.utc)
+        if assessed > datetime.now(timezone.utc):
+            raise ValueError("assessed_at cannot be in the future")
+        if self.review_due_at:
+            review_due = self.review_due_at if self.review_due_at.tzinfo else self.review_due_at.replace(tzinfo=timezone.utc)
+            if review_due <= assessed:
+                raise ValueError("review_due_at must be later than assessed_at")
         return self
 
 
