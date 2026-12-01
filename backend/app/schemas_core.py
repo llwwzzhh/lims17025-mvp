@@ -191,6 +191,45 @@ class SamplePreparationMethodView(BaseModel):
     current_version: str
 
 
+
+class SampleRetentionPlanCreate(BaseModel):
+    aliquot_id: int | None = Field(default=None, gt=0)
+    retention_until: datetime
+    storage_location: str = Field(min_length=1, max_length=200)
+    storage_conditions: str = Field(min_length=1, max_length=2000)
+    responsible_user_id: int = Field(gt=0)
+    change_reason: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("storage_location", "storage_conditions", "change_reason", mode="before")
+    @classmethod
+    def trim_retention_fields(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("retention_until")
+    @classmethod
+    def require_timezone(cls, value):
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("Retention deadline must include a timezone")
+        return value
+
+
+class SampleRetentionPlanView(ORMModel):
+    id: int
+    sample_id: int
+    aliquot_id: int | None
+    revision: int
+    retention_until: datetime
+    storage_location: str
+    storage_conditions: str
+    responsible_user_id: int
+    change_reason: str
+    status: str
+    created_by: int
+    created_at: datetime
+    approved_by: int | None
+    approved_at: datetime | None
+
+
 class SampleAliquotCreate(BaseModel):
     aliquot_code: str = Field(min_length=1, max_length=100)
     quantity: int = Field(gt=0)
