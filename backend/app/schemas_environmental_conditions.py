@@ -32,7 +32,7 @@ class EnvironmentalLimitReview(BaseModel):
  conclusion:str=Field(min_length=20,max_length=3000)
 class EnvironmentalLimitView(BaseModel):
  model_config=ConfigDict(from_attributes=True)
- id:int;limit_code:str;location:str;parameter:str;unit:str;minimum_value:float|None;maximum_value:float|None;effective_from:datetime;effective_until:datetime|None;method_reference:str;status:str;created_by:int;reviewed_by:int|None;reviewed_at:datetime|None;created_at:datetime
+ id:int;limit_code:str;location:str;parameter:str;unit:str;minimum_value:float|None;maximum_value:float|None;effective_from:datetime;effective_until:datetime|None;method_reference:str;status:str;created_by:int;reviewed_by:int|None;reviewed_at:datetime|None;review_conclusion:str|None;created_at:datetime
 class EnvironmentalReadingView(BaseModel):
  model_config=ConfigDict(from_attributes=True)
  id:int;limit_id:int;measured_value:float;measured_at:datetime;instrument_reference:str;notes:str|None;within_limits:bool;nonconformity_id:int|None;recorded_by:int;recorded_at:datetime
