@@ -5,8 +5,10 @@ import { api, type Contract, type Customer, type Equipment, type Nonconformity, 
 type Section = 'overview' | 'customers' | 'contracts' | 'samples' | 'tasks' | 'equipment' | 'reports' | 'quality' | 'impartiality' | 'confidentiality' | 'scope' | 'complaints' | 'sampleOptoTests' | 'reliability' | 'optocouplers';
 type LoginResponse = { access_token: string; token_type: string };
 type NonconformityEventRow = { id: number; event_type: string; details: Record<string, unknown>; actor_id: number; created_at: string };
-type CAPAActionRow = { id:number; nonconformity_id:number; action_type:string; description:string; owner_id:number; due_at:string; status:string; proposed_by:number };\ntype CAPADueExtensionRow = { id:number; action_id:number; previous_due_at:string; requested_due_at:string; reason:string; evidence_reference:string; status:string; requested_by:number; requested_at:string; reviewed_by:number|null; reviewed_at:string|null; review_notes:string|null };
+type CAPAActionRow = { id:number; nonconformity_id:number; action_type:string; description:string; owner_id:number; due_at:string; status:string; proposed_by:number };
+type CAPADueExtensionRow = { id:number; action_id:number; previous_due_at:string; requested_due_at:string; reason:string; evidence_reference:string; status:string; requested_by:number; requested_at:string; reviewed_by:number|null; reviewed_at:string|null; review_notes:string|null };
 type NonconformityEvidenceRow = { id: number; nonconformity_id: number; event_id: number | null; original_filename: string; media_type: string; size_bytes: number; sha256: string; evidence_type: string; description: string | null; uploaded_by: number; uploaded_at: string };
+type CAPAEvidenceLinkRow = { id:number; action_id:number; evidence_id:number; link_type:string; note:string|null; linked_by:number; linked_at:string; original_filename:string; media_type:string; size_bytes:number; sha256:string; evidence_type:string };
 type CAPAEvidenceLinkRow = { id:number; action_id:number; evidence_id:number; link_type:string; note:string|null; linked_by:number; linked_at:string; original_filename:string; media_type:string; size_bytes:number; sha256:string; evidence_type:string };
 
 const sections: { key: Section; title: string; permission?: string }[] = [
@@ -62,7 +64,19 @@ function App() {
   const [ncEvidence, setNcEvidence] = useState<NonconformityEvidenceRow[]>([]);
   const [ncEvidenceFile, setNcEvidenceFile] = useState<File | null>(null);
   const [ncEvidenceType, setNcEvidenceType] = useState('investigation');
-  const [ncEvidenceDescription, setNcEvidenceDescription] = useState('');\n  const [overdueCapa, setOverdueCapa] = useState<CAPAActionRow[]>([]);\n  const [pendingCapaExtensions, setPendingCapaExtensions] = useState<CAPADueExtensionRow[]>([]);\n  const [capaExtensionActionId, setCapaExtensionActionId] = useState('');\n  const [capaExtensionDueAt, setCapaExtensionDueAt] = useState('');\n  const [capaExtensionReason, setCapaExtensionReason] = useState('');\n  const [capaExtensionEvidence, setCapaExtensionEvidence] = useState('');
+  const [ncEvidenceDescription, setNcEvidenceDescription] = useState('');
+  const [capaActionsForNc, setCapaActionsForNc] = useState<CAPAActionRow[]>([]);
+  const [selectedCapaActionId, setSelectedCapaActionId] = useState('');
+  const [linkedCapaEvidence, setLinkedCapaEvidence] = useState<CAPAEvidenceLinkRow[]>([]);
+  const [capaEvidenceId, setCapaEvidenceId] = useState('');
+  const [capaEvidenceType, setCapaEvidenceType] = useState('implementation');
+  const [capaEvidenceNote, setCapaEvidenceNote] = useState('');
+  const [overdueCapa, setOverdueCapa] = useState<CAPAActionRow[]>([]);
+  const [pendingCapaExtensions, setPendingCapaExtensions] = useState<CAPADueExtensionRow[]>([]);
+  const [capaExtensionActionId, setCapaExtensionActionId] = useState('');
+  const [capaExtensionDueAt, setCapaExtensionDueAt] = useState('');
+  const [capaExtensionReason, setCapaExtensionReason] = useState('');
+  const [capaExtensionEvidence, setCapaExtensionEvidence] = useState('');
   const [capaForm, setCapaForm] = useState({ immediate_action: '', root_cause: '', corrective_action: '', effectiveness_check: '', status: 'investigating' });
 
 
