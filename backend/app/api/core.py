@@ -10,14 +10,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
 from app.core.security import current_user, require_permission
 from app.db import get_db
-from app.models.core import Contract, ControlledDocument, Customer, DocumentVersion, Equipment, Sample, SampleEvent, SampleReceiptInspection, SampleCustodyTransfer, SampleAliquot, TestTask, TestTemplate
+from app.models.core import Contract, ControlledDocument, Customer, DocumentVersion, Equipment, Sample, SampleEvent, SampleReceiptInspection, SampleCustodyTransfer, SampleAliquot, SampleRetentionPlan, TestTask, TestTemplate
 from app.models.identity import User
 from app.api.personnel import require_current_authorization
 from app.schemas_core import (
     ContractCreate, ContractReview, ContractView, CustomerCreate, CustomerView,
     DocumentCreate, DocumentVersionCreate, DocumentVersionView, DocumentView,
     EquipmentCreate, EquipmentStatusUpdate, EquipmentView, SampleCreate,
-    SampleEventCreate, SampleEventView, SampleReceiptInspectionCreate, SampleReceiptInspectionView, SampleCustodyTransferCreate, SampleCustodyTransferDecision, SampleCustodyTransferView, SampleCustodianView, SampleAliquotCreate, SampleAliquotView, SamplePreparationMethodView, SampleView, TaskCreate, TaskView,
+    SampleEventCreate, SampleEventView, SampleReceiptInspectionCreate, SampleReceiptInspectionView, SampleCustodyTransferCreate, SampleCustodyTransferDecision, SampleCustodyTransferView, SampleCustodianView, SampleAliquotCreate, SampleAliquotView, SamplePreparationMethodView, SampleRetentionPlanCreate, SampleRetentionPlanView, SampleView, TaskCreate, TaskView,
     TemplateCreate, TemplateView,
 )
 
@@ -169,6 +169,132 @@ async def list_sample_receipt_inspections(
 
 
 
+
+
+
+@router.post("/samples/{sample_id}/retention-plans", response_model=SampleRetentionPlanView, status_code=201)
+async def create_sample_retention_plan(
+    sample_id: int,
+    payload: SampleRetentionPlanCreate,
+    actor: Annotated[User, Depends(require_permission("samples.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    sample = await db.scalar(select(Sample).where(Sample.id == sample_id).with_for_update())
+    if sample is None:
+        raise HTTPException(404, "Sample not found")
+    if sample.receipt_status != "accepted" or sample.status in {"rejected", "quarantined", "destroyed", "returned"}:
+        raise HTTPException(409, "Only accepted samples can have an active retention plan")
+    now = datetime.now(timezone.utc)
+    if payload.retention_until <= now:
+        raise HTTPException(422, "Retention deadline must be in the future")
+    responsible = await db.get(User, payload.responsible_user_id)
+    if responsible is None or not responsible.is_active:
+        raise HTTPException(422, "Retention owner must be an active laboratory user")
+    if payload.aliquot_id is not None:
+        aliquot = await db.get(SampleAliquot, payload.aliquot_id)
+        if aliquot is None or aliquot.sample_id != sample.id or aliquot.status not in {"draft", "available"}:
+            raise HTTPException(422, "Retention target aliquot must belong to this sample and remain in laboratory custody")
+    existing = list((await db.scalars(select(SampleRetentionPlan).where(
+        SampleRetentionPlan.sample_id == sample.id,
+        SampleRetentionPlan.aliquot_id == payload.aliquot_id,
+    ).order_by(SampleRetentionPlan.revision.desc()))).all())
+    if any(row.status == "draft" for row in existing):
+        raise HTTPException(409, "A retention plan revision is already awaiting approval")
+    revision = max((row.revision for row in existing), default=0) + 1
+    item = SampleRetentionPlan(
+        sample_id=sample.id, revision=revision, status="draft", created_by=actor.id,
+        **payload.model_dump(),
+    )
+    db.add(item)
+    await db.flush()
+    await write_audit(
+        db, actor_user_id=actor.id, action="sample.retention_plan.create",
+        entity_type="sample_retention_plan", entity_id=str(item.id),
+        details={"sample_id": sample.id, "aliquot_id": item.aliquot_id, "revision": revision, "retention_until": item.retention_until.isoformat(), "responsible_user_id": item.responsible_user_id},
+    )
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.post("/samples/{sample_id}/retention-plans/{plan_id}/approve", response_model=SampleRetentionPlanView)
+async def approve_sample_retention_plan(
+    sample_id: int,
+    plan_id: int,
+    actor: Annotated[User, Depends(require_permission("samples.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    sample = await db.scalar(select(Sample).where(Sample.id == sample_id).with_for_update())
+    item = await db.get(SampleRetentionPlan, plan_id)
+    if sample is None or item is None or item.sample_id != sample_id:
+        raise HTTPException(404, "Sample retention plan not found")
+    if item.status != "draft":
+        raise HTTPException(409, "Only draft retention plans can be approved")
+    if item.created_by == actor.id:
+        raise HTTPException(403, "The retention plan author cannot approve their own plan")
+    if item.retention_until <= datetime.now(timezone.utc):
+        raise HTTPException(409, "Expired retention deadlines cannot be approved")
+    responsible = await db.get(User, item.responsible_user_id)
+    if responsible is None or not responsible.is_active:
+        raise HTTPException(409, "Retention owner is no longer an active laboratory user")
+    if item.aliquot_id is not None:
+        aliquot = await db.get(SampleAliquot, item.aliquot_id)
+        if aliquot is None or aliquot.status not in {"draft", "available"}:
+            raise HTTPException(409, "Aliquot is no longer eligible for retention")
+    active_plans = await db.scalars(select(SampleRetentionPlan).where(
+        SampleRetentionPlan.sample_id == sample.id,
+        SampleRetentionPlan.aliquot_id == item.aliquot_id,
+        SampleRetentionPlan.status == "active",
+    ))
+    for previous in active_plans:
+        previous.status = "superseded"
+    item.status = "active"
+    item.approved_by = actor.id
+    item.approved_at = datetime.now(timezone.utc)
+    db.add(SampleEvent(
+        sample_id=sample.id, event_type="retention_plan_approved",
+        location=item.storage_location,
+        notes=f"Retention plan revision {item.revision} approved until {item.retention_until.isoformat()}",
+        actor_user_id=actor.id,
+    ))
+    await write_audit(
+        db, actor_user_id=actor.id, action="sample.retention_plan.approve",
+        entity_type="sample_retention_plan", entity_id=str(item.id),
+        details={"sample_id": sample.id, "aliquot_id": item.aliquot_id, "revision": item.revision, "superseded_plan_ids": [row.id for row in active_plans]},
+    )
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.get("/samples/{sample_id}/retention-plans", response_model=list[SampleRetentionPlanView])
+async def list_sample_retention_plans(
+    sample_id: int,
+    _: Annotated[User, Depends(require_permission("samples.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    if await db.get(Sample, sample_id) is None:
+        raise HTTPException(404, "Sample not found")
+    return list((await db.scalars(
+        select(SampleRetentionPlan).where(SampleRetentionPlan.sample_id == sample_id).order_by(SampleRetentionPlan.aliquot_id, SampleRetentionPlan.revision.desc())
+    )).all())
+
+
+@router.get("/sample-retention-due", response_model=list[SampleRetentionPlanView])
+async def list_sample_retention_due(
+    _: Annotated[User, Depends(require_permission("samples.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    within_days: int = 30,
+):
+    if within_days < 0 or within_days > 365:
+        raise HTTPException(422, "within_days must be between 0 and 365")
+    cutoff = datetime.now(timezone.utc) + __import__("datetime").timedelta(days=within_days)
+    return list((await db.scalars(
+        select(SampleRetentionPlan).where(
+            SampleRetentionPlan.status == "active",
+            SampleRetentionPlan.retention_until <= cutoff,
+        ).order_by(SampleRetentionPlan.retention_until)
+    )).all())
 
 
 @router.get("/sample-preparation-methods", response_model=list[SamplePreparationMethodView])
