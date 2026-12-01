@@ -1,6 +1,6 @@
 """Raw data, review, report, nonconformity, audit and validation endpoints."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 import hashlib
 import os
 import uuid
@@ -19,10 +19,10 @@ from app.db import get_db
 from app.models.core import ControlledDocument, Sample, TestTask, TestTemplate
 from app.api.personnel import require_current_authorization
 from app.models.identity import AuditLog, User
-from app.models.quality import CAPAAction, DataCorrection, Nonconformity, NonconformityEvent, NonconformityEvidence, CAPADueDateExtension, CAPAEvidenceLink, RawDataRecord, Report, SystemValidationRecord, WorkflowReview
+from app.models.quality import CAPAAction, DataCorrection, Nonconformity, NonconformityEvent, NonconformityEvidence, CAPADueDateExtension, CAPAEvidenceLink, CAPAReminder, RawDataRecord, Report, SystemValidationRecord, WorkflowReview
 from app.models.laboratory_reliability import LaboratoryReliabilityObservationCorrection
 from app.schemas_quality import (
-    AuditView, CAPAActionApproval, CAPAActionCreate, CAPAActionImplementation, CAPAActionVerification, CAPAActionView, CAPADueDateExtensionCreate, CAPADueDateExtensionReview, CAPADueDateExtensionView, CAPAEvidenceLinkCreate, CAPAEvidenceLinkView, DataCorrectionCreate, DataCorrectionView, NonconformityCreate,
+    AuditView, CAPAActionApproval, CAPAActionCreate, CAPAActionImplementation, CAPAActionVerification, CAPAActionView, CAPADueDateExtensionCreate, CAPADueDateExtensionReview, CAPADueDateExtensionView, CAPAEvidenceLinkCreate, CAPAEvidenceLinkView, CAPAReminderView, DataCorrectionCreate, DataCorrectionView, NonconformityCreate,
     NonconformityEffectivenessVerification, NonconformityReopen, NonconformityUpdate, NonconformityView, RawDataCreate, RawDataView,
     ReportCreate, ReportRevisionCreate, ReportView, ReviewCreate, ReviewView, NonconformityEventView,
     ValidationCreate, ValidationView,
@@ -812,6 +812,86 @@ async def list_capa_evidence(
          "size_bytes": evidence.size_bytes, "sha256": evidence.sha256, "evidence_type": evidence.evidence_type}
         for link, evidence in rows
     ]
+
+
+@router.post("/capa-reminders/sweep", response_model=dict)
+async def generate_capa_reminders(
+    actor: Annotated[User, Depends(require_permission("nonconformities.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    """Generate deduplicated in-app reminders; invoke periodically from a scheduler."""
+    now = datetime.now(timezone.utc)
+    today = now.date()
+    actions = list((await db.scalars(select(CAPAAction).where(
+        CAPAAction.status.in_(("approved", "implemented"))
+    ).order_by(CAPAAction.due_at, CAPAAction.id))).all())
+    created = 0
+    for action in actions:
+        due = _normalize_capa_datetime(action.due_at)
+        if due.date() < today:
+            reminder_type = "overdue"
+            message = f"CAPA #{action.id} 已逾期，请责任人尽快更新处理进展"
+        elif due.date() == today:
+            reminder_type = "due_today"
+            message = f"CAPA #{action.id} 今日到期，请按期完成并提交证据"
+        elif due <= now + timedelta(days=3):
+            reminder_type = "due_soon"
+            message = f"CAPA #{action.id} 将于 {due.date().isoformat()} 到期，请提前安排"
+        else:
+            continue
+        recipients = {action.owner_id, action.proposed_by}
+        for recipient_id in recipients:
+            exists = await db.scalar(select(CAPAReminder.id).where(
+                CAPAReminder.action_id == action.id,
+                CAPAReminder.recipient_id == recipient_id,
+                CAPAReminder.reminder_type == reminder_type,
+                CAPAReminder.due_at_snapshot == due,
+            ).limit(1))
+            if exists is not None:
+                continue
+            db.add(CAPAReminder(
+                action_id=action.id, recipient_id=recipient_id,
+                reminder_type=reminder_type, due_at_snapshot=due, message=message,
+            ))
+            created += 1
+    if created:
+        await db.flush()
+        await write_audit(db, actor_user_id=actor.id, action="capa_reminder.sweep",
+            entity_type="capa_reminder_batch", entity_id=None,
+            details={"created": created, "evaluated_actions": len(actions), "run_at": now.isoformat()})
+    await db.commit()
+    return {"created": created, "evaluated_actions": len(actions), "run_at": now}
+
+
+@router.get("/capa-reminders/mine", response_model=list[CAPAReminderView])
+async def list_my_capa_reminders(
+    actor: Annotated[User, Depends(require_permission("nonconformities.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    unread_only: bool = False,
+):
+    query = select(CAPAReminder).where(CAPAReminder.recipient_id == actor.id)
+    if unread_only:
+        query = query.where(CAPAReminder.read_at.is_(None))
+    return list((await db.scalars(query.order_by(CAPAReminder.created_at.desc(), CAPAReminder.id.desc()).limit(200))).all())
+
+
+@router.post("/capa-reminders/{reminder_id}/read", response_model=CAPAReminderView)
+async def mark_capa_reminder_read(
+    reminder_id: int,
+    actor: Annotated[User, Depends(require_permission("nonconformities.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    reminder = await db.scalar(select(CAPAReminder).where(
+        CAPAReminder.id == reminder_id,
+        CAPAReminder.recipient_id == actor.id,
+    ).with_for_update())
+    if reminder is None:
+        raise HTTPException(404, "CAPA reminder not found")
+    if reminder.read_at is None:
+        reminder.read_at = datetime.now(timezone.utc)
+        await db.commit()
+        await db.refresh(reminder)
+    return reminder
 
 
 @router.get("/capa-actions/overdue", response_model=list[CAPAActionView])
