@@ -28,8 +28,8 @@ class ICReliabilityStudy(Base):
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     equipment_id: Mapped[int | None] = mapped_column(ForeignKey("equipment.id"))
-    method_document_id: Mapped[int] = mapped_column(ForeignKey("controlled_documents.id"))
-    method_version: Mapped[str] = mapped_column(String(40))
+    method_document_id: Mapped[int | None] = mapped_column(ForeignKey("controlled_documents.id"), nullable=True)
+    method_version: Mapped[str | None] = mapped_column(String(40), nullable=True)
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
