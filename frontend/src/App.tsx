@@ -1727,7 +1727,7 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
     try{const value=await api<LabOptoSpecification>('/api/ic/optocouplers/'+id+'/specification',token);setSpec(value);const first=value.required_test_parameters?.[0]??Object.keys(value.acceptance_limits??{})[0]??'CTR';setParameter(first);}
     catch(e){setError(e instanceof Error?e.message:'该型号尚无有效规格版本');}
   }
-  useEffect(()=>{setImportBatch(null);},[sampleId,productId,equipmentId,methodId,spec?.specification_revision]);
+  useEffect(()=>{setImportBatch(null);setSelectedRetestRecordId('');setRetestReason('');setRetestHistory(null);},[sampleId,productId,equipmentId,methodId,spec?.specification_revision]);
   useEffect(()=>{if(!canReadImportTemplates)return;api<LabOptoImportTemplate[]>('/api/laboratory/optocoupler-tests/imports/templates',token).then(setImportTemplates).catch(e=>setError(e instanceof Error?e.message:'加载导入模板失败'));},[token,canReadImportTemplates]);
   useEffect(()=>{if(!selectedRetestRecordId){setRetestHistory(null);return;}api<LabOptoRetestHistory>('/api/laboratory/optocoupler-tests/retests/'+selectedRetestRecordId,token).then(setRetestHistory).catch(e=>setError(e instanceof Error?e.message:'加载复测历史失败'));},[token,selectedRetestRecordId]);
   useEffect(()=>{
