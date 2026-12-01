@@ -286,3 +286,23 @@ class SampleDisposition(Base):
     completed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     completion_evidence: Mapped[str | None] = mapped_column(String(1000))
+
+
+class EquipmentCalibrationImpactAssessment(Base):
+    """Auditable technical assessment of results potentially affected by calibration."""
+    __tablename__ = "equipment_calibration_impact_assessments"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    equipment_id: Mapped[int] = mapped_column(ForeignKey("equipment.id"), index=True)
+    calibration_id: Mapped[int] = mapped_column(ForeignKey("equipment_calibrations.id"), index=True)
+    candidate_test_record_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    affected_report_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    assessment_rationale: Mapped[str] = mapped_column(Text)
+    evidence_reference: Mapped[str] = mapped_column(String(1000))
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
+    disposition: Mapped[str | None] = mapped_column(String(30))
+    review_notes: Mapped[str | None] = mapped_column(Text)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
