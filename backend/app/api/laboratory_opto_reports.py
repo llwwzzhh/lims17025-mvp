@@ -186,7 +186,7 @@ def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
         Paragraph("光电耦合器客户样品检测报告", title_style), Spacer(1, 5*mm),
         info_table, Spacer(1, 5*mm), Paragraph("检测结果明细", heading_style), Spacer(1, 2*mm),
     ]
-    headers = ["单颗编号", "参数", "实测值", "原始读数", "单位", "下限", "上限", "判定", "方法版本", "设备", "测试条件", "测量时间", "时间依据", "导入批次", "源文件行"]
+    headers = ["单颗编号", "参数", "实测值", "原始读数", "单位", "下限", "上限", "判定", "方法版本", "设备", "测试条件", "测量时间", "时间依据", "测试系统判定", "导入批次", "源文件行"]
     rows = [[Paragraph(escape(h), body_style) for h in headers]]
     for row in content.get("observations", []):
         rows.append([Paragraph(escape(str(value if value is not None else "—")), body_style) for value in [
@@ -198,9 +198,9 @@ def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
             json.dumps(row.get("test_conditions") or {}, ensure_ascii=False, sort_keys=True),
             row.get("measured_at", ""),
             {"source_export": "测试系统导出时间", "import_time_fallback": "导入时间（源时间缺失）", "manual_entry": "人工录入时间"}.get(row.get("measurement_time_basis"), ""),
-            row.get("import_batch_id") or "—", row.get("source_file_row") or "—",
+            (row.get("source_verdict") or "—").upper(), row.get("import_batch_id") or "—", row.get("source_file_row") or "—",
         ]])
-    result_table = Table(rows, repeatRows=1, colWidths=[19*mm, 13*mm, 14*mm, 21*mm, 9*mm, 11*mm, 11*mm, 10*mm, 15*mm, 15*mm, 29*mm, 25*mm, 18*mm, 13*mm, 13*mm])
+    result_table = Table(rows, repeatRows=1, colWidths=[18*mm, 12*mm, 13*mm, 20*mm, 8*mm, 10*mm, 10*mm, 9*mm, 14*mm, 14*mm, 26*mm, 22*mm, 16*mm, 17*mm, 12*mm, 12*mm])
     result_table.setStyle(TableStyle([
         ("FONTNAME", (0,0), (-1,-1), "STSong-Light"), ("BACKGROUND", (0,0), (-1,0), colors.lightgrey),
         ("GRID", (0,0), (-1,-1), 0.35, colors.grey), ("VALIGN", (0,0), (-1,-1), "MIDDLE"),
@@ -316,6 +316,7 @@ async def create_report(
             "source_file_sha256": import_batch.sha256 if import_batch else None,
             "source_file_row": row.source_file_row,
             "measurement_time_basis": row.measurement_time_basis,
+            "source_verdict": row.source_verdict,
             "unit": row.unit,
             "lower_limit": row.lower_limit,
             "upper_limit": row.upper_limit,
