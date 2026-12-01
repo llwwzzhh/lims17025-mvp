@@ -844,6 +844,22 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
       </article>
       <article className="panel"><h3>封装检查记录台账</h3><DataTable columns={['记录 ID','批次','单颗编号','封装','检查项目','结果','方法版本','设备 ID','不符合项 ID','记录时间']} rows={packageInspections.map(x=>[String(x.id),String(x.lot_id),x.unit_identifier,x.package_type,x.inspection_item,label(x.result),x.method_version??'历史记录',x.equipment_id?String(x.equipment_id):'—',x.nonconformity_id?String(x.nonconformity_id):'—',new Date(x.inspected_at).toLocaleString()])} empty="暂无封装检查记录"/></article>
     </>}
+
+      <article className="panel opto-form"><h3>封装检查正式报告</h3>
+        <p className="muted">按批次生成不可覆盖的检查记录快照。报告编制、技术审核、最终批准必须由不同人员完成；只有最终批准后才能导出正式 PDF。</p>
+        <div className="form-grid">
+          <label>报告编号<input value={packageReportForm.report_code} onChange={e=>setPackageReportForm({...packageReportForm,report_code:e.target.value})} placeholder="例如 PKG-2026-0001"/></label>
+          <label>检测批次<select value={packageReportForm.lot_id} onChange={e=>setPackageReportForm({...packageReportForm,lot_id:e.target.value})}><option value="">请选择有封装检查记录的批次</option>{lots.filter(l=>packageInspections.some(p=>p.lot_id===l.id)).map(l=><option key={l.id} value={l.id}>{l.lot_number}</option>)}</select></label>
+        </div>
+        <button className="primary" disabled={!canCreateReport || busy} onClick={createPackageInspectionReport}>生成报告快照</button>
+        <DataTable columns={['报告编号','版本','批次 ID','状态','编制人','技术审核人','批准人']} rows={packageReports.map(x=>[x.report_code,'v'+x.version,String(x.lot_id),label(x.status),String(x.created_by),x.technical_reviewed_by?String(x.technical_reviewed_by):'—',x.approved_by?String(x.approved_by):'—'])} empty="暂无封装检查报告"/>
+        {packageReports.map(x=><div className="form-actions" key={x.id}>
+          <span>{x.report_code} v{x.version} · {label(x.status)}</span>
+          {x.status==='draft' && canReviewReport && <button disabled={busy} onClick={()=>actOnPackageReport(x.id,'technical-review')}>技术审核</button>}
+          {x.status==='technical_reviewed' && canApproveReport && <button disabled={busy} onClick={()=>actOnPackageReport(x.id,'approve')}>最终批准</button>}
+          {x.status==='approved' && <button disabled={busy} onClick={()=>downloadPackageReportPdf(x)}>下载 PDF</button>}
+        </div>)}
+      </article>
     {tab === 'fa' && <>
       <article className="panel opto-form"><h2>新建失效分析案件</h2><div className="form-grid">
         <label>案件编号<input value={faForm.case_number} onChange={e=>setFaForm({...faForm,case_number:e.target.value})}/></label>
