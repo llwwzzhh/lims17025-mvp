@@ -1,19 +1,25 @@
 """Raw data, review, report, nonconformity, audit and validation endpoints."""
 
 from datetime import datetime, timezone
+import hashlib
+import os
+import uuid
+from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi.responses import FileResponse
 
 from app.core.audit import write_audit
+from app.core.config import settings
 from app.core.security import require_permission
 from app.db import get_db
 from app.models.core import ControlledDocument, Sample, TestTask, TestTemplate
 from app.api.personnel import require_current_authorization
 from app.models.identity import AuditLog, User
-from app.models.quality import CAPAAction, DataCorrection, Nonconformity, NonconformityEvent, RawDataRecord, Report, SystemValidationRecord, WorkflowReview
+from app.models.quality import CAPAAction, DataCorrection, Nonconformity, NonconformityEvent, NonconformityEvidence, RawDataRecord, Report, SystemValidationRecord, WorkflowReview
 from app.models.laboratory_reliability import LaboratoryReliabilityObservationCorrection
 from app.schemas_quality import (
     AuditView, CAPAActionApproval, CAPAActionCreate, CAPAActionImplementation, CAPAActionVerification, CAPAActionView, DataCorrectionCreate, DataCorrectionView, NonconformityCreate,
@@ -568,3 +574,146 @@ async def list_audit_logs(
     if since:
         query = query.where(AuditLog.created_at >= since)
     return list((await db.scalars(query)).all())
+
+
+_ALLOWED_NC_EVIDENCE = {
+    ".pdf": ("application/pdf", b"%PDF-"),
+    ".png": ("image/png", bytes.fromhex("89504e470d0a1a0a")),
+    ".jpg": ("image/jpeg", bytes.fromhex("ffd8ff")),
+    ".jpeg": ("image/jpeg", bytes.fromhex("ffd8ff")),
+    ".xlsx": ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", b"PK"),
+    ".xls": ("application/vnd.ms-excel", bytes.fromhex("d0cf11e0a1b11ae1")),
+    ".csv": ("text/csv", None),
+    ".txt": ("text/plain", None),
+}
+
+
+def _safe_nc_evidence_name(filename: str | None) -> str:
+    name = Path(filename or "evidence").name.replace(chr(13), "").replace(chr(10), "").strip()
+    if not name or len(name) > 255 or name in {".", ".."}:
+        raise HTTPException(422, "Invalid evidence filename")
+    return name
+
+
+@router.post("/nonconformities/{nc_id}/evidence", status_code=201)
+async def upload_nonconformity_evidence(
+    nc_id: int,
+    upload: UploadFile = File(...),
+    evidence_type: str = "investigation",
+    description: str | None = None,
+    actor: Annotated[User, Depends(require_permission("nonconformities.manage"))] = None,
+    db: Annotated[AsyncSession, Depends(get_db)] = None,
+):
+    nc = await db.get(Nonconformity, nc_id)
+    if nc is None:
+        raise HTTPException(404, "Nonconformity not found")
+    if nc.status == "closed":
+        raise HTTPException(409, "Closed nonconformities are immutable")
+    if evidence_type not in {"investigation", "containment", "root_cause", "corrective_action", "effectiveness", "other"}:
+        raise HTTPException(422, "Unsupported evidence type")
+    filename = _safe_nc_evidence_name(upload.filename)
+    expected = _ALLOWED_NC_EVIDENCE.get(Path(filename).suffix.lower())
+    if expected is None:
+        raise HTTPException(415, "Only PDF, PNG, JPEG, XLS, XLSX, CSV and TXT evidence files are accepted")
+    media_type, signature = expected
+    if upload.content_type and upload.content_type.lower() not in {media_type, "application/octet-stream"}:
+        raise HTTPException(415, "File extension and declared media type do not match")
+    root = Path(settings.attachment_storage_root).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    storage_key = uuid.uuid4().hex
+    temporary, destination = root / (storage_key + ".part"), root / storage_key
+    digest, size, prefix = hashlib.sha256(), 0, b""
+    try:
+        with temporary.open("xb") as output:
+            while True:
+                chunk = await upload.read(1024 * 1024)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > settings.attachment_max_bytes:
+                    raise HTTPException(413, "Evidence exceeds the configured size limit")
+                if len(prefix) < 16:
+                    prefix += chunk[:16 - len(prefix)]
+                digest.update(chunk)
+                output.write(chunk)
+        suffix = Path(filename).suffix.lower()
+        if size == 0:
+            raise HTTPException(415, "Empty evidence files are not accepted")
+        if signature is not None and not prefix.startswith(signature):
+            raise HTTPException(415, "File content does not match its extension")
+        if suffix in {".csv", ".txt"}:
+            try:
+                prefix.decode("utf-8-sig")
+                content_sample = temporary.read_bytes()[:65536]
+                if b"\\x00" in content_sample:
+                    raise ValueError("binary")
+            except UnicodeDecodeError as exc:
+                raise HTTPException(415, "CSV/TXT evidence must be UTF-8 text") from exc
+            except ValueError as exc:
+                raise HTTPException(415, "CSV/TXT evidence must be text, not binary") from exc
+        os.replace(temporary, destination)
+        item = NonconformityEvidence(
+            nonconformity_id=nc.id, original_filename=filename, media_type=media_type,
+            size_bytes=size, sha256=digest.hexdigest(), storage_key=storage_key,
+            evidence_type=evidence_type, description=(description or "").strip() or None,
+            uploaded_by=actor.id,
+        )
+        db.add(item)
+        await db.flush()
+        event = NonconformityEvent(
+            nonconformity_id=nc.id, event_type="evidence_uploaded", actor_id=actor.id,
+            details={"evidence_id": item.id, "filename": filename, "sha256": item.sha256, "size_bytes": size, "evidence_type": evidence_type},
+        )
+        db.add(event)
+        await db.flush()
+        item.event_id = event.id
+        await write_audit(db, actor_user_id=actor.id, action="nonconformity.evidence.upload",
+            entity_type="nonconformity_evidence", entity_id=str(item.id),
+            details={"nonconformity_id": nc.id, "sha256": item.sha256, "size_bytes": size})
+        await db.commit()
+        await db.refresh(item)
+        return item
+    except Exception:
+        await db.rollback()
+        if destination.exists():
+            destination.unlink()
+        raise
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+        await upload.close()
+
+
+@router.get("/nonconformities/{nc_id}/evidence")
+async def list_nonconformity_evidence(
+    nc_id: int,
+    _: Annotated[User, Depends(require_permission("nonconformities.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    if await db.get(Nonconformity, nc_id) is None:
+        raise HTTPException(404, "Nonconformity not found")
+    return list((await db.scalars(
+        select(NonconformityEvidence).where(NonconformityEvidence.nonconformity_id == nc_id)
+        .order_by(NonconformityEvidence.uploaded_at, NonconformityEvidence.id)
+    )).all())
+
+
+@router.get("/nonconformities/{nc_id}/evidence/{evidence_id}/download")
+async def download_nonconformity_evidence(
+    nc_id: int,
+    evidence_id: int,
+    _: Annotated[User, Depends(require_permission("nonconformities.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    item = await db.get(NonconformityEvidence, evidence_id)
+    if item is None or item.nonconformity_id != nc_id:
+        raise HTTPException(404, "Nonconformity evidence not found")
+    root = Path(settings.attachment_storage_root).resolve()
+    path = (root / item.storage_key).resolve()
+    if path.parent != root or not path.is_file():
+        raise HTTPException(404, "Evidence content is unavailable")
+    if hashlib.sha256(path.read_bytes()).hexdigest() != item.sha256:
+        raise HTTPException(409, "Evidence integrity check failed")
+    return FileResponse(path, media_type=item.media_type, filename=item.original_filename,
+        content_disposition_type="attachment",
+        headers={"X-Content-SHA256": item.sha256, "X-Content-Type-Options": "nosniff"})
