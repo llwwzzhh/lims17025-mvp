@@ -32,6 +32,9 @@ class IndependentLaboratoryOptocouplerTests(unittest.TestCase):
 
     def test_failure_classification_supports_opto_quality_trending(self):
         self.assertEqual(_classify_opto_failure("CTR"), "optical")
+        self.assertEqual(_classify_opto_failure("RISE_TIME_MAX"), "optical")
+        self.assertEqual(_classify_opto_failure("VCE"), "electrical")
+        self.assertEqual(_classify_opto_failure("DARK_CURRENT_MAX"), "electrical")
         self.assertEqual(_classify_opto_failure("VCE"), "electrical")
         self.assertEqual(_classify_opto_failure("ISOLATION_VOLTAGE"), "insulation")
         self.assertEqual(_classify_opto_failure("OPERATING_TEMPERATURE"), "thermal")
