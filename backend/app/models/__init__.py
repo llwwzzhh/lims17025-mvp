@@ -3,7 +3,7 @@
 from app.models.base import Base
 from app.models.laboratory_governance import LaboratoryConfidentialityRecord, LaboratoryImpartialityRisk
 from app.models.laboratory_scope import LaboratoryTechnicalScope
-from app.models.laboratory_reliability import LaboratoryReliabilityStudy, LaboratoryReliabilityObservation, LaboratoryReliabilityImportBatch, LaboratoryReliabilityEvent, LaboratoryReliabilityReport
+from app.models.laboratory_reliability import LaboratoryReliabilityStudy, LaboratoryReliabilityObservation, LaboratoryReliabilityImportBatch, LaboratoryReliabilityEvent, LaboratoryReliabilityReport, LaboratoryReliabilityReportDelivery
 from app.models.laboratory_complaints import LaboratoryComplaint, LaboratoryComplaintEvent, LaboratoryComplaintNonconformity
 from app.models.core import Contract, ControlledDocument, Customer, DocumentVersion, Equipment, EquipmentCalibration, EquipmentCalibrationImpactAssessment, EquipmentCalibrationImpactNonconformity, EquipmentCalibrationImpactReportAction, EquipmentCheck, EquipmentMaintenance, Sample, SampleEvent, SampleReceiptInspection, SampleCustodyTransfer, SampleAliquot, SampleRetentionPlan, SampleDisposition, TestTask, TestTemplate
 from app.models.identity import AuditLog, Role, User
