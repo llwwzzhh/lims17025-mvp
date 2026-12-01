@@ -34,3 +34,38 @@ class AuthorizationView(BaseModel):
     authorized_by: int
     evidence_reference: str | None
     created_at: datetime
+
+
+
+class CompetenceAssessmentCreate(BaseModel):
+    user_id: int
+    test_type: str = Field(min_length=1, max_length=120)
+    method_code: str = Field(min_length=1, max_length=120)
+    assessment_type: str = Field(pattern="^(training|practical|witness|proficiency|periodic_review)$")
+    outcome: str = Field(pattern="^(competent|not_yet_competent|restricted)$")
+    assessment_notes: str = Field(min_length=20, max_length=4000)
+    evidence_reference: str = Field(min_length=3, max_length=500)
+    assessed_at: datetime
+    review_due_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def validate_review_date(self):
+        if self.review_due_at and self.review_due_at <= self.assessed_at:
+            raise ValueError("review_due_at must be later than assessed_at")
+        return self
+
+
+class CompetenceAssessmentView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    user_id: int
+    test_type: str
+    method_code: str
+    assessment_type: str
+    outcome: str
+    assessment_notes: str
+    evidence_reference: str
+    assessed_at: datetime
+    review_due_at: datetime | None
+    assessor_id: int
+    created_at: datetime
