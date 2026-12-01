@@ -1673,7 +1673,7 @@ type LabOptoReport = {id:number;report_code:string;version:number;sample_id:numb
 type LabOptoDelivery = {id:number;report_id:number;channel:string;recipient_name:string;recipient_email:string|null;delivered_at:string;evidence_reference:string;notes:string|null;delivered_by:number;replaces_delivery_id?:number|null};
 type LabOptoNotice = {id:number;original_report_id:number;replacement_report_id:number;original_delivery_id:number;replacement_delivery_id:number;notice_type:string;channel:string;recipient_name:string;recipient_email:string|null;notified_at:string;evidence_reference:string;notes:string|null;notified_by:number};
 
-type LabOptoImportBatch = {id:number;original_filename:string;file_format:string;file_size:number;sha256:string;sample_id:number;source_headers:string[];row_count:number;valid_count:number;invalid_count:number;status:string;rows:Array<{source_row:number;unit_identifier:string;parameter_code:string;measured_value:number|null;unit:string;verdict:string|null;source_verdict?:string|null;valid?:boolean;errors:string[]}>};
+type LabOptoImportBatch = {id:number;original_filename:string;file_format:string;file_size:number;sha256:string;sample_id:number;source_headers:string[];template_id?:number|null;template_snapshot?:{id:number;template_code:string;name:string;source_system:string;file_format:string;version:number};row_count:number;valid_count:number;invalid_count:number;status:string;rows:Array<{source_row:number;unit_identifier:string;parameter_code:string;measured_value:number|null;unit:string;verdict:string|null;source_verdict?:string|null;valid?:boolean;errors:string[]}>};
 type LabOptoImportTemplate = {id:number;template_code:string;name:string;source_system:string;file_format:string;version:number;column_mapping:Record<string,string>;status:string};
 
 function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadReport,canCreateReport,canReviewReport,canApproveReport,canDeliverReport,canReadComplaints,canReviewCorrection,canReadImportTemplates,canManageImportTemplates}:{token:string;canExecute:boolean;userId:number;canReadReport:boolean;canCreateReport:boolean;canReviewReport:boolean;canApproveReport:boolean;canDeliverReport:boolean;canReadComplaints:boolean;canReviewCorrection:boolean;canReadImportTemplates:boolean;canManageImportTemplates:boolean}){
@@ -1700,6 +1700,7 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
   const [importBatch,setImportBatch]=useState<LabOptoImportBatch|null>(null);
   const [importHistory,setImportHistory]=useState<LabOptoImportBatch[]>([]);
   const [importTemplates,setImportTemplates]=useState<LabOptoImportTemplate[]>([]);
+  const [selectedImportTemplateId,setSelectedImportTemplateId]=useState('');
   const [templateCode,setTemplateCode]=useState('');
   const [templateName,setTemplateName]=useState('');
   const [templateSourceSystem,setTemplateSourceSystem]=useState('');
@@ -1765,6 +1766,7 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
       const saved=await api<LabOptoImportTemplate>('/api/laboratory/optocoupler-tests/imports/templates',token,{method:'POST',body:JSON.stringify({template_code:templateCode.trim(),name:templateName.trim(),source_system:templateSourceSystem.trim(),file_format:templateFileFormat,column_mapping:mapping})});
       setImportTemplates(items=>[saved,...items]);
       setImportColumnMapping(JSON.stringify(saved.column_mapping,null,2));
+      setSelectedImportTemplateId(String(saved.id));
       setError('导入模板已保存并启用：'+saved.name+' v'+saved.version);
     }catch(e){setError(e instanceof Error?e.message:'保存导入模板失败');}
     finally{setBusy(false);}
@@ -1779,6 +1781,7 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
       form.append('equipment_id',equipmentId);form.append('method_document_id',methodId);
       form.append('method_version',selectedMethod.current_version);form.append('specification_revision',spec.specification_revision);
       form.append('column_mapping',importColumnMapping||'{}');
+      if(selectedImportTemplateId)form.append('template_id',selectedImportTemplateId);
       const response=await fetch((import.meta.env.VITE_API_BASE??'')+'/api/laboratory/optocoupler-tests/imports/preview',{method:'POST',headers:{Authorization:'Bearer '+token},body:form});
       const body=await response.json().catch(()=>({}));
       if(!response.ok)throw new Error(body.detail??'测试系统文件预览失败');
@@ -1832,8 +1835,8 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
       <div className="panel-head"><div><h2>测试系统导出文件批量导入</h2><p>支持 CSV、Excel XLSX 和旧版 XLS；先预览校验，再由授权检测人员确认写入</p></div></div>
       <form className="form-grid" onSubmit={previewExportImport}>
         <label className="wide">选择测试系统导出文件<input type="file" accept=".csv,.xlsx,.xls" required onChange={e=>{setImportFile(e.target.files?.[0]??null);setImportBatch(null);}}/><small className="muted">最大 20 MiB；保留原始文件内容及 SHA-256 摘要。</small></label>
-        <label className="wide">列标题映射 JSON（可选）<textarea rows={2} value={importColumnMapping} onChange={e=>setImportColumnMapping(e.target.value)} placeholder='例如 {"unit_identifier":"序列号","parameter_code":"测试项目","measured_value":"测量值","unit":"单位"}'/><small className="muted">默认识别 unit_identifier、parameter_code、measured_value、unit；可将系统实际列标题映射到这些字段。测试条件列可使用 test_conditions JSON，或映射各条件字段；可将 verdict 映射到测试系统 PASS/FAIL 列，系统会与批准规格计算结果交叉校验；若映射 measured_at，源时间必须带时区偏移（ISO 8601），否则系统会明确标记为导入时间。</small></label>
-        <label className="wide">套用已有测试系统模板<select value="" onChange={e=>{const item=importTemplates.find(x=>String(x.id)===e.target.value);if(item){setImportColumnMapping(JSON.stringify(item.column_mapping,null,2));setTemplateCode(item.template_code);setTemplateName(item.name);setTemplateSourceSystem(item.source_system);setTemplateFileFormat(item.file_format);}}}><option value="">选择已保存模板（不改变当前映射）</option>{importTemplates.filter(x=>x.status==='active').map(item=><option key={item.id} value={item.id}>{item.source_system} · {item.name} v{item.version} · {item.file_format.toUpperCase()}</option>)}</select></label>
+        <label className="wide">列标题映射 JSON（可选）<textarea rows={2} value={importColumnMapping} onChange={e=>{setImportColumnMapping(e.target.value);setSelectedImportTemplateId('');}} placeholder='例如 {"unit_identifier":"序列号","parameter_code":"测试项目","measured_value":"测量值","unit":"单位"}'/><small className="muted">默认识别 unit_identifier、parameter_code、measured_value、unit；可将系统实际列标题映射到这些字段。测试条件列可使用 test_conditions JSON，或映射各条件字段；可将 verdict 映射到测试系统 PASS/FAIL 列，系统会与批准规格计算结果交叉校验；若映射 measured_at，源时间必须带时区偏移（ISO 8601），否则系统会明确标记为导入时间。</small></label>
+        <label className="wide">套用已有测试系统模板<select value={selectedImportTemplateId} onChange={e=>{const item=importTemplates.find(x=>String(x.id)===e.target.value);setSelectedImportTemplateId(e.target.value);if(item){setImportColumnMapping(JSON.stringify(item.column_mapping,null,2));setTemplateCode(item.template_code);setTemplateName(item.name);setTemplateSourceSystem(item.source_system);setTemplateFileFormat(item.file_format);}}}><option value="">选择已保存模板（不改变当前映射）</option>{importTemplates.filter(x=>x.status==='active'&&(x.file_format==='any'||!importFile||x.file_format===importFile.name.split('.').pop()?.toLowerCase())).map(item=><option key={item.id} value={item.id}>{item.source_system} · {item.name} v{item.version} · {item.file_format.toUpperCase()}</option>)}</select></label>
         {canManageImportTemplates&&<><label>模板编码<input value={templateCode} onChange={e=>setTemplateCode(e.target.value)} placeholder="tester_a_optical"/></label><label>模板名称<input value={templateName} onChange={e=>setTemplateName(e.target.value)} placeholder="光耦电性测试系统 A"/></label><label>测试系统名称<input value={templateSourceSystem} onChange={e=>setTemplateSourceSystem(e.target.value)} placeholder="设备/软件系统名称"/></label><label>模板文件格式<select value={templateFileFormat} onChange={e=>setTemplateFileFormat(e.target.value)}><option value="any">不限格式</option><option value="xlsx">Excel XLSX</option><option value="xls">Excel XLS</option><option value="csv">CSV</option></select></label><button className="secondary" type="button" disabled={busy} onClick={()=>void saveImportTemplate()}>保存为版本化导入模板</button></>}
         <button className="primary" type="submit" disabled={!canExecute||busy||!importFile||!sampleId||!productId||!spec||spec.status!=='approved'||!equipmentId||!selectedMethod}>预览并校验导出文件</button>
       </form>
@@ -1848,7 +1851,7 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
         </div>
         {importBatch.invalid_count>0&&<p className="muted">存在校验异常，系统禁止提交。请修正源文件或列映射后重新预览。</p>}
       </div>}
-      {importHistory.length>0&&<div className="stack"><h3>历史导入批次</h3>{importHistory.map(batch=><div className="form-actions" key={batch.id}><span><b>#{batch.id}</b> · {batch.original_filename} · {batch.valid_count}/{batch.row_count} 行 · {batch.status==='committed'?'已导入':'待确认'}</span><button className="secondary" type="button" disabled={busy} onClick={()=>void downloadImportSourceById(batch.id,batch.original_filename)}>下载原始文件</button></div>)}</div>}
+      {importHistory.length>0&&<div className="stack"><h3>历史导入批次</h3>{importHistory.map(batch=><div className="form-actions" key={batch.id}><span><b>#{batch.id}</b> · {batch.original_filename} · {batch.valid_count}/{batch.row_count} 行 · {batch.template_snapshot?.name?batch.template_snapshot.name+' v'+batch.template_snapshot.version:'手工列映射'} · {batch.status==='committed'?'已导入':'待确认'}</span><button className="secondary" type="button" disabled={busy} onClick={()=>void downloadImportSourceById(batch.id,batch.original_filename)}>下载原始文件</button></div>)}</div>}
     </article>
     <article className="panel">
       <div className="panel-head"><div><h2>客户样品检测记录</h2><p>原始记录只追加，不覆盖</p></div><button className="secondary" onClick={()=>void loadRecords(sampleId)}>刷新</button></div>
