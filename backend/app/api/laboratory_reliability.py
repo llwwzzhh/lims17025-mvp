@@ -193,6 +193,8 @@ def _parse_reliability_rows(headers: list[str], rows: list[list[Any]], mapping: 
             unit = str(raw.get("unit_identifier") or "").strip()
             if not unit:
                 raise ValueError("单颗编号不能为空")
+            if len(unit) > 120:
+                raise ValueError("单颗编号不能超过 120 个字符")
             timepoint = float(raw.get("observation_time_hours"))
             if not math.isfinite(timepoint) or timepoint < 0:
                 raise ValueError("观察时间点必须是有限非负数")
@@ -204,7 +206,7 @@ def _parse_reliability_rows(headers: list[str], rows: list[list[Any]], mapping: 
             item.update({
                 "unit_identifier": unit, "observation_time_hours": timepoint,
                 "result": result, "measurements": _parse_measurements(raw.get("measurements")),
-                "notes": str(raw.get("notes")).strip() if raw.get("notes") not in (None, "") else None,
+                "notes": str(raw.get("notes")).strip()[:2000] if raw.get("notes") not in (None, "") else None,
                 "observed_at": observed_at,
                 "measurement_time_basis": "source_export" if observed_at else "import_time_fallback",
             })
@@ -426,7 +428,7 @@ async def preview_laboratory_reliability_export(
         mapping = json.loads(column_mapping or "{}")
     except json.JSONDecodeError as exc:
         raise HTTPException(422, "column_mapping 必须是 JSON 对象") from exc
-    if not isinstance(mapping, dict) or set(mapping) - IMPORT_FIELDS or any(not isinstance(value, str) or not value.strip() for value in mapping.values()):
+    if not isinstance(mapping, dict) or set(mapping) - IMPORT_FIELDS or any(not isinstance(value, str) or not value.strip() or len(value.strip()) > 128 for value in mapping.values()):
         raise HTTPException(422, "可靠性导入列映射包含不支持或空字段")
     data = await file.read(MAX_FILE_SIZE + 1)
     if not data or len(data) > MAX_FILE_SIZE:
@@ -489,6 +491,8 @@ async def download_laboratory_reliability_import_source(
     batch = await db.get(LaboratoryReliabilityImportBatch, batch_id)
     if batch is None:
         raise HTTPException(404, "可靠性导入批次不存在")
+    if hashlib.sha256(batch.raw_file_data).hexdigest() != batch.sha256:
+        raise HTTPException(500, "可靠性原始文件完整性校验失败，请联系系统管理员")
     return Response(
         content=batch.raw_file_data,
         media_type=batch.content_type or "application/octet-stream",
