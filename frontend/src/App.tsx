@@ -1820,18 +1820,20 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
           <DataTable columns={['旧版交付 ID','客户接收人','新版本交付 ID','通知状态','通知凭证']} rows={(deliveries[original.id]??[]).map(old=>{
             const notice=(notices[original.id]??[]).find(x=>x.original_delivery_id===old.id);
             const next=(replacement?deliveries[replacement.id]??[]:[]).find(x=>x.replaces_delivery_id===old.id);
-            return [String(old.id),old.recipient_name,next?String(next.id):'尚未交付',notice?'已通知':'待通知',notice?.evidence_reference??'—'];
+            return [String(old.id),old.recipient_name,next?String(next.id):'尚未交付',notice?(notice.notice_type==='recalled'?'已召回通知':'已替代通知'):'待通知',notice?.evidence_reference??'—'];
           })} empty="暂无旧版接收人"/>
           {(deliveries[original.id]??[]).map(old=>{
             const notice=(notices[original.id]??[]).find(x=>x.original_delivery_id===old.id);
             const next=(replacement?deliveries[replacement.id]??[]:[]).find(x=>x.replaces_delivery_id===old.id);
             if(!replacement||!next||notice||!canDeliverReport)return null;
             return <button className="secondary" key={'notify-'+old.id} disabled={busy} onClick={async()=>{
+              const noticeType=window.prompt('通知类型：superseded（旧报告被新版本替代） / recalled（正式召回旧报告）','superseded');if(!noticeType?.trim())return;
+              if(!['superseded','recalled'].includes(noticeType.trim().toLowerCase())){setError('通知类型只能是 superseded 或 recalled');return;}
               const channel=window.prompt('旧版替代/召回通知渠道：email / portal / physical',old.channel);if(!channel?.trim())return;
               const evidence=window.prompt('客户已收到替代/召回通知的凭证编号或可追溯位置');if(!evidence?.trim())return;
               const notes=window.prompt('通知备注（可选）')??'';
               setBusy(true);setError('');
-              try{await api<LabOptoNotice>('/api/laboratory/optocoupler-tests/reports/'+original.id+'/supersession-notices',token,{method:'POST',body:JSON.stringify({replacement_report_id:replacement.id,original_delivery_id:old.id,channel:channel.trim().toLowerCase(),evidence_reference:evidence.trim(),notes:notes.trim()||null})});await loadReports(sampleId);}
+              try{await api<LabOptoNotice>('/api/laboratory/optocoupler-tests/reports/'+original.id+'/supersession-notices',token,{method:'POST',body:JSON.stringify({replacement_report_id:replacement.id,original_delivery_id:old.id,notice_type:noticeType.trim().toLowerCase(),channel:channel.trim().toLowerCase(),evidence_reference:evidence.trim(),notes:notes.trim()||null})});await loadReports(sampleId);}
               catch(e){setError(e instanceof Error?e.message:'登记客户旧报告替代通知失败');}
               finally{setBusy(false);}
             }}>登记通知：旧版交付 #{old.id}</button>;
