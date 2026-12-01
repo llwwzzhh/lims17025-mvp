@@ -509,7 +509,8 @@ async def link_failure_case_evidence(case_id: int, payload: FailureCaseEvidenceC
             raise HTTPException(409, "Only an approved controlled document version can be linked as evidence")
     elif key == "raw_data_record_id":
         sample = await db.get(Sample, source.sample_id)
-        if sample is None or sample.model != (await db.get(ICProduct, case.product_id)).model_number:
+        product = await db.get(ICProduct, case.product_id)
+        if sample is None or product is None or sample.model != product.product_name:
             raise HTTPException(422, "Raw data sample does not match the FA product")
     else:
         source_lot_id = getattr(source, "lot_id", None)
