@@ -254,3 +254,29 @@ class NonconformityEvidenceView(ORMModel):
     description: str | None
     uploaded_by: int
     uploaded_at: datetime
+
+
+class CAPADueDateExtensionCreate(BaseModel):
+    requested_due_at: datetime
+    reason: str = Field(min_length=10, max_length=2000)
+    evidence_reference: str = Field(min_length=3, max_length=1000)
+
+
+class CAPADueDateExtensionReview(BaseModel):
+    decision: str = Field(pattern="^(approved|rejected)$")
+    notes: str = Field(min_length=5, max_length=2000)
+
+
+class CAPADueDateExtensionView(ORMModel):
+    id: int
+    action_id: int
+    previous_due_at: datetime
+    requested_due_at: datetime
+    reason: str
+    evidence_reference: str
+    status: str
+    requested_by: int
+    requested_at: datetime
+    reviewed_by: int | None
+    reviewed_at: datetime | None
+    review_notes: str | None
