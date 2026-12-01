@@ -1,4 +1,5 @@
 import unittest
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 from fastapi import HTTPException
@@ -95,7 +96,7 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
     def test_revision_snapshot_explicitly_declares_observation_data_unchanged(self):
         original = SimpleNamespace(id=10, report_code="REL-001-RPT", version=1)
         source = {"observations": [{"unit_identifier": "U001", "result": "pass"}]}
-        revised = _build_reliability_revision_content(source, original, "修正报告封面中的客户联系信息并保留原始结果", __import__("datetime").datetime(2026, 12, 1, tzinfo=__import__("datetime").timezone.utc))
+        revised = _build_reliability_revision_content(source, original, "修正报告封面中的客户联系信息并保留原始结果", datetime(2026, 12, 1, tzinfo=timezone.utc))
         self.assertEqual(revised["observations"], source["observations"])
         self.assertFalse(revised["revision"]["observation_data_changed"])
         self.assertEqual(revised["revision"]["revision_scope"], "report_metadata_only")
