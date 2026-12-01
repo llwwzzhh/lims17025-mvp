@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, JSON, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -313,14 +313,16 @@ class EquipmentCalibrationImpactNonconformity(Base):
     __tablename__ = "equipment_calibration_impact_nonconformities"
     __table_args__ = (
         UniqueConstraint("assessment_id", "nonconformity_id", name="uq_calibration_impact_nc"),
+        Index("ix_cal_impact_nc_assessment", "assessment_id"),
+        Index("ix_cal_impact_nc_ncid", "nonconformity_id"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     assessment_id: Mapped[int] = mapped_column(
-        ForeignKey("equipment_calibration_impact_assessments.id", ondelete="RESTRICT"), index=True
+        ForeignKey("equipment_calibration_impact_assessments.id", ondelete="RESTRICT")
     )
     nonconformity_id: Mapped[int] = mapped_column(
-        ForeignKey("nonconformities.id", ondelete="RESTRICT"), index=True
+        ForeignKey("nonconformities.id", ondelete="RESTRICT")
     )
     linkage_reason: Mapped[str] = mapped_column(Text)
     linked_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
