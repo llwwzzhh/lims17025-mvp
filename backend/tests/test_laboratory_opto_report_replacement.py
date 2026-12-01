@@ -4,7 +4,7 @@ from pydantic import ValidationError
 
 from app.api.laboratory_opto_reports import (
     ReportDeliveryCreate, ReportSupersessionNoticeCreate,
-    check_replacement_delivery, check_supersession_notice,
+    check_notice_contact, check_replacement_delivery, check_supersession_notice,
 )
 
 
@@ -73,6 +73,13 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
                 with self.assertRaises(HTTPException) as ctx:
                     check_supersession_notice(**{**args, **changes})
                 self.assertEqual(ctx.exception.status_code, status)
+
+    def test_email_notice_requires_original_delivery_email(self):
+        check_notice_contact(channel="portal", recipient_email=None)
+        check_notice_contact(channel="email", recipient_email="qa@example.com")
+        with self.assertRaises(HTTPException) as ctx:
+            check_notice_contact(channel="email", recipient_email=None)
+        self.assertEqual(ctx.exception.status_code, 422)
 
     def test_notice_type_supports_supersession_and_recall(self):
         base = dict(replacement_report_id=11, original_delivery_id=20,
