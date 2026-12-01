@@ -20,6 +20,7 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
             "measured_value": "测量值",
             "unit": "单位",
             "raw_readings": "原始读数",
+            "ambient_temperature_c": "环境温度",
         })
         self.assertEqual(len(parsed), 1)
         self.assertEqual(parsed[0]["unit_identifier"], "U001")
