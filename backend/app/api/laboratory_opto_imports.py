@@ -37,7 +37,7 @@ router = APIRouter(prefix="/api/laboratory/optocoupler-tests/imports", tags=["in
 MAX_FILE_SIZE = 20 * 1024 * 1024
 MAX_ROWS = 5000
 ALLOWED_FORMATS = {".csv", ".xlsx", ".xls"}
-ALLOWED_MAPPING_FIELDS = {"unit_identifier", "parameter_code", "measured_value", "unit", "raw_readings", "test_conditions"}
+ALLOWED_MAPPING_FIELDS = {"unit_identifier", "parameter_code", "measured_value", "unit", "raw_readings", "test_conditions"} | CONDITION_FIELDS
 DEFAULT_MAPPING = {
     "unit_identifier": "unit_identifier",
     "parameter_code": "parameter_code",
@@ -182,8 +182,9 @@ def _map_export_rows(headers: list[str], rows: list[list[Any]], mapping: dict[st
         if _normalize_header(header) in header_indexes:
             indexes[field] = header_indexes[_normalize_header(header)]
     for field in CONDITION_FIELDS:
-        if _normalize_header(field) in header_indexes:
-            indexes[field] = header_indexes[_normalize_header(field)]
+        condition_header = mapping.get(field, field)
+        if _normalize_header(condition_header) in header_indexes:
+            indexes[field] = header_indexes[_normalize_header(condition_header)]
     result = []
     for line_number, values in enumerate(rows, start=2):
         raw = {field: (values[index] if index < len(values) else None) for field, index in indexes.items()}
