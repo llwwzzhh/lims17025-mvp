@@ -126,6 +126,7 @@ class LaboratoryOptocouplerTestRecord(Base):
     lower_limit: Mapped[float | None] = mapped_column(Float)
     upper_limit: Mapped[float | None] = mapped_column(Float)
     verdict: Mapped[str] = mapped_column(String(20), index=True)
+    failure_category: Mapped[str] = mapped_column(String(30), default="none", index=True)
     test_conditions: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     equipment_id: Mapped[int] = mapped_column(ForeignKey("equipment.id"), index=True)
     method_document_id: Mapped[int] = mapped_column(ForeignKey("controlled_documents.id"))
