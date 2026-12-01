@@ -1,12 +1,40 @@
 import unittest
+from types import SimpleNamespace
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from app.api.core import _validate_sample_receipt_decision
-from app.schemas_core import SampleReceiptInspectionCreate
+from app.api.core import _validate_sample_receipt_decision, add_sample_event
+from app.schemas_core import SampleReceiptInspectionCreate, SampleEventCreate
 
 
 class IndependentLaboratorySampleReceiptTests(unittest.TestCase):
+
+    async def test_timeline_event_does_not_change_sample_lifecycle_status(self):
+        class FakeSession:
+            def __init__(self, sample):
+                self.sample = sample
+                self.added = []
+            async def get(self, model, item_id):
+                return self.sample if item_id == self.sample.id else None
+            def add(self, item):
+                self.added.append(item)
+            async def commit(self):
+                return None
+            async def refresh(self, item):
+                return None
+
+        sample = SimpleNamespace(id=7, status="accepted_for_testing")
+        db = FakeSession(sample)
+        event = await add_sample_event(
+            7,
+            SampleEventCreate(event_type="condition_check", location="ESD cabinet", notes="Seal intact"),
+            SimpleNamespace(id=11),
+            db,
+        )
+        self.assertEqual(sample.status, "accepted_for_testing")
+        self.assertEqual(event.sample_id, 7)
+        self.assertTrue(any(type(item).__name__ == "AuditLog" for item in db.added))
+
     def test_unconditional_acceptance_requires_complete_match(self):
         payload = SampleReceiptInspectionCreate(
             quantity_received=10, packaging_condition="intact",
