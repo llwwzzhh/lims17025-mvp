@@ -729,6 +729,20 @@ async def complete_laboratory_reliability_study(
 
 
 
+
+def _build_reliability_revision_content(original_content: dict[str, Any], original_report: LaboratoryReliabilityReport, reason: str, created_at: datetime) -> dict[str, Any]:
+    content = dict(original_content)
+    content["revision"] = {
+        "reason": reason,
+        "report_code": original_report.report_code,
+        "version": original_report.version,
+        "report_id": original_report.id,
+        "created_at": created_at.isoformat(),
+        "revision_scope": "report_metadata_only",
+        "observation_data_changed": False,
+    }
+    return content
+
 def _reliability_report_view(report: LaboratoryReliabilityReport) -> dict[str, Any]:
     return {
         "id": report.id, "report_code": report.report_code, "version": report.version,
@@ -864,16 +878,7 @@ async def create_reliability_report_revision(
     canonical = json.dumps(original.content, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     if hashlib.sha256(canonical).hexdigest() != original.snapshot_sha256:
         raise HTTPException(409, "原报告快照完整性校验失败，禁止修订")
-    content = dict(original.content)
-    content["revision"] = {
-        "reason": payload.reason,
-        "report_code": original.report_code,
-        "version": original.version,
-        "report_id": original.id,
-        "created_at": datetime.now(timezone.utc).isoformat(),
-        "revision_scope": "report_metadata_only",
-        "observation_data_changed": False,
-    }
+    content = _build_reliability_revision_content(original.content, original, payload.reason, datetime.now(timezone.utc))
     revised_canonical = json.dumps(content, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     revised = LaboratoryReliabilityReport(
         report_code=original.report_code,
