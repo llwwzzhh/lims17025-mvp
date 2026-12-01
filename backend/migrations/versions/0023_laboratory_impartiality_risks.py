@@ -2,7 +2,7 @@
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0023_laboratory_impartiality_risks"
+revision = "0023_lab_impartiality"
 down_revision = "0022_package_inspection_reports"
 branch_labels = None
 depends_on = None
