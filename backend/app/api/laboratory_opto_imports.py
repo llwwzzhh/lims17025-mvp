@@ -44,7 +44,6 @@ DEFAULT_MAPPING = {
     "unit": "unit",
     "raw_readings": "raw_readings",
     "test_conditions": "test_conditions",
-    "measured_at": "measured_at",
 }
 CONDITION_FIELDS = {
     "led_forward_current_ma", "collector_emitter_voltage_v", "ambient_temperature_c",
@@ -212,10 +211,12 @@ def _map_export_rows(headers: list[str], rows: list[list[Any]], mapping: dict[st
         if index is None:
             raise HTTPException(422, f"找不到必需列 {field}，请在列映射中指定对应标题")
         indexes[field] = index
-    for field in ("raw_readings", "test_conditions", "measured_at"):
+    for field in ("raw_readings", "test_conditions"):
         header = mapping.get(field, DEFAULT_MAPPING[field])
         if _normalize_header(header) in header_indexes:
             indexes[field] = header_indexes[_normalize_header(header)]
+    if "measured_at" in mapping and _normalize_header(mapping["measured_at"]) in header_indexes:
+        indexes["measured_at"] = header_indexes[_normalize_header(mapping["measured_at"])]
     for field in CONDITION_FIELDS:
         condition_header = mapping.get(field, field)
         if _normalize_header(condition_header) in header_indexes:
