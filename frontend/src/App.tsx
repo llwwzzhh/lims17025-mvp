@@ -1663,7 +1663,7 @@ type LabEquipmentOption = {id:number;equipment_code:string;name:string;status:st
 type LabMethodOption = {id:number;document_code:string;title:string;current_version:string;status:string};
 type LabOptoSpecification = {specification_revision:string;status:string;acceptance_limits:Record<string,{lower?:number|null;upper?:number|null;unit:string}>;required_test_parameters:string[]};
 
-type LabOptoReport = {id:number;report_code:string;version:number;sample_id:number;status:string;content:Record<string,any>;created_by:number;technical_reviewed_by:number|null;approved_by:number|null;revision_reason:string|null;created_at:string};
+type LabOptoReport = {id:number;report_code:string;version:number;sample_id:number;status:string;content:Record<string,any>;created_by:number;technical_reviewed_by:number|null;approved_by:number|null;revision_reason:string|null;supersedes_report_id?:number|null;created_at:string};
 type LabOptoDelivery = {id:number;report_id:number;channel:string;recipient_name:string;recipient_email:string|null;delivered_at:string;evidence_reference:string;notes:string|null;delivered_by:number;replaces_delivery_id?:number|null};
 type LabOptoNotice = {id:number;original_report_id:number;replacement_report_id:number;original_delivery_id:number;replacement_delivery_id:number;notice_type:string;channel:string;recipient_name:string;recipient_email:string|null;notified_at:string;evidence_reference:string;notes:string|null;notified_by:number};
 
