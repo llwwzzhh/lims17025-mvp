@@ -263,6 +263,8 @@ class LaboratoryOptocouplerImportBatch(Base):
     raw_file_data: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
     column_mapping: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     source_headers: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    template_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_optocoupler_import_templates.id"), nullable=True, index=True)
+    template_snapshot: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     sample_id: Mapped[int] = mapped_column(ForeignKey("samples.id"), index=True)
     product_id: Mapped[int] = mapped_column(ForeignKey("ic_products.id"), index=True)
     equipment_id: Mapped[int] = mapped_column(ForeignKey("equipment.id"))
