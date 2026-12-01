@@ -1,0 +1,351 @@
+"""Independent laboratory customer complaint and appeal workflow."""
+from datetime import datetime, timezone
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.audit import write_audit
+from app.core.security import require_permission
+from app.db import get_db
+from app.models.core import Customer, Sample, TestTask
+from app.models.identity import User
+from app.models.quality import Report
+from app.models.laboratory_complaints import LaboratoryComplaint, LaboratoryComplaintEvent
+
+router = APIRouter(prefix="/api/laboratory", tags=["independent laboratory complaints"])
+
+
+def _clean_required(value: str) -> str:
+    value = value.strip()
+    if not value:
+        raise ValueError("This field cannot be blank")
+    return value
+
+
+class ComplaintCreate(BaseModel):
+    complaint_code: str = Field(min_length=1, max_length=80)
+    customer_id: int = Field(gt=0)
+    sample_id: int | None = Field(default=None, gt=0)
+    report_id: int | None = Field(default=None, gt=0)
+    source: str = Field(pattern="^(customer|regulatory|other)$")
+    subject: str = Field(min_length=1, max_length=240)
+    description: str = Field(min_length=5, max_length=8000)
+    received_at: datetime
+
+    @field_validator("complaint_code", "subject", "description", mode="before")
+    @classmethod
+    def trim_text(cls, value):
+        return _clean_required(value) if isinstance(value, str) else value
+
+
+class ComplaintAssign(BaseModel):
+    assigned_to: int = Field(gt=0)
+    assignment_notes: str = Field(min_length=1, max_length=4000)
+
+    @field_validator("assignment_notes", mode="before")
+    @classmethod
+    def trim_notes(cls, value):
+        return _clean_required(value) if isinstance(value, str) else value
+
+
+class ComplaintInvestigation(BaseModel):
+    investigation_summary: str = Field(min_length=5, max_length=8000)
+    root_cause: str = Field(min_length=3, max_length=8000)
+    corrective_action: str = Field(min_length=3, max_length=8000)
+    proposed_response: str = Field(min_length=5, max_length=8000)
+
+    @field_validator("investigation_summary", "root_cause", "corrective_action", "proposed_response", mode="before")
+    @classmethod
+    def trim_text(cls, value):
+        return _clean_required(value) if isinstance(value, str) else value
+
+
+class ComplaintResponseReview(BaseModel):
+    decision: str = Field(pattern="^(approved|rejected)$")
+    review_notes: str = Field(min_length=1, max_length=4000)
+
+    @field_validator("review_notes", mode="before")
+    @classmethod
+    def trim_notes(cls, value):
+        return _clean_required(value) if isinstance(value, str) else value
+
+
+class ComplaintResponseDispatch(BaseModel):
+    delivery_method: str = Field(pattern="^(email|customer_portal|letter|other)$")
+    evidence_reference: str = Field(min_length=1, max_length=500)
+    dispatch_notes: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("evidence_reference", "dispatch_notes", mode="before")
+    @classmethod
+    def trim_text(cls, value):
+        return _clean_required(value) if isinstance(value, str) else value
+
+
+class ComplaintClosure(BaseModel):
+    closure_notes: str = Field(min_length=5, max_length=4000)
+
+    @field_validator("closure_notes", mode="before")
+    @classmethod
+    def trim_notes(cls, value):
+        return _clean_required(value) if isinstance(value, str) else value
+
+
+class ComplaintView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    complaint_code: str
+    customer_id: int
+    sample_id: int | None
+    report_id: int | None
+    source: str
+    subject: str
+    description: str
+    received_at: datetime
+    status: str
+    assigned_to: int | None
+    investigation_summary: str | None
+    root_cause: str | None
+    corrective_action: str | None
+    proposed_response: str | None
+    response_reviewed_by: int | None
+    response_reviewed_at: datetime | None
+    response_review_notes: str | None
+    response_sent_by: int | None
+    response_sent_at: datetime | None
+    response_delivery_method: str | None
+    response_evidence_reference: str | None
+    closure_notes: str | None
+    closed_by: int | None
+    closed_at: datetime | None
+    created_by: int
+    created_at: datetime
+
+
+class ComplaintEventView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    complaint_id: int
+    action: str
+    from_status: str | None
+    to_status: str
+    notes: str
+    actor_user_id: int
+    occurred_at: datetime
+
+
+def _check_investigation_assignment(*, status: str, created_by: int, assigned_to: int | None, actor_id: int) -> None:
+    if status != "investigating" or assigned_to is None:
+        raise HTTPException(409, "Complaint must be assigned before investigation")
+    if actor_id != assigned_to:
+        raise HTTPException(403, "Only the assigned investigator may submit the investigation")
+    if actor_id == created_by:
+        raise HTTPException(403, "Complaint registrar cannot investigate the same complaint")
+
+
+def _check_response_review(*, status: str, created_by: int, assigned_to: int | None, actor_id: int) -> None:
+    if status != "response_review":
+        raise HTTPException(409, "Investigation must be completed before response review")
+    if actor_id in {created_by, assigned_to}:
+        raise HTTPException(403, "Response reviewer must be independent of complaint registrar and investigator")
+
+
+def _check_response_dispatch(*, status: str) -> None:
+    if status != "response_approved":
+        raise HTTPException(409, "Only an approved response may be sent to the customer")
+
+
+def _check_complaint_closure(*, status: str, created_by: int, assigned_to: int | None, reviewed_by: int | None, sent_by: int | None, actor_id: int) -> None:
+    if status != "response_sent":
+        raise HTTPException(409, "Customer response must be sent before complaint closure")
+    if actor_id in {created_by, assigned_to, reviewed_by, sent_by}:
+        raise HTTPException(403, "Complaint closure requires an independent person")
+
+
+async def _event(db: AsyncSession, item: LaboratoryComplaint, actor_id: int, action: str, from_status: str, notes: str) -> None:
+    db.add(LaboratoryComplaintEvent(
+        complaint_id=item.id, action=action, from_status=from_status,
+        to_status=item.status, notes=notes, actor_user_id=actor_id,
+    ))
+    await write_audit(
+        db, actor_user_id=actor_id, action=f"laboratory.complaint.{action}",
+        entity_type="laboratory_complaint", entity_id=str(item.id),
+        details={"complaint_code": item.complaint_code, "from_status": from_status, "to_status": item.status, "notes": notes},
+    )
+
+
+@router.post("/complaints", response_model=ComplaintView, status_code=201)
+async def create_complaint(
+    payload: ComplaintCreate,
+    actor: Annotated[User, Depends(require_permission("laboratory.complaints.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    if await db.scalar(select(LaboratoryComplaint.id).where(LaboratoryComplaint.complaint_code == payload.complaint_code)):
+        raise HTTPException(409, "Complaint code already exists")
+    customer = await db.get(Customer, payload.customer_id)
+    if customer is None:
+        raise HTTPException(404, "Customer not found")
+    if payload.sample_id is not None:
+        sample = await db.get(Sample, payload.sample_id)
+        if sample is None or sample.customer_id != payload.customer_id:
+            raise HTTPException(422, "Complaint sample must belong to the selected customer")
+    if payload.report_id is not None:
+        report = await db.get(Report, payload.report_id)
+        if report is None:
+            raise HTTPException(404, "Related report not found")
+        task = await db.get(TestTask, report.task_id)
+        sample = await db.get(Sample, task.sample_id) if task else None
+        if sample is None or sample.customer_id != payload.customer_id:
+            raise HTTPException(422, "Related report must belong to the selected customer")
+        if payload.sample_id is not None and payload.sample_id != sample.id:
+            raise HTTPException(422, "Selected sample does not match the related report")
+    item = LaboratoryComplaint(**payload.model_dump(), created_by=actor.id, status="received")
+    db.add(item)
+    await db.flush()
+    await _event(db, item, actor.id, "received", "", "Complaint registered")
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.get("/complaints", response_model=list[ComplaintView])
+async def list_complaints(
+    _: Annotated[User, Depends(require_permission("laboratory.complaints.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    status_filter: str | None = None,
+):
+    query = select(LaboratoryComplaint).order_by(LaboratoryComplaint.received_at.desc(), LaboratoryComplaint.id.desc()).limit(500)
+    if status_filter:
+        if status_filter not in {"received", "investigating", "response_review", "response_approved", "response_sent", "closed"}:
+            raise HTTPException(422, "Invalid complaint status")
+        query = query.where(LaboratoryComplaint.status == status_filter)
+    return list((await db.scalars(query)).all())
+
+
+@router.post("/complaints/{complaint_id}/assign", response_model=ComplaintView)
+async def assign_complaint(
+    complaint_id: int,
+    payload: ComplaintAssign,
+    actor: Annotated[User, Depends(require_permission("laboratory.complaints.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    item = await db.get(LaboratoryComplaint, complaint_id)
+    if item is None:
+        raise HTTPException(404, "Complaint not found")
+    if item.status != "received":
+        raise HTTPException(409, "Only newly received complaints can be assigned")
+    assignee = await db.get(User, payload.assigned_to)
+    if assignee is None or not assignee.is_active:
+        raise HTTPException(422, "Assigned investigator must be an active laboratory user")
+    if assignee.id == item.created_by:
+        raise HTTPException(422, "Complaint registrar cannot be assigned as investigator")
+    old = item.status
+    item.assigned_to = assignee.id
+    item.status = "investigating"
+    await _event(db, item, actor.id, "assigned", old, payload.assignment_notes)
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.post("/complaints/{complaint_id}/investigation", response_model=ComplaintView)
+async def submit_complaint_investigation(
+    complaint_id: int,
+    payload: ComplaintInvestigation,
+    actor: Annotated[User, Depends(require_permission("laboratory.complaints.investigate"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    item = await db.get(LaboratoryComplaint, complaint_id)
+    if item is None:
+        raise HTTPException(404, "Complaint not found")
+    _check_investigation_assignment(status=item.status, created_by=item.created_by, assigned_to=item.assigned_to, actor_id=actor.id)
+    old = item.status
+    for field, value in payload.model_dump().items():
+        setattr(item, field, value)
+    item.status = "response_review"
+    await _event(db, item, actor.id, "investigation_submitted", old, payload.investigation_summary)
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.post("/complaints/{complaint_id}/response-review", response_model=ComplaintView)
+async def review_complaint_response(
+    complaint_id: int,
+    payload: ComplaintResponseReview,
+    actor: Annotated[User, Depends(require_permission("laboratory.complaints.review"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    item = await db.get(LaboratoryComplaint, complaint_id)
+    if item is None:
+        raise HTTPException(404, "Complaint not found")
+    _check_response_review(status=item.status, created_by=item.created_by, assigned_to=item.assigned_to, actor_id=actor.id)
+    old = item.status
+    item.response_review_notes = payload.review_notes
+    item.response_reviewed_by = actor.id
+    item.response_reviewed_at = datetime.now(timezone.utc)
+    item.status = "response_approved" if payload.decision == "approved" else "investigating"
+    await _event(db, item, actor.id, f"response_{payload.decision}", old, payload.review_notes)
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.post("/complaints/{complaint_id}/send-response", response_model=ComplaintView)
+async def send_complaint_response(
+    complaint_id: int,
+    payload: ComplaintResponseDispatch,
+    actor: Annotated[User, Depends(require_permission("laboratory.complaints.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    item = await db.get(LaboratoryComplaint, complaint_id)
+    if item is None:
+        raise HTTPException(404, "Complaint not found")
+    _check_response_dispatch(status=item.status)
+    old = item.status
+    item.response_sent_by = actor.id
+    item.response_sent_at = datetime.now(timezone.utc)
+    item.response_delivery_method = payload.delivery_method
+    item.response_evidence_reference = payload.evidence_reference
+    item.status = "response_sent"
+    await _event(db, item, actor.id, "response_sent", old, payload.dispatch_notes)
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.post("/complaints/{complaint_id}/close", response_model=ComplaintView)
+async def close_complaint(
+    complaint_id: int,
+    payload: ComplaintClosure,
+    actor: Annotated[User, Depends(require_permission("laboratory.complaints.close"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    item = await db.get(LaboratoryComplaint, complaint_id)
+    if item is None:
+        raise HTTPException(404, "Complaint not found")
+    _check_complaint_closure(status=item.status, created_by=item.created_by, assigned_to=item.assigned_to, reviewed_by=item.response_reviewed_by, sent_by=item.response_sent_by, actor_id=actor.id)
+    old = item.status
+    item.status = "closed"
+    item.closure_notes = payload.closure_notes
+    item.closed_by = actor.id
+    item.closed_at = datetime.now(timezone.utc)
+    await _event(db, item, actor.id, "closed", old, payload.closure_notes)
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.get("/complaints/{complaint_id}/events", response_model=list[ComplaintEventView])
+async def list_complaint_events(
+    complaint_id: int,
+    _: Annotated[User, Depends(require_permission("laboratory.complaints.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    if await db.get(LaboratoryComplaint, complaint_id) is None:
+        raise HTTPException(404, "Complaint not found")
+    return list((await db.scalars(select(LaboratoryComplaintEvent).where(
+        LaboratoryComplaintEvent.complaint_id == complaint_id
+    ).order_by(LaboratoryComplaintEvent.occurred_at, LaboratoryComplaintEvent.id))).all())
