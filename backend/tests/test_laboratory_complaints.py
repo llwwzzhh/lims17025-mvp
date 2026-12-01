@@ -4,7 +4,7 @@ from pydantic import ValidationError
 
 from app.api.laboratory_complaints import (
     ComplaintCreate, ComplaintInvestigation, ComplaintResponseReview,
-    _check_investigation_assignment, _check_response_review,
+    _check_investigation_assignment, _check_response_review, _check_linked_nonconformities_closed, _check_nonconformity_sample_consistency,
     _check_response_dispatch, _check_complaint_closure, _check_superseded_report_closure, _check_complaint_reopen, ComplaintReopen,
 )
 
@@ -89,6 +89,21 @@ class IndependentLaboratoryComplaintTests(unittest.TestCase):
 
     def test_non_superseded_report_does_not_require_replacement_notice(self):
         _check_superseded_report_closure(report_status="approved", deliveries=[], notices=[])
+
+    def test_complaint_cannot_close_while_linked_nonconformities_are_open(self):
+        with self.assertRaises(HTTPException) as ctx:
+            _check_linked_nonconformities_closed(["closed", "action_pending"])
+        self.assertEqual(ctx.exception.status_code, 409)
+        _check_linked_nonconformities_closed(["closed", "closed"])
+
+    def test_linked_nonconformity_must_match_complaint_sample(self):
+        with self.assertRaises(HTTPException) as ctx:
+            _check_nonconformity_sample_consistency(complaint_sample_id=10, nonconformity_sample_id=11)
+        self.assertEqual(ctx.exception.status_code, 422)
+        _check_nonconformity_sample_consistency(complaint_sample_id=10, nonconformity_sample_id=10)
+
+    def test_complaint_without_sample_can_link_sampled_nc(self):
+        _check_nonconformity_sample_consistency(complaint_sample_id=None, nonconformity_sample_id=10)
 
     def test_closure_requires_sent_response_and_independent_closer(self):
         with self.assertRaises(HTTPException) as ctx:
