@@ -5,7 +5,9 @@ import { api, type Contract, type Customer, type Equipment, type Nonconformity, 
 type Section = 'overview' | 'customers' | 'contracts' | 'samples' | 'tasks' | 'equipment' | 'reports' | 'quality' | 'impartiality' | 'confidentiality' | 'scope' | 'complaints' | 'sampleOptoTests' | 'reliability' | 'optocouplers';
 type LoginResponse = { access_token: string; token_type: string };
 type NonconformityEventRow = { id: number; event_type: string; details: Record<string, unknown>; actor_id: number; created_at: string };
-type CAPAActionRow = { id:number; nonconformity_id:number; action_type:string; description:string; owner_id:number; due_at:string; status:string; proposed_by:number };\ntype CAPADueExtensionRow = { id:number; action_id:number; previous_due_at:string; requested_due_at:string; reason:string; evidence_reference:string; status:string; requested_by:number; requested_at:string; reviewed_by:number|null; reviewed_at:string|null; review_notes:string|null };\ntype NonconformityEvidenceRow = { id: number; nonconformity_id: number; event_id: number | null; original_filename: string; media_type: string; size_bytes: number; sha256: string; evidence_type: string; description: string | null; uploaded_by: number; uploaded_at: string };
+type CAPAActionRow = { id:number; nonconformity_id:number; action_type:string; description:string; owner_id:number; due_at:string; status:string; proposed_by:number };\ntype CAPADueExtensionRow = { id:number; action_id:number; previous_due_at:string; requested_due_at:string; reason:string; evidence_reference:string; status:string; requested_by:number; requested_at:string; reviewed_by:number|null; reviewed_at:string|null; review_notes:string|null };
+type NonconformityEvidenceRow = { id: number; nonconformity_id: number; event_id: number | null; original_filename: string; media_type: string; size_bytes: number; sha256: string; evidence_type: string; description: string | null; uploaded_by: number; uploaded_at: string };
+type CAPAEvidenceLinkRow = { id:number; action_id:number; evidence_id:number; link_type:string; note:string|null; linked_by:number; linked_at:string; original_filename:string; media_type:string; size_bytes:number; sha256:string; evidence_type:string };
 
 const sections: { key: Section; title: string; permission?: string }[] = [
   { key: 'overview', title: '工作台' },
@@ -80,7 +82,28 @@ function App() {
   }
 
   useEffect(() => {
-    if (!token || !selectedNcId) { setNcEvents([]); setNcEvidence([]); return; }
+    if (!token || !selectedNcId) { setNcEvents([]); setNcEvidence([]); setCapaActionsForNc([]); setSelectedCapaActionId(''); return; }
+    let cancelled = false;
+    Promise.all([
+      api<NonconformityEventRow[]>(`/api/nonconformities/${selectedNcId}/events`, token),
+      api<NonconformityEvidenceRow[]>(`/api/nonconformities/${selectedNcId}/evidence`, token),
+      api<CAPAActionRow[]>(`/api/nonconformities/${selectedNcId}/capa-actions`, token),
+    ]).then(([events, evidence, actions]) => {
+      if (cancelled) return;
+      setNcEvents(events); setNcEvidence(evidence); setCapaActionsForNc(actions);
+      setSelectedCapaActionId(actions[0] ? String(actions[0].id) : '');
+    }).catch(() => { if (!cancelled) { setNcEvents([]); setNcEvidence([]); setCapaActionsForNc([]); setSelectedCapaActionId(''); } });
+    return () => { cancelled = true; };
+  }, [token, selectedNcId, refresh]);
+
+  useEffect(() => {
+    if (!token || !selectedCapaActionId) { setLinkedCapaEvidence([]); return; }
+    let cancelled = false;
+    api<CAPAEvidenceLinkRow[]>(`/api/capa-actions/${selectedCapaActionId}/evidence`, token)
+      .then(rows => { if (!cancelled) setLinkedCapaEvidence(rows); })
+      .catch(() => { if (!cancelled) setLinkedCapaEvidence([]); });
+    return () => { cancelled = true; };
+  }, [token, selectedCapaActionId, refresh]);
     let cancelled = false;
     api<NonconformityEventRow[]>(`/api/nonconformities/${selectedNcId}/events`, token)
       .then(rows => { if (!cancelled) setNcEvents(rows); })
@@ -146,6 +169,21 @@ function App() {
       setNcEvidence(await api<NonconformityEvidenceRow[]>(`/api/nonconformities/${selectedNcId}/evidence`, token));
       setNcEvents(await api<NonconformityEventRow[]>(`/api/nonconformities/${selectedNcId}/events`, token));
     } catch (e) { setError(e instanceof Error ? e.message : '证据上传失败'); }
+    finally { setBusy(false); }
+  }
+
+  async function linkEvidenceToCapa() {
+    if (!selectedCapaActionId || !capaEvidenceId) { setError('请选择 CAPA 措施和调查证据'); return; }
+    setBusy(true); setError('');
+    try {
+      await api<CAPAEvidenceLinkRow>(`/api/capa-actions/${selectedCapaActionId}/evidence`, token, {
+        method: 'POST', body: JSON.stringify({ evidence_id: Number(capaEvidenceId), link_type: capaEvidenceType, note: capaEvidenceNote.trim() || null }),
+      });
+      setCapaEvidenceId(''); setCapaEvidenceNote('');
+      setLinkedCapaEvidence(await api<CAPAEvidenceLinkRow[]>(`/api/capa-actions/${selectedCapaActionId}/evidence`, token));
+      if (selectedNcId) setNcEvents(await api<NonconformityEventRow[]>(`/api/nonconformities/${selectedNcId}/events`, token));
+      setError('证据已关联到 CAPA；原始附件未复制或修改，关联记录保留审计轨迹。');
+    } catch (e) { setError(e instanceof Error ? e.message : '关联 CAPA 证据失败'); }
     finally { setBusy(false); }
   }
 
@@ -257,7 +295,20 @@ function App() {
               <label className="wide">说明<textarea rows={2} value={ncEvidenceDescription} onChange={e=>setNcEvidenceDescription(e.target.value)} placeholder="说明文件来源、调查步骤或证据用途"/></label>
               <div className="wide"><button className="primary" disabled={!can('nonconformities.manage') || busy || !ncEvidenceFile || ncs.find(x=>String(x.id)===selectedNcId)?.status==='closed'} onClick={()=>void uploadNcEvidence()}>上传并登记证据</button><p className="muted">支持 PDF、PNG/JPEG、Excel、CSV、TXT；服务端计算 SHA-256，原件只读保存。文件大小受服务器配置限制。</p></div>
             </div>
-            <DataTable columns={['文件','类型','大小','SHA-256','上传人','上传时间','操作']} rows={ncEvidence.map(x=>[x.original_filename,x.evidence_type,Math.ceil(x.size_bytes/1024)+' KB',x.sha256,x.uploaded_by,new Date(x.uploaded_at).toLocaleString(),<button className="secondary" disabled={busy} onClick={()=>void downloadNcEvidence(x)}>校验并下载</button>])} empty="尚未上传调查证据" /></>}
+            <DataTable columns={['文件','类型','大小','SHA-256','上传人','上传时间','操作']} rows={ncEvidence.map(x=>[x.original_filename,x.evidence_type,Math.ceil(x.size_bytes/1024)+' KB',x.sha256,x.uploaded_by,new Date(x.uploaded_at).toLocaleString(),<button className="secondary" disabled={busy} onClick={()=>void downloadNcEvidence(x)}>校验并下载</button>])} empty="尚未上传调查证据" />
+            <div className="wide panel">
+              <h3>将调查原件关联到 CAPA 措施</h3>
+              <p className="muted">先在上方上传不符合项证据，再选择同一不符合项下已批准或已实施的 CAPA。系统只建立关联，不复制、不覆盖原始文件。</p>
+              <div className="form-grid">
+                <label>CAPA 措施<select value={selectedCapaActionId} onChange={e=>setSelectedCapaActionId(e.target.value)}><option value="">选择 CAPA 措施</option>{capaActionsForNc.filter(x=>['approved','implemented'].includes(x.status)).map(x=><option key={x.id} value={x.id}>#{x.id} · {x.description.slice(0,80)} · {x.status}</option>)}</select></label>
+                <label>原始调查证据<select value={capaEvidenceId} onChange={e=>setCapaEvidenceId(e.target.value)}><option value="">选择证据文件</option>{ncEvidence.map(x=><option key={x.id} value={x.id}>#{x.id} · {x.original_filename} · {x.sha256.slice(0,12)}</option>)}</select></label>
+                <label>关联用途<select value={capaEvidenceType} onChange={e=>setCapaEvidenceType(e.target.value)}><option value="root_cause">根因分析</option><option value="implementation">措施实施</option><option value="effectiveness">有效性验证</option><option value="other">其他</option></select></label>
+                <label>说明<input value={capaEvidenceNote} onChange={e=>setCapaEvidenceNote(e.target.value)} placeholder="说明该文件支持哪项结论或活动"/></label>
+                <div className="wide"><button className="primary" disabled={busy || !can('nonconformities.manage') || !selectedCapaActionId || !capaEvidenceId} onClick={()=>void linkEvidenceToCapa()}>建立证据关联</button></div>
+              </div>
+              <DataTable columns={['CAPA','证据 ID','原始文件','关联用途','SHA-256','关联时间','操作']} rows={linkedCapaEvidence.map(x=>[x.action_id,x.evidence_id,x.original_filename,x.link_type,x.sha256,new Date(x.linked_at).toLocaleString(),<button className="secondary" disabled={busy} onClick={()=>{const ev=ncEvidence.find(e=>e.id===x.evidence_id);if(ev)void downloadNcEvidence(ev);}}>校验并下载</button>])} empty="当前 CAPA 尚未关联调查证据"/>
+            </div>
+          </>}
           </article>
           <article className="panel"><div className="panel-head"><div><h2>原始数据</h2><p>检测记录数量 {rawData.length}</p></div></div><DataTable columns={['记录 ID','任务 ID','类型','记录时间']} rows={rawData.slice(0,8).map(x=>[String(x.id),String(x.task_id),x.record_type,new Date(x.recorded_at).toLocaleString()])} empty="暂无原始数据" /></article>
         </div>}
