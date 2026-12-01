@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 from fastapi import HTTPException
 
-from app.api.quality import _validate_optocoupler_nc_transition
+from app.api.quality import _validate_optocoupler_nc_transition, _validate_reliability_correction_nc_closure
 from app.api.laboratory_reliability import (
     IMPORT_FIELDS,
     ReliabilityStudyCreate,
@@ -327,6 +327,20 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
                 decision="no_additional_nc", notes="无",
                 evidence_reference="EV-001",
             )
+
+    def test_reliability_nc_cannot_close_with_pending_correction_impact_review(self):
+        for status in ("awaiting_approval", "pending_assessment"):
+            with self.assertRaises(HTTPException) as context:
+                _validate_reliability_correction_nc_closure([status])
+            self.assertEqual(context.exception.status_code, 409)
+
+    def test_reliability_nc_can_close_after_correction_impact_review_is_recorded(self):
+        _validate_reliability_correction_nc_closure([])
+        _validate_reliability_correction_nc_closure(["assessed_no_additional_nc"])
+        _validate_reliability_correction_nc_closure(["assessed_existing_nc"])
+        # follow_up_required is an assessed outcome; the linked NC/CAPA workflow
+        # must still complete its own independent effectiveness verification.
+        _validate_reliability_correction_nc_closure(["follow_up_required"])
 
 
 if __name__ == "__main__":
