@@ -650,7 +650,17 @@ class PackageInspectionProfileItem(BaseModel):
     name: str = Field(min_length=1, max_length=160)
     unit: str = Field(min_length=1, max_length=40)
     acceptance_criteria: dict[str, Any]
+    criteria_document_id: int
+    criteria_document_version: str = Field(min_length=1, max_length=40)
     required: bool = True
+
+    @field_validator("criteria_document_version")
+    @classmethod
+    def trim_criteria_document_version(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Criteria source document version is required")
+        return value
 
     @field_validator("code", "name", "unit")
     @classmethod
@@ -706,6 +716,8 @@ async def create_package_inspection_profile(payload: PackageInspectionProfileCre
     duplicate = await db.scalar(select(ICPackageInspectionProfile).where(ICPackageInspectionProfile.profile_code == payload.profile_code, ICPackageInspectionProfile.revision == payload.revision))
     if duplicate:
         raise HTTPException(409, "This package inspection profile revision already exists; create a new revision")
+    for entry in payload.inspection_items:
+        await _active_method(db, entry.criteria_document_id, entry.criteria_document_version)
     item = ICPackageInspectionProfile(profile_code=payload.profile_code, revision=payload.revision, package_type=payload.package_type, change_reason=payload.change_reason, inspection_items=[entry.model_dump() for entry in payload.inspection_items], status="draft", created_by=actor.id)
     db.add(item)
     await db.flush()
