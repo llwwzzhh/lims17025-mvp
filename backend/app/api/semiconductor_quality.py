@@ -12,7 +12,7 @@ from app.api.personnel import require_current_authorization
 from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
-from app.models.core import ControlledDocument, DocumentVersion, Equipment
+from app.models.core import ControlledDocument, DocumentVersion, Equipment, Sample
 from app.models.identity import User
 from app.models.semiconductor import ICProduct, ICLot, ICTestRun
 from app.models.optocoupler import ICOptocouplerSpecification
