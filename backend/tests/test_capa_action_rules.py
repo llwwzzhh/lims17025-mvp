@@ -170,3 +170,19 @@ class CAPAActionWorkflowTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+def test_capa_escalation_review_payload_requires_assessment_and_action_plan():
+    from pydantic import ValidationError
+    from app.schemas_quality import CAPAEscalationReviewCreate
+
+    with pytest.raises(ValidationError):
+        CAPAEscalationReviewCreate(risk_level="high", assessment="short", action_plan="short")
+
+    payload = CAPAEscalationReviewCreate(
+        risk_level="high",
+        assessment="影响客户样品检测结果，需要立即评估在测批次和已交付报告",
+        action_plan="暂停相关样品后续处理并完成复核，形成独立证据记录",
+    )
+    assert payload.risk_level == "high"
