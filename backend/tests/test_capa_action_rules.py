@@ -9,7 +9,7 @@ from app.api.quality import (
     _check_capa_implementation,
     _check_capa_verification,
     _append_nonconformity_event,
-    _safe_nc_evidence_name,\n    _validate_capa_due_date_extension,
+    _safe_nc_evidence_name,\n    _validate_capa_due_date_extension,\n    _check_capa_extension_reviewer,
 )
 
 
@@ -114,6 +114,17 @@ class CAPAActionWorkflowTests(unittest.TestCase):
                 requested_due_at=datetime(2026, 12, 10), now=now,
             )
         self.assertEqual(ctx.exception.status_code, 422)
+
+
+    def test_capa_extension_reviewer_must_be_independent(self):
+        _check_capa_extension_reviewer(requested_by=1, action_owner_id=2, action_proposed_by=3, actor_id=4)
+        for actor_id in (1, 2, 3):
+            with self.assertRaises(HTTPException) as ctx:
+                _check_capa_extension_reviewer(
+                    requested_by=1, action_owner_id=2,
+                    action_proposed_by=3, actor_id=actor_id,
+                )
+            self.assertEqual(ctx.exception.status_code, 403)
 
     def test_nonconformity_timeline_event_is_append_only_record_with_actor_and_details(self):
         class Collector:
