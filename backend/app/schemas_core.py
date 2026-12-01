@@ -184,6 +184,13 @@ class SampleCustodyTransferView(ORMModel):
 
 
 
+class SamplePreparationMethodView(BaseModel):
+    id: int
+    document_code: str
+    title: str
+    current_version: str
+
+
 class SampleAliquotCreate(BaseModel):
     aliquot_code: str = Field(min_length=1, max_length=100)
     quantity: int = Field(gt=0)
