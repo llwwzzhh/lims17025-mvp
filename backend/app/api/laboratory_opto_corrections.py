@@ -27,12 +27,21 @@ class CorrectionCreate(BaseModel):
     test_record_id: int = Field(gt=0)
     corrected_measured_value: float
     reason: str = Field(min_length=5, max_length=2000)
+    evidence_reference: str = Field(min_length=3, max_length=1000)
 
     @field_validator("corrected_measured_value")
     @classmethod
     def finite_value(cls, value: float) -> float:
         if not math.isfinite(value):
             raise ValueError("Corrected measurement must be finite")
+        return value
+
+    @field_validator("evidence_reference")
+    @classmethod
+    def trim_evidence(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("A traceable source evidence reference is required")
         return value
 
     @field_validator("reason")
@@ -106,13 +115,14 @@ async def request_result_correction(
         report_id=report.id, complaint_id=complaint.id, test_record_id=record.id,
         previous_values={"measured_value": snapshot.get("measured_value"), "verdict": snapshot.get("verdict")},
         corrected_values={"measured_value": payload.corrected_measured_value},
-        reason=payload.reason, requested_by=actor.id, status="pending",
+        reason=payload.reason, evidence_reference=payload.evidence_reference,
+        requested_by=actor.id, status="pending",
     )
     db.add(item)
     await db.flush()
     await write_audit(db, actor_user_id=actor.id, action="laboratory.optocoupler_result_correction.request",
         entity_type="laboratory_optocoupler_data_correction", entity_id=str(item.id),
-        details={"report_id": report.id, "complaint_id": complaint.id, "test_record_id": record.id, "reason": payload.reason})
+        details={"report_id": report.id, "complaint_id": complaint.id, "test_record_id": record.id, "reason": payload.reason, "evidence_reference": payload.evidence_reference})
     await db.commit()
     await db.refresh(item)
     return item
@@ -161,7 +171,7 @@ async def review_result_correction(
     item.review_notes = payload.notes
     await write_audit(db, actor_user_id=actor.id, action=f"laboratory.optocoupler_result_correction.{payload.decision}",
         entity_type="laboratory_optocoupler_data_correction", entity_id=str(item.id),
-        details={"report_id": item.report_id, "test_record_id": item.test_record_id, "notes": payload.notes})
+        details={"report_id": item.report_id, "test_record_id": item.test_record_id, "evidence_reference": item.evidence_reference, "notes": payload.notes})
     await db.commit()
     await db.refresh(item)
     return item
