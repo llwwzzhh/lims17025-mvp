@@ -1692,6 +1692,7 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
   const [parameter,setParameter]=useState('CTR');
   const [unitIdentifier,setUnitIdentifier]=useState('');
   const [measuredValue,setMeasuredValue]=useState('');
+  const [rawReadingInput,setRawReadingInput]=useState('');
   const [equipmentId,setEquipmentId]=useState('');
   const [methodId,setMethodId]=useState('');
   const [conditions,setConditions]=useState('{"led_forward_current_ma":10,"collector_emitter_voltage_v":5,"ambient_temperature_c":25}');
@@ -1727,13 +1728,16 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
     try{
       let parsed:Record<string,unknown>={};
       try{parsed=conditions.trim()?JSON.parse(conditions):{};}catch{throw new Error('CTR/测试条件必须是有效 JSON');}
+      const rawReadings=rawReadingInput.trim()?rawReadingInput.split(/[，,\s]+/).filter(Boolean).map(value=>Number(value)):[];
+      if(rawReadings.some(value=>!Number.isFinite(value)))throw new Error('原始读数必须全部为有效数字，请用逗号分隔');
+      if(rawReadings.length>100)throw new Error('单条记录最多录入100个原始读数');
       await api<LaboratoryOptocouplerTestRecord>('/api/laboratory/optocoupler-tests',token,{method:'POST',body:JSON.stringify({
         sample_id:Number(sampleId),product_id:Number(productId),unit_identifier:unitIdentifier.trim(),
-        parameter_code:parameter,measured_value:Number(measuredValue),unit:selectedLimit.unit,
+        parameter_code:parameter,measured_value:Number(measuredValue),raw_readings:rawReadings,unit:selectedLimit.unit,
         test_conditions:parsed,equipment_id:Number(equipmentId),method_document_id:Number(methodId),
         method_version:selectedMethod.current_version,specification_revision:spec.specification_revision,
       })});
-      setMeasuredValue('');setUnitIdentifier('');await loadRecords(sampleId);
+      setMeasuredValue('');setRawReadingInput('');setUnitIdentifier('');await loadRecords(sampleId);
     }catch(e){setError(e instanceof Error?e.message:'保存光耦检测结果失败');}
     finally{setBusy(false);}
   }
@@ -1749,8 +1753,9 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
         <label>检测参数<select required value={parameter} onChange={e=>setParameter(e.target.value)} disabled={!spec}>{Object.keys(spec?.acceptance_limits??{}).map(code=><option key={code} value={code}>{code}</option>)}</select></label>
         <label>规格单位<input readOnly value={selectedLimit?.unit??''}/></label>
         <label>单颗编号<input required maxLength={120} value={unitIdentifier} onChange={e=>setUnitIdentifier(e.target.value)} placeholder="客户提供的序列号/实验室单颗号"/></label>
-        <label>实测值<input type="number" step="any" required value={measuredValue} onChange={e=>setMeasuredValue(e.target.value)}/></label>
-        <label>检测设备<select required value={equipmentId} onChange={e=>setEquipmentId(e.target.value)}><option value="">选择在校准有效期内的设备</option>{equipment.filter(x=>x.status==='available').map(x=><option key={x.id} value={x.id}>{x.equipment_code} · {x.name}</option>)}</select></label>
+        <label>最终实测值<input type="number" step="any" required value={measuredValue} onChange={e=>setMeasuredValue(e.target.value)}/></label>
+        <label className="wide">原始读数（人工抄录，可选）<input value={rawReadingInput} onChange={e=>setRawReadingInput(e.target.value)} placeholder="例如：124.8, 125.1, 125.0"/><small className="muted">由检测人员从人工操作仪器读数后录入；系统不连接 ATE 或自动采集仪器。最终实测值按受控方法确定。</small></label>
+        <label>检测设备（人工操作仪器）<select required value={equipmentId} onChange={e=>setEquipmentId(e.target.value)}><option value="">选择在校准有效期内的设备</option>{equipment.filter(x=>x.status==='available').map(x=><option key={x.id} value={x.id}>{x.equipment_code} · {x.name}</option>)}</select></label>
         <label>受控检测方法<select required value={methodId} onChange={e=>setMethodId(e.target.value)}><option value="">选择有效方法</option>{methods.map(x=><option key={x.id} value={x.id}>{x.document_code} · {x.title} · {x.current_version}</option>)}</select></label>
         <label className="wide">测试条件 JSON<textarea rows={3} value={conditions} onChange={e=>setConditions(e.target.value)} placeholder='CTR 需记录 {"led_forward_current_ma":10,"collector_emitter_voltage_v":5,"ambient_temperature_c":25}'/></label>
         <button className="primary" type="submit" disabled={!canExecute||busy||!selectedLimit||!spec||spec.status!=='approved'||!unitIdentifier.trim()||!measuredValue||!selectedMethod}>{busy?'保存中…':'保存客户样品检测结果'}</button>
