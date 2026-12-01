@@ -23,8 +23,10 @@ from app.api.semiconductor_quality import (
 class SemiconductorQualityValidationTests(unittest.TestCase):
     def test_fa_attachment_filename_and_binary_signatures(self):
         self.assertEqual(_safe_attachment_name("micrograph.png"), "micrograph.png")
+        self.assertEqual(_safe_attachment_name("../bad" + chr(10) + "name.png"), "badname.png")
+        self.assertEqual(_safe_attachment_name("../nested/micrograph.png"), "micrograph.png")
         with self.assertRaises(HTTPException):
-            _safe_attachment_name("../bad\\nname.png")
+            _safe_attachment_name("   ")
         self.assertEqual(_ALLOWED_FA_UPLOADS[".png"][1], bytes.fromhex("89504e470d0a1a0a"))
         self.assertEqual(_ALLOWED_FA_UPLOADS[".jpg"][1], bytes.fromhex("ffd8ff"))
         self.assertTrue(_ALLOWED_FA_UPLOADS[".pdf"][1].startswith(b"%PDF-"))
