@@ -1,6 +1,7 @@
 import unittest
 from pydantic import ValidationError
-from app.api.laboratory_opto_tests import LaboratoryOptocouplerTestCreate, _classify_opto_failure
+from sqlalchemy.dialects import sqlite
+from app.api.laboratory_opto_tests import LaboratoryOptocouplerTestCreate, _classify_opto_failure, _repeated_failure_query
 
 
 class IndependentLaboratoryOptocouplerTests(unittest.TestCase):
@@ -41,6 +42,27 @@ class IndependentLaboratoryOptocouplerTests(unittest.TestCase):
         self.assertEqual(_classify_opto_failure("PACKAGE_DIMENSION"), "mechanical")
         self.assertEqual(_classify_opto_failure("VISUAL_APPEARANCE"), "visual")
         self.assertEqual(_classify_opto_failure("CUSTOM_PARAMETER"), "other")
+
+    def test_repeated_failure_query_applies_filters_before_aggregation(self):
+        query = _repeated_failure_query(
+            min_samples=3, product_id=12, parameter_code=" rise_time_max ",
+            failure_category="optical",
+        )
+        sql = str(query.compile(dialect=sqlite.dialect()))
+        self.assertLess(sql.index("WHERE"), sql.index("GROUP BY"))
+        self.assertIn("product_id", sql)
+        self.assertIn("RISE_TIME_MAX", sql)
+        self.assertIn("HAVING", sql)
+        self.assertIn("LIMIT 200", sql)
+
+    def test_repeated_failure_query_supports_date_window(self):
+        from datetime import datetime, timezone
+        since = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        until = datetime(2026, 2, 1, tzinfo=timezone.utc)
+        sql = str(_repeated_failure_query(min_samples=2, since=since, until=until).compile(dialect=sqlite.dialect()))
+        self.assertIn("measured_at >=", sql)
+        self.assertIn("measured_at <=", sql)
+        self.assertLess(sql.index("WHERE"), sql.index("GROUP BY"))
 
     def test_non_finite_measurement_is_rejected(self):
         with self.assertRaises(ValidationError):
