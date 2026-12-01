@@ -445,14 +445,15 @@ async def preview_laboratory_reliability_export(
         if row["errors"]:
             continue
         key = (row["unit_identifier"], row["observation_time_hours"])
-        if key in seen:
-            row["errors"].append("文件内存在重复的单颗编号与观察时间点")
-        seen.add(key)
         matching_timepoint = next((point for point in study.planned_observation_hours if math.isclose(row["observation_time_hours"], point, abs_tol=1e-6)), None)
         if matching_timepoint is None:
             row["errors"].append("观察时间点不在批准的试验计划中")
         else:
             row["observation_time_hours"] = matching_timepoint
+        key = (row["unit_identifier"], row["observation_time_hours"])
+        if key in seen:
+            row["errors"].append("文件内存在重复的单颗编号与观察时间点")
+        seen.add(key)
         if key in existing_keys:
             row["errors"].append("数据库中已存在该单颗样品的该时间点记录")
         if row.get("observed_at") and started_at is not None:
@@ -524,10 +525,12 @@ async def commit_laboratory_reliability_import(
     new_units = existing_units | {row["unit_identifier"] for row in batch.parsed_rows}
     if len(new_units) > study.sample_quantity:
         raise HTTPException(409, "提交后单颗样品数量将超过试验计划数量")
-    existing_keys = set((await db.execute(select(
-        LaboratoryReliabilityObservation.unit_identifier,
-        LaboratoryReliabilityObservation.observation_time_hours,
-    ).where(LaboratoryReliabilityObservation.study_id == study.id))).all())
+    existing_keys = {
+        (row[0], row[1]) for row in (await db.execute(select(
+            LaboratoryReliabilityObservation.unit_identifier,
+            LaboratoryReliabilityObservation.observation_time_hours,
+        ).where(LaboratoryReliabilityObservation.study_id == study.id))).all()
+    }
     for row in batch.parsed_rows:
         key = (row["unit_identifier"], row["observation_time_hours"])
         if key in existing_keys:
