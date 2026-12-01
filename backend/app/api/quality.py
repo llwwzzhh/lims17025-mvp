@@ -13,12 +13,12 @@ from app.db import get_db
 from app.models.core import ControlledDocument, Sample, TestTask, TestTemplate
 from app.api.personnel import require_current_authorization
 from app.models.identity import AuditLog, User
-from app.models.quality import CAPAAction, DataCorrection, Nonconformity, RawDataRecord, Report, SystemValidationRecord, WorkflowReview
+from app.models.quality import CAPAAction, DataCorrection, Nonconformity, NonconformityEvent, RawDataRecord, Report, SystemValidationRecord, WorkflowReview
 from app.models.laboratory_reliability import LaboratoryReliabilityObservationCorrection
 from app.schemas_quality import (
     AuditView, CAPAActionApproval, CAPAActionCreate, CAPAActionImplementation, CAPAActionVerification, CAPAActionView, DataCorrectionCreate, DataCorrectionView, NonconformityCreate,
     NonconformityEffectivenessVerification, NonconformityReopen, NonconformityUpdate, NonconformityView, RawDataCreate, RawDataView,
-    ReportCreate, ReportRevisionCreate, ReportView, ReviewCreate, ReviewView,
+    ReportCreate, ReportRevisionCreate, ReportView, ReviewCreate, ReviewView, NonconformityEventView,
     ValidationCreate, ValidationView,
 )
 
@@ -84,6 +84,23 @@ def _validate_reliability_correction_nc_closure(impact_statuses: list[str]) -> N
             "该可靠性不符合项仍关联待完成的数据更正影响评估；完成独立评估后方可关闭",
         )
 
+
+
+def _append_nonconformity_event(
+    db: AsyncSession,
+    *,
+    nonconformity_id: int,
+    event_type: str,
+    actor_id: int,
+    details: dict,
+) -> None:
+    """Append an immutable, attributable timeline entry."""
+    db.add(NonconformityEvent(
+        nonconformity_id=nonconformity_id,
+        event_type=event_type,
+        actor_id=actor_id,
+        details=details,
+    ))
 
 
 @router.post("/raw-data", response_model=RawDataView, status_code=201)
@@ -256,6 +273,7 @@ async def create_nonconformity(payload: NonconformityCreate, actor: Annotated[Us
     item = Nonconformity(**payload.model_dump(), created_by=actor.id)
     db.add(item)
     await db.flush()
+    _append_nonconformity_event(db, nonconformity_id=item.id, event_type="created", actor_id=actor.id, details={"nc_code": item.nc_code, "source": item.source, "risk_level": item.risk_level, "owner_id": item.owner_id, "due_at": item.due_at.isoformat() if item.due_at else None})
     await write_audit(db, actor_user_id=actor.id, action="nonconformity.create", entity_type="nonconformity", entity_id=str(item.id))
     await db.commit()
     await db.refresh(item)
@@ -277,6 +295,7 @@ async def verify_nonconformity_effectiveness(nc_id: int, payload: NonconformityE
     item.effectiveness_outcome = payload.outcome
     item.effectiveness_evidence_reference = payload.evidence_reference
     item.status = "effectiveness_check" if payload.outcome == "passed" else "action_pending"
+    _append_nonconformity_event(db, nonconformity_id=item.id, event_type="effectiveness_verified", actor_id=actor.id, details={"outcome": payload.outcome, "evidence_reference": payload.evidence_reference, "notes": payload.notes})
     await write_audit(db, actor_user_id=actor.id, action="nonconformity.effectiveness_verify", entity_type="nonconformity", entity_id=str(item.id), details={"outcome": payload.outcome, "evidence_reference": payload.evidence_reference, "notes": payload.notes})
     await db.commit()
     await db.refresh(item)
@@ -300,10 +319,20 @@ async def reopen_nonconformity(nc_id: int, payload: NonconformityReopen, actor: 
     item.effectiveness_outcome = None
     item.effectiveness_evidence_reference = None
     item.effectiveness_check = None
+    _append_nonconformity_event(db, nonconformity_id=item.id, event_type="reopened", actor_id=actor.id, details={"reason": payload.reason})
     await write_audit(db, actor_user_id=actor.id, action="nonconformity.reopen", entity_type="nonconformity", entity_id=str(item.id), details={"reason": payload.reason})
     await db.commit()
     await db.refresh(item)
     return item
+
+
+@router.get("/nonconformities/{nc_id}/events", response_model=list[NonconformityEventView])
+async def list_nonconformity_events(nc_id: int, _: Annotated[User, Depends(require_permission("nonconformities.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    if await db.get(Nonconformity, nc_id) is None:
+        raise HTTPException(404, "Nonconformity not found")
+    return list((await db.scalars(
+        select(NonconformityEvent).where(NonconformityEvent.nonconformity_id == nc_id).order_by(NonconformityEvent.created_at, NonconformityEvent.id)
+    )).all())
 
 
 @router.get("/nonconformities/overdue", response_model=list[NonconformityView])
@@ -367,6 +396,7 @@ async def update_nonconformity(nc_id: int, payload: NonconformityUpdate, actor: 
             raise HTTPException(422, "Effectiveness check is required before closure")
         item.closed_by = actor.id
         item.closed_at = datetime.now(timezone.utc)
+    _append_nonconformity_event(db, nonconformity_id=item.id, event_type="updated", actor_id=actor.id, details={"changes": {key: value.isoformat() if isinstance(value, datetime) else value for key, value in changes.items()}})
     await write_audit(db, actor_user_id=actor.id, action="nonconformity.update", entity_type="nonconformity", entity_id=str(item.id), details=payload.model_dump(exclude_unset=True))
     await db.commit()
     await db.refresh(item)
