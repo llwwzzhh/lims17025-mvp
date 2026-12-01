@@ -280,3 +280,24 @@ class CAPADueDateExtensionView(ORMModel):
     reviewed_by: int | None
     reviewed_at: datetime | None
     review_notes: str | None
+
+
+class CAPAEvidenceLinkCreate(BaseModel):
+    evidence_id: int
+    link_type: str = Field(pattern="^(root_cause|implementation|effectiveness|other)$")
+    note: str | None = Field(default=None, max_length=2000)
+
+
+class CAPAEvidenceLinkView(ORMModel):
+    id: int
+    action_id: int
+    evidence_id: int
+    link_type: str
+    note: str | None
+    linked_by: int
+    linked_at: datetime
+    original_filename: str
+    media_type: str
+    size_bytes: int
+    sha256: str
+    evidence_type: str
