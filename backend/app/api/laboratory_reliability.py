@@ -469,6 +469,22 @@ async def preview_laboratory_reliability_export(
     return {"id": batch.id, "study_id": study.id, "original_filename": filename, "sha256": sha, "row_count": batch.row_count, "valid_count": batch.valid_count, "invalid_count": batch.invalid_count, "status": batch.status, "rows": batch.parsed_rows}
 
 
+@router.get("/imports/{batch_id}/source")
+async def download_laboratory_reliability_import_source(
+    batch_id: int,
+    _: Annotated[User, Depends(require_permission("laboratory.reliability.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    batch = await db.get(LaboratoryReliabilityImportBatch, batch_id)
+    if batch is None:
+        raise HTTPException(404, "可靠性导入批次不存在")
+    return Response(
+        content=batch.raw_file_data,
+        media_type=batch.content_type or "application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="{batch.original_filename}"', "X-Content-SHA256": batch.sha256},
+    )
+
+
 @router.post("/imports/{batch_id}/commit")
 async def commit_laboratory_reliability_import(
     batch_id: int,
