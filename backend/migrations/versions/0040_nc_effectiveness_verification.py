@@ -2,7 +2,7 @@
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0040_nc_effectiveness_verification"
+revision = "0040_nc_effect_verify"
 down_revision = "0039_opto_report_notice"
 branch_labels = None
 depends_on = None
