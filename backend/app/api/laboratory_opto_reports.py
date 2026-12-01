@@ -1,11 +1,22 @@
 """Versioned report workflow for customer-submitted optocoupler samples."""
 from datetime import datetime, timezone
+from io import BytesIO
 from typing import Annotated, Any
+from xml.sax.saxutils import escape
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import Response
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER
+from reportlab.lib.pagesizes import A4, landscape
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.lib.units import mm
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from app.core.audit import write_audit
 from app.core.security import require_permission
@@ -83,6 +94,82 @@ async def _report_or_404(db: AsyncSession, report_id: int) -> LaboratoryOptocoup
         raise HTTPException(404, "Optocoupler laboratory report not found")
     return item
 
+
+
+def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
+    """Render an approved, immutable report snapshot as a Chinese-capable PDF."""
+    if report.status != "approved":
+        raise HTTPException(409, "Only approved reports can be exported as a formal PDF")
+    pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
+    buffer = BytesIO()
+    doc = SimpleDocTemplate(
+        buffer, pagesize=landscape(A4), rightMargin=12 * mm, leftMargin=12 * mm,
+        topMargin=12 * mm, bottomMargin=12 * mm, title=f"{report.report_code} v{report.version}",
+        author="Independent Laboratory LIMS",
+    )
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle("CJKTitle", parent=styles["Title"], fontName="STSong-Light", fontSize=17, leading=22, alignment=TA_CENTER)
+    body_style = ParagraphStyle("CJKBody", parent=styles["BodyText"], fontName="STSong-Light", fontSize=8, leading=11)
+    heading_style = ParagraphStyle("CJKHeading", parent=styles["Heading2"], fontName="STSong-Light", fontSize=10, leading=14)
+    content = report.content or {}
+    customer = content.get("customer") or {}
+    contract = content.get("contract") or {}
+    sample = content.get("sample") or {}
+    product = content.get("product") or {}
+    summary = [
+        ["报告编号", f"{report.report_code} / v{report.version}", "报告状态", "已批准"],
+        ["客户", str(customer.get("name", "")), "委托合同", str(contract.get("code", ""))],
+        ["样品编号", str(sample.get("code", "")), "产品型号", str(sample.get("model", ""))],
+        ["产品目录", f"{product.get('code', '')} / {product.get('name', '')}", "规格版本", report.specification_revision],
+        ["检测记录", str(content.get("observation_count", 0)), "PASS / FAIL", f"{content.get('pass_count', 0)} / {content.get('fail_count', 0)}"],
+    ]
+    table_data = [[Paragraph(escape(str(cell)), body_style) for cell in row] for row in summary]
+    info_table = Table(table_data, colWidths=[25*mm, 95*mm, 25*mm, 95*mm])
+    info_table.setStyle(TableStyle([
+        ("FONTNAME", (0,0), (-1,-1), "STSong-Light"), ("BACKGROUND", (0,0), (0,-1), colors.whitesmoke),
+        ("BACKGROUND", (2,0), (2,-1), colors.whitesmoke), ("GRID", (0,0), (-1,-1), 0.4, colors.grey),
+        ("VALIGN", (0,0), (-1,-1), "MIDDLE"), ("LEFTPADDING", (0,0), (-1,-1), 5),
+        ("RIGHTPADDING", (0,0), (-1,-1), 5), ("TOPPADDING", (0,0), (-1,-1), 5),
+        ("BOTTOMPADDING", (0,0), (-1,-1), 5),
+    ]))
+    content_flow = [
+        Paragraph("光电耦合器客户样品检测报告", title_style), Spacer(1, 5*mm),
+        info_table, Spacer(1, 5*mm), Paragraph("检测结果明细", heading_style), Spacer(1, 2*mm),
+    ]
+    headers = ["单颗编号", "参数", "实测值", "单位", "下限", "上限", "判定", "方法版本", "设备"]
+    rows = [[Paragraph(escape(h), body_style) for h in headers]]
+    for row in content.get("observations", []):
+        rows.append([Paragraph(escape(str(value if value is not None else "—")), body_style) for value in [
+            row.get("unit_identifier", ""), row.get("parameter_code", ""),
+            row.get("measured_value", ""), row.get("unit", ""),
+            row.get("lower_limit", "—"), row.get("upper_limit", "—"),
+            str(row.get("verdict", "")).upper(), row.get("method_version", ""),
+            row.get("equipment_code") or row.get("equipment_id", ""),
+        ]])
+    result_table = Table(rows, repeatRows=1, colWidths=[28*mm, 22*mm, 22*mm, 15*mm, 20*mm, 20*mm, 18*mm, 28*mm, 28*mm])
+    result_table.setStyle(TableStyle([
+        ("FONTNAME", (0,0), (-1,-1), "STSong-Light"), ("BACKGROUND", (0,0), (-1,0), colors.lightgrey),
+        ("GRID", (0,0), (-1,-1), 0.35, colors.grey), ("VALIGN", (0,0), (-1,-1), "MIDDLE"),
+        ("LEFTPADDING", (0,0), (-1,-1), 4), ("RIGHTPADDING", (0,0), (-1,-1), 4),
+        ("TOPPADDING", (0,0), (-1,-1), 4), ("BOTTOMPADDING", (0,0), (-1,-1), 4),
+    ]))
+    content_flow.extend([result_table, Spacer(1, 5*mm), Paragraph(escape(str(content.get("disclaimer", ""))), body_style)])
+    doc.build(content_flow)
+    return buffer.getvalue()
+
+
+@router.get("/{report_id}/pdf")
+async def export_approved_report_pdf(
+    report_id: int,
+    _: Annotated[User, Depends(require_permission("reports.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    item = await _report_or_404(db, report_id)
+    pdf = build_report_pdf(item)
+    return Response(
+        content=pdf, media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{item.report_code}-v{item.version}.pdf"'},
+    )
 
 @router.post("", status_code=201)
 async def create_report(
