@@ -377,7 +377,7 @@ def _batch_view(batch: LaboratoryOptocouplerImportBatch) -> dict[str, Any]:
         "content_type": batch.content_type, "file_size": batch.file_size, "sha256": batch.sha256,
         "sample_id": batch.sample_id, "product_id": batch.product_id, "equipment_id": batch.equipment_id,
         "method_document_id": batch.method_document_id, "method_version": batch.method_version,
-        "specification_revision": batch.specification_revision, "column_mapping": batch.column_mapping,
+        "specification_revision": batch.specification_revision, "column_mapping": batch.column_mapping, "source_headers": batch.source_headers,
         "row_count": batch.row_count, "valid_count": batch.valid_count, "invalid_count": batch.invalid_count,
         "status": batch.status, "imported_by": batch.imported_by, "imported_at": batch.imported_at,
         "committed_by": batch.committed_by, "committed_at": batch.committed_at,
@@ -433,7 +433,7 @@ async def preview_test_system_export(
     batch = LaboratoryOptocouplerImportBatch(
         original_filename=filename, file_format=suffix[1:], content_type=file.content_type,
         file_size=len(data), sha256=hashlib.sha256(data).hexdigest(), raw_file_data=data,
-        column_mapping={**DEFAULT_MAPPING, **mapping}, sample_id=sample_id, product_id=product_id,
+        column_mapping={**DEFAULT_MAPPING, **mapping}, source_headers=headers, sample_id=sample_id, product_id=product_id,
         equipment_id=equipment_id, method_document_id=method_document_id, method_version=method_version.strip(),
         specification_revision=specification_revision.strip(), parsed_rows=rows, row_count=len(rows),
         valid_count=0, invalid_count=len(rows), status="previewed", imported_by=actor.id,
