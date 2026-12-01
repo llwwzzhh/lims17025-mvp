@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class ORMModel(BaseModel):
@@ -31,9 +31,29 @@ class ContractCreate(BaseModel):
     method_requirements: dict[str, Any] = Field(default_factory=dict)
 
 
+CONTRACT_REVIEW_CHECKS = (
+    "scope_defined", "method_and_version_available", "personnel_authorized",
+    "equipment_and_calibration_available", "sample_requirements_defined",
+    "decision_rule_agreed", "subcontracting_addressed", "turnaround_agreed",
+    "deviations_and_customer_requirements_recorded",
+)
+
+
 class ContractReview(BaseModel):
     status: str = Field(pattern="^(accepted|rejected|needs_clarification)$")
     notes: str | None = None
+    checklist: dict[str, bool] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def validate_checklist(self):
+        unknown = set(self.checklist) - set(CONTRACT_REVIEW_CHECKS)
+        if unknown:
+            raise ValueError("Unknown contract review checks")
+        if self.status == "accepted":
+            missing = [key for key in CONTRACT_REVIEW_CHECKS if self.checklist.get(key) is not True]
+            if missing:
+                raise ValueError("Contract cannot be accepted until all review checks are confirmed")
+        return self
 
 
 class ContractView(ORMModel):
@@ -44,6 +64,7 @@ class ContractView(ORMModel):
     method_requirements: dict[str, Any]
     review_status: str
     review_notes: str | None
+    review_checklist: dict[str, bool]
     reviewed_by: int | None
     reviewed_at: datetime | None
     created_by: int
