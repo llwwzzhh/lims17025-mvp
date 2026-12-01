@@ -198,3 +198,25 @@ class ICPackageInspectionProfile(Base):
     approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+
+class ICPackageInspectionReport(Base):
+    """Immutable snapshot and independent approval trail for package inspection reports."""
+    __tablename__ = "ic_package_inspection_reports"
+    __table_args__ = (
+        UniqueConstraint("report_code", "version", name="uq_ic_package_inspection_report_code_version"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    report_code: Mapped[str] = mapped_column(String(80), index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    lot_id: Mapped[int] = mapped_column(ForeignKey("ic_lots.id"), index=True)
+    status: Mapped[str] = mapped_column(String(30), default="draft", index=True)
+    content: Mapped[dict] = mapped_column(JSON, nullable=False)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    technical_reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    technical_reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
