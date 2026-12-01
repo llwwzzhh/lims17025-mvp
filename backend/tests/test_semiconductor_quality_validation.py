@@ -145,6 +145,22 @@ class SemiconductorQualityValidationTests(unittest.TestCase):
                 unit="%", method_document_id=1, method_version="A",
             )
 
+    def test_failed_package_inspection_cannot_be_accepted(self):
+        base = dict(product_id=1, lot_id=2, unit_identifier="U1", package_type="DIP-4", inspection_item="Visual", result="fail", method_document_id=3, method_version="A")
+        for disposition in ("accept", "use_as_is"):
+            with self.subTest(disposition=disposition), self.assertRaises(ValidationError):
+                PackageInspectionCreate(**base, disposition=disposition)
+        self.assertEqual(PackageInspectionCreate(**base).disposition, "pending")
+
+    def test_package_profile_requires_acceptance_criteria_and_unique_item_codes(self):
+        from app.api.semiconductor_quality import PackageInspectionProfileCreate
+        base = dict(profile_code="DIP-4", revision="A", package_type="DIP-4", change_reason="Initial controlled profile", inspection_items=[{"code":"VIS","name":"Visual inspection","unit":"grade","acceptance_criteria":{"standard":"No cracks"}}])
+        self.assertEqual(PackageInspectionProfileCreate(**base).inspection_items[0].code, "VIS")
+        with self.assertRaises(ValidationError):
+            PackageInspectionProfileCreate(**{**base, "inspection_items":[{"code":"VIS","name":"Visual inspection","unit":"grade","acceptance_criteria":{} }]})
+        with self.assertRaises(ValidationError):
+            PackageInspectionProfileCreate(**{**base, "inspection_items":[base["inspection_items"][0],base["inspection_items"][0]]})
+
     def test_package_inspection_rejects_unknown_disposition(self):
         with self.assertRaises(ValidationError):
             PackageInspectionCreate(
