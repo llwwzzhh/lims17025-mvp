@@ -133,7 +133,7 @@ function App() {
         {section === 'quality' && <div className="dashboard-grid">
           <article className="panel">
             <div className="panel-head"><div><h2>不符合项与光耦异常</h2><p>检测 FAIL 自动生成质量异常；处置记录按阶段留痕</p></div></div>
-            <DataTable columns={['编号','来源','标题','光耦检测记录','状态','创建时间']} rows={ncs.map(x => [x.nc_code,x.source ?? '—',x.title,x.optocoupler_test_record_id ? '#'+x.optocoupler_test_record_id : '—',label(x.status),new Date(x.created_at).toLocaleDateString()])} empty="暂无不符合项" />
+            <DataTable columns={['编号','来源','标题','光耦检测记录','可靠性观察','状态','创建时间']} rows={ncs.map(x => [x.nc_code,x.source ?? '—',x.title,x.optocoupler_test_record_id ? '#'+x.optocoupler_test_record_id : '—',x.laboratory_reliability_observation_id ? '#'+x.laboratory_reliability_observation_id : '—',label(x.status),new Date(x.created_at).toLocaleDateString()])} empty="暂无不符合项" />
             <div className="form-grid" style={{marginTop:20}}>
               <label className="wide">选择待处理异常<select value={selectedNcId} onChange={e=>{const id=e.target.value;setSelectedNcId(id);const item=ncs.find(x=>String(x.id)===id);setCapaForm({immediate_action:item?.immediate_action??'',root_cause:item?.root_cause??'',corrective_action:item?.corrective_action??'',effectiveness_check:item?.effectiveness_check??'',status:item?.status??'investigating'});}}><option value="">请选择不符合项</option>{ncs.map(x=><option key={x.id} value={x.id}>{x.nc_code} · {x.title} · {label(x.status)}</option>)}</select></label>
               {selectedNcId && <><label className="wide">立即措施 / 遏制措施<textarea rows={2} value={capaForm.immediate_action} onChange={e=>setCapaForm({...capaForm,immediate_action:e.target.value})} placeholder="记录隔离范围、停止放行、风险评估及责任人"/></label>
