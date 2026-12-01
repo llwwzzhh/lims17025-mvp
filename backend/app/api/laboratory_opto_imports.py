@@ -416,7 +416,7 @@ def _batch_view(batch: LaboratoryOptocouplerImportBatch) -> dict[str, Any]:
         "content_type": batch.content_type, "file_size": batch.file_size, "sha256": batch.sha256,
         "sample_id": batch.sample_id, "product_id": batch.product_id, "equipment_id": batch.equipment_id,
         "method_document_id": batch.method_document_id, "method_version": batch.method_version,
-        "specification_revision": batch.specification_revision, "column_mapping": batch.column_mapping, "source_headers": batch.source_headers,
+        "specification_revision": batch.specification_revision, "column_mapping": batch.column_mapping, "source_headers": batch.source_headers, "template_id": batch.template_id, "template_snapshot": batch.template_snapshot,
         "row_count": batch.row_count, "valid_count": batch.valid_count, "invalid_count": batch.invalid_count,
         "status": batch.status, "imported_by": batch.imported_by, "imported_at": batch.imported_at,
         "committed_by": batch.committed_by, "committed_at": batch.committed_at,
@@ -511,6 +511,7 @@ async def preview_test_system_export(
     actor: Annotated[User, Depends(require_permission("laboratory.opto_tests.execute"))],
     db: Annotated[AsyncSession, Depends(get_db)],
     column_mapping: Annotated[str, Form()] = "{}",
+    template_id: Annotated[int | None, Form(gt=0)] = None,
 ):
     data = await file.read(MAX_FILE_SIZE + 1)
     if not data or len(data) > MAX_FILE_SIZE:
@@ -525,6 +526,18 @@ async def preview_test_system_export(
         raise HTTPException(422, "column_mapping 必须是 JSON 对象") from exc
     if not isinstance(mapping, dict) or set(mapping) - ALLOWED_MAPPING_FIELDS or any(not isinstance(v, str) or not v.strip() for v in mapping.values()):
         raise HTTPException(422, "列映射必须是允许字段到非空列标题的 JSON 对象")
+    template = None
+    if template_id is not None:
+        template = await db.get(LaboratoryOptocouplerImportTemplate, template_id)
+        if template is None or template.status != "active":
+            raise HTTPException(409, "所选导入模板不存在或已停用，请重新选择有效模板")
+        if template.file_format not in {"any", suffix[1:]}:
+            raise HTTPException(422, "导入文件格式与所选模板限定格式不一致")
+        mapping = dict(template.column_mapping)
+        try:
+            mapping = _validate_template_mapping(mapping, template.file_format)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
     headers, source_rows = _read_export_file(filename, data)
     # Fail fast for missing foreign-key targets; a preview batch must always be traceable to real master data.
     if await db.get(Sample, sample_id) is None or await db.get(ICProduct, product_id) is None:
@@ -547,7 +560,10 @@ async def preview_test_system_export(
     batch = LaboratoryOptocouplerImportBatch(
         original_filename=filename, file_format=suffix[1:], content_type=file.content_type,
         file_size=len(data), sha256=hashlib.sha256(data).hexdigest(), raw_file_data=data,
-        column_mapping={**DEFAULT_MAPPING, **mapping}, source_headers=headers, sample_id=sample_id, product_id=product_id,
+        column_mapping={**DEFAULT_MAPPING, **mapping}, source_headers=headers,
+        template_id=template.id if template else None,
+        template_snapshot=({"id": template.id, "template_code": template.template_code, "name": template.name, "source_system": template.source_system, "file_format": template.file_format, "version": template.version} if template else {}),
+        sample_id=sample_id, product_id=product_id,
         equipment_id=equipment_id, method_document_id=method_document_id, method_version=method_version.strip(),
         specification_revision=specification_revision.strip(), parsed_rows=rows, row_count=len(rows),
         valid_count=0, invalid_count=len(rows), status="previewed", imported_by=actor.id,
