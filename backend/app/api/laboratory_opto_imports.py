@@ -44,13 +44,14 @@ DEFAULT_MAPPING = {
     "unit": "unit",
     "raw_readings": "raw_readings",
     "test_conditions": "test_conditions",
+    "measured_at": "measured_at",
 }
 CONDITION_FIELDS = {
     "led_forward_current_ma", "collector_emitter_voltage_v", "ambient_temperature_c",
     "input_current_ma", "supply_voltage_v", "load_resistance_ohm", "humidity_percent",
 }
 
-ALLOWED_MAPPING_FIELDS = {"unit_identifier", "parameter_code", "measured_value", "unit", "raw_readings", "test_conditions"} | CONDITION_FIELDS
+ALLOWED_MAPPING_FIELDS = {"unit_identifier", "parameter_code", "measured_value", "unit", "raw_readings", "test_conditions", "measured_at"} | CONDITION_FIELDS
 
 def _normalize_header(value: Any) -> str:
     return " ".join(str(value or "").strip().casefold().replace("_", " ").split())
@@ -135,6 +136,24 @@ def _parse_numeric_cell(value: Any) -> float:
     return number
 
 
+def _parse_source_timestamp(value: Any) -> str | None:
+    if value in (None, ""):
+        return None
+    if isinstance(value, datetime):
+        parsed = value
+    else:
+        text_value = str(value).strip()
+        if text_value.endswith("Z"):
+            text_value = text_value[:-1] + "+00:00"
+        try:
+            parsed = datetime.fromisoformat(text_value)
+        except ValueError as exc:
+            raise ValueError("measured_at 必须使用 ISO 8601 日期时间格式") from exc
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError("源文件测量时间必须包含时区偏移，例如 2026-12-01T14:30:00+08:00；否则请不要映射 measured_at")
+    return parsed.isoformat()
+
+
 def _parse_raw_readings(value: Any) -> list[float]:
     if value in (None, ""):
         return []
@@ -177,7 +196,7 @@ def _map_export_rows(headers: list[str], rows: list[list[Any]], mapping: dict[st
         if index is None:
             raise HTTPException(422, f"找不到必需列 {field}，请在列映射中指定对应标题")
         indexes[field] = index
-    for field in ("raw_readings", "test_conditions"):
+    for field in ("raw_readings", "test_conditions", "measured_at"):
         header = mapping.get(field, DEFAULT_MAPPING[field])
         if _normalize_header(header) in header_indexes:
             indexes[field] = header_indexes[_normalize_header(header)]
@@ -191,6 +210,7 @@ def _map_export_rows(headers: list[str], rows: list[list[Any]], mapping: dict[st
         try:
             conditions = _parse_conditions(raw.get("test_conditions"), raw)
             readings = _parse_raw_readings(raw.get("raw_readings"))
+            source_timestamp = _parse_source_timestamp(raw.get("measured_at"))
             payload = LaboratoryOptocouplerTestCreate(
                 sample_id=1, product_id=1,
                 unit_identifier=str(raw.get("unit_identifier") or "").strip(),
@@ -208,6 +228,8 @@ def _map_export_rows(headers: list[str], rows: list[list[Any]], mapping: dict[st
                 "parameter_code": payload.parameter_code,
                 "measured_value": payload.measured_value,
                 "raw_readings": payload.raw_readings,
+                "measured_at": source_timestamp,
+                "measurement_time_basis": "source_export" if source_timestamp else "import_time_fallback",
                 "unit": payload.unit,
                 "test_conditions": payload.test_conditions,
                 "verdict": None,
@@ -221,6 +243,8 @@ def _map_export_rows(headers: list[str], rows: list[list[Any]], mapping: dict[st
                 "parameter_code": str(raw.get("parameter_code") or "").strip().upper(),
                 "measured_value": None,
                 "raw_readings": [],
+                "measured_at": None,
+                "measurement_time_basis": "import_time_fallback",
                 "unit": str(raw.get("unit") or "").strip(),
                 "test_conditions": {},
                 "verdict": None,
@@ -482,11 +506,12 @@ async def commit_import_batch(
         item = LaboratoryOptocouplerTestRecord(
             sample_id=sample.id, product_id=batch.product_id, unit_identifier=row["unit_identifier"],
             parameter_code=row["parameter_code"], measured_value=row["measured_value"],
-            raw_readings=row["raw_readings"], import_batch_id=batch.id, source_file_row=row["source_row"], unit=row["unit"], lower_limit=row["lower_limit"],
+            raw_readings=row["raw_readings"], import_batch_id=batch.id, source_file_row=row["source_row"], measurement_time_basis=row["measurement_time_basis"], unit=row["unit"], lower_limit=row["lower_limit"],
             upper_limit=row["upper_limit"], verdict=row["verdict"], failure_category=row["failure_category"],
             test_conditions=row["test_conditions"], equipment_id=batch.equipment_id,
             method_document_id=batch.method_document_id, method_version=batch.method_version,
-            specification_revision=batch.specification_revision, recorded_by=actor.id, measured_at=now,
+            specification_revision=batch.specification_revision, recorded_by=actor.id,
+            measured_at=datetime.fromisoformat(row["measured_at"]) if row.get("measured_at") else now,
         )
         db.add(item)
         await db.flush()
