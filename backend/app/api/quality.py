@@ -332,6 +332,8 @@ async def update_nonconformity(nc_id: int, payload: NonconformityUpdate, actor: 
     for key, value in changes.items():
         setattr(item, key, value)
     if item.status == "closed":
+        capa_statuses = list((await db.scalars(select(CAPAAction.status).where(CAPAAction.nonconformity_id == item.id))).all())
+        _check_capa_closure(capa_statuses)
         if not item.effectiveness_check:
             raise HTTPException(422, "Effectiveness check is required before closure")
         item.closed_by = actor.id
@@ -341,6 +343,11 @@ async def update_nonconformity(nc_id: int, payload: NonconformityUpdate, actor: 
     await db.refresh(item)
     return item
 
+
+
+def _check_capa_closure(action_statuses: list[str]) -> None:
+    if action_statuses and any(value != "verified" for value in action_statuses):
+        raise HTTPException(409, "All linked CAPA actions must be independently verified before closing the nonconformity")
 
 
 def _check_capa_approval(*, status_value: str, proposed_by: int, owner_id: int, actor_id: int) -> None:
