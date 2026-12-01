@@ -152,6 +152,15 @@ class NonconformityView(ORMModel):
     closed_at: datetime | None
 
 
+class NonconformityEventView(ORMModel):
+    id: int
+    nonconformity_id: int
+    event_type: str
+    details: dict[str, Any]
+    actor_id: int
+    created_at: datetime
+
+
 class ValidationCreate(BaseModel):
     validation_code: str = Field(min_length=1, max_length=80)
     system_version: str = Field(min_length=1, max_length=80)
