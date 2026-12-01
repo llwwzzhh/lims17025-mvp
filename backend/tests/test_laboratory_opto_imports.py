@@ -49,6 +49,30 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
         self.assertEqual(parsed[0]["measured_value"], 1.42)
         self.assertEqual(parsed[0]["raw_readings"], [1.4, 1.42, 1.43])
 
+    def test_retest_import_can_repeat_only_the_explicitly_linked_original_result(self):
+        rows = _map_export_rows(
+            ["unit_identifier", "parameter_code", "measured_value", "unit"],
+            [["U010", "VCE", 1.5, "V"]],
+            {},
+        )
+        spec = SimpleNamespace(acceptance_limits={"VCE": {"unit": "V", "lower": 1.0, "upper": 2.0}}, required_test_parameters=["VCE"])
+        sample = SimpleNamespace(quantity=1)
+        checked = _validate_import_rows(rows, spec, sample, {("U010", "VCE")}, ("U010", "VCE"))
+        self.assertTrue(checked[0]["valid"])
+        self.assertEqual(checked[0]["verdict"], "pass")
+
+    def test_retest_import_does_not_bypass_other_existing_result_duplicates(self):
+        rows = _map_export_rows(
+            ["unit_identifier", "parameter_code", "measured_value", "unit"],
+            [["U010", "VCE", 1.5, "V"]],
+            {},
+        )
+        spec = SimpleNamespace(acceptance_limits={"VCE": {"unit": "V", "lower": 1.0, "upper": 2.0}}, required_test_parameters=["VCE"])
+        sample = SimpleNamespace(quantity=1)
+        checked = _validate_import_rows(rows, spec, sample, {("U010", "VCE"), ("U011", "CTR")}, ("U011", "CTR"))
+        self.assertFalse(checked[0]["valid"])
+        self.assertTrue(any("已存在" in error for error in checked[0]["errors"]))
+
     def test_source_verdict_mismatch_is_blocked_against_approved_limits(self):
         rows = _map_export_rows(
             ["unit_identifier", "parameter_code", "measured_value", "unit", "verdict"],
