@@ -42,6 +42,7 @@ from app.models.laboratory_reliability import (
     LaboratoryReliabilityReport,
     LaboratoryReliabilityReportDelivery,
     LaboratoryReliabilityObservationCorrection,
+    LaboratoryReliabilityReportNotice,
 )
 
 router = APIRouter(prefix="/api/laboratory/reliability", tags=["independent laboratory reliability testing"])
@@ -197,6 +198,34 @@ class ReliabilityReportDeliveryCreate(BaseModel):
         if self.channel == "email" and not self.recipient_email:
             raise ValueError("邮件交付必须记录接收邮箱")
         return self
+
+
+
+
+class ReliabilityReportNoticeNotification(BaseModel):
+    evidence_reference: str = Field(min_length=3, max_length=1000)
+    notes: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("evidence_reference")
+    @classmethod
+    def clean_notice_evidence(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 3:
+            raise ValueError("必须填写客户通知凭证引用")
+        return value
+
+
+class ReliabilityReportNoticeAcknowledgement(BaseModel):
+    acknowledgement_reference: str = Field(min_length=3, max_length=1000)
+    notes: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("acknowledgement_reference")
+    @classmethod
+    def clean_acknowledgement_reference(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 3:
+            raise ValueError("必须填写客户确认凭证引用")
+        return value
 
 
 class ReliabilityStudyCreate(BaseModel):
@@ -1277,6 +1306,20 @@ async def approve_reliability_report(
     report.approved_at = datetime.now(timezone.utc)
     if predecessor is not None:
         predecessor.status = "superseded"
+        previous_deliveries = (await db.scalars(select(LaboratoryReliabilityReportDelivery).where(
+            LaboratoryReliabilityReportDelivery.report_id == predecessor.id
+        ).order_by(LaboratoryReliabilityReportDelivery.id))).all()
+        for delivery in previous_deliveries:
+            existing_notice = await db.scalar(select(LaboratoryReliabilityReportNotice.id).where(
+                LaboratoryReliabilityReportNotice.original_delivery_id == delivery.id
+            ))
+            if existing_notice is None:
+                db.add(LaboratoryReliabilityReportNotice(
+                    original_report_id=predecessor.id, replacement_report_id=report.id,
+                    original_delivery_id=delivery.id, recipient_name=delivery.recipient_name,
+                    recipient_email=delivery.recipient_email, channel=delivery.channel,
+                    status="pending_notification",
+                ))
     await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.report.approve", entity_type="laboratory_reliability_report", entity_id=str(report.id), details={"snapshot_sha256": report.snapshot_sha256, "supersedes_report_id": report.supersedes_report_id})
     await db.commit()
     await db.refresh(report)
@@ -1321,6 +1364,92 @@ async def record_reliability_report_delivery(
     await db.commit()
     await db.refresh(delivery)
     return _reliability_report_delivery_view(delivery)
+
+
+
+
+@router.get("/reports/{report_id}/notices")
+async def list_reliability_report_notices(
+    report_id: int,
+    _: Annotated[User, Depends(require_permission("reports.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    report = await db.get(LaboratoryReliabilityReport, report_id)
+    if report is None:
+        raise HTTPException(404, "可靠性报告不存在")
+    rows = (await db.scalars(select(LaboratoryReliabilityReportNotice).where(
+        (LaboratoryReliabilityReportNotice.original_report_id == report_id) |
+        (LaboratoryReliabilityReportNotice.replacement_report_id == report_id)
+    ).order_by(LaboratoryReliabilityReportNotice.created_at, LaboratoryReliabilityReportNotice.id))).all()
+    return [_reliability_report_notice_view(row) for row in rows]
+
+
+@router.post("/notices/{notice_id}/notify")
+async def record_reliability_report_supersession_notice(
+    notice_id: int,
+    payload: ReliabilityReportNoticeNotification,
+    actor: Annotated[User, Depends(require_permission("reports.deliver"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    notice = await db.scalar(select(LaboratoryReliabilityReportNotice).where(
+        LaboratoryReliabilityReportNotice.id == notice_id
+    ).with_for_update())
+    if notice is None:
+        raise HTTPException(404, "客户报告替代通知不存在")
+    if notice.status != "pending_notification":
+        raise HTTPException(409, "只有待通知的记录可以登记通知送达")
+    original = await db.get(LaboratoryReliabilityReport, notice.original_report_id)
+    replacement = await db.get(LaboratoryReliabilityReport, notice.replacement_report_id)
+    if original is None or replacement is None or original.status != "superseded" or replacement.status != "approved":
+        raise HTTPException(409, "原报告或替代报告状态不符合通知条件")
+    notice.status = "notified"
+    notice.notified_at = datetime.now(timezone.utc)
+    notice.notification_evidence_reference = payload.evidence_reference
+    notice.notification_notes = payload.notes
+    notice.notified_by = actor.id
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.report.supersession_notice.notify", entity_type="laboratory_reliability_report_notice", entity_id=str(notice.id), details={"original_report_id": original.id, "replacement_report_id": replacement.id, "recipient_name": notice.recipient_name, "channel": notice.channel, "evidence_reference": payload.evidence_reference})
+    await db.commit()
+    await db.refresh(notice)
+    return _reliability_report_notice_view(notice)
+
+
+@router.post("/notices/{notice_id}/acknowledge")
+async def record_reliability_report_notice_acknowledgement(
+    notice_id: int,
+    payload: ReliabilityReportNoticeAcknowledgement,
+    actor: Annotated[User, Depends(require_permission("reports.deliver"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    notice = await db.scalar(select(LaboratoryReliabilityReportNotice).where(
+        LaboratoryReliabilityReportNotice.id == notice_id
+    ).with_for_update())
+    if notice is None:
+        raise HTTPException(404, "客户报告替代通知不存在")
+    if notice.status != "notified":
+        raise HTTPException(409, "只有已登记通知的记录可以登记客户确认")
+    notice.status = "acknowledged"
+    notice.acknowledged_at = datetime.now(timezone.utc)
+    notice.acknowledgement_reference = payload.acknowledgement_reference
+    notice.acknowledgement_notes = payload.notes
+    notice.acknowledged_by = actor.id
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.report.supersession_notice.acknowledge", entity_type="laboratory_reliability_report_notice", entity_id=str(notice.id), details={"original_report_id": notice.original_report_id, "replacement_report_id": notice.replacement_report_id, "recipient_name": notice.recipient_name, "acknowledgement_reference": payload.acknowledgement_reference})
+    await db.commit()
+    await db.refresh(notice)
+    return _reliability_report_notice_view(notice)
+
+
+def _reliability_report_notice_view(row: LaboratoryReliabilityReportNotice) -> dict[str, Any]:
+    return {
+        "id": row.id, "original_report_id": row.original_report_id,
+        "replacement_report_id": row.replacement_report_id, "original_delivery_id": row.original_delivery_id,
+        "recipient_name": row.recipient_name, "recipient_email": row.recipient_email,
+        "channel": row.channel, "status": row.status, "notified_at": row.notified_at,
+        "notification_evidence_reference": row.notification_evidence_reference,
+        "notification_notes": row.notification_notes, "notified_by": row.notified_by,
+        "acknowledged_at": row.acknowledged_at, "acknowledgement_reference": row.acknowledgement_reference,
+        "acknowledgement_notes": row.acknowledgement_notes, "acknowledged_by": row.acknowledged_by,
+        "created_at": row.created_at,
+    }
 
 
 @router.get("/reports/{report_id}/deliveries")
