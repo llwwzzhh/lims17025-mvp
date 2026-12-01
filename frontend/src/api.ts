@@ -61,15 +61,14 @@ export type SampleAliquot = {
   prepared_at: string; approved_by?: number | null; approved_at?: string | null;
 };
 
-export type LaboratoryCapability = {
-  id: number; capability_code: string; test_item_code: string; test_item_name: string;
-  product_family: string; package_type?: string | null; method_document_id: number; method_version: string;
-  range_min?: number | null; range_max?: number | null; range_unit?: string | null;
-  uncertainty_statement?: string | null; test_site: string; accreditation_status: string;
-  accreditation_body?: string | null; accreditation_certificate_no?: string | null;
-  accreditation_scope_reference?: string | null; evidence_reference?: string | null;
-  valid_from: string; valid_until?: string | null; status: string; review_notes?: string | null;
-  created_by: number; approved_by?: number | null; approved_at?: string | null; created_at: string;
-};
+
 
 export type SamplePreparationMethod = { id: number; document_code: string; title: string; current_version: string };
+
+export type LaboratoryTechnicalScope = {
+  id:number; scope_code:string; revision:number; product_family:string; test_stage:string;
+  test_item:string; parameter_code:string; method_document_id:number; method_version:string;
+  range_min?:number|null; range_max?:number|null; unit:string; facility:string;
+  measurement_uncertainty?:string|null; decision_rule:string; status:string; change_reason:string;
+  created_by:number; approved_by?:number|null; approved_at?:string|null; created_at:string;
+};
