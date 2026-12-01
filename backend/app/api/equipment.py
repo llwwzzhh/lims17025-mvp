@@ -11,7 +11,7 @@ from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
 from app.models.core import Equipment, EquipmentCalibration, EquipmentCheck, EquipmentMaintenance, Sample
-from app.models.optocoupler import LaboratoryOptocouplerTestRecord
+from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord
 from app.models.identity import User
 
 router = APIRouter(prefix="/api/equipment", tags=["equipment lifecycle"])
@@ -229,6 +229,33 @@ async def return_equipment_to_service(
     return {"equipment_id": equipment.id, "status": equipment.status, "returned_at": now, "reason": payload.reason.strip()}
 
 
+def _reports_referencing_test_records(reports, test_record_ids: set[int]) -> list[dict]:
+    """Return issued report snapshots that cite any candidate original test record."""
+    matches = []
+    for report in reports:
+        linked_ids = {
+            observation.get("record_id")
+            for observation in (report.content or {}).get("observations", [])
+            if isinstance(observation, dict)
+        }
+        overlap = sorted(
+            test_record_ids.intersection(
+                record_id for record_id in linked_ids if isinstance(record_id, int)
+            )
+        )
+        if overlap:
+            matches.append({
+                "report_id": report.id,
+                "report_code": report.report_code,
+                "version": report.version,
+                "status": report.status,
+                "sample_id": report.sample_id,
+                "linked_test_record_ids": overlap,
+                "review_required": True,
+            })
+    return matches
+
+
 def _calibration_impact_query(*, equipment_id: int, start_at: datetime | None, end_at: datetime):
     """Find customer-sample observations in the potentially affected calibration interval."""
     query = (
@@ -296,6 +323,20 @@ async def calibration_impact_assessment_candidates(
         }
         for row in rows
     ]
+    candidate_record_ids = {item["test_record_id"] for item in candidates}
+    candidate_sample_ids = {row.LaboratoryOptocouplerTestRecord.sample_id for row in rows}
+    issued_reports = []
+    if candidate_sample_ids:
+        reports = list((await db.scalars(
+            select(LaboratoryOptocouplerReport)
+            .where(
+                LaboratoryOptocouplerReport.sample_id.in_(candidate_sample_ids),
+                LaboratoryOptocouplerReport.status.in_(["approved", "superseded"]),
+            )
+            .order_by(LaboratoryOptocouplerReport.report_code, LaboratoryOptocouplerReport.version)
+        )).all())
+        issued_reports = _reports_referencing_test_records(reports, candidate_record_ids)
+
     return {
         "equipment_id": equipment_id,
         "calibration_id": calibration.id,
@@ -305,6 +346,8 @@ async def calibration_impact_assessment_candidates(
         "assessment_window_start": start_at,
         "assessment_window_end": calibration.calibrated_at,
         "candidate_count": len(candidates),
+        "affected_issued_report_count": len(issued_reports),
+        "affected_issued_report_candidates": issued_reports,
         "assessment_status": "technical_review_required",
         "notice": "These are candidate records only. A competent person must assess measurement impact, uncertainty, affected reports and customer notification; this endpoint does not declare results invalid or automatically notify customers.",
         "candidate_records": candidates,
