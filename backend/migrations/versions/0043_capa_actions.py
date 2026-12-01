@@ -13,6 +13,7 @@ def upgrade() -> None:
         "capa_actions",
         sa.Column("id", sa.Integer(), primary_key=True),
         sa.Column("nonconformity_id", sa.Integer(), sa.ForeignKey("nonconformities.id", ondelete="RESTRICT"), nullable=False),
+        sa.Column("supersedes_action_id", sa.Integer(), sa.ForeignKey("capa_actions.id"), nullable=True),
         sa.Column("action_type", sa.String(20), nullable=False),
         sa.Column("description", sa.Text(), nullable=False),
         sa.Column("owner_id", sa.Integer(), sa.ForeignKey("users.id"), nullable=False),
@@ -33,11 +34,11 @@ def upgrade() -> None:
         sa.Column("verified_by", sa.Integer(), sa.ForeignKey("users.id"), nullable=True),
         sa.Column("verified_at", sa.DateTime(timezone=True), nullable=True),
     )
-    for column in ("nonconformity_id", "action_type", "owner_id", "due_at", "status"):
+    for column in ("nonconformity_id", "supersedes_action_id", "action_type", "owner_id", "due_at", "status"):
         op.create_index(f"ix_capa_actions_{column}", "capa_actions", [column])
 
 
 def downgrade() -> None:
-    for column in ("status", "due_at", "owner_id", "action_type", "nonconformity_id"):
+    for column in ("status", "due_at", "owner_id", "action_type", "supersedes_action_id", "nonconformity_id"):
         op.drop_index(f"ix_capa_actions_{column}", table_name="capa_actions")
     op.drop_table("capa_actions")
