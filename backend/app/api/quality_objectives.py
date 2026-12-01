@@ -14,6 +14,12 @@ from app.schemas_quality_objectives import QualityObjectiveCreate, QualityObject
 router = APIRouter(prefix="/api/quality-objectives", tags=["quality objectives and KPIs"])
 
 
+def _as_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
 def _target_met(operator: str, target: float, measured: float) -> bool:
     return measured >= target if operator == "gte" else measured <= target if operator == "lte" else measured == target
 
@@ -49,7 +55,7 @@ async def record_measurement(objective_id: int, payload: QualityObjectiveMeasure
     measured_at = payload.measured_at
     if measured_at.tzinfo is None:
         raise HTTPException(422, "Measurement timestamp must include timezone")
-    if measured_at < objective.period_start or measured_at > objective.period_end:
+    if _as_utc(measured_at) < _as_utc(objective.period_start) or _as_utc(measured_at) > _as_utc(objective.period_end):
         raise HTTPException(422, "Measurement timestamp must be within the objective period")
     previous = await db.scalar(select(QualityObjectiveMeasurement.id).where(QualityObjectiveMeasurement.objective_id == objective_id, QualityObjectiveMeasurement.period_label == payload.period_label))
     if previous:
