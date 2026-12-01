@@ -55,6 +55,7 @@ class Sample(Base):
     serial_number: Mapped[str | None] = mapped_column(String(120))
     quantity: Mapped[int] = mapped_column(Integer)
     condition_on_receipt: Mapped[str | None] = mapped_column(Text)
+    receipt_status: Mapped[str] = mapped_column(String(30), default="pending", index=True)
     status: Mapped[str] = mapped_column(String(30), default="received", index=True)
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
@@ -190,3 +191,19 @@ class EquipmentMaintenance(Base):
     next_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     performed_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SampleReceiptInspection(Base):
+    __tablename__ = "sample_receipt_inspections"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    sample_id: Mapped[int] = mapped_column(ForeignKey("samples.id"), index=True)
+    quantity_received: Mapped[int] = mapped_column(Integer)
+    packaging_condition: Mapped[str] = mapped_column(String(30))
+    seal_condition: Mapped[str | None] = mapped_column(String(30))
+    identification_match: Mapped[bool] = mapped_column(Boolean)
+    decision: Mapped[str] = mapped_column(String(30), index=True)
+    condition_notes: Mapped[str | None] = mapped_column(Text)
+    discrepancy_notes: Mapped[str | None] = mapped_column(Text)
+    reviewed_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    reviewed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
