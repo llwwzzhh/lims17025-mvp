@@ -1,0 +1,36 @@
+"""Validation tests for personnel competence records."""
+import unittest
+from datetime import datetime, timedelta, timezone
+from pydantic import ValidationError
+from app.schemas_personnel import CompetenceAssessmentCreate
+
+class PersonnelCompetenceSchemaTests(unittest.TestCase):
+    def payload(self, **changes):
+        values = {
+            "user_id": 12, "test_type": "final", "method_code": "OPTO-FINAL-01",
+            "assessment_type": "practical", "outcome": "competent",
+            "assessment_notes": "按受控作业指导书完成实操考核，关键步骤及判定结果均符合要求。",
+            "evidence_reference": "TRN-2026-001",
+            "assessed_at": datetime.now(timezone.utc) - timedelta(days=1),
+            "review_due_at": datetime.now(timezone.utc) + timedelta(days=365),
+        }
+        values.update(changes)
+        return values
+
+    def test_requires_traceable_evidence_and_notes(self):
+        with self.assertRaises(ValidationError):
+            CompetenceAssessmentCreate(**self.payload(assessment_notes="不充分"))
+        with self.assertRaises(ValidationError):
+            CompetenceAssessmentCreate(**self.payload(evidence_reference="x"))
+
+    def test_rejects_future_assessment_time(self):
+        with self.assertRaises(ValidationError):
+            CompetenceAssessmentCreate(**self.payload(assessed_at=datetime.now(timezone.utc) + timedelta(days=1)))
+
+    def test_rejects_review_due_before_assessment(self):
+        assessed = datetime.now(timezone.utc) - timedelta(days=2)
+        with self.assertRaises(ValidationError):
+            CompetenceAssessmentCreate(**self.payload(assessed_at=assessed, review_due_at=assessed - timedelta(days=1)))
+
+if __name__ == "__main__":
+    unittest.main()
