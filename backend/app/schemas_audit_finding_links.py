@@ -1,5 +1,5 @@
 from datetime import datetime
-from pydantic import BaseModel,ConfigDict,Field
+from pydantic import BaseModel,ConfigDict,Field,model_validator
 class AuditFindingConvert(BaseModel):
  nc_code:str=Field(min_length=3,max_length=80)
  owner_id:int
@@ -7,6 +7,10 @@ class AuditFindingConvert(BaseModel):
  risk_level:str=Field(pattern="^(low|medium|high|critical)$")
  risk_assessment:str=Field(min_length=10,max_length=4000)
  immediate_action:str=Field(min_length=10,max_length=4000)
+ @model_validator(mode="after")
+ def due_date_timezone(self):
+  if self.due_at.tzinfo is None:raise ValueError("Due date must include timezone")
+  return self
 class AuditFindingLinkView(BaseModel):
  model_config=ConfigDict(from_attributes=True)
  id:int
