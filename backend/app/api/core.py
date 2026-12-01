@@ -63,11 +63,14 @@ async def review_contract(contract_id: int, payload: ContractReview, actor: Anno
     item = await db.get(Contract, contract_id)
     if item is None:
         raise HTTPException(404, "Contract not found")
+    if item.created_by == actor.id:
+        raise HTTPException(403, "The contract creator cannot review their own contract")
     item.review_status = payload.status
     item.review_notes = payload.notes
+    item.review_checklist = payload.checklist
     item.reviewed_by = actor.id
     item.reviewed_at = datetime.now(timezone.utc)
-    await write_audit(db, actor_user_id=actor.id, action="contract.review", entity_type="contract", entity_id=str(item.id), details={"status": payload.status, "notes": payload.notes})
+    await write_audit(db, actor_user_id=actor.id, action="contract.review", entity_type="contract", entity_id=str(item.id), details={"status": payload.status, "notes": payload.notes, "checklist": payload.checklist})
     await db.commit()
     await db.refresh(item)
     return item
