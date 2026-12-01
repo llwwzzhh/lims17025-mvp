@@ -1,0 +1,59 @@
+"""Risk and opportunity register endpoints."""
+from datetime import datetime, timezone
+from typing import Annotated
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.audit import write_audit
+from app.core.security import require_permission
+from app.db import get_db
+from app.models.identity import User
+from app.models.laboratory_risk import LaboratoryRiskOpportunity
+from app.schemas_laboratory_risk import RiskOpportunityCreate, RiskOpportunityReview, RiskOpportunityView
+
+router = APIRouter(prefix="/api/laboratory-risk-opportunities", tags=["laboratory risk and opportunities"])
+
+@router.post("", response_model=RiskOpportunityView, status_code=201)
+async def create_record(payload: RiskOpportunityCreate, actor: Annotated[User, Depends(require_permission("laboratory.risk.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    owner = await db.get(User, payload.owner_id)
+    if owner is None or not owner.is_active:
+        raise HTTPException(422, "责任人必须是有效的实验室用户")
+    if await db.scalar(select(LaboratoryRiskOpportunity.id).where(LaboratoryRiskOpportunity.record_code == payload.record_code)):
+        raise HTTPException(409, "风险/机遇编号已存在")
+    item = LaboratoryRiskOpportunity(**payload.model_dump(), created_by=actor.id)
+    db.add(item)
+    await db.flush()
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.risk_opportunity.create", entity_type="laboratory_risk_opportunity", entity_id=str(item.id), details={"code": item.record_code, "type": item.record_type, "score": item.likelihood * item.impact})
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+@router.get("", response_model=list[RiskOpportunityView])
+async def list_records(_: Annotated[User, Depends(require_permission("laboratory.risk.read"))], db: Annotated[AsyncSession, Depends(get_db)], record_type: str | None = None, status_filter: str | None = None):
+    query = select(LaboratoryRiskOpportunity).order_by(LaboratoryRiskOpportunity.created_at.desc()).limit(500)
+    if record_type:
+        if record_type not in {"risk", "opportunity"}: raise HTTPException(422, "record_type 无效")
+        query = query.where(LaboratoryRiskOpportunity.record_type == record_type)
+    if status_filter:
+        if status_filter not in {"identified", "in_progress", "effective", "accepted", "ineffective"}: raise HTTPException(422, "status_filter 无效")
+        query = query.where(LaboratoryRiskOpportunity.status == status_filter)
+    return list((await db.scalars(query)).all())
+
+@router.post("/{record_id}/review", response_model=RiskOpportunityView)
+async def review_record(record_id: int, payload: RiskOpportunityReview, actor: Annotated[User, Depends(require_permission("laboratory.risk.review"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    item = await db.get(LaboratoryRiskOpportunity, record_id)
+    if item is None: raise HTTPException(404, "记录不存在")
+    if item.created_by == actor.id: raise HTTPException(403, "创建人不能独立审核本人记录")
+    if item.status in {"effective", "accepted"}: raise HTTPException(409, "已完成的记录不可覆盖，请新建复评记录")
+    if payload.status == "effective" and payload.residual_likelihood * payload.residual_impact > item.likelihood * item.impact:
+        raise HTTPException(422, "措施有效时残余风险分值不得高于初始分值")
+    item.status = payload.status
+    item.residual_likelihood = payload.residual_likelihood
+    item.residual_impact = payload.residual_impact
+    item.effectiveness_evidence = payload.effectiveness_evidence
+    item.reviewed_by = actor.id
+    item.reviewed_at = datetime.now(timezone.utc)
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.risk_opportunity.review", entity_type="laboratory_risk_opportunity", entity_id=str(item.id), details={"status": item.status, "residual_score": payload.residual_likelihood * payload.residual_impact})
+    await db.commit()
+    await db.refresh(item)
+    return item
