@@ -1,15 +1,21 @@
 """IC reliability, manual electrical test, package inspection and FA workflows."""
 from datetime import datetime, timezone
+import hashlib
 import math
+import os
+import uuid
+from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.personnel import require_current_authorization
 from app.core.audit import write_audit
+from app.core.config import settings
 from app.core.security import require_permission
 from app.db import get_db
 from app.models.core import ControlledDocument, DocumentVersion, Equipment, Sample
@@ -17,7 +23,7 @@ from app.models.identity import User
 from app.models.semiconductor import ICProduct, ICLot, ICTestRun
 from app.models.optocoupler import ICOptocouplerSpecification
 from app.models.quality import Nonconformity, RawDataRecord
-from app.models.semiconductor_quality import ICFailureAnalysisEvidence, ICFailureAnalysisEvent
+from app.models.semiconductor_quality import ICFailureAnalysisEvidence, ICFailureAnalysisEvent, ICFailureAnalysisAttachment
 from app.models.semiconductor_quality import ICReliabilityStudy, ICReliabilityObservation, ICElectricalMeasurement, ICPackageInspection, ICFailureAnalysisCase
 
 router = APIRouter(prefix="/api/ic/quality", tags=["IC quality"])
@@ -441,8 +447,9 @@ async def close_failure_case(case_id: int, actor: Annotated[User, Depends(requir
     item = await db.get(ICFailureAnalysisCase, case_id)
     if item is None:
         raise HTTPException(404, "Failure case not found")
-    evidence_count = await db.scalar(select(func.count(ICFailureAnalysisEvidence.id)).where(ICFailureAnalysisEvidence.case_id == item.id))
-    _validate_failure_case_closure(item, actor.id, evidence_count or 0)
+    linked_count = await db.scalar(select(func.count(ICFailureAnalysisEvidence.id)).where(ICFailureAnalysisEvidence.case_id == item.id))
+    attachment_count = await db.scalar(select(func.count(ICFailureAnalysisAttachment.id)).where(ICFailureAnalysisAttachment.case_id == item.id))
+    _validate_failure_case_closure(item, actor.id, (linked_count or 0) + (attachment_count or 0))
     item.status, item.closed_at = "closed", datetime.now(timezone.utc)
     db.add(ICFailureAnalysisEvent(case_id=item.id, event_type="closed", event_data={"root_cause": item.root_cause, "corrective_action": item.corrective_action}, actor_user_id=actor.id))
     await write_audit(db, actor_user_id=actor.id, action="ic.fa.close", entity_type="ic_failure_analysis_case", entity_id=item.case_number)
@@ -565,3 +572,139 @@ async def list_failure_case_events(case_id: int, _: Annotated[User, Depends(requ
 @router.get("/failure-cases")
 async def list_failure_cases(_: Annotated[User, Depends(require_permission("ic.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
     return list((await db.scalars(select(ICFailureAnalysisCase).order_by(ICFailureAnalysisCase.id.desc()).limit(500))).all())
+
+
+_ALLOWED_FA_UPLOADS = {
+    ".pdf": ("application/pdf", b"%PDF-"),
+    ".png": ("image/png", b"\\x89PNG\\r\\n\\x1a\\n"),
+    ".jpg": ("image/jpeg", b"\\xff\\xd8\\xff"),
+    ".jpeg": ("image/jpeg", b"\\xff\\xd8\\xff"),
+}
+
+
+def _safe_attachment_name(filename: str | None) -> str:
+    name = Path(filename or "attachment").name.replace("\\r", "").replace("\\n", "").strip()
+    if not name or len(name) > 255 or name in {".", ".."}:
+        raise HTTPException(422, "Invalid attachment filename")
+    return name
+
+
+@router.post("/failure-cases/{case_id}/attachments", status_code=201)
+async def upload_failure_case_attachment(
+    case_id: int,
+    upload: UploadFile = File(...),
+    actor: User = Depends(require_permission("ic.manage")),
+    db: AsyncSession = Depends(get_db),
+):
+    case = await db.get(ICFailureAnalysisCase, case_id)
+    if case is None:
+        raise HTTPException(404, "Failure case not found")
+    if case.status == "closed":
+        raise HTTPException(409, "Closed FA cases are immutable")
+    filename = _safe_attachment_name(upload.filename)
+    extension = Path(filename).suffix.lower()
+    expected = _ALLOWED_FA_UPLOADS.get(extension)
+    if expected is None:
+        raise HTTPException(415, "Only PDF, PNG and JPEG evidence files are accepted")
+    declared_type, signature = expected
+    if upload.content_type and upload.content_type.lower() != declared_type:
+        raise HTTPException(415, "File extension and declared media type do not match")
+    root = Path(settings.attachment_storage_root).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    storage_key = uuid.uuid4().hex
+    temporary = root / (storage_key + ".part")
+    destination = root / storage_key
+    digest = hashlib.sha256()
+    size = 0
+    prefix = b""
+    try:
+        with temporary.open("xb") as output:
+            while True:
+                chunk = await upload.read(1024 * 1024)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > settings.attachment_max_bytes:
+                    raise HTTPException(413, "Attachment exceeds the configured size limit")
+                if len(prefix) < len(signature):
+                    prefix += chunk[:len(signature) - len(prefix)]
+                digest.update(chunk)
+                output.write(chunk)
+        if size == 0 or not prefix.startswith(signature):
+            raise HTTPException(415, "File content does not match an accepted file signature")
+        os.replace(temporary, destination)
+        item = ICFailureAnalysisAttachment(
+            case_id=case.id,
+            original_filename=filename,
+            media_type=declared_type,
+            size_bytes=size,
+            sha256=digest.hexdigest(),
+            storage_key=storage_key,
+            uploaded_by=actor.id,
+        )
+        db.add(item)
+        await db.flush()
+        db.add(ICFailureAnalysisEvent(
+            case_id=case.id,
+            event_type="attachment_uploaded",
+            event_data={"attachment_id": item.id, "filename": filename, "sha256": item.sha256, "size_bytes": size},
+            actor_user_id=actor.id,
+        ))
+        await write_audit(
+            db, actor_user_id=actor.id, action="ic.fa.attachment.upload",
+            entity_type="ic_failure_analysis_attachment", entity_id=str(item.id),
+            details={"case_id": case.id, "sha256": item.sha256, "size_bytes": size},
+        )
+        await db.commit()
+        await db.refresh(item)
+        return item
+    except Exception:
+        await db.rollback()
+        if destination.exists():
+            destination.unlink()
+        raise
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+        await upload.close()
+
+
+@router.get("/failure-cases/{case_id}/attachments")
+async def list_failure_case_attachments(
+    case_id: int,
+    _: User = Depends(require_permission("ic.read")),
+    db: AsyncSession = Depends(get_db),
+):
+    if await db.get(ICFailureAnalysisCase, case_id) is None:
+        raise HTTPException(404, "Failure case not found")
+    return list((await db.scalars(
+        select(ICFailureAnalysisAttachment)
+        .where(ICFailureAnalysisAttachment.case_id == case_id)
+        .order_by(ICFailureAnalysisAttachment.uploaded_at, ICFailureAnalysisAttachment.id)
+    )).all())
+
+
+@router.get("/failure-cases/{case_id}/attachments/{attachment_id}/download")
+async def download_failure_case_attachment(
+    case_id: int,
+    attachment_id: int,
+    _: User = Depends(require_permission("ic.read")),
+    db: AsyncSession = Depends(get_db),
+):
+    item = await db.get(ICFailureAnalysisAttachment, attachment_id)
+    if item is None or item.case_id != case_id:
+        raise HTTPException(404, "FA attachment not found")
+    root = Path(settings.attachment_storage_root).resolve()
+    path = (root / item.storage_key).resolve()
+    if path.parent != root or not path.is_file():
+        raise HTTPException(404, "FA attachment content is unavailable")
+    actual = hashlib.sha256(path.read_bytes()).hexdigest()
+    if actual != item.sha256:
+        raise HTTPException(409, "FA attachment integrity check failed")
+    return FileResponse(
+        path,
+        media_type=item.media_type,
+        filename=item.original_filename,
+        content_disposition_type="attachment",
+        headers={"X-Content-SHA256": item.sha256, "X-Content-Type-Options": "nosniff"},
+    )
