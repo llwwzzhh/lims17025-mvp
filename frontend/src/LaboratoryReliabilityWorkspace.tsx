@@ -1,0 +1,166 @@
+import { useEffect, useState } from 'react';
+import { api } from './api';
+
+type SampleOption = {id:number;sample_code:string;model:string;quantity:number;receipt_status:string;status:string};
+type ProductOption = {id:number;product_code:string;product_name:string;device_family:string};
+type EquipmentOption = {id:number;equipment_code:string;name:string;status:string;calibration_due_at:string|null;maintenance_due_at:string|null};
+type MethodOption = {id:number;document_code:string;title:string;current_version:string;status:string;document_type:string};
+type SpecOption = {specification_revision:string;status:string};
+type Study = {id:number;study_number:string;sample_id:number;product_id:number;sample_quantity:number;test_standard:string;test_type:string;stress_conditions:Record<string,unknown>;planned_duration_hours:number;planned_observation_hours:number[];specification_revision:string;equipment_id:number;method_document_id:number;method_version:string;status:string;started_at:string|null;completed_at:string|null};
+type Observation = {id:number;unit_identifier:string;observation_time_hours:number;result:string;measurements:Record<string,unknown>;notes:string|null;observed_at:string;measurement_time_basis:string;import_batch_id:number|null;source_file_row:number|null;recorded_by:number};
+type ImportBatch = {id:number;original_filename:string;sha256:string;row_count:number;valid_count:number;invalid_count:number;status:string;imported_at:string;committed_at:string|null};
+type StudyDetail = {study:Study;observations:Observation[];import_batches:ImportBatch[]};
+type Preview = {id:number;study_id:number;original_filename:string;sha256:string;row_count:number;valid_count:number;invalid_count:number;status:string;rows:Array<{source_row:number;unit_identifier:string;observation_time_hours:number|null;result:string|null;measurements:Record<string,unknown>;errors:string[]}>};
+
+export default function LaboratoryReliabilityWorkspace({token,canManage,canExecute}:{token:string;canManage:boolean;canExecute:boolean}){
+  const [samples,setSamples]=useState<SampleOption[]>([]);
+  const [products,setProducts]=useState<ProductOption[]>([]);
+  const [equipment,setEquipment]=useState<EquipmentOption[]>([]);
+  const [methods,setMethods]=useState<MethodOption[]>([]);
+  const [studies,setStudies]=useState<Study[]>([]);
+  const [detail,setDetail]=useState<StudyDetail|null>(null);
+  const [selectedStudyId,setSelectedStudyId]=useState('');
+  const [sampleId,setSampleId]=useState('');
+  const [productId,setProductId]=useState('');
+  const [spec,setSpec]=useState<SpecOption|null>(null);
+  const [equipmentId,setEquipmentId]=useState('');
+  const [methodId,setMethodId]=useState('');
+  const [studyNumber,setStudyNumber]=useState('');
+  const [testStandard,setTestStandard]=useState('IEC 60749');
+  const [testType,setTestType]=useState('temperature_cycle');
+  const [quantity,setQuantity]=useState('3');
+  const [duration,setDuration]=useState('1000');
+  const [schedule,setSchedule]=useState('[0, 168, 500, 1000]');
+  const [stress,setStress]=useState('{"low_temperature_c":-40,"high_temperature_c":125,"cycles":500}');
+  const [file,setFile]=useState<File|null>(null);
+  const [mapping,setMapping]=useState('{"unit_identifier":"unit_identifier","observation_time_hours":"observation_time_hours","result":"result","measurements":"measurements","notes":"notes","observed_at":"observed_at"}');
+  const [preview,setPreview]=useState<Preview|null>(null);
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');
+
+  async function loadStudies(){
+    const rows=await api<Study[]>('/api/laboratory/reliability/studies',token);
+    setStudies(rows);
+    if(selectedStudyId){
+      const current=rows.find(x=>String(x.id)===selectedStudyId);
+      if(!current)setSelectedStudyId('');
+    }
+  }
+  async function loadDetail(id:string){
+    if(!id){setDetail(null);return;}
+    setDetail(await api<StudyDetail>('/api/laboratory/reliability/studies/'+id,token));
+  }
+  useEffect(()=>{
+    Promise.all([
+      api<SampleOption[]>('/api/samples',token),
+      api<ProductOption[]>('/api/ic/products',token),
+      api<EquipmentOption[]>('/api/equipment',token),
+      api<MethodOption[]>('/api/documents',token),
+      api<Study[]>('/api/laboratory/reliability/studies',token),
+    ]).then(([s,p,e,m,r])=>{
+      setSamples(s);setProducts(p.filter(x=>x.device_family.toLowerCase().includes('opto')));
+      setEquipment(e);setMethods(m.filter(x=>x.status==='active'));setStudies(r);
+    }).catch(e=>setError(e instanceof Error?e.message:'加载可靠性试验资源失败'));
+  },[token]);
+  useEffect(()=>{
+    if(!productId){setSpec(null);return;}
+    api<SpecOption>('/api/ic/optocouplers/'+productId+'/specification',token)
+      .then(setSpec).catch(e=>{setSpec(null);setError(e instanceof Error?e.message:'读取产品批准规格失败');});
+  },[token,productId]);
+  useEffect(()=>{void loadDetail(selectedStudyId).catch(e=>setError(e instanceof Error?e.message:'加载可靠性试验详情失败'));},[token,selectedStudyId]);
+  async function createStudy(event:React.FormEvent){
+    event.preventDefault();setBusy(true);setError('');
+    try{
+      const planned=JSON.parse(schedule);
+      const conditions=JSON.parse(stress);
+      if(!Array.isArray(planned)||!planned.length)throw new Error('观察时间点必须是 JSON 数组');
+      if(!spec||spec.status!=='approved')throw new Error('必须先选择已批准的产品规格');
+      const item=await api<Study>('/api/laboratory/reliability/studies',token,{method:'POST',body:JSON.stringify({
+        study_number:studyNumber,sample_id:Number(sampleId),product_id:Number(productId),sample_quantity:Number(quantity),
+        test_standard:testStandard,test_type:testType,stress_conditions:conditions,planned_duration_hours:Number(duration),
+        planned_observation_hours:planned,specification_revision:spec.specification_revision,
+        equipment_id:Number(equipmentId),method_document_id:Number(methodId),
+        method_version:methods.find(x=>String(x.id)===methodId)?.current_version,
+      })});
+      setStudies(await api<Study[]>('/api/laboratory/reliability/studies',token));
+      setSelectedStudyId(String(item.id));setStudyNumber('');
+    }catch(e){setError(e instanceof Error?e.message:'创建可靠性试验失败');}
+    finally{setBusy(false);}
+  }
+  async function action(path:string){
+    setBusy(true);setError('');
+    try{
+      await api('/api/laboratory/reliability/'+path,token,{method:'POST'});
+      await loadStudies();
+      if(selectedStudyId)await loadDetail(selectedStudyId);
+    }catch(e){setError(e instanceof Error?e.message:'操作失败');}
+    finally{setBusy(false);}
+  }
+  async function previewImport(event:React.FormEvent){
+    event.preventDefault();
+    if(!file||!selectedStudyId)return;
+    setBusy(true);setError('');setPreview(null);
+    try{
+      const form=new FormData();form.append('file',file);form.append('column_mapping',mapping||'{}');
+      const response=await fetch((import.meta.env.VITE_API_BASE??'')+'/api/laboratory/reliability/studies/'+selectedStudyId+'/imports/preview',{
+        method:'POST',headers:{Authorization:'Bearer '+token},body:form,
+      });
+      const body=await response.json().catch(()=>({}));
+      if(!response.ok)throw new Error(body.detail??'可靠性文件预览失败');
+      setPreview(body as Preview);
+    }catch(e){setError(e instanceof Error?e.message:'可靠性文件预览失败');}
+    finally{setBusy(false);}
+  }
+  async function commitImport(){
+    if(!preview)return;
+    setBusy(true);setError('');
+    try{
+      await api('/api/laboratory/reliability/imports/'+preview.id+'/commit',token,{method:'POST'});
+      setPreview(null);setFile(null);await loadDetail(selectedStudyId);
+    }catch(e){setError(e instanceof Error?e.message:'确认导入失败');}
+    finally{setBusy(false);}
+  }
+  const selected=studies.find(x=>String(x.id)===selectedStudyId);
+  return <div className="dashboard-grid">
+    {error&&<div className="error-banner wide" role="alert">{error}<button onClick={()=>setError('')}>关闭</button></div>}
+    <article className="panel wide">
+      <div className="panel-head"><div><h2>客户样品可靠性试验计划</h2><p>独立实验室任务，不使用生产批次作为客户样品；先建立受控方案，再启动试验</p></div></div>
+      <form className="form-grid" onSubmit={createStudy}>
+        <label>试验编号<input required minLength={3} value={studyNumber} onChange={e=>setStudyNumber(e.target.value)} placeholder="REL-2026-001"/></label>
+        <label>客户送检样品<select required value={sampleId} onChange={e=>{setSampleId(e.target.value);const item=samples.find(x=>String(x.id)===e.target.value);setQuantity(String(item?.quantity??1));const match=products.find(x=>x.product_code.toLowerCase()===item?.model.toLowerCase()||x.product_name.toLowerCase()===item?.model.toLowerCase());setProductId(match?String(match.id):'');}}><option value="">选择已验收样品</option>{samples.filter(x=>x.receipt_status==='accepted'&&['accepted_for_testing','in_testing'].includes(x.status)).map(x=><option key={x.id} value={x.id}>#{x.id} · {x.sample_code} · {x.model} · {x.quantity}颗</option>)}</select></label>
+        <label>光耦产品目录<select required value={productId} onChange={e=>setProductId(e.target.value)}><option value="">选择产品型号</option>{products.map(x=><option key={x.id} value={x.id}>{x.product_code} · {x.product_name}</option>)}</select></label>
+        <label>试验样品数量<input type="number" min="1" max={samples.find(x=>String(x.id)===sampleId)?.quantity??1} value={quantity} onChange={e=>setQuantity(e.target.value)} required/></label>
+        <label>试验标准<input required value={testStandard} onChange={e=>setTestStandard(e.target.value)}/></label>
+        <label>可靠性项目<select value={testType} onChange={e=>setTestType(e.target.value)}>{[['high_temperature_storage','高温贮存'],['high_temperature_operating','高温工作'],['temperature_cycle','温度循环'],['thermal_shock','热冲击'],['damp_heat','湿热'],['humidity_bias','湿热偏压'],['life_test','寿命试验'],['other','其他']].map(([v,n])=><option key={v} value={v}>{n}</option>)}</select></label>
+        <label>计划总时长（小时）<input type="number" min="0.1" step="0.1" required value={duration} onChange={e=>setDuration(e.target.value)}/></label>
+        <label>观察时间点 JSON<input required value={schedule} onChange={e=>setSchedule(e.target.value)}/><small className="muted">例如 [0,168,500,1000]</small></label>
+        <label className="wide">应力条件 JSON<textarea rows={2} required value={stress} onChange={e=>setStress(e.target.value)}/></label>
+        <label>试验设备<select required value={equipmentId} onChange={e=>setEquipmentId(e.target.value)}><option value="">选择设备</option>{equipment.map(x=><option key={x.id} value={x.id}>{x.equipment_code} · {x.name} · {x.status}</option>)}</select></label>
+        <label>受控试验方法<select required value={methodId} onChange={e=>setMethodId(e.target.value)}><option value="">选择有效方法</option>{methods.map(x=><option key={x.id} value={x.id}>{x.document_code} · {x.title} · v{x.current_version}</option>)}</select></label>
+        <p className="muted wide">规格版本：{spec?.specification_revision??'请选择产品读取已批准规格'}（{spec?.status??'未加载'}）</p>
+        <button className="primary" type="submit" disabled={!canManage||busy||!sampleId||!productId||!equipmentId||!methodId||spec?.status!=='approved'}>创建可靠性试验计划</button>
+      </form>
+      {!canManage&&<p className="muted">当前账号没有可靠性试验计划管理权限。</p>}
+    </article>
+    <article className="panel wide">
+      <div className="panel-head"><div><h2>可靠性试验任务</h2><p>查看计划、进度、异常和数据导入记录</p></div><button className="secondary" onClick={()=>void loadStudies().catch(e=>setError(e.message))}>刷新任务</button></div>
+      <div className="table-wrap"><table><thead><tr><th>编号</th><th>样品 ID</th><th>试验类型</th><th>标准</th><th>数量</th><th>观察点</th><th>状态</th><th>操作</th></tr></thead><tbody>{studies.map(x=><tr key={x.id}><td>{x.study_number}</td><td>{x.sample_id}</td><td>{x.test_type}</td><td>{x.test_standard}</td><td>{x.sample_quantity}</td><td>{x.planned_observation_hours.join(', ')}</td><td>{x.status}</td><td><button className="secondary" onClick={()=>setSelectedStudyId(String(x.id))}>详情</button></td></tr>)}</tbody></table></div>
+      {selected&&<div className="stack">
+        <h3>试验详情：{selected.study_number}</h3>
+        <p className="muted">客户样品 #{selected.sample_id} · 规格 {selected.specification_revision} · 设备 #{selected.equipment_id} · 方法 #{selected.method_document_id} v{selected.method_version}</p>
+        {selected.status==='planned'&&canExecute&&<button className="primary" disabled={busy} onClick={()=>void action('studies/'+selected.id+'/start')}>启动试验</button>}
+        {selected.status==='in_progress'&&<button className="secondary" disabled={busy} onClick={()=>void action('studies/'+selected.id+'/complete')}>完成试验（检查全部观察点）</button>}
+        {detail&&<><h4>观察记录与时间节点</h4><div className="table-wrap"><table><thead><tr><th>单颗编号</th><th>时间点(h)</th><th>判定</th><th>测量数据</th><th>导入批次</th><th>源文件行</th><th>记录时间</th></tr></thead><tbody>{detail.observations.map(x=><tr key={x.id}><td>{x.unit_identifier}</td><td>{x.observation_time_hours}</td><td>{x.result.toUpperCase()}</td><td><code>{JSON.stringify(x.measurements)}</code></td><td>{x.import_batch_id??'人工记录'}</td><td>{x.source_file_row??'—'}</td><td>{new Date(x.observed_at).toLocaleString()}</td></tr>)}</tbody></table></div>
+        <h4>测试系统文件导入（CSV / XLSX / XLS）</h4>
+        {selected.status==='in_progress'&&canExecute&&<form className="form-grid" onSubmit={previewImport}>
+          <label className="wide">选择可靠性测试系统导出文件<input type="file" accept=".csv,.xlsx,.xls" required onChange={e=>{setFile(e.target.files?.[0]??null);setPreview(null);}}/><small className="muted">原始文件会保留并计算 SHA-256；预览校验通过后才能提交。</small></label>
+          <label className="wide">列标题映射 JSON<textarea rows={2} value={mapping} onChange={e=>setMapping(e.target.value)}/><small className="muted">必需字段：unit_identifier、observation_time_hours、result；可选字段：measurements（JSON）、notes、observed_at（带时区 ISO 8601）。</small></label>
+          <button className="primary" type="submit" disabled={busy||!file}>预览并校验文件</button>
+        </form>}
+        {preview&&<div className="stack"><p>文件：{preview.original_filename} · {preview.valid_count}/{preview.row_count} 行有效 · SHA-256：{preview.sha256}</p><div className="table-wrap"><table><thead><tr><th>源行</th><th>单颗</th><th>时间点(h)</th><th>判定</th><th>测量数据</th><th>校验</th></tr></thead><tbody>{preview.rows.map((x,i)=><tr key={i}><td>{x.source_row}</td><td>{x.unit_identifier}</td><td>{x.observation_time_hours??'—'}</td><td>{x.result??'—'}</td><td><code>{JSON.stringify(x.measurements)}</code></td><td>{x.errors.join('；')||'通过'}</td></tr>)}</tbody></table></div><button className="primary" disabled={busy||preview.invalid_count>0||preview.valid_count!==preview.row_count} onClick={()=>void commitImport()}>确认导入 {preview.valid_count} 条观察记录</button></div>}
+        <h4>原始导入批次</h4><ul>{detail.import_batches.map(x=><li key={x.id}>#{x.id} · {x.original_filename} · {x.valid_count}/{x.row_count} · {x.status} · SHA-256 {x.sha256}</li>)}</ul>
+        </>}
+      </div>}
+    </article>
+  </div>;
+}
