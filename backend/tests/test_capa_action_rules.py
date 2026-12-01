@@ -12,6 +12,7 @@ from app.api.quality import (
     _safe_nc_evidence_name,
     _validate_capa_due_date_extension,
     _check_capa_extension_reviewer,
+    _validate_capa_evidence_scope,
 )
 
 
@@ -127,6 +128,12 @@ class CAPAActionWorkflowTests(unittest.TestCase):
                     action_proposed_by=3, actor_id=actor_id,
                 )
             self.assertEqual(ctx.exception.status_code, 403)
+
+    def test_capa_evidence_must_belong_to_same_nonconformity(self):
+        _validate_capa_evidence_scope(action_nonconformity_id=12, evidence_nonconformity_id=12)
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_capa_evidence_scope(action_nonconformity_id=12, evidence_nonconformity_id=99)
+        self.assertEqual(ctx.exception.status_code, 422)
 
     def test_nonconformity_timeline_event_is_append_only_record_with_actor_and_details(self):
         class Collector:
