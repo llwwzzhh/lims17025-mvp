@@ -19,6 +19,7 @@ POST_BASELINE_TABLES = {
     "laboratory_confidentiality_records",
     "sample_receipt_inspections",
     "sample_custody_transfers",
+    "sample_aliquots",
     "personnel_authorizations",
     "equipment_calibrations",
     "equipment_checks",
