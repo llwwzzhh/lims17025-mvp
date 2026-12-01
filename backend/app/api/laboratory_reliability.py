@@ -606,6 +606,7 @@ async def get_laboratory_reliability_schedule(
 async def _find_reliability_observation_nonconformity(
     db: AsyncSession,
     observation: LaboratoryReliabilityObservation,
+    actor_user_id: int | None = None,
 ) -> Nonconformity | None:
     nc = await db.scalar(select(Nonconformity).where(
         Nonconformity.laboratory_reliability_observation_id == observation.id
@@ -619,6 +620,13 @@ async def _find_reliability_observation_nonconformity(
     if nc is not None:
         nc.laboratory_reliability_observation_id = observation.id
         await db.flush()
+        if actor_user_id is not None:
+            await write_audit(
+                db, actor_user_id=actor_user_id,
+                action="laboratory.reliability.nonconformity.legacy_link",
+                entity_type="nonconformity", entity_id=str(nc.id),
+                details={"observation_id": observation.id, "nc_code": nc.nc_code},
+            )
         return nc
     return None
 
@@ -632,7 +640,7 @@ async def _get_or_create_reliability_observation_nonconformity(
     source: str = "laboratory_reliability_observation",
     detail: str | None = None,
 ) -> Nonconformity:
-    existing = await _find_reliability_observation_nonconformity(db, observation)
+    existing = await _find_reliability_observation_nonconformity(db, observation, actor.id)
     if existing is not None:
         return existing
     description = (
@@ -1335,7 +1343,7 @@ async def approve_reliability_observation_correction(
         )
         correction.nonconformity_id = nc.id
     elif correction.field_name != "notes":
-        linked_nc = await _find_reliability_observation_nonconformity(db, source_observation)
+        linked_nc = await _find_reliability_observation_nonconformity(db, source_observation, actor.id)
         correction.nonconformity_id = linked_nc.id if linked_nc else None
     correction.impact_assessment_status = _initial_correction_impact_status(correction.field_name)
     correction.status = "approved"
@@ -1382,7 +1390,7 @@ async def assess_reliability_correction_impact(
     study = await db.get(LaboratoryReliabilityStudy, observation.study_id)
     if study is None or study.id != report.study_id:
         raise HTTPException(409, "观察记录与报告不属于同一可靠性试验")
-    linked_nc = await _find_reliability_observation_nonconformity(db, observation)
+    linked_nc = await _find_reliability_observation_nonconformity(db, observation, actor.id)
     _validate_correction_impact_decision(
         decision=payload.decision,
         has_nonconformity=linked_nc is not None,
