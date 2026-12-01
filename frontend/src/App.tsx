@@ -188,6 +188,7 @@ type ReliabilityStudyRow = { id: number; study_number: string; product_id: numbe
 type ReliabilityScheduleRow = { unit_identifier: string; observation_time_hours: number; status: 'recorded' | 'due' | 'upcoming'; result?: string | null; observation_id?: number | null; observed_at?: string | null };
 type ReliabilitySchedule = { study_id: number; elapsed_hours: number; sample_quantity: number; observed_unit_count: number; unassigned_sample_count: number; missing_due_count: number; checkpoints: ReliabilityScheduleRow[] };
 type ReliabilityReportRow = { id: number; report_code: string; version: number; study_id: number; status: string; content: { study?: { study_number?: string }; summary?: { sample_count?: number; observation_count?: number; pass_count?: number; fail_count?: number; invalid_count?: number } }; created_by: number; technical_reviewed_by?: number | null; approved_by?: number | null; created_at: string; revision_reason?: string | null; supersedes_report_id?: number | null };
+type ControlledMethodOption = { id: number; document_code: string; title: string; document_type: string; current_version: string; status: string };
 type PackageInspectionRow = { id: number; product_id: number; lot_id: number; unit_identifier: string; package_type: string; inspection_item: string; result: string; defect_code?: string | null; method_document_id?: number | null; method_version?: string | null; equipment_id?: number | null; nonconformity_id?: number | null; inspected_at: string; disposition: string };
 type FailureCaseRow = { id: number; case_number: string; product_id: number; lot_id?: number | null; unit_identifier: string; failure_symptom: string; failure_mode?: string | null; root_cause?: string | null; corrective_action?: string | null; status: string };
 type FAEventRow = { id: number; event_type: string; event_data: Record<string, unknown>; actor_user_id: number; created_at: string };
@@ -211,6 +212,8 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
   const [reliabilityReportForm, setReliabilityReportForm] = useState({study_id:'',report_code:''});
   const [faCases, setFaCases] = useState<FailureCaseRow[]>([]);
   const [packageInspections, setPackageInspections] = useState<PackageInspectionRow[]>([]);
+  const [packageMethods, setPackageMethods] = useState<ControlledMethodOption[]>([]);
+  const [packageEquipment, setPackageEquipment] = useState<Equipment[]>([]);
   const [packageForm, setPackageForm] = useState({product_id:'',lot_id:'',unit_identifier:'',package_type:'DIP-4',inspection_item:'外观检查',result:'pass',defect_code:'',evidence_reference:'',inspection_data:'{}',method_document_id:'',method_version:'',equipment_id:''});
   const [faEvents, setFaEvents] = useState<FAEventRow[]>([]);
   const [faAttachments, setFaAttachments] = useState<FAAttachmentRow[]>([]);
@@ -244,6 +247,9 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
     ]);
     setProducts(results[0].filter(x => x.device_family.toLowerCase().includes("opto"))); setLots(results[1]); setRecords(results[2]); setStatistics(results[3]); setIssueStatistics(results[4]); setStudies(results[5]); setFaCases(results[6]);
     setPackageInspections(await api<PackageInspectionRow[]>('/api/ic/quality/package-inspections', token).catch(() => []));
+    const methodRows = await api<ControlledMethodOption[]>('/api/documents', token).catch(() => []);
+    setPackageMethods(methodRows.filter(x => x.status === 'approved' && /method|procedure|test/i.test(x.document_type + ' ' + x.document_code)));
+    setPackageEquipment(await api<Equipment[]>('/api/equipment', token).catch(() => []));
     const reliabilityReportRows = await api<ReliabilityReportRow[]>('/api/ic/quality/reliability-reports', token).catch(() => []);
     setReliabilityReports(reliabilityReportRows);
     const ncRows = await api<Nonconformity[]>('/api/nonconformities', token).catch(() => []);
@@ -758,9 +764,9 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
           <label>检查结果<select value={packageForm.result} onChange={e=>setPackageForm({...packageForm,result:e.target.value})}><option value="pass">PASS</option><option value="fail">FAIL</option><option value="conditional">条件接收</option><option value="not_applicable">不适用</option></select></label>
           <label>缺陷代码<input value={packageForm.defect_code} onChange={e=>setPackageForm({...packageForm,defect_code:e.target.value})}/></label>
           <label>证据引用<input value={packageForm.evidence_reference} onChange={e=>setPackageForm({...packageForm,evidence_reference:e.target.value})}/></label>
-          <label>受控方法文件 ID<input type="number" value={packageForm.method_document_id} onChange={e=>setPackageForm({...packageForm,method_document_id:e.target.value})}/></label>
-          <label>方法版本<input value={packageForm.method_version} onChange={e=>setPackageForm({...packageForm,method_version:e.target.value})}/></label>
-          <label>设备 ID（可选）<input type="number" value={packageForm.equipment_id} onChange={e=>setPackageForm({...packageForm,equipment_id:e.target.value})}/></label>
+          <label>受控方法<select value={packageForm.method_document_id} onChange={e=>{const doc=packageMethods.find(x=>x.id===Number(e.target.value));setPackageForm({...packageForm,method_document_id:e.target.value,method_version:doc?.current_version??''});}}><option value="">请选择已批准方法</option>{packageMethods.map(x=><option key={x.id} value={x.id}>{x.document_code} · {x.title} · v{x.current_version}</option>)}</select></label>
+          <label>方法版本<input readOnly value={packageForm.method_version} placeholder="选择方法后自动带入"/></label>
+          <label>检查设备（可选）<select value={packageForm.equipment_id} onChange={e=>setPackageForm({...packageForm,equipment_id:e.target.value})}><option value="">不使用设备 / 手工检查</option>{packageEquipment.filter(x=>x.status==='available' || x.status==='in_use').map(x=><option key={x.id} value={x.id}>{x.equipment_code} · {x.name} · {label(x.status)}</option>)}</select></label>
           <label className="wide">检查数据（JSON）<textarea rows={3} value={packageForm.inspection_data} onChange={e=>setPackageForm({...packageForm,inspection_data:e.target.value})} placeholder='例如 {"lead_coplanarity_um":12.5,"visual":"pass"}'/></label>
         </div>
         <button className="primary" disabled={!canExecute || busy || !packageForm.unit_identifier.trim() || !packageForm.inspection_item.trim() || !packageForm.product_id || !packageForm.lot_id || !packageForm.method_document_id || !packageForm.method_version.trim()} onClick={createPackageInspection}>保存封装检查记录</button>
