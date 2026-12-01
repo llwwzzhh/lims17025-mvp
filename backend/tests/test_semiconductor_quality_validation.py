@@ -18,6 +18,8 @@ from app.api.semiconductor_quality import (
     _ALLOWED_FA_UPLOADS,
     _safe_attachment_name,
     ReliabilityReportCreate,
+    ReliabilityReportRevisionCreate,
+    _validate_reliability_report_revision,
     _validate_reliability_report_technical_review,
     _validate_reliability_report_approval,
 )
@@ -38,6 +40,22 @@ class SemiconductorQualityValidationTests(unittest.TestCase):
         self.assertEqual(ReliabilityReportCreate(report_code="  REL-REPORT-001  ").report_code, "REL-REPORT-001")
         with self.assertRaises(ValidationError):
             ReliabilityReportCreate(report_code="   ")
+
+    def test_reliability_report_revision_requires_reason(self):
+        self.assertEqual(
+            ReliabilityReportRevisionCreate(revision_reason="  Corrected test condition  ").revision_reason,
+            "Corrected test condition",
+        )
+        for reason in ("", "   ", "bad"):
+            with self.subTest(reason=reason), self.assertRaises(ValidationError):
+                ReliabilityReportRevisionCreate(revision_reason=reason)
+
+    def test_reliability_report_revision_requires_latest_approved_version(self):
+        _validate_reliability_report_revision(status="approved", is_latest=True)
+        for status, latest in (("draft", True), ("technical_reviewed", True), ("approved", False)):
+            with self.subTest(status=status, latest=latest), self.assertRaises(HTTPException) as ctx:
+                _validate_reliability_report_revision(status=status, is_latest=latest)
+            self.assertEqual(ctx.exception.status_code, 409)
 
     def test_reliability_report_author_cannot_review_own_report(self):
         with self.assertRaises(HTTPException) as ctx:
