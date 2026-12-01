@@ -205,6 +205,33 @@ def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
         ("TOPPADDING", (0,0), (-1,-1), 4), ("BOTTOMPADDING", (0,0), (-1,-1), 4),
     ]))
     content_flow.extend([result_table, Spacer(1, 5*mm), Paragraph(escape(str(content.get("disclaimer", ""))), body_style)])
+    correction_history = content.get("correction_history") or []
+    if correction_history:
+        content_flow.extend([Spacer(1, 5*mm), Paragraph("报告更正与版本追溯", heading_style)])
+        correction_rows = [[Paragraph(escape(value), body_style) for value in [
+            "更正申请", "客户异议", "原始记录", "原值 → 更正值", "更正依据 / 证据", "独立审核人 / 时间"
+        ]]]
+        for correction in correction_history:
+            correction_rows.append([Paragraph(escape(str(value if value is not None else "—")), body_style) for value in [
+                correction.get("correction_request_id", ""),
+                correction.get("complaint_id", ""),
+                correction.get("test_record_id", ""),
+                f'{correction.get("original_measured_value", "—")} → {correction.get("corrected_measured_value", "—")}',
+                f'{correction.get("reason", "")} / {correction.get("evidence_reference", "")}',
+                f'{correction.get("reviewed_by", "—")} / {correction.get("reviewed_at", "—")}',
+            ]])
+        correction_table = Table(correction_rows, repeatRows=1, colWidths=[23*mm, 20*mm, 20*mm, 28*mm, 90*mm, 55*mm])
+        correction_table.setStyle(TableStyle([
+            ("FONTNAME", (0,0), (-1,-1), "STSong-Light"),
+            ("BACKGROUND", (0,0), (-1,0), colors.lightgrey),
+            ("GRID", (0,0), (-1,-1), 0.35, colors.grey),
+            ("VALIGN", (0,0), (-1,-1), "TOP"),
+            ("LEFTPADDING", (0,0), (-1,-1), 4),
+            ("RIGHTPADDING", (0,0), (-1,-1), 4),
+            ("TOPPADDING", (0,0), (-1,-1), 4),
+            ("BOTTOMPADDING", (0,0), (-1,-1), 4),
+        ]))
+        content_flow.append(correction_table)
     doc.build(content_flow)
     return buffer.getvalue()
 
@@ -438,6 +465,9 @@ async def create_report_revision(
         "reason": correction.reason,
         "approved_by": correction.reviewed_by,
         "approved_at": correction.reviewed_at.isoformat() if correction.reviewed_at else None,
+        "evidence_reference": correction.evidence_reference,
+        "review_notes": correction.review_notes,
+        "corrected_measured_value": measured_value,
         "complaint_id": complaint.id,
         "original_measured_value": correction.previous_values.get("measured_value"),
     }
@@ -448,6 +478,10 @@ async def create_report_revision(
         "complaint_id": complaint.id,
         "test_record_id": correction.test_record_id,
         "reason": correction.reason,
+        "evidence_reference": correction.evidence_reference,
+        "review_notes": correction.review_notes,
+        "original_measured_value": correction.previous_values.get("measured_value"),
+        "corrected_measured_value": measured_value,
         "reviewed_by": correction.reviewed_by,
         "reviewed_at": correction.reviewed_at.isoformat() if correction.reviewed_at else None,
     }]
