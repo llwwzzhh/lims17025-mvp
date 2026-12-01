@@ -9,7 +9,9 @@ from app.api.quality import (
     _check_capa_implementation,
     _check_capa_verification,
     _append_nonconformity_event,
-    _safe_nc_evidence_name,\n    _validate_capa_due_date_extension,\n    _check_capa_extension_reviewer,
+    _safe_nc_evidence_name,
+    _validate_capa_due_date_extension,
+    _check_capa_extension_reviewer,
 )
 
 
