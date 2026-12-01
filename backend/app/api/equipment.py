@@ -138,6 +138,14 @@ class CalibrationImpactAssessmentReview(BaseModel):
             raise ValueError("Independent review notes are required")
         return value
 
+
+def _validate_impact_assessment_review(*, status: str, created_by: int, actor_id: int) -> None:
+    if status != "pending":
+        raise HTTPException(409, "Only pending impact assessments can be reviewed")
+    if created_by == actor_id:
+        raise HTTPException(403, "The assessment author cannot independently review the same assessment")
+
+
 def _as_utc(value: datetime | None) -> datetime | None:
     if value is None:
         return None
@@ -541,10 +549,7 @@ async def review_calibration_impact_assessment(
     item = await db.get(EquipmentCalibrationImpactAssessment, assessment_id)
     if item is None:
         raise HTTPException(404, "Calibration impact assessment not found")
-    if item.status != "pending":
-        raise HTTPException(409, "Only pending impact assessments can be reviewed")
-    if item.created_by == actor.id:
-        raise HTTPException(403, "The assessment author cannot independently review the same assessment")
+    _validate_impact_assessment_review(status=item.status, created_by=item.created_by, actor_id=actor.id)
     item.disposition = payload.disposition
     item.review_notes = payload.review_notes
     item.status = "reviewed"
