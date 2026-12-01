@@ -22,7 +22,7 @@ export async function api<T>(path: string, token: string, init: RequestInit = {}
 export type User = { id: number; username: string; full_name: string; is_active: boolean; roles: string[]; permissions: string[] };
 export type Customer = { id: number; customer_code: string; name: string; contact_name?: string | null; email?: string | null; phone?: string | null; address?: string | null; created_at: string };
 export type Contract = { id: number; contract_code: string; customer_id: number; scope: string; review_status: string; review_notes?: string | null; review_checklist?: Record<string, boolean>; created_by?: number; created_at: string };
-export type Sample = { id: number; sample_code: string; customer_id: number; contract_id: number; model: string; quantity: number; receipt_status: string; status: string; received_at: string };
+export type Sample = { id: number; sample_code: string; customer_id: number; contract_id: number; model: string; quantity: number; receipt_status: string; current_location?: string | null; status: string; received_at: string };
 export type Task = { id: number; task_code: string; sample_id: number; template_id: number; status: string; assigned_to?: number | null; created_at: string };
 export type Equipment = { id: number; equipment_code: string; name: string; status: string; calibration_due_at?: string | null };
 export type Template = { id: number; template_code: string; name: string; test_type: string; is_active: boolean };
@@ -37,10 +37,17 @@ export type Nonconformity = {
 };
 
 export const statusLabel: Record<string, string> = {
-  pending: '待评审', accepted: '已通过', rejected: '已拒绝', needs_clarification: '需澄清', received: '已接收',
+  pending: '待评审', accepted: '已通过', conditional: '条件接受', quarantined: '隔离待处理', rejected: '已拒收', accepted_for_testing: '已接收可检测', custody_transfer_dispatched: '已发出待交接', custody_transfer_accepted: '交接已确认', custody_transfer_rejected: '交接被拒绝', rejected: '已拒绝', needs_clarification: '需澄清', received: '已接收',
   planned: '待执行', in_progress: '进行中', completed: '已完成', reviewed: '已审核', technical_reviewed: '技术审核通过', approved: '已批准', draft: '草稿',
   open: '开放', investigating: '调查中', action_pending: '待采取措施', effectiveness_check: '效果确认', closed: '已关闭',
   available: '可用', in_use: '使用中', out_of_service: '停用', retired: '退役',
 };
 
 export function label(value: string): string { return statusLabel[value] ?? value; }
+
+export type SampleCustodyTransfer = {
+  id: number; sample_id: number; from_location: string; to_location: string;
+  sender_user_id: number; recipient_user_id: number; status: string;
+  dispatch_condition: string; received_condition?: string | null;
+  decision_notes?: string | null; confirmed_at?: string | null; created_at: string;
+};
