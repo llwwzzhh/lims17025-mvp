@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { api, type Contract, type Customer, type Equipment, type Nonconformity, type RawData, type Report, type Sample, type Task, type Template, type User, type SampleCustodyTransfer, type SampleCustodian, type SampleAliquot, type SamplePreparationMethod, label } from './api';
+import { api, type Contract, type Customer, type Equipment, type Nonconformity, type RawData, type Report, type Sample, type Task, type Template, type User, type SampleCustodyTransfer, type SampleCustodian, type SampleAliquot, type SamplePreparationMethod, type LaboratoryCapability, label } from './api';
 
 type Section = 'overview' | 'customers' | 'contracts' | 'samples' | 'tasks' | 'equipment' | 'reports' | 'quality' | 'impartiality' | 'confidentiality' | 'capabilities' | 'optocouplers';
 type LoginResponse = { access_token: string; token_type: string };
@@ -1186,7 +1186,7 @@ function SampleReceiptWorkspace({ token, canManage, samples, userId, onReviewed 
   const [transfers, setTransfers] = useState<SampleCustodyTransfer[]>([]);
   const [custodians, setCustodians] = useState<SampleCustodian[]>([]);
   const [aliquots, setAliquots] = useState<SampleAliquot[]>([]);
-  const [prepMethods, setPrepMethods] = useState<ControlledMethodOption[]>([]);
+  const [prepMethods, setPrepMethods] = useState<SamplePreparationMethod[]>([]);
   const [aliquotCode, setAliquotCode] = useState('');
   const [aliquotQuantity, setAliquotQuantity] = useState('1');
   const [aliquotPurpose, setAliquotPurpose] = useState('');
