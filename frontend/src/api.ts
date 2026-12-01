@@ -53,3 +53,10 @@ export type SampleCustodyTransfer = {
 };
 
 export type SampleCustodian = { id: number; username: string; full_name: string };
+
+export type SampleAliquot = {
+  id: number; sample_id: number; aliquot_code: string; quantity: number; unit: string;
+  purpose: string; preparation_method_document_id: number; preparation_method_version: string;
+  preparation_condition: string; storage_location: string; status: string; prepared_by: number;
+  prepared_at: string; approved_by?: number | null; approved_at?: string | null;
+};
