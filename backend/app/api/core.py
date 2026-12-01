@@ -175,7 +175,7 @@ async def create_sample_custody_transfer(
     actor: Annotated[User, Depends(require_permission("samples.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    sample = await db.get(Sample, sample_id)
+    sample = await db.scalar(select(Sample).where(Sample.id == sample_id).with_for_update())
     if sample is None:
         raise HTTPException(404, "Sample not found")
     if sample.receipt_status != "accepted" or sample.status in {"rejected", "quarantined", "destroyed", "returned"}:
@@ -225,7 +225,7 @@ async def confirm_sample_custody_transfer(
     actor: Annotated[User, Depends(require_permission("samples.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    sample = await db.get(Sample, sample_id)
+    sample = await db.scalar(select(Sample).where(Sample.id == sample_id).with_for_update())
     item = await db.get(SampleCustodyTransfer, transfer_id)
     if sample is None or item is None or item.sample_id != sample_id:
         raise HTTPException(404, "Sample custody transfer not found")
