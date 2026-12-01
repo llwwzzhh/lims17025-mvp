@@ -123,7 +123,7 @@ function App() {
         {section === 'reports' && <DataTable columns={['报告编号', '任务 ID', '版本', '状态', '创建时间']} rows={reports.map(x => [x.report_code, String(x.task_id), `v${x.version}`, label(x.status), new Date(x.created_at).toLocaleDateString()])} empty="暂无报告" />}
         {section === 'impartiality' && <ImpartialityWorkspace token={token} canManage={can('laboratory.impartiality.manage')} canReview={can('laboratory.impartiality.review')} />}
         {section === 'confidentiality' && <ConfidentialityWorkspace token={token} canManage={can('laboratory.confidentiality.manage')} canReview={can('laboratory.confidentiality.review')} />}
-        {section === 'sampleOptoTests' && <LaboratoryOptocouplerTestWorkspace token={token} canExecute={can('laboratory.opto_tests.execute')} userId={user.id} canReadReport={can('reports.read')} canCreateReport={can('reports.create')} canReviewReport={can('reports.review')} canApproveReport={can('reports.approve')} />}
+        {section === 'sampleOptoTests' && <LaboratoryOptocouplerTestWorkspace token={token} canExecute={can('laboratory.opto_tests.execute')} userId={user.id} canReadReport={can('reports.read')} canCreateReport={can('reports.create')} canReviewReport={can('reports.review')} canApproveReport={can('reports.approve')} canDeliverReport={can('reports.deliver')} />}
         {section === 'scope' && <LaboratoryTechnicalScopeWorkspace token={token} canManage={can('laboratory.scope.manage')} canApprove={can('laboratory.scope.approve')} />}
         {section === 'complaints' && <LaboratoryComplaintWorkspace token={token} customers={customers} samples={samples} userId={user.id} canManage={can('laboratory.complaints.manage')} canInvestigate={can('laboratory.complaints.investigate')} canReview={can('laboratory.complaints.review')} canClose={can('laboratory.complaints.close')} />}
         {section === 'optocouplers' && <OptocouplerWorkspace token={token} canManage={can('ic.manage')} canExecute={can('ic.execute')} canApproveSpec={can('ic.specifications.approve')} canManageQuality={can('nonconformities.manage')} canCreateReport={can('reports.create')} canReviewReport={can('reports.review')} canApproveReport={can('reports.approve')} />}
@@ -1663,14 +1663,16 @@ type LabMethodOption = {id:number;document_code:string;title:string;current_vers
 type LabOptoSpecification = {specification_revision:string;status:string;acceptance_limits:Record<string,{lower?:number|null;upper?:number|null;unit:string}>;required_test_parameters:string[]};
 
 type LabOptoReport = {id:number;report_code:string;version:number;sample_id:number;status:string;content:Record<string,any>;created_by:number;technical_reviewed_by:number|null;approved_by:number|null;revision_reason:string|null;created_at:string};
+type LabOptoDelivery = {id:number;report_id:number;channel:string;recipient_name:string;recipient_email:string|null;delivered_at:string;evidence_reference:string;notes:string|null;delivered_by:number};
 
-function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadReport,canCreateReport,canReviewReport,canApproveReport}:{token:string;canExecute:boolean;userId:number;canReadReport:boolean;canCreateReport:boolean;canReviewReport:boolean;canApproveReport:boolean}){
+function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadReport,canCreateReport,canReviewReport,canApproveReport,canDeliverReport}:{token:string;canExecute:boolean;userId:number;canReadReport:boolean;canCreateReport:boolean;canReviewReport:boolean;canApproveReport:boolean;canDeliverReport:boolean}){
   const [samples,setSamples]=useState<LabSampleOption[]>([]);
   const [products,setProducts]=useState<LabProductOption[]>([]);
   const [equipment,setEquipment]=useState<LabEquipmentOption[]>([]);
   const [methods,setMethods]=useState<LabMethodOption[]>([]);
   const [records,setRecords]=useState<LaboratoryOptocouplerTestRecord[]>([]);
   const [reports,setReports]=useState<LabOptoReport[]>([]);
+  const [deliveries,setDeliveries]=useState<Record<number,LabOptoDelivery[]>>({});
   const [reportCode,setReportCode]=useState('');
   const [sampleId,setSampleId]=useState('');
   const [productId,setProductId]=useState('');
@@ -1687,7 +1689,7 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
   const selectedLimit=spec?.acceptance_limits?.[parameter];
   const selectedMethod=methods.find(x=>String(x.id)===methodId);
   async function loadRecords(id:string){setRecords(id?await api<LaboratoryOptocouplerTestRecord[]>('/api/laboratory/optocoupler-tests?sample_id='+id,token):[]);}
-  async function loadReports(id:string){if(!canReadReport){setReports([]);return;}setReports(id?await api<LabOptoReport[]>('/api/laboratory/optocoupler-tests/reports?sample_id='+id,token):[]);}
+  async function loadReports(id:string){if(!canReadReport){setReports([]);setDeliveries({});return;}const items=id?await api<LabOptoReport[]>('/api/laboratory/optocoupler-tests/reports?sample_id='+id,token):[];setReports(items);const history:Record<number,LabOptoDelivery[]>={};await Promise.all(items.map(async item=>{try{history[item.id]=await api<LabOptoDelivery[]>('/api/laboratory/optocoupler-tests/reports/'+item.id+'/deliveries',token);}catch{history[item.id]=[];}}));setDeliveries(history);}
   async function downloadReportPdf(id:number,code:string,version:number){setBusy(true);setError('');try{const response=await fetch((import.meta.env.VITE_API_BASE??'')+'/api/laboratory/optocoupler-tests/reports/'+id+'/pdf',{headers:{Authorization:'Bearer '+token}});if(!response.ok){const body=await response.json().catch(()=>({}));throw new Error(body.detail??'下载报告 PDF 失败');}const blob=await response.blob();const url=URL.createObjectURL(blob);const anchor=document.createElement('a');anchor.href=url;anchor.download=code+'-v'+version+'.pdf';document.body.appendChild(anchor);anchor.click();anchor.remove();URL.revokeObjectURL(url);}catch(e){setError(e instanceof Error?e.message:'下载报告 PDF 失败');}finally{setBusy(false);}}
   async function loadSpec(id:string){
     setSpec(null);setParameter('CTR');
@@ -1771,7 +1773,24 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
         {report.status==='technical_review' && canReviewReport && report.created_by!==userId && <button className="secondary" disabled={busy} onClick={async()=>{const notes=window.prompt('填写技术审核依据、检查内容和结论');if(!notes?.trim())return;setBusy(true);setError('');try{await api<LabOptoReport>('/api/laboratory/optocoupler-tests/reports/'+report.id+'/technical-review',token,{method:'POST',body:JSON.stringify({decision:'accepted',notes:notes.trim()})});await loadReports(sampleId);}catch(e){setError(e instanceof Error?e.message:'技术审核失败');}finally{setBusy(false);}}}>技术审核通过</button>}
         {report.status==='technically_reviewed' && canApproveReport && report.created_by!==userId && report.technical_reviewed_by!==userId && <button className="primary" disabled={busy} onClick={async()=>{if(!window.confirm('确认批准该客户样品检测报告？'))return;setBusy(true);setError('');try{await api<LabOptoReport>('/api/laboratory/optocoupler-tests/reports/'+report.id+'/approve',token,{method:'POST'});await loadReports(sampleId);}catch(e){setError(e instanceof Error?e.message:'批准报告失败');}finally{setBusy(false);}}}>批准正式报告</button>}
         {report.status==='approved' && canReadReport && <button className="secondary" disabled={busy} onClick={()=>void downloadReportPdf(report.id,report.report_code,report.version)}>下载正式 PDF</button>}
+        {report.status==='approved' && canDeliverReport && <button className="primary" disabled={busy} onClick={async()=>{
+          const recipient=window.prompt('填写客户接收人/部门');if(!recipient?.trim())return;
+          const channel=window.prompt('交付方式：email / portal / physical','portal');if(!channel?.trim())return;
+          const email=channel.trim().toLowerCase()==='email'?window.prompt('填写接收邮箱'):null;
+          if(channel.trim().toLowerCase()==='email'&&!email?.trim())return;
+          const evidence=window.prompt('填写交付凭证编号或可追溯位置（必填）');if(!evidence?.trim())return;
+          const notes=window.prompt('交付备注（可选）')??'';
+          setBusy(true);setError('');
+          try{await api<LabOptoDelivery>('/api/laboratory/optocoupler-tests/reports/'+report.id+'/deliveries',token,{method:'POST',body:JSON.stringify({recipient_name:recipient.trim(),channel:channel.trim().toLowerCase(),recipient_email:email?.trim()||null,evidence_reference:evidence.trim(),notes:notes.trim()||null})});await loadReports(sampleId);}
+          catch(e){setError(e instanceof Error?e.message:'登记报告交付失败');}
+          finally{setBusy(false);}
+        }}>登记客户交付</button>}
+
         {report.status==='approved' && canCreateReport && <button className="secondary" disabled={busy} onClick={async()=>{const reason=window.prompt('填写报告修订原因，必须说明修订内容及依据');if(!reason?.trim())return;setBusy(true);setError('');try{await api<LabOptoReport>('/api/laboratory/optocoupler-tests/reports/'+report.id+'/revisions',token,{method:'POST',body:JSON.stringify({reason:reason.trim()})});await loadReports(sampleId);}catch(e){setError(e instanceof Error?e.message:'创建报告修订版本失败');}finally{setBusy(false);}}}>创建修订版本</button>}
+      </div>)}
+      {reports.filter(report=>(deliveries[report.id]??[]).length>0).map(report=><div className="wide" key={'delivery-'+report.id}>
+        <h3>{report.report_code} v{report.version} · 客户交付记录</h3>
+        <DataTable columns={['交付时间','方式','接收人','邮箱','凭证/位置','登记人']} rows={(deliveries[report.id]??[]).map(item=>[new Date(item.delivered_at).toLocaleString(),({email:'邮件',portal:'客户门户',physical:'纸质/现场'} as Record<string,string>)[item.channel]??item.channel,item.recipient_name,item.recipient_email??'—',item.evidence_reference,String(item.delivered_by)])} empty="暂无交付记录"/>
       </div>)}
       {!canCreateReport&&!canReviewReport&&!canApproveReport&&<p className="muted">当前账号没有报告编制、技术审核或批准权限。</p>}
     </article>
