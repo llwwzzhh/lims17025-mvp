@@ -10,6 +10,7 @@ from app.api.laboratory_reliability import (
     _finite_tree,
     _parse_reliability_rows,
     ReliabilityReportDecision,
+    ReliabilityReportRevisionRequest,
     _build_reliability_report_pdf,
     ReliabilityReportDeliveryCreate,
 )
@@ -77,6 +78,12 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
         self.assertEqual(payload.decision, "accepted")
         with self.assertRaises(ValueError):
             ReliabilityReportDecision(decision="accepted", notes=" ")
+
+    def test_reliability_report_revision_requires_meaningful_reason(self):
+        payload = ReliabilityReportRevisionRequest(reason="更正报告中的试验条件描述并补充客户确认依据")
+        self.assertIn("试验条件", payload.reason)
+        with self.assertRaises(ValueError):
+            ReliabilityReportRevisionRequest(reason="修订")
 
     def test_unapproved_reliability_report_cannot_be_exported_as_formal_pdf(self):
         report = SimpleNamespace(status="draft", content={}, snapshot_sha256="")
