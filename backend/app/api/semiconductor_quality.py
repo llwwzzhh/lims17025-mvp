@@ -1276,6 +1276,7 @@ async def download_reliability_report_pdf(
 
 class PackageInspectionReportCreate(BaseModel):
     report_code: str = Field(min_length=3, max_length=80)
+    lot_id: int = Field(gt=0)
 
     @field_validator("report_code")
     @classmethod
@@ -1319,9 +1320,170 @@ async def create_package_inspection_report(
     duplicate = await db.scalar(select(ICPackageInspectionReport.id).where(ICPackageInspectionReport.report_code == payload.report_code))
     if duplicate is not None:
         raise HTTPException(409, "Package inspection report code already exists")
+    lot = await db.get(ICLot, payload.lot_id)
+    if lot is None:
+        raise HTTPException(404, "Lot not found")
     inspections = list((await db.scalars(
-        select(ICPackageInspection).where(ICPackageInspection.lot_id == (
-            select(ICLot.id).where(ICLot.id == ICLot.id).limit(1).scalar_subquery()
-        )).limit(0)
-    )).all()) if False else []
-    raise HTTPException(501, "Package inspection report snapshot endpoint is being initialized")
+        select(ICPackageInspection).where(ICPackageInspection.lot_id == lot.id)
+        .order_by(ICPackageInspection.inspected_at, ICPackageInspection.id)
+    )).all())
+    if not inspections:
+        raise HTTPException(409, "No package inspection records exist for this lot")
+    product = await db.get(ICProduct, lot.product_id)
+    profile_ids = {row.profile_id for row in inspections if row.profile_id is not None}
+    method_ids = {row.method_document_id for row in inspections}
+    equipment_ids = {row.equipment_id for row in inspections if row.equipment_id is not None}
+    profiles = {key: await db.get(ICPackageInspectionProfile, key) for key in profile_ids}
+    methods = {key: await db.get(ControlledDocument, key) for key in method_ids}
+    equipment = {key: await db.get(Equipment, key) for key in equipment_ids}
+    snapshot = {
+        "captured_at": datetime.now(timezone.utc).isoformat(),
+        "product": {
+            "id": product.id, "product_code": product.product_code,
+            "product_name": product.product_name, "device_family": product.device_family,
+            "package_type": product.package_type,
+        },
+        "lot": {"id": lot.id, "lot_number": lot.lot_number, "quantity": lot.quantity, "status_at_report": lot.status},
+        "summary": {
+            "total": len(inspections),
+            "pass": sum(row.result == "pass" for row in inspections),
+            "fail": sum(row.result == "fail" for row in inspections),
+            "conditional": sum(row.result == "conditional" for row in inspections),
+            "not_applicable": sum(row.result == "not_applicable" for row in inspections),
+        },
+        "profiles": [{
+            "id": profile.id, "profile_code": profile.profile_code, "revision": profile.revision,
+            "package_type": profile.package_type, "inspection_items": profile.inspection_items,
+            "change_reason": profile.change_reason, "approved_by": profile.approved_by,
+            "approved_at": profile.approved_at.isoformat() if profile.approved_at else None,
+        } for profile in profiles.values() if profile is not None],
+        "inspections": [{
+            "id": row.id, "unit_identifier": row.unit_identifier, "package_type": row.package_type,
+            "inspection_item": row.inspection_item, "result": row.result, "disposition": row.disposition,
+            "defect_code": row.defect_code, "evidence_reference": row.evidence_reference,
+            "inspection_data": row.inspection_data, "profile_id": row.profile_id,
+            "method_document_id": row.method_document_id,
+            "method_code": getattr(methods.get(row.method_document_id), "document_code", None),
+            "method_version": row.method_version, "equipment_id": row.equipment_id,
+            "equipment_code": getattr(equipment.get(row.equipment_id), "equipment_code", None),
+            "inspected_by": row.inspected_by, "inspected_at": row.inspected_at.isoformat(),
+        } for row in inspections],
+    }
+    item = ICPackageInspectionReport(
+        report_code=payload.report_code, version=1, lot_id=lot.id,
+        status="draft", content=snapshot, created_by=actor.id,
+    )
+    db.add(item)
+    await db.flush()
+    await write_audit(db, actor_user_id=actor.id, action="ic.package.report.create",
+        entity_type="ic_package_inspection_report", entity_id=str(item.id),
+        details={"report_code": item.report_code, "lot_id": lot.id, "inspection_count": len(inspections)})
+    await db.commit()
+    await db.refresh(item)
+    return _package_report_view(item)
+
+
+@router.get("/package-inspection-reports")
+async def list_package_inspection_reports(
+    _: Annotated[User, Depends(require_permission("reports.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    rows = list((await db.scalars(select(ICPackageInspectionReport)
+        .order_by(ICPackageInspectionReport.created_at.desc(), ICPackageInspectionReport.id.desc()).limit(500))).all())
+    return [_package_report_view(row) for row in rows]
+
+
+@router.post("/package-inspection-reports/{report_id}/technical-review")
+async def technical_review_package_inspection_report(
+    report_id: int,
+    actor: Annotated[User, Depends(require_permission("reports.review"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    item = await db.get(ICPackageInspectionReport, report_id)
+    if item is None:
+        raise HTTPException(404, "Package inspection report not found")
+    _validate_package_report_technical_review(status=item.status, created_by=item.created_by, actor_id=actor.id)
+    item.status, item.technical_reviewed_by, item.technical_reviewed_at = "technical_reviewed", actor.id, datetime.now(timezone.utc)
+    await write_audit(db, actor_user_id=actor.id, action="ic.package.report.technical_review",
+        entity_type="ic_package_inspection_report", entity_id=str(item.id))
+    await db.commit()
+    await db.refresh(item)
+    return _package_report_view(item)
+
+
+@router.post("/package-inspection-reports/{report_id}/approve")
+async def approve_package_inspection_report(
+    report_id: int,
+    actor: Annotated[User, Depends(require_permission("reports.approve"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    item = await db.get(ICPackageInspectionReport, report_id)
+    if item is None:
+        raise HTTPException(404, "Package inspection report not found")
+    _validate_package_report_approval(status=item.status, created_by=item.created_by,
+        technical_reviewed_by=item.technical_reviewed_by, actor_id=actor.id)
+    item.status, item.approved_by, item.approved_at = "approved", actor.id, datetime.now(timezone.utc)
+    await write_audit(db, actor_user_id=actor.id, action="ic.package.report.approve",
+        entity_type="ic_package_inspection_report", entity_id=str(item.id))
+    await db.commit()
+    await db.refresh(item)
+    return _package_report_view(item)
+
+
+@router.get("/package-inspection-reports/{report_id}/pdf")
+async def download_package_inspection_report_pdf(
+    report_id: int,
+    actor: Annotated[User, Depends(require_permission("reports.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    from xml.sax.saxutils import escape
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+    from reportlab.lib.units import mm
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+    item = await db.get(ICPackageInspectionReport, report_id)
+    if item is None:
+        raise HTTPException(404, "Package inspection report not found")
+    if item.status != "approved":
+        raise HTTPException(409, "Only finally approved package reports may be exported")
+    pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
+    styles = getSampleStyleSheet()
+    title = ParagraphStyle("PackageTitle", parent=styles["Title"], fontName="STSong-Light", fontSize=16, leading=21)
+    body = ParagraphStyle("PackageBody", parent=styles["BodyText"], fontName="STSong-Light", fontSize=7, leading=9)
+    heading = ParagraphStyle("PackageHeading", parent=styles["Heading2"], fontName="STSong-Light", fontSize=10, leading=13)
+    data = item.content
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(buffer, pagesize=landscape(A4), rightMargin=10*mm, leftMargin=10*mm, topMargin=10*mm, bottomMargin=10*mm)
+    story = [Paragraph("光电耦合器封装检查报告", title),
+        Paragraph(f"报告编号：{escape(item.report_code)}　版本：v{item.version}　批次：{escape(str(data.get('lot', {}).get('lot_number', '')))}", body),
+        Spacer(1, 4*mm), Paragraph("一、产品与批次信息", heading)]
+    product, lot, summary = data.get("product", {}), data.get("lot", {}), data.get("summary", {})
+    info = [["产品型号", product.get("product_code", ""), "产品名称", product.get("product_name", "")],
+        ["封装类型", product.get("package_type", ""), "批次数量", str(lot.get("quantity", ""))],
+        ["报告时批次状态", lot.get("status_at_report", ""), "检查记录数", str(summary.get("total", 0))],
+        ["PASS / FAIL", f"{summary.get('pass', 0)} / {summary.get('fail', 0)}", "其他", f"{summary.get('conditional', 0)} / {summary.get('not_applicable', 0)}"]]
+    table = Table([[Paragraph(escape(str(v)), body) for v in row] for row in info], colWidths=[25*mm, 70*mm, 25*mm, 130*mm])
+    table.setStyle(TableStyle([("GRID",(0,0),(-1,-1),0.3,colors.grey),("VALIGN",(0,0),(-1,-1),"TOP")]))
+    story += [table, Spacer(1, 3*mm), Paragraph("二、封装检查明细", heading)]
+    rows = [["单颗编号", "封装类型", "检查项目", "结果", "处置", "缺陷代码", "检查数据", "方法/版本", "设备"]]
+    for row in data.get("inspections", []):
+        vals = [row.get("unit_identifier", ""), row.get("package_type", ""), row.get("inspection_item", ""),
+            row.get("result", ""), row.get("disposition", ""), row.get("defect_code") or "",
+            str(row.get("inspection_data", {})), f"{row.get('method_code') or row.get('method_document_id')} / {row.get('method_version')}",
+            row.get("equipment_code") or "手工检查"]
+        rows.append([Paragraph(escape(str(v)), body) for v in vals])
+    detail = Table(rows, repeatRows=1, colWidths=[23*mm, 20*mm, 30*mm, 13*mm, 17*mm, 20*mm, 70*mm, 32*mm, 25*mm])
+    detail.setStyle(TableStyle([("GRID",(0,0),(-1,-1),0.25,colors.grey),("BACKGROUND",(0,0),(-1,0),colors.lightgrey),("VALIGN",(0,0),(-1,-1),"TOP")]))
+    story += [detail, Spacer(1, 3*mm), Paragraph("三、审批记录", heading),
+        Paragraph(f"编制人 ID：{item.created_by}　技术审核人 ID：{item.technical_reviewed_by}　最终批准人 ID：{item.approved_by}", body)]
+    doc.build(story)
+    await write_audit(db, actor_user_id=actor.id, action="ic.package.report.pdf_export",
+        entity_type="ic_package_inspection_report", entity_id=str(item.id),
+        details={"report_code": item.report_code, "version": item.version})
+    await db.commit()
+    return Response(content=buffer.getvalue(), media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{item.report_code}-v{item.version}.pdf"'})
