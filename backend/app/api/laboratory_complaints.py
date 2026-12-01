@@ -1,5 +1,6 @@
 """Independent laboratory customer complaint and appeal workflow."""
 from datetime import datetime, timezone
+import json
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -434,7 +435,25 @@ async def reopen_complaint(
         closed_by=item.closed_by, actor_id=actor.id,
     )
     old = item.status
-    # Preserve the closed cycle in the immutable event/audit history; clear active-cycle data.
+    # Store the complete closed-cycle snapshot in the append-only event before resetting active fields.
+    previous_cycle = {
+        "assigned_to": item.assigned_to,
+        "investigation_summary": item.investigation_summary,
+        "root_cause": item.root_cause,
+        "corrective_action": item.corrective_action,
+        "proposed_response": item.proposed_response,
+        "response_reviewed_by": item.response_reviewed_by,
+        "response_reviewed_at": item.response_reviewed_at.isoformat() if item.response_reviewed_at else None,
+        "response_review_notes": item.response_review_notes,
+        "response_sent_by": item.response_sent_by,
+        "response_sent_at": item.response_sent_at.isoformat() if item.response_sent_at else None,
+        "response_delivery_method": item.response_delivery_method,
+        "response_evidence_reference": item.response_evidence_reference,
+        "closure_notes": item.closure_notes,
+        "closed_by": item.closed_by,
+        "closed_at": item.closed_at.isoformat() if item.closed_at else None,
+    }
+    reopen_event_notes = json.dumps({"reason": payload.reason, "previous_closed_cycle": previous_cycle}, ensure_ascii=False)
     item.status = "received"
     item.assigned_to = None
     item.investigation_summary = None
@@ -451,7 +470,7 @@ async def reopen_complaint(
     item.closure_notes = None
     item.closed_by = None
     item.closed_at = None
-    await _event(db, item, actor.id, "reopened", old, payload.reason)
+    await _event(db, item, actor.id, "reopened", old, reopen_event_notes)
     await db.commit()
     await db.refresh(item)
     return item
