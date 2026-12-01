@@ -37,7 +37,6 @@ router = APIRouter(prefix="/api/laboratory/optocoupler-tests/imports", tags=["in
 MAX_FILE_SIZE = 20 * 1024 * 1024
 MAX_ROWS = 5000
 ALLOWED_FORMATS = {".csv", ".xlsx", ".xls"}
-ALLOWED_MAPPING_FIELDS = {"unit_identifier", "parameter_code", "measured_value", "unit", "raw_readings", "test_conditions"} | CONDITION_FIELDS
 DEFAULT_MAPPING = {
     "unit_identifier": "unit_identifier",
     "parameter_code": "parameter_code",
@@ -51,6 +50,7 @@ CONDITION_FIELDS = {
     "input_current_ma", "supply_voltage_v", "load_resistance_ohm", "humidity_percent",
 }
 
+ALLOWED_MAPPING_FIELDS = {"unit_identifier", "parameter_code", "measured_value", "unit", "raw_readings", "test_conditions"} | CONDITION_FIELDS
 
 def _normalize_header(value: Any) -> str:
     return " ".join(str(value or "").strip().casefold().replace("_", " ").split())
