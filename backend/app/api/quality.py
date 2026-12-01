@@ -345,9 +345,11 @@ async def update_nonconformity(nc_id: int, payload: NonconformityUpdate, actor: 
 
 
 
-def _check_capa_closure(action_statuses: list[str]) -> None:
-    if action_statuses and any(value != "verified" for value in action_statuses):
-        raise HTTPException(409, "All linked CAPA actions must be independently verified before closing the nonconformity")
+def _check_capa_closure(actions: list[tuple[int, str, int | None]]) -> None:
+    verified_followups = {supersedes_id for _, state, supersedes_id in actions if state == "verified" and supersedes_id is not None}
+    for action_id, state, _ in actions:
+        if state != "verified" and not (state == "ineffective" and action_id in verified_followups):
+            raise HTTPException(409, "All CAPA actions must be independently verified; ineffective actions require a verified follow-up")
 
 
 def _check_capa_approval(*, status_value: str, proposed_by: int, owner_id: int, actor_id: int) -> None:
@@ -380,6 +382,10 @@ async def create_capa_action(nc_id: int, payload: CAPAActionCreate, actor: Annot
         raise HTTPException(409, "Closed nonconformities cannot receive new CAPA actions")
     if payload.owner_id == actor.id:
         raise HTTPException(422, "CAPA proposer cannot assign the action to themselves")
+    if payload.supersedes_action_id is not None:
+        previous = await db.get(CAPAAction, payload.supersedes_action_id)
+        if previous is None or previous.nonconformity_id != nc.id or previous.status != "ineffective":
+            raise HTTPException(422, "A follow-up action must reference an ineffective action from the same nonconformity")
     if await db.get(User, payload.owner_id) is None:
         raise HTTPException(422, "CAPA action owner does not exist")
     item = CAPAAction(nonconformity_id=nc.id, **payload.model_dump(), proposed_by=actor.id)
