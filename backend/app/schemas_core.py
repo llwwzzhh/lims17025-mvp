@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class ORMModel(BaseModel):
@@ -41,8 +41,13 @@ CONTRACT_REVIEW_CHECKS = (
 
 class ContractReview(BaseModel):
     status: str = Field(pattern="^(accepted|rejected|needs_clarification)$")
-    notes: str | None = None
+    notes: str = Field(min_length=1, max_length=4000)
     checklist: dict[str, bool] = Field(default_factory=dict)
+
+    @field_validator("notes", mode="before")
+    @classmethod
+    def trim_review_notes(cls, value):
+        return value.strip() if isinstance(value, str) else value
 
     @model_validator(mode="after")
     def validate_checklist(self):
