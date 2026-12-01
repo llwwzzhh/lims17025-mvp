@@ -1,0 +1,96 @@
+import unittest
+from fastapi import HTTPException
+from pydantic import ValidationError
+
+from app.api.laboratory_opto_reports import (
+    ReportDeliveryCreate, ReportSupersessionNoticeCreate,
+    check_replacement_delivery, check_supersession_notice,
+)
+
+
+class OptocouplerReportReplacementTests(unittest.TestCase):
+    def test_revised_report_delivery_must_link_to_predecessor_delivery(self):
+        with self.assertRaises(HTTPException) as ctx:
+            check_replacement_delivery(
+                report_status="approved", supersedes_report_id=10, replaces_delivery_id=None,
+                predecessor_delivery_report_id=None, old_recipient_name=None,
+                new_recipient_name="Customer QA", old_recipient_email=None,
+                new_recipient_email=None, already_replaced=False,
+            )
+        self.assertEqual(ctx.exception.status_code, 422)
+
+    def test_replacement_delivery_must_match_original_recipient(self):
+        args = dict(report_status="approved", supersedes_report_id=10, replaces_delivery_id=20,
+                    predecessor_delivery_report_id=10, old_recipient_name="Customer QA",
+                    old_recipient_email="qa@example.com", new_recipient_email="other@example.com",
+                    already_replaced=False)
+        with self.assertRaises(HTTPException) as ctx:
+            check_replacement_delivery(**args, new_recipient_name="Customer QA")
+        self.assertEqual(ctx.exception.status_code, 422)
+        with self.assertRaises(HTTPException) as ctx:
+            check_replacement_delivery(**{**args, "new_recipient_email":"qa@example.com"},
+                                       new_recipient_name="Another Recipient")
+        self.assertEqual(ctx.exception.status_code, 422)
+
+    def test_replacement_delivery_is_one_to_one_and_only_for_approved_report(self):
+        args = dict(report_status="approved", supersedes_report_id=10, replaces_delivery_id=20,
+                    predecessor_delivery_report_id=10, old_recipient_name="Customer QA",
+                    new_recipient_name="customer qa", old_recipient_email="QA@example.com",
+                    new_recipient_email="qa@example.com", already_replaced=True)
+        with self.assertRaises(HTTPException) as ctx:
+            check_replacement_delivery(**args)
+        self.assertEqual(ctx.exception.status_code, 409)
+        with self.assertRaises(HTTPException) as ctx:
+            check_replacement_delivery(**{**args, "already_replaced":False, "report_status":"draft"})
+        self.assertEqual(ctx.exception.status_code, 409)
+
+    def test_initial_report_cannot_claim_to_replace_another_delivery(self):
+        with self.assertRaises(HTTPException) as ctx:
+            check_replacement_delivery(
+                report_status="approved", supersedes_report_id=None, replaces_delivery_id=20,
+                predecessor_delivery_report_id=10, old_recipient_name="Customer QA",
+                new_recipient_name="Customer QA", old_recipient_email=None,
+                new_recipient_email=None, already_replaced=False,
+            )
+        self.assertEqual(ctx.exception.status_code, 422)
+
+    def test_customer_notice_requires_approved_replacement_and_matching_deliveries(self):
+        args = dict(original_status="superseded", replacement_status="approved",
+                    original_report_id=10, replacement_predecessor_id=10,
+                    original_report_code="OPTO-001", replacement_report_code="OPTO-001",
+                    original_delivery_report_id=10, replacement_delivery_exists=True,
+                    notice_exists=False)
+        check_supersession_notice(**args)
+        for changes, status in [
+            ({"replacement_status":"draft"}, 409),
+            ({"replacement_predecessor_id":9}, 422),
+            ({"replacement_report_code":"OPTO-OTHER"}, 422),
+            ({"original_delivery_report_id":11}, 422),
+            ({"replacement_delivery_exists":False}, 409),
+            ({"notice_exists":True}, 409),
+        ]:
+            with self.subTest(changes=changes):
+                with self.assertRaises(HTTPException) as ctx:
+                    check_supersession_notice(**{**args, **changes})
+                self.assertEqual(ctx.exception.status_code, status)
+
+    def test_delivery_and_notice_payloads_require_traceable_fields(self):
+        delivery = ReportDeliveryCreate(
+            channel="portal", recipient_name="Customer QA",
+            evidence_reference="PORTAL-ACK-2026-001", replaces_delivery_id=20,
+        )
+        self.assertEqual(delivery.replaces_delivery_id, 20)
+        notice = ReportSupersessionNoticeCreate(
+            replacement_report_id=11, original_delivery_id=20,
+            channel="email", evidence_reference="EMAIL-OUT-2026-009",
+        )
+        self.assertEqual(notice.channel, "email")
+        with self.assertRaises(ValidationError):
+            ReportSupersessionNoticeCreate(
+                replacement_report_id=11, original_delivery_id=20,
+                channel="fax", evidence_reference="NOTICE-001",
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
