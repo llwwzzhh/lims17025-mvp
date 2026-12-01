@@ -1,0 +1,219 @@
+"""Input validation tests for semiconductor reliability and FA workflows."""
+import unittest
+from types import SimpleNamespace
+
+from fastapi import HTTPException
+
+from pydantic import ValidationError
+
+from app.api.semiconductor_quality import (
+    ElectricalMeasurementCreate,
+    FailureCaseUpdate,
+    FailureCaseEvidenceCreate,
+    PackageInspectionCreate,
+    ReliabilityObservationCreate,
+    ReliabilityStudyCreate,
+    _apply_reliability_failure_hold,
+    _validate_failure_case_closure,
+    _ALLOWED_FA_UPLOADS,
+    _safe_attachment_name,
+    ReliabilityReportCreate,
+    ReliabilityReportRevisionCreate,
+    _validate_reliability_report_revision,
+    _validate_reliability_report_technical_review,
+    _validate_reliability_report_approval,
+)
+
+
+class SemiconductorQualityValidationTests(unittest.TestCase):
+    def test_package_inspection_requires_trimmed_method_and_inspection_fields(self):
+        payload = PackageInspectionCreate(
+            product_id=1, lot_id=2, unit_identifier="  U001  ",
+            package_type=" DIP ", inspection_item=" Lead coplanarity ",
+            result="pass", method_document_id=3, method_version=" A.1 ",
+            inspection_data={"coplanarity_um": 12.5},
+        )
+        self.assertEqual(payload.unit_identifier, "U001")
+        self.assertEqual(payload.package_type, "DIP")
+        self.assertEqual(payload.inspection_item, "Lead coplanarity")
+        self.assertEqual(payload.method_version, "A.1")
+        for field in ("unit_identifier", "package_type", "inspection_item", "method_version"):
+            values = {
+                "product_id": 1, "lot_id": 2, "unit_identifier": "U001",
+                "package_type": "DIP", "inspection_item": "Visual",
+                "result": "pass", "method_document_id": 3, "method_version": "A",
+            }
+            values[field] = "   "
+            with self.subTest(field=field), self.assertRaises(ValidationError):
+                PackageInspectionCreate(**values)
+
+    def test_package_inspection_rejects_invalid_result_and_disposition(self):
+        base = dict(product_id=1, lot_id=2, unit_identifier="U001", package_type="DIP",
+                    inspection_item="Visual", method_document_id=3, method_version="A")
+        with self.assertRaises(ValidationError):
+            PackageInspectionCreate(**base, result="unknown")
+        with self.assertRaises(ValidationError):
+            PackageInspectionCreate(**base, result="fail", disposition="approved")
+
+    def test_fa_attachment_filename_and_binary_signatures(self):
+        self.assertEqual(_safe_attachment_name("micrograph.png"), "micrograph.png")
+        self.assertEqual(_safe_attachment_name("../bad" + chr(10) + "name.png"), "badname.png")
+        self.assertEqual(_safe_attachment_name("../nested/micrograph.png"), "micrograph.png")
+        with self.assertRaises(HTTPException):
+            _safe_attachment_name("   ")
+        self.assertEqual(_ALLOWED_FA_UPLOADS[".png"][1], bytes.fromhex("89504e470d0a1a0a"))
+        self.assertEqual(_ALLOWED_FA_UPLOADS[".jpg"][1], bytes.fromhex("ffd8ff"))
+        self.assertTrue(_ALLOWED_FA_UPLOADS[".pdf"][1].startswith(b"%PDF-"))
+
+    def test_reliability_report_code_is_trimmed_and_required(self):
+        self.assertEqual(ReliabilityReportCreate(report_code="  REL-REPORT-001  ").report_code, "REL-REPORT-001")
+        with self.assertRaises(ValidationError):
+            ReliabilityReportCreate(report_code="   ")
+
+    def test_reliability_report_revision_requires_reason(self):
+        self.assertEqual(
+            ReliabilityReportRevisionCreate(revision_reason="  Corrected test condition  ").revision_reason,
+            "Corrected test condition",
+        )
+        for reason in ("", "   ", "bad"):
+            with self.subTest(reason=reason), self.assertRaises(ValidationError):
+                ReliabilityReportRevisionCreate(revision_reason=reason)
+
+    def test_reliability_report_revision_requires_latest_approved_version(self):
+        _validate_reliability_report_revision(status="approved", is_latest=True)
+        for status, latest in (("draft", True), ("technical_reviewed", True), ("approved", False)):
+            with self.subTest(status=status, latest=latest), self.assertRaises(HTTPException) as ctx:
+                _validate_reliability_report_revision(status=status, is_latest=latest)
+            self.assertEqual(ctx.exception.status_code, 409)
+
+    def test_reliability_report_author_cannot_review_own_report(self):
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_reliability_report_technical_review(status="draft", created_by=7, actor_id=7)
+        self.assertEqual(ctx.exception.status_code, 403)
+
+    def test_reliability_report_review_requires_draft(self):
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_reliability_report_technical_review(status="approved", created_by=7, actor_id=8)
+        self.assertEqual(ctx.exception.status_code, 409)
+
+    def test_reliability_report_approval_requires_independent_three_roles(self):
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_reliability_report_approval(status="draft", created_by=7, technical_reviewed_by=None, actor_id=9)
+        self.assertEqual(ctx.exception.status_code, 409)
+        for actor_id in (7, 8):
+            with self.subTest(actor_id=actor_id), self.assertRaises(HTTPException) as ctx:
+                _validate_reliability_report_approval(status="technical_reviewed", created_by=7, technical_reviewed_by=8, actor_id=actor_id)
+            self.assertEqual(ctx.exception.status_code, 403)
+        _validate_reliability_report_approval(status="technical_reviewed", created_by=7, technical_reviewed_by=8, actor_id=9)
+
+
+    def test_reliability_duration_must_be_finite_and_positive(self):
+        base = dict(
+            study_number="REL-001", product_id=1, lot_id=1,
+            test_standard="controlled standard", test_type="temperature_cycle",
+            sample_quantity=3, stress_conditions={"temperature_c": 125},
+            planned_duration_hours=100, equipment_id=1,
+            method_document_id=1, method_version="A",
+        )
+        study = ReliabilityStudyCreate(**base)
+        self.assertEqual(study.planned_duration_hours, 100)
+        self.assertEqual(study.planned_observation_hours, [100.0])
+        scheduled = ReliabilityStudyCreate(**{**base, "planned_observation_hours": [24, 72, 100]})
+        self.assertEqual(scheduled.planned_observation_hours, [24.0, 72.0, 100.0])
+        for invalid_schedule in ([24, 24], [101], [float("nan")], [72, 24]):
+            with self.subTest(schedule=invalid_schedule), self.assertRaises(ValidationError):
+                ReliabilityStudyCreate(**{**base, "planned_observation_hours": invalid_schedule})
+        with self.assertRaises(ValidationError):
+            ReliabilityStudyCreate(**{**base, "stress_conditions": {}})
+        with self.assertRaises(ValidationError):
+            ReliabilityStudyCreate(**{key: value for key, value in base.items() if key != "equipment_id"})
+        for invalid in (0, -1, float("inf"), float("nan")):
+            with self.subTest(duration=invalid), self.assertRaises(ValidationError):
+                ReliabilityStudyCreate(**{**base, "planned_duration_hours": invalid})
+
+    def test_reliability_observation_rejects_nonfinite_time_and_invalid_result(self):
+        with self.assertRaises(ValidationError):
+            ReliabilityObservationCreate(observation_time_hours=float("nan"), unit_identifier="U1", result="pass")
+        with self.assertRaises(ValidationError):
+            ReliabilityObservationCreate(observation_time_hours=24, unit_identifier="U1", result="unknown")
+
+    def test_electrical_measurement_requires_approved_spec_revision_reference(self):
+        with self.assertRaises(ValidationError):
+            ElectricalMeasurementCreate(
+                product_id=1, unit_identifier="U1", parameter_code="CTR",
+                parameter_name="Current transfer ratio", measured_value=100,
+                unit="%", method_document_id=1, method_version="A",
+            )
+
+    def test_failed_package_inspection_cannot_be_accepted_without_quality_disposition(self):
+        base = dict(product_id=1, lot_id=1, unit_identifier="U1", package_type="DIP-4",
+                    inspection_item="visual", method_document_id=1, method_version="A", result="fail")
+        for disposition in ("accept", "use_as_is"):
+            with self.subTest(disposition=disposition), self.assertRaises(ValidationError):
+                PackageInspectionCreate(**base, disposition=disposition)
+        self.assertEqual(PackageInspectionCreate(**base).disposition, "pending")
+        self.assertEqual(PackageInspectionCreate(**base, disposition="rework").disposition, "rework")
+
+    def test_package_inspection_rejects_unknown_disposition(self):
+        with self.assertRaises(ValidationError):
+            PackageInspectionCreate(
+                product_id=1, lot_id=1, unit_identifier="U1", package_type="DIP-4",
+                inspection_item="visual", result="pass", disposition="ship",
+            )
+
+    def test_fa_evidence_requires_exactly_one_source_record(self):
+        with self.assertRaises(ValidationError):
+            FailureCaseEvidenceCreate(description="evidence without a source")
+        with self.assertRaises(ValidationError):
+            FailureCaseEvidenceCreate(document_version_id=1, raw_data_record_id=2, description="ambiguous sources")
+        valid = FailureCaseEvidenceCreate(reliability_observation_id=3, description="reliability observation")
+        self.assertEqual(valid.reliability_observation_id, 3)
+
+    def test_fa_update_is_partial(self):
+        self.assertEqual(FailureCaseUpdate(root_cause="bonding issue").model_dump(exclude_unset=True), {"root_cause": "bonding issue"})
+
+    def test_fa_update_rejects_blank_or_duplicate_evidence(self):
+        with self.assertRaises(ValidationError):
+            FailureCaseUpdate(root_cause="   ")
+        with self.assertRaises(ValidationError):
+            FailureCaseUpdate(evidence_references=["image-1", " image-1 "])
+
+    def test_fa_closure_requires_independent_approver(self):
+        case = SimpleNamespace(
+            status="open", created_by=7, failure_mode="open bond",
+            analysis_method="X-ray", root_cause="bond lift",
+            corrective_action="process correction",
+            evidence_references=["file:fa/photo-001"],
+        )
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_failure_case_closure(case, 7)
+        self.assertEqual(ctx.exception.status_code, 409)
+        _validate_failure_case_closure(case, 8, evidence_count=1)
+
+    def test_fa_closure_requires_complete_analysis_and_evidence(self):
+        case = SimpleNamespace(
+            status="open", created_by=7, failure_mode="open bond",
+            analysis_method=None, root_cause="bond lift",
+            corrective_action="process correction", evidence_references=[],
+        )
+        with self.assertRaises(HTTPException):
+            _validate_failure_case_closure(case, 8, evidence_count=1)
+
+    def test_reliability_failure_places_lot_on_hold_and_preserves_existing_hold(self):
+        lot = SimpleNamespace(
+            status="in_testing", hold_previous_status=None, hold_reason=None,
+            hold_nc_id=None, held_by=None, held_at=None,
+        )
+        nc = SimpleNamespace(id=123, nc_code="REL-NC-00000001")
+        self.assertTrue(_apply_reliability_failure_hold(lot=lot, nonconformity=nc, actor_id=11, held_at=object()))
+        self.assertEqual(lot.status, "hold")
+        self.assertEqual(lot.hold_previous_status, "in_testing")
+        self.assertEqual(lot.hold_nc_id, 123)
+        original_reason = lot.hold_reason
+        self.assertFalse(_apply_reliability_failure_hold(lot=lot, nonconformity=nc, actor_id=12, held_at=object()))
+        self.assertEqual(lot.hold_reason, original_reason)
+        self.assertEqual(lot.held_by, 11)
+
+
+if __name__ == "__main__":
+    unittest.main()
