@@ -10,7 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
-from app.models.core import Equipment, EquipmentCalibration, EquipmentCheck, EquipmentMaintenance
+from app.models.core import Equipment, EquipmentCalibration, EquipmentCheck, EquipmentMaintenance, Sample
+from app.models.optocoupler import LaboratoryOptocouplerTestRecord
 from app.models.identity import User
 
 router = APIRouter(prefix="/api/equipment", tags=["equipment lifecycle"])
@@ -226,6 +227,88 @@ async def return_equipment_to_service(
     await db.commit()
     await db.refresh(equipment)
     return {"equipment_id": equipment.id, "status": equipment.status, "returned_at": now, "reason": payload.reason.strip()}
+
+
+def _calibration_impact_query(*, equipment_id: int, start_at: datetime | None, end_at: datetime):
+    """Find customer-sample observations in the potentially affected calibration interval."""
+    query = (
+        select(
+            LaboratoryOptocouplerTestRecord,
+            Sample.sample_code.label("sample_code"),
+            Sample.model.label("sample_model"),
+        )
+        .join(Sample, Sample.id == LaboratoryOptocouplerTestRecord.sample_id)
+        .where(
+            LaboratoryOptocouplerTestRecord.equipment_id == equipment_id,
+            LaboratoryOptocouplerTestRecord.measured_at <= end_at,
+        )
+    )
+    if start_at is not None:
+        query = query.where(LaboratoryOptocouplerTestRecord.measured_at >= start_at)
+    return query.order_by(LaboratoryOptocouplerTestRecord.measured_at, LaboratoryOptocouplerTestRecord.id)
+
+
+@router.get("/{equipment_id}/calibration-impact/{calibration_id}")
+async def calibration_impact_assessment_candidates(
+    equipment_id: int,
+    calibration_id: int,
+    _: Annotated[User, Depends(require_permission("equipment.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    """List candidate customer results for documented technical impact assessment."""
+    equipment = await db.get(Equipment, equipment_id)
+    if equipment is None:
+        raise HTTPException(404, "Equipment not found")
+    calibration = await db.get(EquipmentCalibration, calibration_id)
+    if calibration is None or calibration.equipment_id != equipment_id:
+        raise HTTPException(404, "Calibration record not found for this equipment")
+    if calibration.result == "pass":
+        raise HTTPException(409, "Impact candidate listing is intended for limited or failed calibration results")
+    previous_pass = await db.scalar(
+        select(EquipmentCalibration)
+        .where(
+            EquipmentCalibration.equipment_id == equipment_id,
+            EquipmentCalibration.result == "pass",
+            EquipmentCalibration.calibrated_at < calibration.calibrated_at,
+        )
+        .order_by(EquipmentCalibration.calibrated_at.desc(), EquipmentCalibration.id.desc())
+        .limit(1)
+    )
+    start_at = previous_pass.calibrated_at if previous_pass else None
+    rows = (await db.execute(_calibration_impact_query(
+        equipment_id=equipment_id,
+        start_at=start_at,
+        end_at=calibration.calibrated_at,
+    ))).all()
+    candidates = [
+        {
+            "test_record_id": row.LaboratoryOptocouplerTestRecord.id,
+            "sample_code": row.sample_code,
+            "sample_model": row.sample_model,
+            "unit_identifier": row.LaboratoryOptocouplerTestRecord.unit_identifier,
+            "parameter_code": row.LaboratoryOptocouplerTestRecord.parameter_code,
+            "measured_value": row.LaboratoryOptocouplerTestRecord.measured_value,
+            "unit": row.LaboratoryOptocouplerTestRecord.unit,
+            "verdict": row.LaboratoryOptocouplerTestRecord.verdict,
+            "measured_at": row.LaboratoryOptocouplerTestRecord.measured_at,
+            "method_version": row.LaboratoryOptocouplerTestRecord.method_version,
+            "specification_revision": row.LaboratoryOptocouplerTestRecord.specification_revision,
+        }
+        for row in rows
+    ]
+    return {
+        "equipment_id": equipment_id,
+        "calibration_id": calibration.id,
+        "calibration_result": calibration.result,
+        "calibrated_at": calibration.calibrated_at,
+        "previous_passing_calibration_id": previous_pass.id if previous_pass else None,
+        "assessment_window_start": start_at,
+        "assessment_window_end": calibration.calibrated_at,
+        "candidate_count": len(candidates),
+        "assessment_status": "technical_review_required",
+        "notice": "These are candidate records only. A competent person must assess measurement impact, uncertainty, affected reports and customer notification; this endpoint does not declare results invalid or automatically notify customers.",
+        "candidate_records": candidates,
+    }
 
 
 @router.get("/{equipment_id}/calibrations")
