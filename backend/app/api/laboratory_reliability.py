@@ -83,6 +83,20 @@ class ReliabilityInterruptionRequest(BaseModel):
 
 
 
+
+
+class ReliabilityReportRevisionRequest(BaseModel):
+    reason: str = Field(min_length=10, max_length=4000)
+
+    @field_validator("reason")
+    @classmethod
+    def clean_revision_reason(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 10:
+            raise ValueError("报告修订原因至少填写 10 个字符")
+        return value
+
+
 class ReliabilityReportDecision(BaseModel):
     decision: str
     notes: str = Field(min_length=3, max_length=2000)
@@ -720,6 +734,7 @@ def _reliability_report_view(report: LaboratoryReliabilityReport) -> dict[str, A
         "id": report.id, "report_code": report.report_code, "version": report.version,
         "study_id": report.study_id, "status": report.status, "content": report.content,
         "snapshot_sha256": report.snapshot_sha256, "revision_reason": report.revision_reason,
+        "supersedes_report_id": report.supersedes_report_id,
         "created_by": report.created_by, "technical_reviewed_by": report.technical_reviewed_by,
         "technical_reviewed_at": report.technical_reviewed_at, "approved_by": report.approved_by,
         "approved_at": report.approved_at, "created_at": report.created_at,
@@ -751,7 +766,11 @@ def _build_reliability_report_pdf(report: LaboratoryReliabilityReport) -> bytes:
     ]
     table = Table([[Paragraph(escape(str(v)), body) for v in row] for row in summary], colWidths=[25*mm, 90*mm, 25*mm, 105*mm])
     table.setStyle(TableStyle([("FONTNAME",(0,0),(-1,-1),"STSong-Light"),("BACKGROUND",(0,0),(0,-1),colors.whitesmoke),("BACKGROUND",(2,0),(2,-1),colors.whitesmoke),("GRID",(0,0),(-1,-1),0.4,colors.grey),("VALIGN",(0,0),(-1,-1),"MIDDLE")]))
-    story = [Paragraph("独立实验室可靠性试验报告", title_style), Spacer(1,5*mm), table, Spacer(1,5*mm), Paragraph("可靠性试验观察结果", heading)]
+    story = [Paragraph("独立实验室可靠性试验报告", title_style), Spacer(1,5*mm), table]
+    revision_info = c.get("revision")
+    if revision_info:
+        story.extend([Paragraph("报告修订说明", heading), Paragraph(escape(f"本版本为修订版；替代报告 {revision_info.get('report_code')} v{revision_info.get('version')}。修订原因：{revision_info.get('reason')}"), body), Spacer(1,4*mm)])
+    story.extend([Paragraph("可靠性试验观察结果", heading)])
     headers = ["样品单元", "时间点(h)", "判定", "测量数据", "观察时间", "时间依据", "导入批次", "源文件行"]
     rows = [[Paragraph(escape(x), body) for x in headers]]
     for row in c.get("observations", []):
@@ -819,6 +838,56 @@ async def create_reliability_report(
     await db.commit()
     await db.refresh(report)
     return _reliability_report_view(report)
+
+
+
+
+@router.post("/reports/{report_id}/revisions", status_code=201)
+async def create_reliability_report_revision(
+    report_id: int,
+    payload: ReliabilityReportRevisionRequest,
+    actor: Annotated[User, Depends(require_permission("reports.create"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    original = await db.scalar(select(LaboratoryReliabilityReport).where(LaboratoryReliabilityReport.id == report_id).with_for_update())
+    if original is None:
+        raise HTTPException(404, "原可靠性报告不存在")
+    if original.status != "approved":
+        raise HTTPException(409, "只有当前有效且已批准的报告可以发起修订")
+    latest = await db.scalar(select(LaboratoryReliabilityReport).where(
+        LaboratoryReliabilityReport.report_code == original.report_code
+    ).order_by(LaboratoryReliabilityReport.version.desc()).limit(1))
+    if latest is None or latest.id != original.id:
+        raise HTTPException(409, "该报告已有更新版本，不得从旧版本再次发起修订")
+    canonical = json.dumps(original.content, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    if hashlib.sha256(canonical).hexdigest() != original.snapshot_sha256:
+        raise HTTPException(409, "原报告快照完整性校验失败，禁止修订")
+    content = dict(original.content)
+    content["revision"] = {
+        "reason": payload.reason,
+        "report_code": original.report_code,
+        "version": original.version,
+        "report_id": original.id,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    revised_canonical = json.dumps(content, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    revised = LaboratoryReliabilityReport(
+        report_code=original.report_code,
+        version=original.version + 1,
+        study_id=original.study_id,
+        status="draft",
+        content=content,
+        snapshot_sha256=hashlib.sha256(revised_canonical).hexdigest(),
+        revision_reason=payload.reason,
+        supersedes_report_id=original.id,
+        created_by=actor.id,
+    )
+    db.add(revised)
+    await db.flush()
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.report.revision.create", entity_type="laboratory_reliability_report", entity_id=str(revised.id), details={"supersedes_report_id": original.id, "report_code": revised.report_code, "version": revised.version, "reason": payload.reason, "snapshot_sha256": revised.snapshot_sha256})
+    await db.commit()
+    await db.refresh(revised)
+    return _reliability_report_view(revised)
 
 
 @router.get("/reports")
@@ -896,10 +965,17 @@ async def approve_reliability_report(
         raise HTTPException(409, "只有完成技术审核的报告才能批准")
     if actor.id in {report.created_by, report.technical_reviewed_by}:
         raise HTTPException(403, "报告编制人和技术审核人不得批准该报告")
+    predecessor = None
+    if report.supersedes_report_id is not None:
+        predecessor = await db.scalar(select(LaboratoryReliabilityReport).where(LaboratoryReliabilityReport.id == report.supersedes_report_id).with_for_update())
+        if predecessor is None or predecessor.status != "approved" or predecessor.report_code != report.report_code or predecessor.version + 1 != report.version:
+            raise HTTPException(409, "原报告状态或版本链已变化，不能批准该修订版")
     report.status = "approved"
     report.approved_by = actor.id
     report.approved_at = datetime.now(timezone.utc)
-    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.report.approve", entity_type="laboratory_reliability_report", entity_id=str(report.id), details={"snapshot_sha256": report.snapshot_sha256})
+    if predecessor is not None:
+        predecessor.status = "superseded"
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.report.approve", entity_type="laboratory_reliability_report", entity_id=str(report.id), details={"snapshot_sha256": report.snapshot_sha256, "supersedes_report_id": report.supersedes_report_id})
     await db.commit()
     await db.refresh(report)
     return _reliability_report_view(report)
