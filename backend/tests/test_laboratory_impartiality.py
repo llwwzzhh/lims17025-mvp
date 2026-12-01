@@ -1,0 +1,69 @@
+import unittest
+from fastapi import HTTPException
+
+from app.api.laboratory_governance import (
+    ImpartialityRiskCreate,
+    ImpartialityRiskReview,
+    _validate_impartiality_risk_review,
+)
+
+
+class IndependentLaboratoryImpartialityTests(unittest.TestCase):
+    def test_create_payload_trims_text_and_bounds_risk_scores(self):
+        payload = ImpartialityRiskCreate(
+            risk_code="  IMP-001  ", category="  financial  ",
+            activity_scope="  Optocoupler testing  ", risk_source="  Customer pressure  ",
+            risk_description="  Customer offers incentive for a favorable result  ",
+            inherent_likelihood=4, inherent_impact=5,
+            existing_controls="  Independent review  ",
+        )
+        self.assertEqual(payload.risk_code, "IMP-001")
+        self.assertEqual(payload.category, "financial")
+        with self.assertRaises(Exception):
+            ImpartialityRiskCreate(
+                risk_code="IMP-002", category="other", activity_scope="scope",
+                risk_source="source", risk_description="risk",
+                inherent_likelihood=6, inherent_impact=2,
+                existing_controls="controls",
+            )
+
+    def test_reviewer_must_be_independent_from_assessor(self):
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_impartiality_risk_review(
+                status="identified", created_by=3, actor_id=3, decision="controlled",
+                inherent_likelihood=4, inherent_impact=4,
+                residual_likelihood=2, residual_impact=2,
+            )
+        self.assertEqual(ctx.exception.status_code, 403)
+
+    def test_controlled_risk_requires_residual_score_not_higher(self):
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_impartiality_risk_review(
+                status="identified", created_by=3, actor_id=4, decision="controlled",
+                inherent_likelihood=2, inherent_impact=2,
+                residual_likelihood=3, residual_impact=3,
+            )
+        self.assertEqual(ctx.exception.status_code, 422)
+        _validate_impartiality_risk_review(
+            status="identified", created_by=3, actor_id=4, decision="controlled",
+            inherent_likelihood=4, inherent_impact=4,
+            residual_likelihood=2, residual_impact=3,
+        )
+
+    def test_review_decision_validation(self):
+        with self.assertRaises(Exception):
+            ImpartialityRiskReview(
+                decision="close", residual_likelihood=1,
+                residual_impact=1, review_notes="not allowed",
+            )
+        self.assertEqual(
+            ImpartialityRiskReview(
+                decision="action_required", residual_likelihood=3,
+                residual_impact=4, review_notes="  Follow-up required  ",
+            ).review_notes,
+            "Follow-up required",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
