@@ -1,5 +1,6 @@
-import pytest
+import unittest
 from fastapi import HTTPException
+
 from app.api.laboratory_scope import TechnicalScopeCreate, _validate_scope_approval
 
 
@@ -17,22 +18,25 @@ def valid_payload(**overrides):
     return values
 
 
-def test_technical_scope_requires_ordered_range_and_explicit_decision_rule():
-    payload = TechnicalScopeCreate(**valid_payload())
-    assert payload.parameter_code == "CTR"
-    with pytest.raises(ValueError):
-        TechnicalScopeCreate(**valid_payload(range_min=10, range_max=1))
-    with pytest.raises(ValueError):
-        TechnicalScopeCreate(**valid_payload(decision_rule="   "))
+class TechnicalScopeTests(unittest.TestCase):
+    def test_technical_scope_requires_ordered_range_and_explicit_decision_rule(self):
+        payload = TechnicalScopeCreate(**valid_payload())
+        self.assertEqual(payload.parameter_code, "CTR")
+        with self.assertRaises(ValueError):
+            TechnicalScopeCreate(**valid_payload(range_min=10, range_max=1))
+        with self.assertRaises(ValueError):
+            TechnicalScopeCreate(**valid_payload(decision_rule="   "))
+
+    def test_scope_author_cannot_approve_own_scope(self):
+        with self.assertRaises(HTTPException) as context:
+            _validate_scope_approval(status="draft", created_by=7, actor_id=7)
+        self.assertEqual(context.exception.status_code, 403)
+
+    def test_only_draft_scope_can_be_approved(self):
+        with self.assertRaises(HTTPException) as context:
+            _validate_scope_approval(status="active", created_by=7, actor_id=8)
+        self.assertEqual(context.exception.status_code, 409)
 
 
-def test_scope_author_cannot_approve_own_scope():
-    with pytest.raises(HTTPException) as exc:
-        _validate_scope_approval(status="draft", created_by=7, actor_id=7)
-    assert exc.value.status_code == 403
-
-
-def test_only_draft_scope_can_be_approved():
-    with pytest.raises(HTTPException) as exc:
-        _validate_scope_approval(status="active", created_by=7, actor_id=8)
-    assert exc.value.status_code == 409
+if __name__ == "__main__":
+    unittest.main()
