@@ -841,8 +841,8 @@ async def create_task(payload: TaskCreate, actor: Annotated[User, Depends(requir
     template = await db.get(TestTemplate, payload.template_id)
     if sample is None or template is None or not template.is_active:
         raise HTTPException(422, "Sample and active test template are required")
-    if sample.receipt_status != "accepted":
-        raise HTTPException(409, "Sample must pass independent receipt inspection before a test task can be created")
+    if sample.receipt_status != "accepted" or sample.status not in {"accepted_for_testing", "in_testing"}:
+        raise HTTPException(409, "Sample must remain accepted and in laboratory custody before a test task can be created")
     if payload.equipment_id is not None:
         equipment = await db.get(Equipment, payload.equipment_id)
         if equipment is None or equipment.status != "available":
@@ -874,8 +874,8 @@ async def start_task(task_id: int, actor: Annotated[User, Depends(require_permis
     if item.status != "planned":
         raise HTTPException(409, "Only planned tasks can be started")
     sample = await db.get(Sample, item.sample_id)
-    if sample is None or sample.receipt_status != "accepted":
-        raise HTTPException(409, "Sample must have an accepted independent receipt inspection before testing")
+    if sample is None or sample.receipt_status != "accepted" or sample.status not in {"accepted_for_testing", "in_testing"}:
+        raise HTTPException(409, "Sample must remain accepted and in laboratory custody before testing")
     template = await db.get(TestTemplate, item.template_id)
     if template is None or not template.is_active:
         raise HTTPException(409, "Active test template is required")
