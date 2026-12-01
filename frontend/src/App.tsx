@@ -1797,6 +1797,7 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
           const channel=window.prompt('交付方式：email / portal / physical',prior?.channel??'portal');if(!channel?.trim())return;
           const email=channel.trim().toLowerCase()==='email'?(prior?.recipient_email??window.prompt('填写接收邮箱')):prior?.recipient_email??null;
           if(channel.trim().toLowerCase()==='email'&&!email?.trim())return;
+          if(prior&&channel.trim().toLowerCase()==='email'&&!prior.recipient_email){setError('旧版交付未留存接收邮箱，不能凭空为更正版建立邮件交付关系；请使用可追溯的门户或纸质/现场渠道');return;}
           const evidence=window.prompt('填写交付凭证编号或可追溯位置（必填）');if(!evidence?.trim())return;
           const notes=window.prompt('交付备注（可选）')??'';
           setBusy(true);setError('');
