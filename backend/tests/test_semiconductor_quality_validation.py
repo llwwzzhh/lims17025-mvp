@@ -26,6 +26,35 @@ from app.api.semiconductor_quality import (
 
 
 class SemiconductorQualityValidationTests(unittest.TestCase):
+    def test_package_inspection_requires_trimmed_method_and_inspection_fields(self):
+        payload = PackageInspectionCreate(
+            product_id=1, lot_id=2, unit_identifier="  U001  ",
+            package_type=" DIP ", inspection_item=" Lead coplanarity ",
+            result="pass", method_document_id=3, method_version=" A.1 ",
+            inspection_data={"coplanarity_um": 12.5},
+        )
+        self.assertEqual(payload.unit_identifier, "U001")
+        self.assertEqual(payload.package_type, "DIP")
+        self.assertEqual(payload.inspection_item, "Lead coplanarity")
+        self.assertEqual(payload.method_version, "A.1")
+        for field in ("unit_identifier", "package_type", "inspection_item", "method_version"):
+            values = {
+                "product_id": 1, "lot_id": 2, "unit_identifier": "U001",
+                "package_type": "DIP", "inspection_item": "Visual",
+                "result": "pass", "method_document_id": 3, "method_version": "A",
+            }
+            values[field] = "   "
+            with self.subTest(field=field), self.assertRaises(ValidationError):
+                PackageInspectionCreate(**values)
+
+    def test_package_inspection_rejects_invalid_result_and_disposition(self):
+        base = dict(product_id=1, lot_id=2, unit_identifier="U001", package_type="DIP",
+                    inspection_item="Visual", method_document_id=3, method_version="A")
+        with self.assertRaises(ValidationError):
+            PackageInspectionCreate(**base, result="unknown")
+        with self.assertRaises(ValidationError):
+            PackageInspectionCreate(**base, result="fail", disposition="approved")
+
     def test_fa_attachment_filename_and_binary_signatures(self):
         self.assertEqual(_safe_attachment_name("micrograph.png"), "micrograph.png")
         self.assertEqual(_safe_attachment_name("../bad" + chr(10) + "name.png"), "badname.png")
