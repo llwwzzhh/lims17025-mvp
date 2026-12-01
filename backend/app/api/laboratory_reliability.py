@@ -40,6 +40,7 @@ from app.models.laboratory_reliability import (
     LaboratoryReliabilityStudy,
     LaboratoryReliabilityEvent,
     LaboratoryReliabilityReport,
+    LaboratoryReliabilityReportDelivery,
 )
 
 router = APIRouter(prefix="/api/laboratory/reliability", tags=["independent laboratory reliability testing"])
@@ -93,6 +94,43 @@ class ReliabilityReportDecision(BaseModel):
         if len(value) < 3:
             raise ValueError("审核意见至少填写 3 个字符")
         return value
+
+
+
+class ReliabilityReportDeliveryCreate(BaseModel):
+    channel: str
+    recipient_name: str = Field(min_length=1, max_length=200)
+    recipient_email: str | None = Field(default=None, max_length=320)
+    evidence_reference: str = Field(min_length=3, max_length=1000)
+    notes: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("channel")
+    @classmethod
+    def validate_channel(cls, value: str) -> str:
+        value = value.strip().lower()
+        if value not in {"email", "portal", "physical"}:
+            raise ValueError("交付方式只能是 email、portal 或 physical")
+        return value
+
+    @field_validator("recipient_name", "evidence_reference")
+    @classmethod
+    def clean_required_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("接收人和交付凭证不能为空")
+        return value
+
+    @field_validator("recipient_email")
+    @classmethod
+    def clean_email(cls, value: str | None) -> str | None:
+        value = value.strip() if value else None
+        return value or None
+
+    @model_validator(mode="after")
+    def require_email_for_email_channel(self):
+        if self.channel == "email" and not self.recipient_email:
+            raise ValueError("邮件交付必须记录接收邮箱")
+        return self
 
 
 class ReliabilityStudyCreate(BaseModel):
@@ -880,3 +918,45 @@ async def export_reliability_report_pdf(
     await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.report.pdf.export", entity_type="laboratory_reliability_report", entity_id=str(report.id), details={"report_code": report.report_code, "version": report.version, "snapshot_sha256": report.snapshot_sha256})
     await db.commit()
     return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{report.report_code}-v{report.version}.pdf"'})
+
+
+@router.post("/reports/{report_id}/deliveries", status_code=201)
+async def record_reliability_report_delivery(
+    report_id: int,
+    payload: ReliabilityReportDeliveryCreate,
+    actor: Annotated[User, Depends(require_permission("reports.deliver"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    report = await db.scalar(select(LaboratoryReliabilityReport).where(LaboratoryReliabilityReport.id == report_id).with_for_update())
+    if report is None:
+        raise HTTPException(404, "可靠性报告不存在")
+    if report.status != "approved":
+        raise HTTPException(409, "只有已批准且当前有效的可靠性报告可以登记交付")
+    delivery = LaboratoryReliabilityReportDelivery(
+        report_id=report.id, channel=payload.channel, recipient_name=payload.recipient_name,
+        recipient_email=payload.recipient_email, evidence_reference=payload.evidence_reference,
+        notes=payload.notes, delivered_by=actor.id,
+    )
+    db.add(delivery)
+    await db.flush()
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.report.deliver", entity_type="laboratory_reliability_report_delivery", entity_id=str(delivery.id), details={"report_id": report.id, "report_code": report.report_code, "version": report.version, "channel": payload.channel, "recipient_name": payload.recipient_name, "evidence_reference": payload.evidence_reference})
+    await db.commit()
+    await db.refresh(delivery)
+    return _reliability_report_delivery_view(delivery)
+
+
+@router.get("/reports/{report_id}/deliveries")
+async def list_reliability_report_deliveries(
+    report_id: int,
+    _: Annotated[User, Depends(require_permission("reports.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    report = await db.get(LaboratoryReliabilityReport, report_id)
+    if report is None:
+        raise HTTPException(404, "可靠性报告不存在")
+    rows = (await db.scalars(select(LaboratoryReliabilityReportDelivery).where(LaboratoryReliabilityReportDelivery.report_id == report_id).order_by(LaboratoryReliabilityReportDelivery.delivered_at, LaboratoryReliabilityReportDelivery.id))).all()
+    return [_reliability_report_delivery_view(row) for row in rows]
+
+
+def _reliability_report_delivery_view(row: LaboratoryReliabilityReportDelivery) -> dict[str, Any]:
+    return {"id": row.id, "report_id": row.report_id, "channel": row.channel, "recipient_name": row.recipient_name, "recipient_email": row.recipient_email, "evidence_reference": row.evidence_reference, "notes": row.notes, "delivered_by": row.delivered_by, "delivered_at": row.delivered_at, "created_at": row.created_at}
