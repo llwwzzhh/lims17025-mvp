@@ -5,7 +5,7 @@ from pydantic import ValidationError
 from app.api.laboratory_complaints import (
     ComplaintCreate, ComplaintInvestigation, ComplaintResponseReview,
     _check_investigation_assignment, _check_response_review,
-    _check_response_dispatch, _check_complaint_closure,
+    _check_response_dispatch, _check_complaint_closure, _check_superseded_report_closure,
 )
 
 
@@ -53,6 +53,27 @@ class IndependentLaboratoryComplaintTests(unittest.TestCase):
             _check_response_dispatch(status="response_review")
         self.assertEqual(ctx.exception.status_code, 409)
         _check_response_dispatch(status="response_approved")
+
+    def test_superseded_report_closure_requires_all_original_recipients_notified(self):
+        from types import SimpleNamespace
+        deliveries = [SimpleNamespace(id=10, replaces_delivery_id=20), SimpleNamespace(id=11, replaces_delivery_id=21)]
+        notices = [SimpleNamespace(original_delivery_id=10, replacement_delivery_id=20)]
+        with self.assertRaises(HTTPException) as ctx:
+            _check_superseded_report_closure(report_status="superseded", deliveries=deliveries, notices=notices)
+        self.assertEqual(ctx.exception.status_code, 409)
+        notices.append(SimpleNamespace(original_delivery_id=11, replacement_delivery_id=21))
+        _check_superseded_report_closure(report_status="superseded", deliveries=deliveries, notices=notices)
+
+    def test_superseded_report_closure_requires_exact_replacement_delivery(self):
+        from types import SimpleNamespace
+        deliveries = [SimpleNamespace(id=10, replaces_delivery_id=20)]
+        notices = [SimpleNamespace(original_delivery_id=10, replacement_delivery_id=99)]
+        with self.assertRaises(HTTPException) as ctx:
+            _check_superseded_report_closure(report_status="superseded", deliveries=deliveries, notices=notices)
+        self.assertEqual(ctx.exception.status_code, 409)
+
+    def test_non_superseded_report_does_not_require_replacement_notice(self):
+        _check_superseded_report_closure(report_status="approved", deliveries=[], notices=[])
 
     def test_closure_requires_sent_response_and_independent_closer(self):
         with self.assertRaises(HTTPException) as ctx:
