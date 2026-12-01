@@ -12,7 +12,7 @@ from app.api.laboratory_opto_imports import (
 
 class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
     def test_csv_utf8_bom_and_custom_column_mapping(self):
-        source = "序列号,测试项目,测量值,单位,原始读数,ambient_temperature_c\nU001,VCE,1.42,V,\"1.40;1.42;1.43\",25\n".encode("utf-8-sig")
+        source = "序列号,测试项目,测量值,单位,原始读数,环境温度\nU001,VCE,1.42,V,\"1.40;1.42;1.43\",25\n".encode("utf-8-sig")
         headers, rows = _read_export_file("tester.csv", source)
         parsed = _map_export_rows(headers, rows, {
             "unit_identifier": "序列号",
