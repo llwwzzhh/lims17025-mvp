@@ -1576,7 +1576,7 @@ function LaboratoryTechnicalScopeWorkspace({token,canManage,canApprove}:{token:s
 }
 
 
-function LaboratoryComplaintWorkspace({token,customers,samples,userId,canManage,canInvestigate,canReview,canClose}:{token:string;customers:Customer[];samples:Sample[];userId:number;canManage:boolean;canInvestigate:boolean;canReview:boolean;canClose:boolean;canReopen:boolean}){
+function LaboratoryComplaintWorkspace({token,customers,samples,userId,canManage,canInvestigate,canReview,canClose,canReopen}:{token:string;customers:Customer[];samples:Sample[];userId:number;canManage:boolean;canInvestigate:boolean;canReview:boolean;canClose:boolean;canReopen:boolean}){
   const now=new Date().toISOString().slice(0,16);
   const [items,setItems]=useState<LaboratoryComplaint[]>([]);
   const [code,setCode]=useState('');const [customerId,setCustomerId]=useState('');const [sampleId,setSampleId]=useState('');
