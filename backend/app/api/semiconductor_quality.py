@@ -1287,6 +1287,25 @@ class PackageInspectionReportCreate(BaseModel):
         return value
 
 
+class PackageInspectionReportRevisionCreate(BaseModel):
+    revision_reason: str = Field(min_length=10, max_length=2000)
+
+    @field_validator("revision_reason")
+    @classmethod
+    def clean_revision_reason(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 10:
+            raise ValueError("A meaningful revision reason is required")
+        return value
+
+
+def _validate_package_report_revision(*, status: str, source_version: int, latest_version: int) -> None:
+    if status != "approved":
+        raise HTTPException(409, "Only an approved package report can be revised")
+    if source_version != latest_version:
+        raise HTTPException(409, "Only the latest approved package report version can be revised")
+
+
 def _validate_package_report_technical_review(*, status: str, created_by: int, actor_id: int) -> None:
     if status != "draft":
         raise HTTPException(409, "Only draft package reports can enter technical review")
@@ -1307,7 +1326,8 @@ def _package_report_view(item: ICPackageInspectionReport) -> dict[str, Any]:
         "lot_id": item.lot_id, "status": item.status, "content": item.content,
         "created_by": item.created_by, "technical_reviewed_by": item.technical_reviewed_by,
         "technical_reviewed_at": item.technical_reviewed_at, "approved_by": item.approved_by,
-        "approved_at": item.approved_at, "created_at": item.created_at,
+        "approved_at": item.approved_at, "revision_reason": item.revision_reason,
+        "supersedes_report_id": item.supersedes_report_id, "created_at": item.created_at,
     }
 
 
@@ -1391,6 +1411,48 @@ async def list_package_inspection_reports(
     rows = list((await db.scalars(select(ICPackageInspectionReport)
         .order_by(ICPackageInspectionReport.created_at.desc(), ICPackageInspectionReport.id.desc()).limit(500))).all())
     return [_package_report_view(row) for row in rows]
+
+
+@router.post("/package-inspection-reports/{report_id}/revision", status_code=201)
+async def create_package_inspection_report_revision(
+    report_id: int,
+    payload: PackageInspectionReportRevisionCreate,
+    actor: Annotated[User, Depends(require_permission("reports.create"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    source = await db.get(ICPackageInspectionReport, report_id)
+    if source is None:
+        raise HTTPException(404, "Package inspection report not found")
+    latest_version = await db.scalar(select(func.max(ICPackageInspectionReport.version)).where(
+        ICPackageInspectionReport.report_code == source.report_code
+    ))
+    _validate_package_report_revision(
+        status=source.status, source_version=source.version,
+        latest_version=latest_version or source.version,
+    )
+    captured_at = datetime.now(timezone.utc).isoformat()
+    revised_content = dict(source.content)
+    revised_content["revision"] = {
+        "reason": payload.revision_reason,
+        "supersedes_report_id": source.id,
+        "supersedes_version": source.version,
+        "created_at": captured_at,
+    }
+    item = ICPackageInspectionReport(
+        report_code=source.report_code, version=source.version + 1,
+        lot_id=source.lot_id, status="draft", content=revised_content,
+        created_by=actor.id, revision_reason=payload.revision_reason,
+        supersedes_report_id=source.id,
+    )
+    db.add(item)
+    await db.flush()
+    await write_audit(db, actor_user_id=actor.id, action="ic.package.report.revision_create",
+        entity_type="ic_package_inspection_report", entity_id=str(item.id),
+        details={"report_code": item.report_code, "version": item.version,
+            "supersedes_report_id": source.id, "reason": payload.revision_reason})
+    await db.commit()
+    await db.refresh(item)
+    return _package_report_view(item)
 
 
 @router.post("/package-inspection-reports/{report_id}/technical-review")
