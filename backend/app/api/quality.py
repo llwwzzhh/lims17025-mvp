@@ -13,9 +13,9 @@ from app.db import get_db
 from app.models.core import ControlledDocument, Sample, TestTask, TestTemplate
 from app.api.personnel import require_current_authorization
 from app.models.identity import AuditLog, User
-from app.models.quality import DataCorrection, Nonconformity, RawDataRecord, Report, SystemValidationRecord, WorkflowReview
+from app.models.quality import CAPAAction, DataCorrection, Nonconformity, RawDataRecord, Report, SystemValidationRecord, WorkflowReview
 from app.schemas_quality import (
-    AuditView, DataCorrectionCreate, DataCorrectionView, NonconformityCreate,
+    AuditView, CAPAActionApproval, CAPAActionCreate, CAPAActionImplementation, CAPAActionVerification, CAPAActionView, DataCorrectionCreate, DataCorrectionView, NonconformityCreate,
     NonconformityEffectivenessVerification, NonconformityReopen, NonconformityUpdate, NonconformityView, RawDataCreate, RawDataView,
     ReportCreate, ReportRevisionCreate, ReportView, ReviewCreate, ReviewView,
     ValidationCreate, ValidationView,
@@ -337,6 +337,106 @@ async def update_nonconformity(nc_id: int, payload: NonconformityUpdate, actor: 
         item.closed_by = actor.id
         item.closed_at = datetime.now(timezone.utc)
     await write_audit(db, actor_user_id=actor.id, action="nonconformity.update", entity_type="nonconformity", entity_id=str(item.id), details=payload.model_dump(exclude_unset=True))
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+
+def _check_capa_approval(*, status_value: str, proposed_by: int, owner_id: int, actor_id: int) -> None:
+    if status_value != "proposed":
+        raise HTTPException(409, "Only proposed CAPA actions can be reviewed")
+    if actor_id in {proposed_by, owner_id}:
+        raise HTTPException(403, "CAPA proposer and action owner cannot approve their own action")
+
+
+def _check_capa_implementation(*, status_value: str, owner_id: int, actor_id: int) -> None:
+    if status_value != "approved":
+        raise HTTPException(409, "CAPA action must be approved before implementation")
+    if actor_id != owner_id:
+        raise HTTPException(403, "Only the assigned CAPA action owner may submit implementation evidence")
+
+
+def _check_capa_verification(*, status_value: str, proposed_by: int, owner_id: int, implemented_by: int, actor_id: int) -> None:
+    if status_value != "implemented":
+        raise HTTPException(409, "CAPA action must be implemented before verification")
+    if actor_id in {proposed_by, owner_id, implemented_by}:
+        raise HTTPException(403, "CAPA verification must be independent of proposal, ownership, and implementation")
+
+
+@router.post("/nonconformities/{nc_id}/capa-actions", response_model=CAPAActionView, status_code=201)
+async def create_capa_action(nc_id: int, payload: CAPAActionCreate, actor: Annotated[User, Depends(require_permission("nonconformities.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    nc = await db.get(Nonconformity, nc_id)
+    if nc is None:
+        raise HTTPException(404, "Nonconformity not found")
+    if nc.status == "closed":
+        raise HTTPException(409, "Closed nonconformities cannot receive new CAPA actions")
+    if payload.owner_id == actor.id:
+        raise HTTPException(422, "CAPA proposer cannot assign the action to themselves")
+    if await db.get(User, payload.owner_id) is None:
+        raise HTTPException(422, "CAPA action owner does not exist")
+    item = CAPAAction(nonconformity_id=nc.id, **payload.model_dump(), proposed_by=actor.id)
+    db.add(item)
+    await db.flush()
+    await write_audit(db, actor_user_id=actor.id, action="capa_action.create", entity_type="capa_action", entity_id=str(item.id), details={"nonconformity_id": nc.id, "action_type": item.action_type, "owner_id": item.owner_id})
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.get("/nonconformities/{nc_id}/capa-actions", response_model=list[CAPAActionView])
+async def list_capa_actions(nc_id: int, _: Annotated[User, Depends(require_permission("nonconformities.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    if await db.get(Nonconformity, nc_id) is None:
+        raise HTTPException(404, "Nonconformity not found")
+    return list((await db.scalars(select(CAPAAction).where(CAPAAction.nonconformity_id == nc_id).order_by(CAPAAction.proposed_at, CAPAAction.id))).all())
+
+
+@router.post("/capa-actions/{action_id}/review", response_model=CAPAActionView)
+async def review_capa_action(action_id: int, payload: CAPAActionApproval, actor: Annotated[User, Depends(require_permission("nonconformities.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    item = await db.get(CAPAAction, action_id)
+    if item is None:
+        raise HTTPException(404, "CAPA action not found")
+    _check_capa_approval(status_value=item.status, proposed_by=item.proposed_by, owner_id=item.owner_id, actor_id=actor.id)
+    item.status = payload.decision
+    item.approved_by = actor.id
+    item.approved_at = datetime.now(timezone.utc)
+    item.approval_notes = payload.notes
+    await write_audit(db, actor_user_id=actor.id, action="capa_action.review", entity_type="capa_action", entity_id=str(item.id), details={"decision": payload.decision, "notes": payload.notes})
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.post("/capa-actions/{action_id}/implementation", response_model=CAPAActionView)
+async def implement_capa_action(action_id: int, payload: CAPAActionImplementation, actor: Annotated[User, Depends(require_permission("nonconformities.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    item = await db.get(CAPAAction, action_id)
+    if item is None:
+        raise HTTPException(404, "CAPA action not found")
+    _check_capa_implementation(status_value=item.status, owner_id=item.owner_id, actor_id=actor.id)
+    item.status = "implemented"
+    item.implementation_summary = payload.summary
+    item.implementation_evidence = payload.evidence_reference
+    item.implemented_by = actor.id
+    item.implemented_at = datetime.now(timezone.utc)
+    await write_audit(db, actor_user_id=actor.id, action="capa_action.implement", entity_type="capa_action", entity_id=str(item.id), details={"evidence_reference": payload.evidence_reference})
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.post("/capa-actions/{action_id}/verification", response_model=CAPAActionView)
+async def verify_capa_action(action_id: int, payload: CAPAActionVerification, actor: Annotated[User, Depends(require_permission("nonconformities.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    item = await db.get(CAPAAction, action_id)
+    if item is None:
+        raise HTTPException(404, "CAPA action not found")
+    _check_capa_verification(status_value=item.status, proposed_by=item.proposed_by, owner_id=item.owner_id, implemented_by=item.implemented_by or -1, actor_id=actor.id)
+    item.status = "verified" if payload.outcome == "effective" else "ineffective"
+    item.verification_outcome = payload.outcome
+    item.verification_evidence = payload.evidence_reference
+    item.verification_notes = payload.notes
+    item.verified_by = actor.id
+    item.verified_at = datetime.now(timezone.utc)
+    await write_audit(db, actor_user_id=actor.id, action="capa_action.verify", entity_type="capa_action", entity_id=str(item.id), details={"outcome": payload.outcome, "evidence_reference": payload.evidence_reference, "notes": payload.notes})
     await db.commit()
     await db.refresh(item)
     return item
