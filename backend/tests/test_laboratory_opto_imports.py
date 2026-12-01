@@ -1,0 +1,63 @@
+import io
+import unittest
+
+from openpyxl import Workbook
+
+from app.api.laboratory_opto_imports import (
+    _map_export_rows,
+    _parse_raw_readings,
+    _read_export_file,
+)
+
+
+class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
+    def test_csv_utf8_bom_and_custom_column_mapping(self):
+        source = "序列号,测试项目,测量值,单位,原始读数,ambient_temperature_c\nU001,VCE,1.42,V,\"1.40;1.42;1.43\",25\n".encode("utf-8-sig")
+        headers, rows = _read_export_file("tester.csv", source)
+        parsed = _map_export_rows(headers, rows, {
+            "unit_identifier": "序列号",
+            "parameter_code": "测试项目",
+            "measured_value": "测量值",
+            "unit": "单位",
+            "raw_readings": "原始读数",
+        })
+        self.assertEqual(len(parsed), 1)
+        self.assertEqual(parsed[0]["unit_identifier"], "U001")
+        self.assertEqual(parsed[0]["parameter_code"], "VCE")
+        self.assertEqual(parsed[0]["measured_value"], 1.42)
+        self.assertEqual(parsed[0]["raw_readings"], [1.4, 1.42, 1.43])
+        self.assertEqual(parsed[0]["test_conditions"]["ambient_temperature_c"], 25.0)
+        self.assertEqual(parsed[0]["errors"], [])
+
+    def test_xlsx_export_is_parsed(self):
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.append(["unit_identifier", "parameter_code", "measured_value", "unit"])
+        sheet.append(["U002", "VCE", 1.5, "V"])
+        buffer = io.BytesIO()
+        workbook.save(buffer)
+        headers, rows = _read_export_file("tester.xlsx", buffer.getvalue())
+        parsed = _map_export_rows(headers, rows, {})
+        self.assertEqual(parsed[0]["unit_identifier"], "U002")
+        self.assertEqual(parsed[0]["measured_value"], 1.5)
+        self.assertTrue(parsed[0]["valid"] is False or "valid" not in parsed[0])
+
+    def test_missing_required_column_is_rejected(self):
+        with self.assertRaises(Exception):
+            _map_export_rows(["unit_identifier", "parameter_code"], [["U001", "VCE"]], {})
+
+    def test_invalid_raw_reading_is_rejected(self):
+        with self.assertRaises(ValueError):
+            _parse_raw_readings("1.0,not-a-number")
+        with self.assertRaises(ValueError):
+            _parse_raw_readings("1.0,nan")
+
+    def test_unsupported_extension_is_rejected(self):
+        from fastapi import HTTPException
+        with self.assertRaises(HTTPException) as ctx:
+            _read_export_file("tester.pdf", b"%PDF")
+        self.assertEqual(ctx.exception.status_code, 415)
+
+
+if __name__ == "__main__":
+    unittest.main()
