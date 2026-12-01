@@ -217,7 +217,7 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
   const [packageProfileForm, setPackageProfileForm] = useState({profile_code:'OPTO-DIP4',revision:'A',package_type:'DIP-4',change_reason:'初版封装检查标准',inspection_items:'[{\"code\":\"VISUAL\",\"name\":\"外观检查\",\"unit\":\"等级\",\"acceptance_criteria\":{\"criteria\":\"无裂纹、污染、变形及标识错误\"},\"required\":true},{\"code\":\"LEAD_COPLANARITY\",\"name\":\"引脚共面度\",\"unit\":\"um\",\"acceptance_criteria\":{\"max\":100},\"required\":true}]'});
   const [packageMethods, setPackageMethods] = useState<ControlledMethodOption[]>([]);
   const [packageEquipment, setPackageEquipment] = useState<Equipment[]>([]);
-  const [packageForm, setPackageForm] = useState({product_id:'',lot_id:'',unit_identifier:'',package_type:'DIP-4',inspection_item:'外观检查',result:'pass',defect_code:'',evidence_reference:'',inspection_data:'{}',method_document_id:'',method_version:'',equipment_id:''});
+  const [packageForm, setPackageForm] = useState({product_id:'',lot_id:'',unit_identifier:'',package_type:'DIP-4',inspection_item:'外观检查',result:'pass',defect_code:'',evidence_reference:'',inspection_data:'{}',method_document_id:'',method_version:'',equipment_id:'',profile_id:''});
   const [faEvents, setFaEvents] = useState<FAEventRow[]>([]);
   const [faAttachments, setFaAttachments] = useState<FAAttachmentRow[]>([]);
   const [faUploadFile, setFaUploadFile] = useState<File | null>(null);
@@ -621,7 +621,7 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
   }
 
   async function createPackageInspection() {
-    if (!packageForm.product_id || !packageForm.lot_id || !packageForm.method_document_id || !packageForm.method_version.trim()) {
+    if (!packageForm.product_id || !packageForm.lot_id || !packageForm.profile_id || !packageForm.method_document_id || !packageForm.method_version.trim()) {
       setError('请完整选择产品、批次、受控方法和方法版本'); return;
     }
     let inspectionData: Record<string, unknown>;
@@ -634,7 +634,7 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
         unit_identifier:packageForm.unit_identifier, package_type:packageForm.package_type,
         inspection_item:packageForm.inspection_item, result:packageForm.result,
         defect_code:packageForm.defect_code || null, evidence_reference:packageForm.evidence_reference || null,
-        inspection_data:inspectionData, method_document_id:Number(packageForm.method_document_id),
+        inspection_data:inspectionData, profile_id:Number(packageForm.profile_id), method_document_id:Number(packageForm.method_document_id),
         method_version:packageForm.method_version, equipment_id:packageForm.equipment_id ? Number(packageForm.equipment_id) : null,
       })});
       setPackageForm(v=>({...v,unit_identifier:'',defect_code:'',evidence_reference:'',inspection_data:'{}'}));
@@ -794,8 +794,9 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
           <label>产品型号<select value={packageForm.product_id} onChange={e=>setPackageForm({...packageForm,product_id:e.target.value,lot_id:''})}><option value="">请选择</option>{products.map(x=><option key={x.id} value={x.id}>{x.product_code} — {x.product_name}</option>)}</select></label>
           <label>生产批次<select value={packageForm.lot_id} onChange={e=>setPackageForm({...packageForm,lot_id:e.target.value})}><option value="">请选择</option>{lots.filter(x=>x.product_id===Number(packageForm.product_id)&&!['hold','released','scrapped'].includes(x.status)).map(x=><option key={x.id} value={x.id}>{x.lot_number} · {label(x.status)}</option>)}</select></label>
           <label>单颗编号<input value={packageForm.unit_identifier} onChange={e=>setPackageForm({...packageForm,unit_identifier:e.target.value})}/></label>
-          <label>封装类型<input value={packageForm.package_type} onChange={e=>setPackageForm({...packageForm,package_type:e.target.value})}/></label>
-          <label>检查项目<input value={packageForm.inspection_item} onChange={e=>setPackageForm({...packageForm,inspection_item:e.target.value})} placeholder="如：外观、引脚共面度、尺寸"/></label>
+          <label>已批准封装标准<select value={packageForm.profile_id} onChange={e=>{const p=packageProfiles.find(x=>x.id===Number(e.target.value));setPackageForm({...packageForm,profile_id:e.target.value,package_type:p?.package_type??'',inspection_item:p?.inspection_items?.[0]?.name??''});}}><option value="">请选择有效标准</option>{packageProfiles.filter(x=>x.status==='active').map(x=><option key={x.id} value={x.id}>{x.profile_code} / {x.revision} · {x.package_type}</option>)}</select></label>
+          <label>封装类型<input readOnly value={packageForm.package_type}/></label>
+          <label>检查项目<select value={packageForm.inspection_item} onChange={e=>setPackageForm({...packageForm,inspection_item:e.target.value})}><option value="">请选择标准项目</option>{(packageProfiles.find(x=>x.id===Number(packageForm.profile_id))?.inspection_items??[]).map(x=><option key={x.code} value={x.name}>{x.code} · {x.name} ({x.unit})</option>)}</select></label>
           <label>检查结果<select value={packageForm.result} onChange={e=>setPackageForm({...packageForm,result:e.target.value})}><option value="pass">PASS</option><option value="fail">FAIL</option><option value="conditional">条件接收</option><option value="not_applicable">不适用</option></select></label>
           <label>缺陷代码<input value={packageForm.defect_code} onChange={e=>setPackageForm({...packageForm,defect_code:e.target.value})}/></label>
           <label>证据引用<input value={packageForm.evidence_reference} onChange={e=>setPackageForm({...packageForm,evidence_reference:e.target.value})}/></label>
