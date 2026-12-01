@@ -24,7 +24,7 @@ from app.core.security import require_permission
 from app.db import get_db
 from app.models.core import Contract, Customer, Equipment, Sample, ControlledDocument
 from app.models.identity import User
-from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord
+from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery
 from app.models.semiconductor import ICProduct
 
 router = APIRouter(prefix="/api/laboratory/optocoupler-tests/reports", tags=["independent laboratory optocoupler reports"])
@@ -41,6 +41,46 @@ class ReportCreate(BaseModel):
         if not value:
             raise ValueError("Report code cannot be blank")
         return value
+
+
+class ReportDeliveryCreate(BaseModel):
+    channel: str
+    recipient_name: str = Field(min_length=2, max_length=200)
+    recipient_email: str | None = Field(default=None, max_length=320)
+    evidence_reference: str = Field(min_length=3, max_length=1000)
+    notes: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("channel")
+    @classmethod
+    def valid_channel(cls, value: str) -> str:
+        value = value.strip().lower()
+        if value not in {"email", "portal", "physical"}:
+            raise ValueError("Delivery channel must be email, portal or physical")
+        return value
+
+    @field_validator("recipient_name", "evidence_reference")
+    @classmethod
+    def trim_required_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Recipient and delivery evidence are required")
+        return value
+
+    @field_validator("recipient_email")
+    @classmethod
+    def trim_email(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        return value or None
+
+    @field_validator("notes")
+    @classmethod
+    def trim_notes(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        return value or None
 
 
 class ReviewDecision(BaseModel):
@@ -365,3 +405,60 @@ async def create_report_revision(
     await db.commit()
     await db.refresh(item)
     return item
+
+
+
+@router.post("/{report_id}/deliveries", status_code=201)
+async def record_report_delivery(
+    report_id: int,
+    payload: ReportDeliveryCreate,
+    actor: Annotated[User, Depends(require_permission("reports.deliver"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    report = await _report_or_404(db, report_id)
+    if report.status != "approved":
+        raise HTTPException(409, "Only approved reports can be delivered to customers")
+    if payload.channel == "email" and not payload.recipient_email:
+        raise HTTPException(422, "An email address is required for email delivery")
+    item = LaboratoryOptocouplerReportDelivery(
+        report_id=report.id,
+        channel=payload.channel,
+        recipient_name=payload.recipient_name,
+        recipient_email=payload.recipient_email,
+        delivered_at=datetime.now(timezone.utc),
+        evidence_reference=payload.evidence_reference,
+        notes=payload.notes,
+        delivered_by=actor.id,
+    )
+    db.add(item)
+    await db.flush()
+    await write_audit(
+        db, actor_user_id=actor.id,
+        action="laboratory.optocoupler_report.deliver",
+        entity_type="laboratory_optocoupler_report",
+        entity_id=str(report.id),
+        details={
+            "report_code": report.report_code, "version": report.version,
+            "delivery_id": item.id, "channel": item.channel,
+            "recipient_name": item.recipient_name,
+            "recipient_email": item.recipient_email,
+            "evidence_reference": item.evidence_reference,
+        },
+    )
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.get("/{report_id}/deliveries")
+async def list_report_deliveries(
+    report_id: int,
+    _: Annotated[User, Depends(require_permission("reports.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    await _report_or_404(db, report_id)
+    query = select(LaboratoryOptocouplerReportDelivery).where(
+        LaboratoryOptocouplerReportDelivery.report_id == report_id
+    ).order_by(LaboratoryOptocouplerReportDelivery.delivered_at.desc(),
+               LaboratoryOptocouplerReportDelivery.id.desc())
+    return list((await db.scalars(query)).all())
