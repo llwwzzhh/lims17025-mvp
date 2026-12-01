@@ -17,6 +17,8 @@ from app.api.laboratory_reliability import (
     _apply_approved_reliability_corrections,
     ReliabilityObservationCorrectionCreate,
     ReliabilityReportDeliveryCreate,
+    ReliabilityReportNoticeNotification,
+    ReliabilityReportNoticeAcknowledgement,
 )
 
 
@@ -186,6 +188,21 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
         self.assertEqual(payload.channel, "portal")
         self.assertEqual(payload.recipient_name, "客户质量部")
         self.assertEqual(payload.evidence_reference, "PORTAL-ACK-001")
+
+
+
+    def test_supersession_notice_requires_traceable_notification_evidence(self):
+        payload = ReliabilityReportNoticeNotification(evidence_reference="MAIL-ACK-2026-001", notes="已发送旧版作废通知")
+        self.assertEqual(payload.evidence_reference, "MAIL-ACK-2026-001")
+        with self.assertRaises(ValueError):
+            ReliabilityReportNoticeNotification(evidence_reference="  ")
+
+    def test_supersession_notice_customer_acknowledgement_requires_evidence(self):
+        payload = ReliabilityReportNoticeAcknowledgement(acknowledgement_reference="CUSTOMER-REPLY-001")
+        self.assertEqual(payload.acknowledgement_reference, "CUSTOMER-REPLY-001")
+        with self.assertRaises(ValueError):
+            ReliabilityReportNoticeAcknowledgement(acknowledgement_reference="x")
+
 
     def test_measurements_reject_non_finite_values(self):
         with self.assertRaises(ValueError):
