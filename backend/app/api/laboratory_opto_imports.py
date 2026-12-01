@@ -573,6 +573,8 @@ async def preview_test_system_export(
             raise HTTPException(422, "复测记录必须属于同一客户样品和产品")
         if retest_target.verdict != "fail":
             raise HTTPException(409, "只有首次判定为 FAIL 的检测记录可以发起复测")
+        if retest_target.specification_revision != specification_revision.strip():
+            raise HTTPException(409, "复测必须沿用首次失败记录所依据的同一批准规格版本")
         if not retest_reason or len(retest_reason.strip()) < 10:
             raise HTTPException(422, "复测原因至少填写 10 个字符")
         if len(rows) != 1 or (rows[0].get("unit_identifier"), rows[0].get("parameter_code")) != (retest_target.unit_identifier, retest_target.parameter_code):
@@ -611,6 +613,8 @@ async def preview_test_system_export(
             raise HTTPException(409, "首次失败记录不存在或已不再满足复测条件")
         if (retest_target.sample_id, retest_target.product_id) != (batch.sample_id, batch.product_id):
             raise HTTPException(409, "复测批次与首次失败记录的样品或产品不一致")
+        if retest_target.specification_revision != batch.specification_revision:
+            raise HTTPException(409, "复测批次必须沿用首次失败记录所依据的同一批准规格版本")
         if not batch.retest_reason or len(batch.retest_reason.strip()) < 10:
             raise HTTPException(409, "复测批次缺少有效复测原因")
         retest_target_key = (retest_target.unit_identifier, retest_target.parameter_code)
