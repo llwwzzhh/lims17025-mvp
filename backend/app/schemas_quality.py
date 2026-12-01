@@ -95,6 +95,17 @@ class NonconformityCreate(BaseModel):
     report_id: int | None = None
     immediate_action: str | None = None
     owner_id: int | None = None
+    due_at: datetime | None = None
+
+
+class NonconformityEffectivenessVerification(BaseModel):
+    outcome: str = Field(pattern="^(passed|failed)$")
+    evidence_reference: str = Field(min_length=3, max_length=1000)
+    notes: str = Field(min_length=3)
+
+
+class NonconformityReopen(BaseModel):
+    reason: str = Field(min_length=10, max_length=4000)
 
 
 class NonconformityUpdate(BaseModel):
@@ -102,6 +113,7 @@ class NonconformityUpdate(BaseModel):
     root_cause: str | None = None
     corrective_action: str | None = None
     effectiveness_check: str | None = None
+    due_at: datetime | None = None
     status: str = Field(pattern="^(open|investigating|action_pending|effectiveness_check|closed)$")
 
 
@@ -119,6 +131,12 @@ class NonconformityView(ORMModel):
     root_cause: str | None
     corrective_action: str | None
     effectiveness_check: str | None
+    due_at: datetime | None
+    effectiveness_verified_by: int | None
+    effectiveness_verified_at: datetime | None
+    effectiveness_outcome: str | None
+    effectiveness_evidence_reference: str | None
+    laboratory_optocoupler_test_record_id: int | None
     status: str
     owner_id: int | None
     created_by: int
