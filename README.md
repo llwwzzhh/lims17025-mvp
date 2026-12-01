@@ -101,3 +101,8 @@ Accepted samples can be transferred between laboratory storage areas, preparatio
 ### Sample aliquot preparation and independent review
 
 For accepted laboratory samples, staff can create traceable aliquots with a unique aliquot code, piece quantity, intended test/retention purpose, current approved controlled preparation method and version, preparation conditions, and storage location. The parent sample row is locked while quantities are allocated; total allocated aliquot quantity cannot exceed the declared parent sample quantity. Draft aliquots reserve quantity and cannot be used until a different staff member independently approves them. Approval revalidates that the cited preparation method remains the current active controlled version and has an approved version record. Aliquot records are append-only through the API; they retain their parent sample link and preparer/reviewer identity. The current workflow models discrete IC units in pieces (pcs).
+
+
+### Sample retention plans and due-date monitoring
+
+Sample and approved aliquot retention plans record a deadline, storage location, storage conditions, responsible staff member, and documented reason/contractual basis. Plans are versioned: changes create a new draft revision, an independent reviewer approves it, and only then is the previous active revision superseded. The system rechecks that the parent sample remains accepted, the retention deadline is still in the future, and the responsible person is active. The due register lists active plans that are overdue or due within the next 30 days. The reminder is an in-system register; external notifications/scheduled delivery are not implied.
