@@ -3,7 +3,7 @@ import unittest
 
 from fastapi import HTTPException
 
-from app.api.quality import _validate_optocoupler_nc_transition
+from app.api.quality import _validate_nonconformity_risk, _validate_optocoupler_nc_transition\nfrom datetime import datetime, timezone
 
 
 class OptocouplerNonconformityTransitionTests(unittest.TestCase):
