@@ -1,7 +1,7 @@
 """Optocoupler-specific product specifications and test observations."""
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, Float, ForeignKey, Integer, JSON, String, Text, UniqueConstraint
+from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -149,7 +149,7 @@ class LaboratoryOptocouplerReport(Base):
     status: Mapped[str] = mapped_column(String(30), default="draft", index=True)
     content: Mapped[dict] = mapped_column(JSON, nullable=False)
     revision_reason: Mapped[str | None] = mapped_column(Text)
-    supersedes_report_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_optocoupler_reports.id"), index=True)
+    supersedes_report_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_optocoupler_reports.id"))
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     technical_reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     technical_reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -200,12 +200,18 @@ class LaboratoryOptocouplerDataCorrection(Base):
 class LaboratoryOptocouplerReportNotice(Base):
     """Immutable customer notification that a delivered report was superseded or recalled."""
     __tablename__ = "laboratory_optocoupler_report_notices"
-    __table_args__ = (UniqueConstraint("original_delivery_id", name="uq_lab_opto_notice_original_delivery"),)
+    __table_args__ = (
+        UniqueConstraint("original_delivery_id", name="uq_lab_opto_notice_original_delivery"),
+        Index("ix_opto_notice_orig_report", "original_report_id"),
+        Index("ix_opto_notice_repl_report", "replacement_report_id"),
+        Index("ix_opto_notice_orig_delivery", "original_delivery_id"),
+        Index("ix_opto_notice_repl_delivery", "replacement_delivery_id"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     original_report_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_reports.id"), index=True)
     replacement_report_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_reports.id"), index=True)
-    original_delivery_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_report_deliveries.id"), index=True)
+    original_delivery_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_report_deliveries.id"))
     replacement_delivery_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_report_deliveries.id"), index=True)
     notice_type: Mapped[str] = mapped_column(String(20), default="superseded")
     channel: Mapped[str] = mapped_column(String(20))
