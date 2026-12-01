@@ -187,6 +187,7 @@ type OptoIssueStatisticRow = { product_id: number; lot_id: number; parameter_cod
 type ReliabilityStudyRow = { id: number; study_number: string; product_id: number; lot_id: number; test_type: string; sample_quantity: number; planned_duration_hours: number; status: string };
 type FailureCaseRow = { id: number; case_number: string; product_id: number; lot_id?: number | null; unit_identifier: string; failure_symptom: string; failure_mode?: string | null; root_cause?: string | null; corrective_action?: string | null; status: string };
 type FAEventRow = { id: number; event_type: string; event_data: Record<string, unknown>; actor_user_id: number; created_at: string };
+type FAAttachmentRow = { id: number; case_id: number; original_filename: string; media_type: string; size_bytes: number; sha256: string; uploaded_by: number; uploaded_at: string };
 
 function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, canManageQuality, canCreateReport, canReviewReport, canApproveReport }: { token: string; canManage: boolean; canExecute: boolean; canApproveSpec: boolean; canManageQuality: boolean; canCreateReport: boolean; canReviewReport: boolean; canApproveReport: boolean }) {
   const [products, setProducts] = useState<ICProductRow[]>([]);
@@ -203,6 +204,8 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
   const [studies, setStudies] = useState<ReliabilityStudyRow[]>([]);
   const [faCases, setFaCases] = useState<FailureCaseRow[]>([]);
   const [faEvents, setFaEvents] = useState<FAEventRow[]>([]);
+  const [faAttachments, setFaAttachments] = useState<FAAttachmentRow[]>([]);
+  const [faUploadFile, setFaUploadFile] = useState<File | null>(null);
   const [optoReports, setOptoReports] = useState<OptoReportRow[]>([]);
   const [reportForm, setReportForm] = useState({ report_code: '', lot_id: '', specification_revision: '' });
   const [error, setError] = useState('');
@@ -459,6 +462,58 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
     finally { setBusy(false); }
   }
 
+  async function loadFaAttachments(caseId: string) {
+    if (!caseId) { setFaAttachments([]); return; }
+    setFaAttachments(await api<FAAttachmentRow[]>('/api/ic/quality/failure-cases/' + caseId + '/attachments', token));
+  }
+
+  async function uploadFaAttachment() {
+    if (!faEdit.case_id || !faUploadFile) return;
+    if (faUploadFile.size > 20 * 1024 * 1024) { setError('附件不能超过 20 MB'); return; }
+    setBusy(true); setError('');
+    try {
+      const form = new FormData();
+      form.append('upload', faUploadFile);
+      const response = await fetch('/api/ic/quality/failure-cases/' + faEdit.case_id + '/attachments', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + token },
+        body: form,
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.detail || '附件上传失败 (' + response.status + ')');
+      }
+      setFaUploadFile(null);
+      const picker = document.getElementById('fa-evidence-file') as HTMLInputElement | null;
+      if (picker) picker.value = '';
+      await loadFaAttachments(faEdit.case_id);
+      await load();
+      setError('证据附件已上传并完成 SHA-256 登记。');
+    } catch (e) { setError(e instanceof Error ? e.message : '附件上传失败'); }
+    finally { setBusy(false); }
+  }
+
+  async function downloadFaAttachment(item: FAAttachmentRow) {
+    setBusy(true); setError('');
+    try {
+      const response = await fetch('/api/ic/quality/failure-cases/' + item.case_id + '/attachments/' + item.id + '/download', {
+        headers: { Authorization: 'Bearer ' + token },
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.detail || '附件下载失败 (' + response.status + ')');
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = item.original_filename;
+      anchor.click();
+      URL.revokeObjectURL(url);
+    } catch (e) { setError(e instanceof Error ? e.message : '附件下载失败'); }
+    finally { setBusy(false); }
+  }
+
   async function submit(path: string, body: Record<string, unknown>, method = 'POST') {
     setBusy(true); setError('');
     try { await api(path, token, { method, body: JSON.stringify(body) }); await load(); setTab('overview'); }
@@ -573,13 +628,26 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
         <label className="wide">失效现象 / 客诉描述<textarea rows={3} value={faForm.failure_symptom} onChange={e=>setFaForm({...faForm,failure_symptom:e.target.value})}/></label>
       </div><button className="primary" disabled={!canManage || busy || !faForm.case_number || !faForm.product_id || !faForm.unit_identifier || !faForm.failure_symptom} onClick={()=>submit('/api/ic/quality/failure-cases',{...faForm,product_id:Number(faForm.product_id),lot_id:faForm.lot_id?Number(faForm.lot_id):null})}>创建 FA 案件</button></article>
       <article className="panel opto-form"><h2>调查结果与纠正措施</h2><div className="form-grid">
-        <label>FA 案件<select value={faEdit.case_id} onChange={async e=>{const id=e.target.value;setFaEdit({...faEdit,case_id:id});if(id){try{setFaEvents(await api<FAEventRow[]>('/api/ic/quality/failure-cases/'+id+'/events',token));}catch{setFaEvents([]);}}}}><option value="">请选择案件</option>{faCases.map(x=><option key={x.id} value={x.id}>{x.case_number} — {x.unit_identifier}</option>)}</select></label>
+        <label>FA 案件<select value={faEdit.case_id} onChange={async e=>{const id=e.target.value;setFaEdit({...faEdit,case_id:id});if(id){try{setFaEvents(await api<FAEventRow[]>('/api/ic/quality/failure-cases/'+id+'/events',token));await loadFaAttachments(id);}catch{setFaEvents([]);setFaAttachments([]);}}else{setFaEvents([]);setFaAttachments([]);}}}><option value="">请选择案件</option>{faCases.map(x=><option key={x.id} value={x.id}>{x.case_number} — {x.unit_identifier}</option>)}</select></label>
         <label>失效模式<input value={faEdit.failure_mode} onChange={e=>setFaEdit({...faEdit,failure_mode:e.target.value})}/></label>
         <label>分析方法<input value={faEdit.analysis_method} onChange={e=>setFaEdit({...faEdit,analysis_method:e.target.value})}/></label>
         <label className="wide">根因分析<textarea rows={3} value={faEdit.root_cause} onChange={e=>setFaEdit({...faEdit,root_cause:e.target.value})}/></label>
         <label className="wide">纠正 / 预防措施<textarea rows={3} value={faEdit.corrective_action} onChange={e=>setFaEdit({...faEdit,corrective_action:e.target.value})}/></label>
         <label className="wide">证据引用 JSON 数组<textarea rows={2} value={faEdit.evidence_references} onChange={e=>setFaEdit({...faEdit,evidence_references:e.target.value})}/></label>
       </div><div className="opto-tabs"><button className="primary" disabled={!canManage || busy || !faEdit.case_id} onClick={()=>{try{submit('/api/ic/quality/failure-cases/'+faEdit.case_id,{failure_mode:faEdit.failure_mode,analysis_method:faEdit.analysis_method,root_cause:faEdit.root_cause,corrective_action:faEdit.corrective_action,evidence_references:JSON.parse(faEdit.evidence_references)},'PATCH');}catch{setError('证据引用必须是 JSON 数组');}}}>保存调查结果</button><button disabled={!canManage || busy || !faEdit.case_id || !faEdit.root_cause || !faEdit.corrective_action} onClick={()=>submit('/api/ic/quality/failure-cases/'+faEdit.case_id+'/close',{})}>关闭 FA 案件</button></div><p className="muted">关闭后案件只读，关闭前必须填写根因和纠正措施。</p>
+      <section className="fa-attachments">
+        <h3>失效分析证据附件</h3>
+        <p className="muted">支持 PDF、PNG、JPEG，单文件最大 20 MB。文件上传后生成 SHA-256 摘要；下载时服务器会重新校验完整性。</p>
+        <div className="fa-upload-row">
+          <input id="fa-evidence-file" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" onChange={e=>setFaUploadFile(e.target.files?.[0] ?? null)} />
+          <button type="button" className="primary" disabled={!canManage || busy || !faEdit.case_id || !faUploadFile || faCases.find(x=>x.id===Number(faEdit.case_id))?.status==='closed'} onClick={uploadFaAttachment}>上传证据附件</button>
+        </div>
+        <DataTable columns={['文件名','类型','大小','SHA-256','上传时间','操作']} rows={faAttachments.map(item=>[
+          item.original_filename,item.media_type,(item.size_bytes/1024).toFixed(1)+' KB',item.sha256,
+          new Date(item.uploaded_at).toLocaleString(),
+          <button type="button" className="secondary" disabled={busy} onClick={()=>downloadFaAttachment(item)}>下载并校验</button>
+        ])} empty="当前案件暂无上传附件"/>
+      </section>
       <h3>调查事件历史</h3><DataTable columns={['时间','事件','操作人','事件数据']} rows={faEvents.map(x=>[new Date(x.created_at).toLocaleString(),label(x.event_type),String(x.actor_user_id),JSON.stringify(x.event_data)])} empty="选择案件查看调查历史"/>
       </article>
       <article className="panel opto-panel"><div className="panel-head"><div><h2>FA 案件台账</h2><p>失效现象、根因、纠正措施及状态</p></div></div><DataTable columns={['案件编号','产品 ID','单颗编号','失效现象','失效模式','状态']} rows={faCases.map(x=>[x.case_number,String(x.product_id),x.unit_identifier,x.failure_symptom,x.failure_mode??'—',label(x.status)])} empty="暂无 FA 案件"/></article>
