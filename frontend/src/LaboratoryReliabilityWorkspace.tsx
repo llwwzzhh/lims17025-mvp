@@ -120,6 +120,16 @@ export default function LaboratoryReliabilityWorkspace({token,canManage,canExecu
     }catch(e){setError(e instanceof Error?e.message:'确认导入失败');}
     finally{setBusy(false);}
   }
+  async function downloadSource(id:number,filename:string){
+    setBusy(true);setError('');
+    try{
+      const response=await fetch((import.meta.env.VITE_API_BASE??'')+'/api/laboratory/reliability/imports/'+id+'/source',{headers:{Authorization:'Bearer '+token}});
+      if(!response.ok){const body=await response.json().catch(()=>({}));throw new Error(body.detail??'下载原始文件失败');}
+      const blob=await response.blob();const url=URL.createObjectURL(blob);const link=document.createElement('a');
+      link.href=url;link.download=filename;document.body.appendChild(link);link.click();link.remove();URL.revokeObjectURL(url);
+    }catch(e){setError(e instanceof Error?e.message:'下载原始文件失败');}
+    finally{setBusy(false);}
+  }
   const selected=studies.find(x=>String(x.id)===selectedStudyId);
   return <div className="dashboard-grid">
     {error&&<div className="error-banner wide" role="alert">{error}<button onClick={()=>setError('')}>关闭</button></div>}
@@ -158,7 +168,7 @@ export default function LaboratoryReliabilityWorkspace({token,canManage,canExecu
           <button className="primary" type="submit" disabled={busy||!file}>预览并校验文件</button>
         </form>}
         {preview&&<div className="stack"><p>文件：{preview.original_filename} · {preview.valid_count}/{preview.row_count} 行有效 · SHA-256：{preview.sha256}</p><div className="table-wrap"><table><thead><tr><th>源行</th><th>单颗</th><th>时间点(h)</th><th>判定</th><th>测量数据</th><th>校验</th></tr></thead><tbody>{preview.rows.map((x,i)=><tr key={i}><td>{x.source_row}</td><td>{x.unit_identifier}</td><td>{x.observation_time_hours??'—'}</td><td>{x.result??'—'}</td><td><code>{JSON.stringify(x.measurements)}</code></td><td>{x.errors.join('；')||'通过'}</td></tr>)}</tbody></table></div><button className="primary" disabled={busy||preview.invalid_count>0||preview.valid_count!==preview.row_count} onClick={()=>void commitImport()}>确认导入 {preview.valid_count} 条观察记录</button></div>}
-        <h4>原始导入批次</h4><ul>{detail.import_batches.map(x=><li key={x.id}>#{x.id} · {x.original_filename} · {x.valid_count}/{x.row_count} · {x.status} · SHA-256 {x.sha256}</li>)}</ul>
+        <h4>原始导入批次</h4><ul>{detail.import_batches.map(x=><li key={x.id}>#{x.id} · {x.original_filename} · {x.valid_count}/{x.row_count} · {x.status} · SHA-256 {x.sha256} <button className="secondary" type="button" disabled={busy} onClick={()=>void downloadSource(x.id,x.original_filename)}>下载原始文件</button></li>)}</ul>
         </>}
       </div>}
     </article>
