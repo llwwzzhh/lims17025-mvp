@@ -41,6 +41,7 @@ from app.models.laboratory_reliability import (
     LaboratoryReliabilityEvent,
     LaboratoryReliabilityReport,
     LaboratoryReliabilityReportDelivery,
+    LaboratoryReliabilityObservationCorrection,
 )
 
 router = APIRouter(prefix="/api/laboratory/reliability", tags=["independent laboratory reliability testing"])
@@ -94,6 +95,57 @@ class ReliabilityReportRevisionRequest(BaseModel):
         value = value.strip()
         if len(value) < 10:
             raise ValueError("报告修订原因至少填写 10 个字符")
+        return value
+
+
+
+
+class ReliabilityObservationCorrectionCreate(BaseModel):
+    observation_id: int = Field(gt=0)
+    field_name: str = Field(min_length=1, max_length=200)
+    proposed_value: Any
+    reason: str = Field(min_length=10, max_length=4000)
+    evidence_reference: str = Field(min_length=3, max_length=1000)
+
+    @field_validator("field_name", "reason", "evidence_reference")
+    @classmethod
+    def clean_correction_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("更正字段、原因和证据引用不能为空")
+        return value
+
+    @field_validator("reason")
+    @classmethod
+    def meaningful_correction_reason(cls, value: str) -> str:
+        if len(value) < 10:
+            raise ValueError("数据更正原因至少填写 10 个字符")
+        return value
+
+    @field_validator("evidence_reference")
+    @classmethod
+    def meaningful_evidence_reference(cls, value: str) -> str:
+        if len(value) < 3:
+            raise ValueError("必须提供可追溯的更正证据引用")
+        return value
+
+    @field_validator("proposed_value")
+    @classmethod
+    def validate_proposed_json(cls, value: Any) -> Any:
+        _finite_tree(value, "proposed_value")
+        return value
+
+
+class ReliabilityObservationCorrectionDecision(BaseModel):
+    decision: str
+    notes: str = Field(min_length=3, max_length=2000)
+
+    @field_validator("notes")
+    @classmethod
+    def clean_correction_decision_notes(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 3:
+            raise ValueError("更正审核意见至少填写 3 个字符")
         return value
 
 
@@ -743,6 +795,89 @@ def _build_reliability_revision_content(original_content: dict[str, Any], origin
     }
     return content
 
+
+
+def _correction_field_value(observation: dict[str, Any], field_name: str) -> Any:
+    if field_name in {"result", "notes"}:
+        return observation.get(field_name)
+    if field_name.startswith("measurements."):
+        key = field_name[len("measurements."):]
+        if not key or "." in key:
+            raise HTTPException(422, "测量数据更正字段仅允许 measurements 下的单层键")
+        return (observation.get("measurements") or {}).get(key)
+    raise HTTPException(422, "仅允许更正 result、notes 或 measurements.<单层字段>")
+
+
+def _apply_approved_reliability_corrections(
+    original_content: dict[str, Any],
+    corrections: list[LaboratoryReliabilityObservationCorrection],
+    original_report: LaboratoryReliabilityReport,
+    reason: str,
+    created_at: datetime,
+) -> dict[str, Any]:
+    content = json.loads(json.dumps(original_content, ensure_ascii=False))
+    observations = {row.get("id"): row for row in content.get("observations", [])}
+    applied = []
+    for correction in corrections:
+        observation = observations.get(correction.observation_id)
+        if observation is None:
+            raise HTTPException(409, "更正记录所引用的观察不在原报告快照中")
+        field_name = correction.field_name
+        current = _correction_field_value(observation, field_name)
+        if current != correction.original_value:
+            raise HTTPException(409, "更正原值与当前报告快照不一致，必须重新核对")
+        if field_name == "result" and correction.proposed_value not in {"pass", "fail"}:
+            raise HTTPException(422, "result 更正值只能是 pass 或 fail")
+        if field_name == "notes" and correction.proposed_value is not None and not isinstance(correction.proposed_value, str):
+            raise HTTPException(422, "notes 更正值必须是文本或 null")
+        if field_name.startswith("measurements.") and correction.proposed_value is not None:
+            _finite_tree(correction.proposed_value, "proposed_value")
+        if field_name == "result" or field_name == "notes":
+            observation[field_name] = correction.proposed_value
+        else:
+            key = field_name[len("measurements."):]
+            observation.setdefault("measurements", {})[key] = correction.proposed_value
+        applied.append({
+            "correction_id": correction.id,
+            "observation_id": correction.observation_id,
+            "field_name": field_name,
+            "original_value": correction.original_value,
+            "approved_value": correction.proposed_value,
+            "reason": correction.reason,
+            "evidence_reference": correction.evidence_reference,
+            "requested_by": correction.requested_by,
+            "reviewed_by": correction.reviewed_by,
+            "approved_by": correction.approved_by,
+        })
+    content["pass_count"] = sum(row.get("result") == "pass" for row in observations.values())
+    content["fail_count"] = sum(row.get("result") == "fail" for row in observations.values())
+    content["applied_data_corrections"] = applied
+    content["revision"] = {
+        "reason": reason,
+        "report_code": original_report.report_code,
+        "version": original_report.version,
+        "report_id": original_report.id,
+        "created_at": created_at.isoformat(),
+        "revision_scope": "controlled_data_correction" if applied else "report_metadata_only",
+        "observation_data_changed": bool(applied),
+        "applied_correction_ids": [row["correction_id"] for row in applied],
+    }
+    return content
+
+
+def _reliability_observation_correction_view(row: LaboratoryReliabilityObservationCorrection) -> dict[str, Any]:
+    return {
+        "id": row.id, "report_id": row.report_id, "observation_id": row.observation_id,
+        "field_name": row.field_name, "original_value": row.original_value,
+        "proposed_value": row.proposed_value, "reason": row.reason,
+        "evidence_reference": row.evidence_reference, "status": row.status,
+        "requested_by": row.requested_by, "requested_at": row.requested_at,
+        "reviewed_by": row.reviewed_by, "reviewed_at": row.reviewed_at,
+        "review_notes": row.review_notes, "approved_by": row.approved_by,
+        "approved_at": row.approved_at, "approval_notes": row.approval_notes,
+    }
+
+
 def _reliability_report_view(report: LaboratoryReliabilityReport) -> dict[str, Any]:
     return {
         "id": report.id, "report_code": report.report_code, "version": report.version,
@@ -785,7 +920,7 @@ def _build_reliability_report_pdf(report: LaboratoryReliabilityReport) -> bytes:
     if report.status == "superseded":
         story.extend([Paragraph("历史版本提示：本报告已被后续批准版本替代，请勿作为当前有效报告使用。", heading), Spacer(1,3*mm)])
     if revision_info:
-        story.extend([Paragraph("报告修订说明", heading), Paragraph(escape(f"本版本为修订版；替代报告 {revision_info.get('report_code')} v{revision_info.get('version')}。修订原因：{revision_info.get('reason')}"), body), Paragraph("本次版本修订未修改原始观察数据；原始检测数据更正须另行经过受控数据更正审核流程。", body), Spacer(1,4*mm)])
+        story.extend([Paragraph("报告修订说明", heading), Paragraph(escape(f"本版本为修订版；替代报告 {revision_info.get('report_code')} v{revision_info.get('version')}。修订原因：{revision_info.get('reason')}"), body), Paragraph("本版本已将经独立审核批准的数据更正应用于本报告快照；原始观察记录及历史报告快照均保持不变。", body) if revision_info.get("observation_data_changed") else Paragraph("本次版本修订未修改原始观察数据。", body), Spacer(1,4*mm)])
     story.extend([Paragraph("可靠性试验观察结果", heading)])
     headers = ["样品单元", "时间点(h)", "判定", "测量数据", "观察时间", "时间依据", "导入批次", "源文件行"]
     rows = [[Paragraph(escape(x), body) for x in headers]]
@@ -878,7 +1013,11 @@ async def create_reliability_report_revision(
     canonical = json.dumps(original.content, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     if hashlib.sha256(canonical).hexdigest() != original.snapshot_sha256:
         raise HTTPException(409, "原报告快照完整性校验失败，禁止修订")
-    content = _build_reliability_revision_content(original.content, original, payload.reason, datetime.now(timezone.utc))
+    approved_corrections = list((await db.scalars(select(LaboratoryReliabilityObservationCorrection).where(
+        LaboratoryReliabilityObservationCorrection.report_id == original.id,
+        LaboratoryReliabilityObservationCorrection.status == "approved",
+    ).order_by(LaboratoryReliabilityObservationCorrection.id))).all())
+    content = _apply_approved_reliability_corrections(original.content, approved_corrections, original, payload.reason, datetime.now(timezone.utc))
     revised_canonical = json.dumps(content, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     revised = LaboratoryReliabilityReport(
         report_code=original.report_code,
@@ -897,6 +1036,137 @@ async def create_reliability_report_revision(
     await db.commit()
     await db.refresh(revised)
     return _reliability_report_view(revised)
+
+
+
+
+@router.post("/reports/{report_id}/corrections", status_code=201)
+async def request_reliability_observation_correction(
+    report_id: int,
+    payload: ReliabilityObservationCorrectionCreate,
+    actor: Annotated[User, Depends(require_permission("reports.create"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    report = await db.scalar(select(LaboratoryReliabilityReport).where(LaboratoryReliabilityReport.id == report_id).with_for_update())
+    if report is None:
+        raise HTTPException(404, "可靠性报告不存在")
+    if report.status != "approved":
+        raise HTTPException(409, "只能对当前有效且已批准的报告申请数据更正")
+    latest = await db.scalar(select(LaboratoryReliabilityReport).where(
+        LaboratoryReliabilityReport.report_code == report.report_code
+    ).order_by(LaboratoryReliabilityReport.version.desc()).limit(1))
+    if latest is None or latest.id != report.id:
+        raise HTTPException(409, "只能对报告最新版本申请数据更正")
+    canonical = json.dumps(report.content, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    if hashlib.sha256(canonical).hexdigest() != report.snapshot_sha256:
+        raise HTTPException(409, "报告快照完整性校验失败")
+    observation = next((row for row in report.content.get("observations", []) if row.get("id") == payload.observation_id), None)
+    if observation is None:
+        raise HTTPException(404, "指定观察记录不属于该报告快照")
+    original_value = _correction_field_value(observation, payload.field_name)
+    if original_value == payload.proposed_value:
+        raise HTTPException(422, "拟更正值与原值相同，无需发起更正")
+    existing = await db.scalar(select(LaboratoryReliabilityObservationCorrection.id).where(
+        LaboratoryReliabilityObservationCorrection.report_id == report.id,
+        LaboratoryReliabilityObservationCorrection.observation_id == payload.observation_id,
+        LaboratoryReliabilityObservationCorrection.field_name == payload.field_name,
+        LaboratoryReliabilityObservationCorrection.status.in_(["pending_review", "reviewed", "approved"]),
+    ))
+    if existing is not None:
+        raise HTTPException(409, "该观察记录字段已有待审或已批准更正，不可重复申请")
+    correction = LaboratoryReliabilityObservationCorrection(
+        report_id=report.id, observation_id=payload.observation_id, field_name=payload.field_name,
+        original_value=original_value, proposed_value=payload.proposed_value,
+        reason=payload.reason, evidence_reference=payload.evidence_reference,
+        status="pending_review", requested_by=actor.id,
+    )
+    db.add(correction)
+    await db.flush()
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.observation_correction.request", entity_type="laboratory_reliability_observation_correction", entity_id=str(correction.id), details={"report_id": report.id, "observation_id": payload.observation_id, "field_name": payload.field_name, "evidence_reference": payload.evidence_reference})
+    await db.commit()
+    await db.refresh(correction)
+    return _reliability_observation_correction_view(correction)
+
+
+@router.get("/reports/{report_id}/corrections")
+async def list_reliability_observation_corrections(
+    report_id: int,
+    _: Annotated[User, Depends(require_permission("reports.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    report = await db.get(LaboratoryReliabilityReport, report_id)
+    if report is None:
+        raise HTTPException(404, "可靠性报告不存在")
+    rows = (await db.scalars(select(LaboratoryReliabilityObservationCorrection).where(
+        LaboratoryReliabilityObservationCorrection.report_id == report_id
+    ).order_by(LaboratoryReliabilityObservationCorrection.requested_at, LaboratoryReliabilityObservationCorrection.id))).all()
+    return [_reliability_observation_correction_view(row) for row in rows]
+
+
+@router.post("/corrections/{correction_id}/review")
+async def review_reliability_observation_correction(
+    correction_id: int,
+    payload: ReliabilityObservationCorrectionDecision,
+    actor: Annotated[User, Depends(require_permission("reports.review"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    correction = await db.scalar(select(LaboratoryReliabilityObservationCorrection).where(
+        LaboratoryReliabilityObservationCorrection.id == correction_id
+    ).with_for_update())
+    if correction is None:
+        raise HTTPException(404, "数据更正申请不存在")
+    if correction.status != "pending_review":
+        raise HTTPException(409, "只有待审核的更正申请可以审核")
+    if correction.requested_by == actor.id:
+        raise HTTPException(403, "更正申请人不得审核自己的申请")
+    if payload.decision not in {"accepted", "rejected"}:
+        raise HTTPException(422, "审核决定必须是 accepted 或 rejected")
+    correction.reviewed_by = actor.id
+    correction.reviewed_at = datetime.now(timezone.utc)
+    correction.review_notes = payload.notes
+    correction.status = "reviewed" if payload.decision == "accepted" else "rejected"
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.observation_correction.review", entity_type="laboratory_reliability_observation_correction", entity_id=str(correction.id), details={"decision": payload.decision, "notes": payload.notes})
+    await db.commit()
+    await db.refresh(correction)
+    return _reliability_observation_correction_view(correction)
+
+
+@router.post("/corrections/{correction_id}/approve")
+async def approve_reliability_observation_correction(
+    correction_id: int,
+    payload: ReliabilityObservationCorrectionDecision,
+    actor: Annotated[User, Depends(require_permission("reports.approve"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    correction = await db.scalar(select(LaboratoryReliabilityObservationCorrection).where(
+        LaboratoryReliabilityObservationCorrection.id == correction_id
+    ).with_for_update())
+    if correction is None:
+        raise HTTPException(404, "数据更正申请不存在")
+    if correction.status != "reviewed":
+        raise HTTPException(409, "只有通过技术审核的更正申请可以批准")
+    if actor.id in {correction.requested_by, correction.reviewed_by}:
+        raise HTTPException(403, "更正申请人和审核人不得批准该更正")
+    if payload.decision != "accepted":
+        raise HTTPException(422, "独立批准仅接受 accepted；拒绝应在审核阶段完成")
+    report = await db.scalar(select(LaboratoryReliabilityReport).where(
+        LaboratoryReliabilityReport.id == correction.report_id
+    ).with_for_update())
+    if report is None or report.status != "approved":
+        raise HTTPException(409, "原报告已不再是当前有效版本，不能批准更正")
+    latest = await db.scalar(select(LaboratoryReliabilityReport).where(
+        LaboratoryReliabilityReport.report_code == report.report_code
+    ).order_by(LaboratoryReliabilityReport.version.desc()).limit(1))
+    if latest is None or latest.id != report.id:
+        raise HTTPException(409, "原报告已有更新版本，不能批准更正")
+    correction.status = "approved"
+    correction.approved_by = actor.id
+    correction.approved_at = datetime.now(timezone.utc)
+    correction.approval_notes = payload.notes
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.observation_correction.approve", entity_type="laboratory_reliability_observation_correction", entity_id=str(correction.id), details={"report_id": report.id, "observation_id": correction.observation_id, "field_name": correction.field_name, "evidence_reference": correction.evidence_reference})
+    await db.commit()
+    await db.refresh(correction)
+    return _reliability_observation_correction_view(correction)
 
 
 @router.get("/reports")
