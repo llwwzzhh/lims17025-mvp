@@ -1,0 +1,59 @@
+"""Independent approval, implementation ownership, and verification rules for CAPA."""
+import unittest
+
+from fastapi import HTTPException
+
+from app.api.quality import (
+    _check_capa_approval,
+    _check_capa_implementation,
+    _check_capa_verification,
+)
+
+
+class CAPAActionWorkflowTests(unittest.TestCase):
+    def test_proposer_cannot_approve(self):
+        with self.assertRaises(HTTPException) as ctx:
+            _check_capa_approval(status_value="proposed", proposed_by=1, owner_id=2, actor_id=1)
+        self.assertEqual(ctx.exception.status_code, 403)
+
+    def test_action_owner_cannot_approve(self):
+        with self.assertRaises(HTTPException) as ctx:
+            _check_capa_approval(status_value="proposed", proposed_by=1, owner_id=2, actor_id=2)
+        self.assertEqual(ctx.exception.status_code, 403)
+
+    def test_independent_reviewer_can_approve_proposal(self):
+        _check_capa_approval(status_value="proposed", proposed_by=1, owner_id=2, actor_id=3)
+
+    def test_unapproved_action_cannot_be_implemented(self):
+        with self.assertRaises(HTTPException) as ctx:
+            _check_capa_implementation(status_value="proposed", owner_id=2, actor_id=2)
+        self.assertEqual(ctx.exception.status_code, 409)
+
+    def test_only_assigned_owner_can_implement(self):
+        with self.assertRaises(HTTPException) as ctx:
+            _check_capa_implementation(status_value="approved", owner_id=2, actor_id=3)
+        self.assertEqual(ctx.exception.status_code, 403)
+        _check_capa_implementation(status_value="approved", owner_id=2, actor_id=2)
+
+    def test_proposer_cannot_verify_own_action(self):
+        with self.assertRaises(HTTPException) as ctx:
+            _check_capa_verification(status_value="implemented", proposed_by=1, owner_id=2, implemented_by=2, actor_id=1)
+        self.assertEqual(ctx.exception.status_code, 403)
+
+    def test_owner_and_implementer_cannot_verify(self):
+        for actor_id in (2, 4):
+            with self.assertRaises(HTTPException) as ctx:
+                _check_capa_verification(status_value="implemented", proposed_by=1, owner_id=2, implemented_by=4, actor_id=actor_id)
+            self.assertEqual(ctx.exception.status_code, 403)
+
+    def test_independent_person_can_verify_implemented_action(self):
+        _check_capa_verification(status_value="implemented", proposed_by=1, owner_id=2, implemented_by=4, actor_id=5)
+
+    def test_unimplemented_action_cannot_be_verified(self):
+        with self.assertRaises(HTTPException) as ctx:
+            _check_capa_verification(status_value="approved", proposed_by=1, owner_id=2, implemented_by=2, actor_id=5)
+        self.assertEqual(ctx.exception.status_code, 409)
+
+
+if __name__ == "__main__":
+    unittest.main()
