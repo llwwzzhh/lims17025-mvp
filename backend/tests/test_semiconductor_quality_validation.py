@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from app.api.semiconductor_quality import (
     ElectricalMeasurementCreate,
     FailureCaseUpdate,
+    FailureCaseEvidenceCreate,
     PackageInspectionCreate,
     ReliabilityObservationCreate,
     ReliabilityStudyCreate,
@@ -55,6 +56,14 @@ class SemiconductorQualityValidationTests(unittest.TestCase):
                 product_id=1, lot_id=1, unit_identifier="U1", package_type="DIP-4",
                 inspection_item="visual", result="pass", disposition="ship",
             )
+
+    def test_fa_evidence_requires_exactly_one_source_record(self):
+        with self.assertRaises(ValidationError):
+            FailureCaseEvidenceCreate(description="evidence without a source")
+        with self.assertRaises(ValidationError):
+            FailureCaseEvidenceCreate(document_version_id=1, raw_data_record_id=2, description="ambiguous sources")
+        valid = FailureCaseEvidenceCreate(reliability_observation_id=3, description="reliability observation")
+        self.assertEqual(valid.reliability_observation_id, 3)
 
     def test_fa_update_is_partial(self):
         self.assertEqual(FailureCaseUpdate(root_cause="bonding issue").model_dump(exclude_unset=True), {"root_cause": "bonding issue"})
