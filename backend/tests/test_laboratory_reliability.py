@@ -12,6 +12,7 @@ from app.api.laboratory_reliability import (
     ReliabilityReportDecision,
     ReliabilityReportRevisionRequest,
     _build_reliability_report_pdf,
+    _build_reliability_revision_content,
     ReliabilityReportDeliveryCreate,
 )
 
@@ -92,8 +93,13 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
         self.assertEqual(context.exception.status_code, 409)
 
     def test_revision_snapshot_explicitly_declares_observation_data_unchanged(self):
-        payload = ReliabilityReportRevisionRequest(reason="修正报告封面中的客户联系信息并保留原始结果")
-        self.assertGreaterEqual(len(payload.reason), 10)
+        original = SimpleNamespace(id=10, report_code="REL-001-RPT", version=1)
+        source = {"observations": [{"unit_identifier": "U001", "result": "pass"}]}
+        revised = _build_reliability_revision_content(source, original, "修正报告封面中的客户联系信息并保留原始结果", __import__("datetime").datetime(2026, 12, 1, tzinfo=__import__("datetime").timezone.utc))
+        self.assertEqual(revised["observations"], source["observations"])
+        self.assertFalse(revised["revision"]["observation_data_changed"])
+        self.assertEqual(revised["revision"]["revision_scope"], "report_metadata_only")
+        self.assertNotIn("revision", source)
 
     def test_tampered_reliability_report_snapshot_is_rejected(self):
         report = SimpleNamespace(status="approved", content={"observations": []}, snapshot_sha256="0" * 64)
