@@ -16,6 +16,7 @@ from app.api.optocoupler import router as optocoupler_router
 from app.api.laboratory_governance import router as laboratory_governance_router
 from app.api.laboratory_confidentiality import router as laboratory_confidentiality_router
 from app.api.laboratory_scope import router as laboratory_scope_router
+from app.api.laboratory_complaints import router as laboratory_complaints_router
 from app.api.laboratory_opto_tests import router as laboratory_opto_tests_router
 
 DEFAULT_ROLES = [
@@ -24,7 +25,7 @@ DEFAULT_ROLES = [
     ("technical_reviewer", "技术审核人", ["laboratory.scope.read", "laboratory.scope.approve", "laboratory.opto_tests.read", "laboratory.impartiality.read", "laboratory.impartiality.review", "laboratory.confidentiality.read", "laboratory.confidentiality.review", "ic.read", "users.read", "tasks.review", "reports.review", "reports.read", "contracts.read", "samples.read", "documents.read", "equipment.read", "templates.read", "tasks.read", "data.read"]),
     ("report_approver", "报告批准人", ["ic.read", "reports.approve", "reports.read"]),
     ("technician", "检测人员", ["samples.read", "tasks.execute", "tasks.read", "data.record", "contracts.read", "documents.read", "equipment.read", "templates.read", "ic.read", "ic.execute", "laboratory.opto_tests.read", "laboratory.opto_tests.execute"]),
-    ("sample_manager", "样品管理员", ["samples.manage", "samples.read", "contracts.read"]),
+    ("sample_manager", "样品管理员", ["samples.manage", "samples.read", "contracts.read", "laboratory.complaints.manage", "laboratory.complaints.read"]),
 ]
 
 
@@ -59,6 +60,7 @@ app.include_router(optocoupler_router)
 app.include_router(laboratory_governance_router)
 app.include_router(laboratory_confidentiality_router)
 app.include_router(laboratory_scope_router)
+app.include_router(laboratory_complaints_router)
 app.include_router(laboratory_opto_tests_router)
 
 
