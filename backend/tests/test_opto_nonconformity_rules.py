@@ -17,6 +17,9 @@ class OptocouplerNonconformityTransitionTests(unittest.TestCase):
             "created_by": 10,
             "actor_id": 20,
             "laboratory_optocoupler_test_record_id": 99,
+            "effectiveness_verified_by": 30,
+            "effectiveness_outcome": "passed",
+            "effectiveness_evidence_reference": "evidence://verification/123",
         }
 
     def test_cannot_advance_without_containment(self):
@@ -59,6 +62,27 @@ class OptocouplerNonconformityTransitionTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as ctx:
             _validate_optocoupler_nc_transition(**values)
         self.assertEqual(ctx.exception.status_code, 403)
+
+    def test_closure_requires_passed_independent_verification_and_evidence(self):
+        values = self.base()
+        values["effectiveness_outcome"] = "failed"
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_optocoupler_nc_transition(**values)
+        self.assertEqual(ctx.exception.status_code, 422)
+
+    def test_creator_cannot_be_effectiveness_verifier(self):
+        values = self.base()
+        values["effectiveness_verified_by"] = values["created_by"]
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_optocoupler_nc_transition(**values)
+        self.assertEqual(ctx.exception.status_code, 403)
+
+    def test_missing_verification_evidence_blocks_closure(self):
+        values = self.base()
+        values["effectiveness_evidence_reference"] = None
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_optocoupler_nc_transition(**values)
+        self.assertEqual(ctx.exception.status_code, 422)
 
     def test_non_optocoupler_record_does_not_receive_specialized_gate(self):
         values = self.base()
