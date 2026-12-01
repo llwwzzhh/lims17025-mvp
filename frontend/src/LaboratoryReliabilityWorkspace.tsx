@@ -96,7 +96,7 @@ export default function LaboratoryReliabilityWorkspace({token,canManage,canExecu
     try{
       await api('/api/laboratory/reliability/'+path,token,{method:'POST',...(body?{body:JSON.stringify(body)}:{})});
       await loadStudies();
-      if(selectedStudyId)await loadDetail(selectedStudyId);
+      if(selectedStudyId){await loadDetail(selectedStudyId);await loadReports(selectedStudyId);}
     }catch(e){setError(e instanceof Error?e.message:'操作失败');}
     finally{setBusy(false);}
   }
