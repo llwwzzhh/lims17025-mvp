@@ -110,3 +110,26 @@ class ICOptocouplerReport(Base):
     approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class LaboratoryOptocouplerTestRecord(Base):
+    """Optocoupler measurements performed on customer-submitted laboratory samples."""
+    __tablename__ = "laboratory_optocoupler_test_records"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    sample_id: Mapped[int] = mapped_column(ForeignKey("samples.id"), index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("ic_products.id"), index=True)
+    unit_identifier: Mapped[str] = mapped_column(String(120), index=True)
+    parameter_code: Mapped[str] = mapped_column(String(60), index=True)
+    measured_value: Mapped[float] = mapped_column(Float)
+    unit: Mapped[str] = mapped_column(String(30))
+    lower_limit: Mapped[float | None] = mapped_column(Float)
+    upper_limit: Mapped[float | None] = mapped_column(Float)
+    verdict: Mapped[str] = mapped_column(String(20), index=True)
+    test_conditions: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    equipment_id: Mapped[int] = mapped_column(ForeignKey("equipment.id"), index=True)
+    method_document_id: Mapped[int] = mapped_column(ForeignKey("controlled_documents.id"))
+    method_version: Mapped[str] = mapped_column(String(40))
+    specification_revision: Mapped[str] = mapped_column(String(40))
+    recorded_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    measured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
