@@ -172,6 +172,7 @@ class LaboratoryReliabilityReportNotice(Base):
     original_report_id: Mapped[int] = mapped_column(ForeignKey("laboratory_reliability_reports.id"), nullable=False, index=True)
     replacement_report_id: Mapped[int] = mapped_column(ForeignKey("laboratory_reliability_reports.id"), nullable=False, index=True)
     original_delivery_id: Mapped[int] = mapped_column(ForeignKey("laboratory_reliability_report_deliveries.id"), nullable=False, unique=True)
+    replacement_delivery_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_reliability_report_deliveries.id"), nullable=True)
     recipient_name: Mapped[str] = mapped_column(String(200), nullable=False)
     recipient_email: Mapped[str | None] = mapped_column(String(320))
     channel: Mapped[str] = mapped_column(String(20), nullable=False)
