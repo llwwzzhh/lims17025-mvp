@@ -114,6 +114,7 @@ class ICPackageInspection(Base):
     inspected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     disposition: Mapped[str] = mapped_column(String(30), default="pending")
     nonconformity_id: Mapped[int | None] = mapped_column(ForeignKey("nonconformities.id"))
+    profile_id: Mapped[int | None] = mapped_column(ForeignKey("ic_package_inspection_profiles.id"))
 
 
 class ICFailureAnalysisCase(Base):
