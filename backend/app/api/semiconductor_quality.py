@@ -146,6 +146,7 @@ class PackageInspectionCreate(BaseModel):
     inspection_data: dict[str, Any] = Field(default_factory=dict)
     method_document_id: int
     method_version: str = Field(min_length=1, max_length=40)
+    profile_id: int
     equipment_id: int | None = None
     disposition: str = Field(default="pending", pattern="^(pending|accept|reject|rework|use_as_is)$")
 
@@ -744,6 +745,11 @@ async def add_package_inspection(payload: PackageInspectionCreate, actor: Annota
         raise HTTPException(422, "Inspection product and lot must match")
     if lot.status in {"hold", "released", "scrapped"}:
         raise HTTPException(409, "Package inspection cannot be recorded for a held, released or scrapped lot")
+    profile = await db.get(ICPackageInspectionProfile, payload.profile_id)
+    if profile is None or profile.status != "active" or profile.package_type != payload.package_type:
+        raise HTTPException(409, "An active approved inspection profile for this package type is required")
+    if not any(row.get("name") == payload.inspection_item or row.get("code") == payload.inspection_item for row in profile.inspection_items):
+        raise HTTPException(422, "Inspection item must belong to the selected approved package profile")
     method = await _active_method(db, payload.method_document_id, payload.method_version)
     await require_current_authorization(db, user_id=actor.id, test_type="package", method_code=method.document_code)
     equipment = await _check_equipment(db, payload.equipment_id)
