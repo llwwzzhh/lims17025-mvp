@@ -173,8 +173,8 @@ def _validate_failure_case_closure(case: Any, actor_user_id: int, evidence_count
     missing = [label for label, value in required.items() if not value or not value.strip()]
     if missing:
         raise HTTPException(409, "FA closure requires: " + ", ".join(missing))
-    if not case.evidence_references:
-        raise HTTPException(409, "FA closure requires at least one linked evidence reference")
+    if evidence_count < 1:
+        raise HTTPException(409, "FA closure requires at least one structured evidence link or uploaded attachment")
 
 
 async def _active_method(db: AsyncSession, document_id: int, version: str) -> ControlledDocument:
