@@ -127,6 +127,12 @@ class SampleReceiptInspectionView(ORMModel):
 
 
 
+class SampleCustodianView(BaseModel):
+    id: int
+    username: str
+    full_name: str
+
+
 class SampleCustodyTransferCreate(BaseModel):
     from_location: str = Field(min_length=1, max_length=200)
     to_location: str = Field(min_length=1, max_length=200)
