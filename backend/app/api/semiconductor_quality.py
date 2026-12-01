@@ -24,7 +24,7 @@ from app.models.identity import User
 from app.models.semiconductor import ICProduct, ICLot, ICTestRun
 from app.models.optocoupler import ICOptocouplerSpecification
 from app.models.quality import Nonconformity, RawDataRecord
-from app.models.semiconductor_quality import ICFailureAnalysisEvidence, ICFailureAnalysisEvent, ICFailureAnalysisAttachment
+from app.models.semiconductor_quality import ICFailureAnalysisEvidence, ICFailureAnalysisEvent, ICFailureAnalysisAttachment, ICPackageInspectionProfile
 from app.models.semiconductor_quality import ICReliabilityStudy, ICReliabilityObservation, ICReliabilityReport, ICElectricalMeasurement, ICPackageInspection, ICFailureAnalysisCase
 
 router = APIRouter(prefix="/api/ic/quality", tags=["IC quality"])
@@ -148,6 +148,12 @@ class PackageInspectionCreate(BaseModel):
     method_version: str = Field(min_length=1, max_length=40)
     equipment_id: int | None = None
     disposition: str = Field(default="pending", pattern="^(pending|accept|reject|rework|use_as_is)$")
+
+    @model_validator(mode="after")
+    def prevent_failed_package_acceptance(self):
+        if self.result == "fail" and self.disposition in {"accept", "use_as_is"}:
+            raise ValueError("A failed package inspection cannot be accepted or used as-is")
+        return self
 
     @field_validator("unit_identifier", "package_type", "inspection_item", "method_version")
     @classmethod
@@ -636,6 +642,99 @@ async def list_electrical_measurements(_: Annotated[User, Depends(require_permis
     if lot_id is not None:
         query = query.where(ICElectricalMeasurement.lot_id == lot_id)
     return list((await db.scalars(query)).all())
+
+
+class PackageInspectionProfileItem(BaseModel):
+    code: str = Field(min_length=1, max_length=80)
+    name: str = Field(min_length=1, max_length=160)
+    unit: str = Field(min_length=1, max_length=40)
+    acceptance_criteria: dict[str, Any]
+    required: bool = True
+
+    @field_validator("code", "name", "unit")
+    @classmethod
+    def trim_profile_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Package inspection profile item fields cannot be blank")
+        return value
+
+    @field_validator("acceptance_criteria")
+    @classmethod
+    def require_profile_criteria(cls, value: dict[str, Any]) -> dict[str, Any]:
+        if not value:
+            raise ValueError("Acceptance criteria must be defined for every inspection item")
+        return value
+
+
+class PackageInspectionProfileCreate(BaseModel):
+    profile_code: str = Field(min_length=1, max_length=80)
+    revision: str = Field(min_length=1, max_length=40)
+    package_type: str = Field(min_length=1, max_length=100)
+    change_reason: str = Field(min_length=5, max_length=1000)
+    inspection_items: list[PackageInspectionProfileItem] = Field(min_length=1, max_length=100)
+
+    @field_validator("profile_code", "revision", "package_type", "change_reason")
+    @classmethod
+    def trim_profile_header(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Profile fields cannot be blank")
+        return value
+
+    @model_validator(mode="after")
+    def unique_item_codes(self):
+        codes = [item.code.casefold() for item in self.inspection_items]
+        if len(codes) != len(set(codes)):
+            raise ValueError("Inspection item codes must be unique within a profile")
+        return self
+
+
+@router.get("/package-inspection-profiles")
+async def list_package_inspection_profiles(_: Annotated[User, Depends(require_permission("ic.read"))], db: Annotated[AsyncSession, Depends(get_db)], package_type: str | None = None, status_filter: str | None = None):
+    query = select(ICPackageInspectionProfile).order_by(ICPackageInspectionProfile.profile_code, ICPackageInspectionProfile.revision.desc()).limit(500)
+    if package_type:
+        query = query.where(ICPackageInspectionProfile.package_type == package_type)
+    if status_filter:
+        query = query.where(ICPackageInspectionProfile.status == status_filter)
+    return list((await db.scalars(query)).all())
+
+
+@router.post("/package-inspection-profiles", status_code=201)
+async def create_package_inspection_profile(payload: PackageInspectionProfileCreate, actor: Annotated[User, Depends(require_permission("ic.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    duplicate = await db.scalar(select(ICPackageInspectionProfile).where(ICPackageInspectionProfile.profile_code == payload.profile_code, ICPackageInspectionProfile.revision == payload.revision))
+    if duplicate:
+        raise HTTPException(409, "This package inspection profile revision already exists; create a new revision")
+    item = ICPackageInspectionProfile(profile_code=payload.profile_code, revision=payload.revision, package_type=payload.package_type, change_reason=payload.change_reason, inspection_items=[entry.model_dump() for entry in payload.inspection_items], status="draft", created_by=actor.id)
+    db.add(item)
+    await db.flush()
+    await write_audit(db, actor_user_id=actor.id, action="ic.package.profile.create", entity_type="ic_package_inspection_profile", entity_id=str(item.id), details={"profile_code": item.profile_code, "revision": item.revision, "package_type": item.package_type, "item_count": len(item.inspection_items)})
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.post("/package-inspection-profiles/{profile_id}/approve")
+async def approve_package_inspection_profile(profile_id: int, actor: Annotated[User, Depends(require_permission("ic.specifications.approve"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    item = await db.get(ICPackageInspectionProfile, profile_id)
+    if item is None:
+        raise HTTPException(404, "Package inspection profile not found")
+    if item.status != "draft":
+        raise HTTPException(409, "Only draft package inspection profiles can be approved")
+    if item.created_by == actor.id:
+        raise HTTPException(403, "The profile author cannot approve their own profile")
+    if not item.inspection_items or any(not row.get("acceptance_criteria") for row in item.inspection_items):
+        raise HTTPException(409, "Every profile inspection item must have acceptance criteria")
+    previous = list((await db.scalars(select(ICPackageInspectionProfile).where(ICPackageInspectionProfile.profile_code == item.profile_code, ICPackageInspectionProfile.package_type == item.package_type, ICPackageInspectionProfile.status == "active"))).all())
+    for old in previous:
+        old.status = "superseded"
+    item.status = "active"
+    item.approved_by = actor.id
+    item.approved_at = datetime.now(timezone.utc)
+    await write_audit(db, actor_user_id=actor.id, action="ic.package.profile.approve", entity_type="ic_package_inspection_profile", entity_id=str(item.id), details={"profile_code": item.profile_code, "revision": item.revision, "superseded_ids": [old.id for old in previous]})
+    await db.commit()
+    await db.refresh(item)
+    return item
 
 
 @router.post("/package-inspections", status_code=201)
