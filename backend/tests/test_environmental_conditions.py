@@ -1,0 +1,16 @@
+import pytest
+from pydantic import ValidationError
+from app.schemas_environmental_conditions import EnvironmentalLimitCreate,EnvironmentalReadingCreate
+
+def test_environmental_limit_requires_valid_bounds_and_timezone():
+ payload=EnvironmentalLimitCreate(limit_code="ENV-TEMP-001",location="Reliability lab",parameter="temperature",unit="C",minimum_value=18,maximum_value=28,effective_from="2026-12-01T00:00:00Z",method_reference="Controlled laboratory environmental monitoring procedure rev 2")
+ assert payload.minimum_value==18
+ with pytest.raises(ValidationError):
+  EnvironmentalLimitCreate(**{**payload.model_dump(),"minimum_value":29})
+ with pytest.raises(ValidationError):
+  EnvironmentalLimitCreate(**{**payload.model_dump(),"effective_from":"2026-12-01T00:00:00"})
+
+def test_environmental_reading_requires_timezone_and_instrument_reference():
+ EnvironmentalReadingCreate(limit_id=1,measured_value=23,measured_at="2026-12-01T10:00:00Z",instrument_reference="ENV-METER-01")
+ with pytest.raises(ValidationError):
+  EnvironmentalReadingCreate(limit_id=1,measured_value=23,measured_at="2026-12-01T10:00:00",instrument_reference="ENV-METER-01")
