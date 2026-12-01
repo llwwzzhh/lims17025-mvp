@@ -36,16 +36,23 @@ MAX_ROWS = 5000
 
 
 def _finite_tree(value: Any, path: str = "measurements") -> None:
-    if isinstance(value, bool):
+    if value is None or isinstance(value, (str, bool, int)):
         return
-    if isinstance(value, float) and not math.isfinite(value):
-        raise ValueError(f"{path} 中不能包含 NaN 或无穷大")
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError(f"{path} 中不能包含 NaN 或无穷大")
+        return
     if isinstance(value, dict):
         for key, child in value.items():
+            if not isinstance(key, str) or not key.strip():
+                raise ValueError(f"{path} 的对象键必须是非空文本")
             _finite_tree(child, f"{path}.{key}")
-    elif isinstance(value, list):
+        return
+    if isinstance(value, list):
         for index, child in enumerate(value):
             _finite_tree(child, f"{path}[{index}]")
+        return
+    raise ValueError(f"{path} 仅支持 JSON 可序列化的数据类型")
 
 
 class ReliabilityStudyCreate(BaseModel):
@@ -380,7 +387,8 @@ async def add_laboratory_reliability_observation(
     if study is None or study.status != "in_progress":
         raise HTTPException(409, "只有进行中的可靠性试验可以记录观察结果")
     await _validate_study_context(db, study, actor)
-    if not any(math.isclose(payload.observation_time_hours, point, abs_tol=1e-6) for point in study.planned_observation_hours):
+    matched_timepoint = next((point for point in study.planned_observation_hours if math.isclose(payload.observation_time_hours, point, abs_tol=1e-6)), None)
+    if matched_timepoint is None:
         raise HTTPException(422, "观察时间点不在批准的试验计划中")
     existing_units = set((await db.scalars(select(LaboratoryReliabilityObservation.unit_identifier).where(LaboratoryReliabilityObservation.study_id == study.id))).all())
     if payload.unit_identifier not in existing_units and len(existing_units) >= study.sample_quantity:
@@ -390,7 +398,7 @@ async def add_laboratory_reliability_observation(
         raise HTTPException(409, "该单颗样品在此时间点已有记录；原始记录不可覆盖")
     observed = LaboratoryReliabilityObservation(
         study_id=study.id, recorded_by=actor.id, observed_at=datetime.now(timezone.utc),
-        measurement_time_basis="manual_entry", **payload.model_dump(),
+        measurement_time_basis="manual_entry", **{**payload.model_dump(), "observation_time_hours": matched_timepoint},
     )
     db.add(observed)
     await db.flush()
@@ -438,8 +446,11 @@ async def preview_laboratory_reliability_export(
         if key in seen:
             row["errors"].append("文件内存在重复的单颗编号与观察时间点")
         seen.add(key)
-        if any(not math.isclose(row["observation_time_hours"], point, abs_tol=1e-6) for point in study.planned_observation_hours):
+        matching_timepoint = next((point for point in study.planned_observation_hours if math.isclose(row["observation_time_hours"], point, abs_tol=1e-6)), None)
+        if matching_timepoint is None:
             row["errors"].append("观察时间点不在批准的试验计划中")
+        else:
+            row["observation_time_hours"] = matching_timepoint
         if key in existing_keys:
             row["errors"].append("数据库中已存在该单颗样品的该时间点记录")
         if row.get("observed_at") and started_at is not None:
