@@ -8,6 +8,7 @@ from app.api.quality import (
     _check_capa_closure,
     _check_capa_implementation,
     _check_capa_verification,
+    _append_nonconformity_event,
 )
 
 
@@ -73,6 +74,28 @@ class CAPAActionWorkflowTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as ctx:
             _check_capa_verification(status_value="approved", proposed_by=1, owner_id=2, implemented_by=2, actor_id=5)
         self.assertEqual(ctx.exception.status_code, 409)
+
+    def test_nonconformity_timeline_event_is_append_only_record_with_actor_and_details(self):
+        class Collector:
+            def __init__(self):
+                self.items = []
+            def add(self, item):
+                self.items.append(item)
+
+        db = Collector()
+        _append_nonconformity_event(
+            db,
+            nonconformity_id=42,
+            event_type="capa_action_verified",
+            actor_id=7,
+            details={"action_id": 9, "outcome": "effective", "evidence_reference": "EV-2026-009"},
+        )
+        self.assertEqual(len(db.items), 1)
+        event = db.items[0]
+        self.assertEqual(event.nonconformity_id, 42)
+        self.assertEqual(event.event_type, "capa_action_verified")
+        self.assertEqual(event.actor_id, 7)
+        self.assertEqual(event.details["evidence_reference"], "EV-2026-009")
 
 
 if __name__ == "__main__":
