@@ -57,12 +57,14 @@ from app.api.quality import router as quality_router
 from app.api.quality_management import router as quality_management_router
 from app.api.quality_objectives import router as quality_objectives_router
 from app.api.laboratory_risk import router as laboratory_risk_router
+from app.api.management_review_actions import router as management_review_actions_router
 app.include_router(identity_router)
 app.include_router(core_router)
 app.include_router(quality_router)
 app.include_router(quality_management_router)
 app.include_router(quality_objectives_router)
 app.include_router(laboratory_risk_router)
+app.include_router(management_review_actions_router)
 app.include_router(personnel_router)
 app.include_router(equipment_router)
 app.include_router(semiconductor_router)
