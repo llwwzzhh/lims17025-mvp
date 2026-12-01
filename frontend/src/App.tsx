@@ -5,7 +5,7 @@ import { api, type Contract, type Customer, type Equipment, type Nonconformity, 
 type Section = 'overview' | 'customers' | 'contracts' | 'samples' | 'tasks' | 'equipment' | 'reports' | 'quality' | 'impartiality' | 'confidentiality' | 'scope' | 'complaints' | 'sampleOptoTests' | 'reliability' | 'optocouplers';
 type LoginResponse = { access_token: string; token_type: string };
 type NonconformityEventRow = { id: number; event_type: string; details: Record<string, unknown>; actor_id: number; created_at: string };
-type NonconformityEvidenceRow = { id: number; nonconformity_id: number; event_id: number | null; original_filename: string; media_type: string; size_bytes: number; sha256: string; evidence_type: string; description: string | null; uploaded_by: number; uploaded_at: string };
+type CAPAActionRow = { id:number; nonconformity_id:number; action_type:string; description:string; owner_id:number; due_at:string; status:string; proposed_by:number };\ntype CAPADueExtensionRow = { id:number; action_id:number; previous_due_at:string; requested_due_at:string; reason:string; evidence_reference:string; status:string; requested_by:number; requested_at:string; reviewed_by:number|null; reviewed_at:string|null; review_notes:string|null };\ntype NonconformityEvidenceRow = { id: number; nonconformity_id: number; event_id: number | null; original_filename: string; media_type: string; size_bytes: number; sha256: string; evidence_type: string; description: string | null; uploaded_by: number; uploaded_at: string };
 
 const sections: { key: Section; title: string; permission?: string }[] = [
   { key: 'overview', title: '工作台' },
@@ -60,7 +60,7 @@ function App() {
   const [ncEvidence, setNcEvidence] = useState<NonconformityEvidenceRow[]>([]);
   const [ncEvidenceFile, setNcEvidenceFile] = useState<File | null>(null);
   const [ncEvidenceType, setNcEvidenceType] = useState('investigation');
-  const [ncEvidenceDescription, setNcEvidenceDescription] = useState('');
+  const [ncEvidenceDescription, setNcEvidenceDescription] = useState('');\n  const [overdueCapa, setOverdueCapa] = useState<CAPAActionRow[]>([]);\n  const [pendingCapaExtensions, setPendingCapaExtensions] = useState<CAPADueExtensionRow[]>([]);\n  const [capaExtensionActionId, setCapaExtensionActionId] = useState('');\n  const [capaExtensionDueAt, setCapaExtensionDueAt] = useState('');\n  const [capaExtensionReason, setCapaExtensionReason] = useState('');\n  const [capaExtensionEvidence, setCapaExtensionEvidence] = useState('');
   const [capaForm, setCapaForm] = useState({ immediate_action: '', root_cause: '', corrective_action: '', effectiveness_check: '', status: 'investigating' });
 
 
@@ -87,6 +87,49 @@ function App() {
       .catch(() => { if (!cancelled) setNcEvents([]); });
     return () => { cancelled = true; };
   }, [token, selectedNcId, refresh]);
+
+  useEffect(() => {
+    if (!token) { setOverdueCapa([]); setPendingCapaExtensions([]); return; }
+    let cancelled = false;
+    Promise.all([
+      api<CAPAActionRow[]>('/api/capa-actions/overdue', token),
+      api<CAPADueExtensionRow[]>('/api/capa-due-date-extensions/pending', token),
+    ]).then(([overdue, pending]) => {
+      if (!cancelled) { setOverdueCapa(overdue); setPendingCapaExtensions(pending); }
+    }).catch(() => { if (!cancelled) { setOverdueCapa([]); setPendingCapaExtensions([]); } });
+    return () => { cancelled = true; };
+  }, [token, refresh]);
+
+  async function requestCapaExtension() {
+    if (!capaExtensionActionId || !capaExtensionDueAt || capaExtensionReason.trim().length < 10 || capaExtensionEvidence.trim().length < 3) {
+      setError('请填写 CAPA 编号、新期限、延期原因（至少10字）和证据引用'); return;
+    }
+    setBusy(true); setError('');
+    try {
+      await api<CAPADueExtensionRow>(`/api/capa-actions/${capaExtensionActionId}/due-date-extensions`, token, {
+        method:'POST', body:JSON.stringify({requested_due_at:new Date(capaExtensionDueAt).toISOString(),reason:capaExtensionReason,evidence_reference:capaExtensionEvidence})
+      });
+      setCapaExtensionActionId(''); setCapaExtensionDueAt(''); setCapaExtensionReason(''); setCapaExtensionEvidence('');
+      const [overdue,pending] = await Promise.all([api<CAPAActionRow[]>('/api/capa-actions/overdue',token),api<CAPADueExtensionRow[]>('/api/capa-due-date-extensions/pending',token)]);
+      setOverdueCapa(overdue); setPendingCapaExtensions(pending);
+      if (selectedNcId) setNcEvents(await api<NonconformityEventRow[]>(`/api/nonconformities/${selectedNcId}/events`,token));
+      setError('延期申请已提交，原执行期限保持不变，等待独立审核。');
+    } catch(e) { setError(e instanceof Error ? e.message : '延期申请失败'); }
+    finally { setBusy(false); }
+  }
+
+  async function reviewCapaExtension(id:number,decision:'approved'|'rejected') {
+    const notes = window.prompt(decision==='approved'?'填写批准理由':'填写拒绝理由');
+    if (!notes || notes.trim().length < 5) return;
+    setBusy(true); setError('');
+    try {
+      await api<CAPADueExtensionRow>(`/api/capa-due-date-extensions/${id}/review`,token,{method:'POST',body:JSON.stringify({decision,notes})});
+      const [overdue,pending] = await Promise.all([api<CAPAActionRow[]>('/api/capa-actions/overdue',token),api<CAPADueExtensionRow[]>('/api/capa-due-date-extensions/pending',token)]);
+      setOverdueCapa(overdue); setPendingCapaExtensions(pending);
+      if(selectedNcId) setNcEvents(await api<NonconformityEventRow[]>(`/api/nonconformities/${selectedNcId}/events`,token));
+    } catch(e) { setError(e instanceof Error ? e.message : '延期审核失败'); }
+    finally { setBusy(false); }
+  }
 
   async function uploadNcEvidence() {
     if (!selectedNcId || !ncEvidenceFile) { setError('请选择不符合项和证据文件'); return; }
@@ -194,6 +237,18 @@ function App() {
           <article className="panel"><div className="panel-head"><div><h2>不符合项调查与 CAPA 时间线</h2><p>{selectedNcId ? `异常 #${selectedNcId} · ${ncEvents.length} 条追加记录` : '选择一条不符合项查看调查、措施和验证历史'}</p></div></div>
             <DataTable columns={['时间','事件','操作人 ID','记录详情']} rows={ncEvents.map(x=>[new Date(x.created_at).toLocaleString(),({created:'创建异常',updated:'更新处置',reopened:'重新开启',effectiveness_verified:'有效性验证',capa_action_proposed:'提出 CAPA',capa_action_reviewed:'CAPA 审核',capa_action_implemented:'CAPA 实施',capa_action_verified:'CAPA 验证',evidence_uploaded:'上传调查证据'} as Record<string,string>)[x.event_type] ?? x.event_type,String(x.actor_id),JSON.stringify(x.details)])} empty="该不符合项暂无时间线记录" />
             <p className="muted">时间线为追加式记录；原调查、处置及验证历史不会因后续修改而覆盖。</p>
+          </article>
+          <article className="panel wide"><div className="panel-head"><div><h2>CAPA 逾期跟踪与期限变更审批</h2><p>只统计已批准或已实施且超过当前批准期限的措施；延期必须有理由、证据并经独立人员批准</p></div></div>
+            <DataTable columns={['CAPA编号','不符合项','责任人','当前期限','状态']} rows={overdueCapa.map(x=>[x.id,x.nonconformity_id,x.owner_id,new Date(x.due_at).toLocaleString(),x.status])} empty="当前没有逾期 CAPA" />
+            <div className="form-grid">
+              <label>CAPA 编号<input value={capaExtensionActionId} onChange={e=>setCapaExtensionActionId(e.target.value)} placeholder="输入措施编号"/></label>
+              <label>申请新期限<input type="datetime-local" value={capaExtensionDueAt} onChange={e=>setCapaExtensionDueAt(e.target.value)}/></label>
+              <label className="wide">延期原因<textarea rows={2} value={capaExtensionReason} onChange={e=>setCapaExtensionReason(e.target.value)} placeholder="说明延期原因、风险控制和对客户/检测活动的影响"/></label>
+              <label className="wide">支持证据引用<input value={capaExtensionEvidence} onChange={e=>setCapaExtensionEvidence(e.target.value)} placeholder="填写调查记录、附件编号或受控文件引用"/></label>
+              <div className="wide"><button className="primary" disabled={busy || !can('nonconformities.manage')} onClick={()=>void requestCapaExtension()}>提交延期申请</button></div>
+            </div>
+            <h3>待独立审核的延期申请</h3>
+            <DataTable columns={['申请编号','CAPA','原期限','申请期限','申请人','原因/证据','操作']} rows={pendingCapaExtensions.map(x=>[x.id,x.action_id,new Date(x.previous_due_at).toLocaleString(),new Date(x.requested_due_at).toLocaleString(),x.requested_by,`${x.reason} / ${x.evidence_reference}`,<span><button className="secondary" disabled={busy || !can('nonconformities.manage')} onClick={()=>void reviewCapaExtension(x.id,'approved')}>批准</button> <button className="secondary" disabled={busy || !can('nonconformities.manage')} onClick={()=>void reviewCapaExtension(x.id,'rejected')}>拒绝</button></span>])} empty="暂无待审核延期申请"/>
           </article>
           <article className="panel wide"><div className="panel-head"><div><h2>不符合项调查证据</h2><p>{selectedNcId ? `异常 #${selectedNcId} · ${ncEvidence.length} 份原始证据` : '选择不符合项后上传调查材料'}</p></div></div>
             {selectedNcId && <><div className="form-grid">
