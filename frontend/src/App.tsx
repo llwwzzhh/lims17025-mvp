@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api, type Contract, type Customer, type Equipment, type Nonconformity, type RawData, type Report, type Sample, type Task, type Template, type User, type SampleCustodyTransfer, type SampleCustodian, type SampleAliquot, label } from './api';
 
-type Section = 'overview' | 'customers' | 'contracts' | 'samples' | 'tasks' | 'equipment' | 'reports' | 'quality' | 'impartiality' | 'confidentiality' | 'optocouplers';
+type Section = 'overview' | 'customers' | 'contracts' | 'samples' | 'tasks' | 'equipment' | 'reports' | 'quality' | 'impartiality' | 'confidentiality' | 'capabilities' | 'optocouplers';
 type LoginResponse = { access_token: string; token_type: string };
 
 const sections: { key: Section; title: string; permission?: string }[] = [
@@ -15,6 +15,7 @@ const sections: { key: Section; title: string; permission?: string }[] = [
   { key: 'quality', title: '质量管理', permission: 'nonconformities.read' },
   { key: 'impartiality', title: '公正性风险', permission: 'laboratory.impartiality.read' },
   { key: 'confidentiality', title: '保密管理', permission: 'laboratory.confidentiality.read' },
+  { key: 'capabilities', title: '检测能力范围', permission: 'laboratory.capabilities.read' },
   { key: 'optocouplers', title: '光耦检测', permission: 'ic.read' },
 ];
 
@@ -120,6 +121,7 @@ function App() {
         {section === 'reports' && <DataTable columns={['报告编号', '任务 ID', '版本', '状态', '创建时间']} rows={reports.map(x => [x.report_code, String(x.task_id), `v${x.version}`, label(x.status), new Date(x.created_at).toLocaleDateString()])} empty="暂无报告" />}
         {section === 'impartiality' && <ImpartialityWorkspace token={token} canManage={can('laboratory.impartiality.manage')} canReview={can('laboratory.impartiality.review')} />}
         {section === 'confidentiality' && <ConfidentialityWorkspace token={token} canManage={can('laboratory.confidentiality.manage')} canReview={can('laboratory.confidentiality.review')} />}
+        {section === 'capabilities' && <LaboratoryCapabilityWorkspace token={token} canManage={can('laboratory.capabilities.manage')} canApprove={can('laboratory.capabilities.approve')} />}
         {section === 'optocouplers' && <OptocouplerWorkspace token={token} canManage={can('ic.manage')} canExecute={can('ic.execute')} canApproveSpec={can('ic.specifications.approve')} canManageQuality={can('nonconformities.manage')} canCreateReport={can('reports.create')} canReviewReport={can('reports.review')} canApproveReport={can('reports.approve')} />}
         {section === 'quality' && <div className="dashboard-grid">
           <article className="panel">
@@ -1368,6 +1370,73 @@ function SampleReceiptWorkspace({ token, canManage, samples, userId, onReviewed 
       {aliquots.filter(x=>x.status==='draft' && x.prepared_by!==userId).map(x=><button key={x.id} className="secondary" disabled={!canManage || busy} onClick={()=>approveAliquot(x.id)}>独立复核并批准 {x.aliquot_code}</button>)}
       {!selected && <p className="muted">请先在上方选择已通过接收检验的样品。</p>}
       {selected && prepMethods.length===0 && <p className="muted">当前账号无法读取受控文件，或尚无有效受控文件；请先建立并批准适用的制样方法。</p>}
+    </article>
+  </div>;
+}
+
+
+type CapabilityFormState = {
+  capability_code:string;test_item_code:string;test_item_name:string;product_family:string;package_type:string;
+  method_document_id:string;method_version:string;range_min:string;range_max:string;range_unit:string;
+  uncertainty_statement:string;test_site:string;accreditation_status:'non_accredited'|'accredited'|'pending_extension';
+  accreditation_body:string;accreditation_certificate_no:string;accreditation_scope_reference:string;
+  evidence_reference:string;valid_from:string;valid_until:string;
+};
+function LaboratoryCapabilityWorkspace({token,canManage,canApprove}:{token:string;canManage:boolean;canApprove:boolean}){
+  const now=new Date().toISOString().slice(0,16);
+  const empty:CapabilityFormState={capability_code:'',test_item_code:'CTR',test_item_name:'',product_family:'Optocoupler',package_type:'',method_document_id:'',method_version:'',range_min:'',range_max:'',range_unit:'',uncertainty_statement:'',test_site:'',accreditation_status:'non_accredited',accreditation_body:'',accreditation_certificate_no:'',accreditation_scope_reference:'',evidence_reference:'',valid_from:now,valid_until:''};
+  const [form,setForm]=useState<CapabilityFormState>(empty);
+  const [items,setItems]=useState<LaboratoryCapability[]>([]);
+  const [notes,setNotes]=useState('');const [busy,setBusy]=useState(false);const [error,setError]=useState('');
+  async function load(){setItems(await api<LaboratoryCapability[]>('/api/laboratory/capabilities',token));}
+  useEffect(()=>{void load().catch(e=>setError(e instanceof Error?e.message:'加载检测能力范围失败'));},[token]);
+  async function create(event:React.FormEvent){event.preventDefault();setBusy(true);setError('');try{
+    await api<LaboratoryCapability>('/api/laboratory/capabilities',token,{method:'POST',body:JSON.stringify({
+      ...form,method_document_id:Number(form.method_document_id),range_min:form.range_min===''?null:Number(form.range_min),
+      range_max:form.range_max===''?null:Number(form.range_max),valid_from:new Date(form.valid_from).toISOString(),
+      valid_until:form.valid_until?new Date(form.valid_until).toISOString():null,package_type:form.package_type||null,
+      range_unit:form.range_unit||null,uncertainty_statement:form.uncertainty_statement||null,
+      accreditation_body:form.accreditation_body||null,accreditation_certificate_no:form.accreditation_certificate_no||null,
+      accreditation_scope_reference:form.accreditation_scope_reference||null,evidence_reference:form.evidence_reference||null,
+    })});setForm(empty);await load();
+  }catch(e){setError(e instanceof Error?e.message:'登记能力范围失败');}finally{setBusy(false);}}
+  async function decide(item:LaboratoryCapability,decision:'approved'|'rejected'|'suspend'){
+    if(!notes.trim()){setError('请先填写评审意见或暂停原因');return;}setBusy(true);setError('');
+    try{const action=decision==='suspend'?'suspend':'review';await api<LaboratoryCapability>('/api/laboratory/capabilities/'+item.id+'/'+action,token,{method:'POST',body:JSON.stringify({decision:decision==='suspend'?'rejected':decision,review_notes:notes.trim()})});setNotes('');await load();}
+    catch(e){setError(e instanceof Error?e.message:'更新能力范围状态失败');}finally{setBusy(false);}
+  }
+  return <div className="dashboard-grid">
+    {error&&<div className="error-banner wide" role="alert">{error}<button onClick={()=>setError('')}>关闭</button></div>}
+    <article className="panel opto-form"><h2>实验室检测能力范围登记</h2>
+      <p className="muted">登记实验室实际具备的检测项目、受控方法版本、测量范围、测量不确定度说明、检测地点及认可状态。范围与数值必须依据实验室真实能力和有效文件填写；系统不会自动授予或推定 CNAS 认可。</p>
+      <form className="form-grid" onSubmit={create}>
+        <label>能力编号<input required maxLength={80} value={form.capability_code} onChange={e=>setForm({...form,capability_code:e.target.value})}/></label>
+        <label>检测项目代码<input required value={form.test_item_code} onChange={e=>setForm({...form,test_item_code:e.target.value})} placeholder="CTR / VF / VCE_SAT / ICEO"/></label>
+        <label>检测项目名称<input required value={form.test_item_name} onChange={e=>setForm({...form,test_item_name:e.target.value})}/></label>
+        <label>产品族<input required value={form.product_family} onChange={e=>setForm({...form,product_family:e.target.value})}/></label>
+        <label>封装类型（可选）<input value={form.package_type} onChange={e=>setForm({...form,package_type:e.target.value})}/></label>
+        <label>受控方法文件 ID<input type="number" min="1" required value={form.method_document_id} onChange={e=>setForm({...form,method_document_id:e.target.value})}/></label>
+        <label>方法版本<input required value={form.method_version} onChange={e=>setForm({...form,method_version:e.target.value})}/></label>
+        <label>测量范围下限<input type="number" step="any" value={form.range_min} onChange={e=>setForm({...form,range_min:e.target.value})}/></label>
+        <label>测量范围上限<input type="number" step="any" value={form.range_max} onChange={e=>setForm({...form,range_max:e.target.value})}/></label>
+        <label>范围单位<input value={form.range_unit} onChange={e=>setForm({...form,range_unit:e.target.value})}/></label>
+        <label className="wide">测量不确定度说明<textarea rows={2} value={form.uncertainty_statement} onChange={e=>setForm({...form,uncertainty_statement:e.target.value})} placeholder="按实验室已评定结果填写，不要使用未经评定的数值"/></label>
+        <label>检测地点<input required value={form.test_site} onChange={e=>setForm({...form,test_site:e.target.value})}/></label>
+        <label>认可状态<select value={form.accreditation_status} onChange={e=>setForm({...form,accreditation_status:e.target.value as CapabilityFormState['accreditation_status']})}><option value="non_accredited">非认可项目</option><option value="accredited">已认可项目</option><option value="pending_extension">扩项待确认</option></select></label>
+        <label>认可机构<input value={form.accreditation_body} onChange={e=>setForm({...form,accreditation_body:e.target.value})}/></label>
+        <label>认可证书编号<input value={form.accreditation_certificate_no} onChange={e=>setForm({...form,accreditation_certificate_no:e.target.value})}/></label>
+        <label className="wide">认可范围准确引用<input value={form.accreditation_scope_reference} onChange={e=>setForm({...form,accreditation_scope_reference:e.target.value})} placeholder="证书附件/能力附表中的页码、序号或项目编号"/></label>
+        <label className="wide">认可/能力证据索引<input value={form.evidence_reference} onChange={e=>setForm({...form,evidence_reference:e.target.value})}/></label>
+        <label>生效时间<input type="datetime-local" required value={form.valid_from} onChange={e=>setForm({...form,valid_from:e.target.value})}/></label>
+        <label>失效时间（可选）<input type="datetime-local" value={form.valid_until} onChange={e=>setForm({...form,valid_until:e.target.value})}/></label>
+        <button className="primary" type="submit" disabled={!canManage||busy}>{busy?'保存中…':'保存能力范围草稿'}</button>
+      </form>{!canManage&&<p className="muted">当前账号没有能力范围登记权限。</p>}
+    </article>
+    <article className="panel"><div className="panel-head"><div><h2>检测能力范围台账</h2><p>只有独立审核批准后才进入有效范围</p></div><button className="secondary" onClick={()=>void load()}>刷新</button></div>
+      <DataTable columns={['能力编号','项目','产品族','范围','方法版本','地点','认可状态','状态']} rows={items.map(x=>[x.capability_code,x.test_item_code+' '+x.test_item_name,x.product_family,(x.range_min??'未声明')+' ～ '+(x.range_max??'未声明')+(x.range_unit?' '+x.range_unit:''),x.method_version,x.test_site,label(x.accreditation_status),label(x.status)])} empty="暂无能力范围记录"/>
+      <label className="wide">独立审核意见 / 暂停原因<textarea rows={2} value={notes} onChange={e=>setNotes(e.target.value)} placeholder="记录审核依据、证书范围核对或暂停原因"/></label>
+      {items.filter(x=>x.status==='draft').map(x=><div className="form-actions" key={x.id}><b>{x.capability_code}</b>{canApprove&&<><button className="secondary" disabled={busy} onClick={()=>void decide(x,'approved')}>独立批准</button><button disabled={busy} onClick={()=>void decide(x,'rejected')}>退回</button></>}</div>)}
+      {items.filter(x=>x.status==='active').map(x=><div className="form-actions" key={x.id}><b>{x.capability_code} · 有效</b>{canApprove&&<button disabled={busy} onClick={()=>void decide(x,'suspend')}>暂停该能力</button>}</div>)}
     </article>
   </div>;
 }
