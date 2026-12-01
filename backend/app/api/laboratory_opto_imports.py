@@ -491,12 +491,14 @@ async def get_import_batch(
 @router.get("/{batch_id}/source")
 async def download_original_export(
     batch_id: int,
-    _: Annotated[User, Depends(require_permission("laboratory.opto_tests.read"))],
+    actor: Annotated[User, Depends(require_permission("laboratory.opto_tests.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     batch = await db.get(LaboratoryOptocouplerImportBatch, batch_id)
     if batch is None:
         raise HTTPException(404, "导入批次不存在")
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.opto_import.source.download", entity_type="laboratory_opto_import_batch", entity_id=str(batch.id), details={"filename": batch.original_filename, "sha256": batch.sha256})
+    await db.commit()
     return Response(
         content=batch.raw_file_data,
         media_type=batch.content_type or "application/octet-stream",
