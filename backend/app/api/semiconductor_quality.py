@@ -25,7 +25,7 @@ from app.models.semiconductor import ICProduct, ICLot, ICTestRun
 from app.models.optocoupler import ICOptocouplerSpecification
 from app.models.quality import Nonconformity, RawDataRecord
 from app.models.semiconductor_quality import ICFailureAnalysisEvidence, ICFailureAnalysisEvent, ICFailureAnalysisAttachment, ICPackageInspectionProfile
-from app.models.semiconductor_quality import ICReliabilityStudy, ICReliabilityObservation, ICReliabilityReport, ICElectricalMeasurement, ICPackageInspection, ICFailureAnalysisCase
+from app.models.semiconductor_quality import ICReliabilityStudy, ICReliabilityObservation, ICReliabilityReport, ICElectricalMeasurement, ICPackageInspection, ICFailureAnalysisCase, ICPackageInspectionReport
 
 router = APIRouter(prefix="/api/ic/quality", tags=["IC quality"])
 
@@ -1272,3 +1272,56 @@ async def download_reliability_report_pdf(
         content=buffer.getvalue(), media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+class PackageInspectionReportCreate(BaseModel):
+    report_code: str = Field(min_length=3, max_length=80)
+
+    @field_validator("report_code")
+    @classmethod
+    def clean_package_report_code(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Report code is required")
+        return value
+
+
+def _validate_package_report_technical_review(*, status: str, created_by: int, actor_id: int) -> None:
+    if status != "draft":
+        raise HTTPException(409, "Only draft package reports can enter technical review")
+    if created_by == actor_id:
+        raise HTTPException(403, "Package report author cannot review their own report")
+
+
+def _validate_package_report_approval(*, status: str, created_by: int, technical_reviewed_by: int | None, actor_id: int) -> None:
+    if status != "technical_reviewed" or technical_reviewed_by is None:
+        raise HTTPException(409, "Technical review is required before package report approval")
+    if actor_id in {created_by, technical_reviewed_by}:
+        raise HTTPException(403, "Final approver must be independent of report author and technical reviewer")
+
+
+def _package_report_view(item: ICPackageInspectionReport) -> dict[str, Any]:
+    return {
+        "id": item.id, "report_code": item.report_code, "version": item.version,
+        "lot_id": item.lot_id, "status": item.status, "content": item.content,
+        "created_by": item.created_by, "technical_reviewed_by": item.technical_reviewed_by,
+        "technical_reviewed_at": item.technical_reviewed_at, "approved_by": item.approved_by,
+        "approved_at": item.approved_at, "created_at": item.created_at,
+    }
+
+
+@router.post("/package-inspection-reports", status_code=201)
+async def create_package_inspection_report(
+    payload: PackageInspectionReportCreate,
+    actor: Annotated[User, Depends(require_permission("reports.create"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    duplicate = await db.scalar(select(ICPackageInspectionReport.id).where(ICPackageInspectionReport.report_code == payload.report_code))
+    if duplicate is not None:
+        raise HTTPException(409, "Package inspection report code already exists")
+    inspections = list((await db.scalars(
+        select(ICPackageInspection).where(ICPackageInspection.lot_id == (
+            select(ICLot.id).where(ICLot.id == ICLot.id).limit(1).scalar_subquery()
+        )).limit(0)
+    )).all()) if False else []
+    raise HTTPException(501, "Package inspection report snapshot endpoint is being initialized")
