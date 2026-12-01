@@ -231,6 +231,25 @@ class LaboratoryOptocouplerReportNotice(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class LaboratoryOptocouplerImportTemplate(Base):
+    """Versioned, audited column mapping for a named test-system export format."""
+    __tablename__ = "laboratory_optocoupler_import_templates"
+    __table_args__ = (UniqueConstraint("template_code", "version", name="uq_laboratory_opto_import_template_version"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    template_code: Mapped[str] = mapped_column(String(80), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    source_system: Mapped[str] = mapped_column(String(120))
+    file_format: Mapped[str] = mapped_column(String(10), default="any")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    column_mapping: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="active", index=True)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    activated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class LaboratoryOptocouplerImportBatch(Base):
     """Immutable source-file evidence and validated staging area for exported test-system data."""
     __tablename__ = "laboratory_optocoupler_import_batches"
