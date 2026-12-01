@@ -1842,7 +1842,7 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
       </form>
       {importBatch&&<div className="stack">
         <p><b>批次 #{importBatch.id}</b> · {importBatch.original_filename} · {Math.ceil(importBatch.file_size/1024)} KB</p>
-        <p className="muted">SHA-256：{importBatch.sha256}</p><p className="muted">识别到的列标题：{importBatch.source_headers?.join('、')||'无'}</p>
+        <p className="muted">SHA-256：{importBatch.sha256}</p><p className="muted">识别到的列标题：{importBatch.source_headers?.join('、')||'无'}</p><p className="muted">映射模板：{importBatch.template_snapshot?.name?importBatch.template_snapshot.source_system+' · '+importBatch.template_snapshot.name+' v'+importBatch.template_snapshot.version:'手工列映射'}</p>
         <p>共 {importBatch.row_count} 行；有效 {importBatch.valid_count} 行；异常 {importBatch.invalid_count} 行；状态：{importBatch.status==='committed'?'已导入':'待确认'}</p>
         <DataTable columns={['源文件行','单颗编号','参数','实测值','单位','系统判定','LIMS判定','校验结果']} rows={importBatch.rows.map(row=>[String(row.source_row),row.unit_identifier,row.parameter_code,String(row.measured_value??'—'),row.unit,row.source_verdict?.toUpperCase()??'—',row.verdict??'待计算',row.errors?.join('；')||'通过'])} empty="文件中没有可预览的检测行"/>
         <div className="form-actions">
