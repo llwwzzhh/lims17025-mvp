@@ -157,3 +157,21 @@ class NonconformityEvent(Base):
     details: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     actor_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False, index=True)
+
+
+class NonconformityEvidence(Base):
+    """Immutable original evidence attachment for an investigation record."""
+    __tablename__ = "nonconformity_evidence"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    nonconformity_id: Mapped[int] = mapped_column(ForeignKey("nonconformities.id", ondelete="RESTRICT"), nullable=False, index=True)
+    event_id: Mapped[int | None] = mapped_column(ForeignKey("nonconformity_events.id", ondelete="RESTRICT"), nullable=True, index=True)
+    original_filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    media_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    storage_key: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
+    evidence_type: Mapped[str] = mapped_column(String(60), nullable=False, default="investigation")
+    description: Mapped[str | None] = mapped_column(Text)
+    uploaded_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
