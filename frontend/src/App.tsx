@@ -1541,6 +1541,7 @@ function LaboratoryComplaintWorkspace({token,customers,samples,userId,canManage,
       <label className="wide">选择处理记录<select value={selectedId} onChange={e=>setSelectedId(e.target.value)}><option value="">请选择投诉</option>{items.map(x=><option key={x.id} value={x.id}>{x.complaint_code} · {x.subject} · {label(x.status)}</option>)}</select></label>
       {selected&&<>
         <p className="muted">登记人用户 ID：{selected.created_by}；当前状态：{label(selected.status)}</p>
+        <div className="wide"><h3>投诉处理轨迹</h3><DataTable columns={['时间','操作','状态变化','操作人','记录']} rows={events.map(x=>[new Date(x.occurred_at).toLocaleString(),label(x.action),(x.from_status||'—')+' → '+label(x.to_status),String(x.actor_user_id),x.notes])} empty="暂无处理轨迹"/></div>
         {selected.status==='received'&&canManage&&<div className="form-grid">
           <label>指定调查人用户 ID<input type="number" min="1" value={assignee} onChange={e=>setAssignee(e.target.value)}/></label>
           <label className="wide">分派说明<textarea rows={2} value={assignmentNotes} onChange={e=>setAssignmentNotes(e.target.value)} placeholder="说明调查范围、时限和保密要求"/></label>
