@@ -36,6 +36,12 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
         self.assertEqual(parsed[0]["test_conditions"]["ambient_temperature_c"], 25.0)
         self.assertEqual(parsed[0]["errors"], [])
 
+    def test_blank_source_lines_do_not_shift_original_row_numbers(self):
+        source = "unit_identifier,parameter_code,measured_value,unit\nU001,VCE,1.4,V\n\nU002,VCE,1.5,V\n".encode("utf-8")
+        headers, rows = _read_export_file("with_blank.csv", source)
+        parsed = _map_export_rows(headers, rows, {})
+        self.assertEqual([item["source_row"] for item in parsed], [2, 4])
+
     def test_semicolon_csv_supports_decimal_comma(self):
         source = 'unit_identifier;parameter_code;measured_value;unit;raw_readings\nU003;VCE;1,42;V;"1,40;1,42;1,43"\n'.encode("utf-8")
         headers, rows = _read_export_file("locale.csv", source)
