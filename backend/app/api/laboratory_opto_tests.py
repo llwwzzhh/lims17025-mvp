@@ -14,7 +14,7 @@ from app.core.security import require_permission
 from app.db import get_db
 from app.models.core import Contract, ControlledDocument, Equipment, Sample
 from app.models.identity import User
-from app.models.optocoupler import ICOptocouplerSpecification, LaboratoryOptocouplerTestRecord
+from app.models.optocoupler import ICOptocouplerSpecification, LaboratoryOptocouplerRetest, LaboratoryOptocouplerTestRecord
 from app.models.quality import Nonconformity
 from app.models.semiconductor import ICProduct
 
@@ -351,6 +351,37 @@ async def optocoupler_repeated_failure_trends(
         }
         for row in rows
     ]
+
+
+@router.get("/retests/{record_id}")
+async def get_laboratory_optocoupler_retest_history(
+    record_id: int,
+    _: Annotated[User, Depends(require_permission("laboratory.opto_tests.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    record = await db.get(LaboratoryOptocouplerTestRecord, record_id)
+    if record is None:
+        raise HTTPException(404, "检测记录不存在")
+    links = await db.scalars(select(LaboratoryOptocouplerRetest).where(
+        (LaboratoryOptocouplerRetest.original_test_record_id == record_id)
+        | (LaboratoryOptocouplerRetest.retest_test_record_id == record_id)
+    ).order_by(LaboratoryOptocouplerRetest.created_at, LaboratoryOptocouplerRetest.id))
+    result = []
+    for link in links.all():
+        original = await db.get(LaboratoryOptocouplerTestRecord, link.original_test_record_id)
+        retest = await db.get(LaboratoryOptocouplerTestRecord, link.retest_test_record_id)
+        result.append({
+            "id": link.id, "original_test_record_id": link.original_test_record_id,
+            "retest_test_record_id": link.retest_test_record_id, "reason": link.reason,
+            "initiated_by": link.initiated_by, "created_at": link.created_at,
+            "original_verdict": original.verdict if original else None,
+            "retest_verdict": retest.verdict if retest else None,
+            "retest_measured_value": retest.measured_value if retest else None,
+            "retest_unit": retest.unit if retest else None,
+            "retest_import_batch_id": retest.import_batch_id if retest else None,
+            "retest_source_file_row": retest.source_file_row if retest else None,
+        })
+    return {"record_id": record_id, "is_original_failed_record": record.verdict == "fail", "retests": result}
 
 
 @router.get("", response_model=list[LaboratoryOptocouplerTestView])
