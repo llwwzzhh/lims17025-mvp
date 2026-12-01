@@ -248,7 +248,7 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
     setProducts(results[0].filter(x => x.device_family.toLowerCase().includes("opto"))); setLots(results[1]); setRecords(results[2]); setStatistics(results[3]); setIssueStatistics(results[4]); setStudies(results[5]); setFaCases(results[6]);
     setPackageInspections(await api<PackageInspectionRow[]>('/api/ic/quality/package-inspections', token).catch(() => []));
     const methodRows = await api<ControlledMethodOption[]>('/api/documents', token).catch(() => []);
-    setPackageMethods(methodRows.filter(x => x.status === 'approved' && /method|procedure|test/i.test(x.document_type + ' ' + x.document_code)));
+    setPackageMethods(methodRows.filter(x => x.status === 'active' && /method|procedure|test/i.test(x.document_type + ' ' + x.document_code)));
     setPackageEquipment(await api<Equipment[]>('/api/equipment', token).catch(() => []));
     const reliabilityReportRows = await api<ReliabilityReportRow[]>('/api/ic/quality/reliability-reports', token).catch(() => []);
     setReliabilityReports(reliabilityReportRows);
