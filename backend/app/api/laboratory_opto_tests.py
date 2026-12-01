@@ -104,6 +104,8 @@ class LaboratoryOptocouplerTestView(BaseModel):
     parameter_code: str
     measured_value: float
     raw_readings: list[float]
+    import_batch_id: int | None = None
+    source_file_row: int | None = None
     unit: str
     lower_limit: float | None
     upper_limit: float | None
