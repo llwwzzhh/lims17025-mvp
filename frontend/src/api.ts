@@ -37,7 +37,7 @@ export type Nonconformity = {
 };
 
 export const statusLabel: Record<string, string> = {
-  pending: '待评审', accepted: '已通过', conditional: '条件接受', quarantined: '隔离待处理', rejected: '已拒收', accepted_for_testing: '已接收可检测', custody_transfer_dispatched: '已发出待交接', custody_transfer_accepted: '交接已确认', custody_transfer_rejected: '交接被拒绝', needs_clarification: '需澄清', received: '已接收',
+  pending: '待评审', pending_extension: '扩项待确认', non_accredited: '非认可项目', accredited: '已认可项目', suspended: '暂停', rejected: '已退回', accepted: '已通过', conditional: '条件接受', quarantined: '隔离待处理', rejected: '已拒收', accepted_for_testing: '已接收可检测', custody_transfer_dispatched: '已发出待交接', custody_transfer_accepted: '交接已确认', custody_transfer_rejected: '交接被拒绝', needs_clarification: '需澄清', received: '已接收',
   planned: '待执行', in_progress: '进行中', completed: '已完成', reviewed: '已审核', technical_reviewed: '技术审核通过', approved: '已批准', draft: '草稿',
   open: '开放', investigating: '调查中', action_pending: '待采取措施', effectiveness_check: '效果确认', closed: '已关闭',
   available: '可用', in_use: '使用中', out_of_service: '停用', retired: '退役',
@@ -59,4 +59,15 @@ export type SampleAliquot = {
   purpose: string; preparation_method_document_id: number; preparation_method_version: string;
   preparation_condition: string; storage_location: string; status: string; prepared_by: number;
   prepared_at: string; approved_by?: number | null; approved_at?: string | null;
+};
+
+export type LaboratoryCapability = {
+  id: number; capability_code: string; test_item_code: string; test_item_name: string;
+  product_family: string; package_type?: string | null; method_document_id: number; method_version: string;
+  range_min?: number | null; range_max?: number | null; range_unit?: string | null;
+  uncertainty_statement?: string | null; test_site: string; accreditation_status: string;
+  accreditation_body?: string | null; accreditation_certificate_no?: string | null;
+  accreditation_scope_reference?: string | null; evidence_reference?: string | null;
+  valid_from: string; valid_until?: string | null; status: string; review_notes?: string | null;
+  created_by: number; approved_by?: number | null; approved_at?: string | null; created_at: string;
 };
