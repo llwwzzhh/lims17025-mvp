@@ -57,6 +57,17 @@ class CorrectionReview(BaseModel):
         return value
 
 
+
+
+def check_correction_review(*, status: str, requested_by: int, complaint_created_by: int,
+                            assigned_to: int | None, response_reviewed_by: int | None,
+                            actor_id: int) -> None:
+    if status != "pending":
+        raise HTTPException(409, "Only pending correction requests can be reviewed")
+    if actor_id in {requested_by, complaint_created_by, assigned_to, response_reviewed_by}:
+        raise HTTPException(403, "Correction reviewer must be independent of requester, complaint registrar, investigator and response reviewer")
+
+
 @router.post("", status_code=201)
 async def request_result_correction(
     payload: CorrectionCreate,
@@ -132,13 +143,14 @@ async def review_result_correction(
     item = await db.get(LaboratoryOptocouplerDataCorrection, correction_id)
     if item is None:
         raise HTTPException(404, "Correction request not found")
-    if item.status != "pending":
-        raise HTTPException(409, "Only pending correction requests can be reviewed")
-    if item.requested_by == actor.id:
-        raise HTTPException(403, "The correction requester cannot approve their own correction")
     complaint = await db.get(LaboratoryComplaint, item.complaint_id)
-    if complaint is None or actor.id in {complaint.created_by, complaint.assigned_to, complaint.response_reviewed_by}:
-        raise HTTPException(403, "Correction reviewer must be independent of complaint registration, investigation and response review")
+    if complaint is None:
+        raise HTTPException(404, "Linked complaint not found")
+    check_correction_review(
+        status=item.status, requested_by=item.requested_by,
+        complaint_created_by=complaint.created_by, assigned_to=complaint.assigned_to,
+        response_reviewed_by=complaint.response_reviewed_by, actor_id=actor.id,
+    )
     report = await db.get(LaboratoryOptocouplerReport, item.report_id)
     record = await db.get(LaboratoryOptocouplerTestRecord, item.test_record_id)
     if report is None or record is None or report.status != "approved":
