@@ -601,8 +601,8 @@ async def upload_nonconformity_evidence(
     upload: UploadFile = File(...),
     evidence_type: str = "investigation",
     description: str | None = None,
-    actor: Annotated[User, Depends(require_permission("nonconformities.manage"))] = None,
-    db: Annotated[AsyncSession, Depends(get_db)] = None,
+    actor: User = Depends(require_permission("nonconformities.manage")),
+    db: AsyncSession = Depends(get_db),
 ):
     nc = await db.get(Nonconformity, nc_id)
     if nc is None:
