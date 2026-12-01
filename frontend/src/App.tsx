@@ -141,7 +141,7 @@ function App() {
 
 function DataTable({ columns, rows, empty }: { columns: string[]; rows: (string | number | React.ReactNode)[][]; empty: string }) {
   if (!rows.length) return <div className="empty-state"><span>▤</span><p>{empty}</p></div>;
-  return <div className="table-wrap"><table><thead><tr>{columns.map(c => <th key={c}>{c}</th>)}</tr></thead><tbody>{rows.map((row, i) => <tr key={i}>{row.map((cell, j) => <td key={j}>{j === 3 && ['待评审', '进行中', '开放', '已批准', '已通过'].includes(cell) ? <span className="status-chip">{cell}</span> : cell}</td>)}</tr>)}</tbody></table></div>;
+  return <div className="table-wrap"><table><thead><tr>{columns.map(c => <th key={c}>{c}</th>)}</tr></thead><tbody>{rows.map((row, i) => <tr key={i}>{row.map((cell, j) => <td key={j}>{j === 3 && typeof cell === 'string' && ['待评审', '进行中', '开放', '已批准', '已通过'].includes(cell) ? <span className="status-chip">{cell}</span> : cell}</td>)}</tr>)}</tbody></table></div>;
 }
 
 type CreateModalProps = { section: Section; token: string; customers: Customer[]; contracts: Contract[]; samples: Sample[]; templates: Template[]; onClose: () => void; onCreated: () => void };
