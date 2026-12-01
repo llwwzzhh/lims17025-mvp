@@ -1,0 +1,85 @@
+"""Customer-sample reliability testing records for an independent laboratory."""
+from datetime import datetime, timezone
+
+from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, JSON, LargeBinary, String, Text, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.models.base import Base
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class LaboratoryReliabilityStudy(Base):
+    __tablename__ = "laboratory_reliability_studies"
+    __table_args__ = (
+        UniqueConstraint("study_number", name="uq_laboratory_reliability_study_number"),
+        Index("ix_lab_reliability_sample_status", "sample_id", "status"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    study_number: Mapped[str] = mapped_column(String(100), unique=True, index=True)
+    sample_id: Mapped[int] = mapped_column(ForeignKey("samples.id"), index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("ic_products.id"), index=True)
+    sample_quantity: Mapped[int] = mapped_column(Integer)
+    test_standard: Mapped[str] = mapped_column(String(120))
+    test_type: Mapped[str] = mapped_column(String(60), index=True)
+    stress_conditions: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    planned_duration_hours: Mapped[float] = mapped_column(Float)
+    planned_observation_hours: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    specification_revision: Mapped[str] = mapped_column(String(40))
+    equipment_id: Mapped[int] = mapped_column(ForeignKey("equipment.id"))
+    method_document_id: Mapped[int] = mapped_column(ForeignKey("controlled_documents.id"))
+    method_version: Mapped[str] = mapped_column(String(40))
+    status: Mapped[str] = mapped_column(String(30), default="planned", index=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class LaboratoryReliabilityObservation(Base):
+    __tablename__ = "laboratory_reliability_observations"
+    __table_args__ = (
+        UniqueConstraint("study_id", "unit_identifier", "observation_time_hours", name="uq_lab_reliability_unit_timepoint"),
+        Index("ix_lab_reliability_observation_result", "study_id", "result"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    study_id: Mapped[int] = mapped_column(ForeignKey("laboratory_reliability_studies.id"), index=True)
+    unit_identifier: Mapped[str] = mapped_column(String(120), index=True)
+    observation_time_hours: Mapped[float] = mapped_column(Float)
+    result: Mapped[str] = mapped_column(String(20), index=True)
+    measurements: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    notes: Mapped[str | None] = mapped_column(Text)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    measurement_time_basis: Mapped[str] = mapped_column(String(30), default="recorded_at_import", nullable=False)
+    import_batch_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_reliability_import_batches.id"), nullable=True, index=True)
+    source_file_row: Mapped[int | None] = mapped_column(Integer)
+    recorded_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+
+
+class LaboratoryReliabilityImportBatch(Base):
+    __tablename__ = "laboratory_reliability_import_batches"
+    __table_args__ = (Index("ix_lab_reliability_import_study_status", "study_id", "status"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    study_id: Mapped[int] = mapped_column(ForeignKey("laboratory_reliability_studies.id"), index=True)
+    original_filename: Mapped[str] = mapped_column(String(255))
+    file_format: Mapped[str] = mapped_column(String(10))
+    content_type: Mapped[str | None] = mapped_column(String(200))
+    file_size: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64), index=True)
+    raw_file_data: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    source_headers: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    column_mapping: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    parsed_rows: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    row_count: Mapped[int] = mapped_column(Integer, default=0)
+    valid_count: Mapped[int] = mapped_column(Integer, default=0)
+    invalid_count: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(20), default="previewed", index=True)
+    imported_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    committed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    committed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
