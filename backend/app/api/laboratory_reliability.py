@@ -4,14 +4,25 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+from io import BytesIO
+from xml.sax.saxutils import escape
 from datetime import datetime, timezone
 from pathlib import PurePosixPath
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import Response
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER
+from reportlab.lib.pagesizes import A4, landscape
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.lib.units import mm
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from app.api.laboratory_opto_imports import MAX_FILE_SIZE, _normalize_header, _parse_source_timestamp, _read_export_file
 from app.api.personnel import require_current_authorization
@@ -28,6 +39,7 @@ from app.models.laboratory_reliability import (
     LaboratoryReliabilityObservation,
     LaboratoryReliabilityStudy,
     LaboratoryReliabilityEvent,
+    LaboratoryReliabilityReport,
 )
 
 router = APIRouter(prefix="/api/laboratory/reliability", tags=["independent laboratory reliability testing"])
@@ -66,6 +78,20 @@ class ReliabilityInterruptionRequest(BaseModel):
         value = value.strip()
         if len(value) < 10:
             raise ValueError("中断/恢复说明至少填写 10 个字符")
+        return value
+
+
+
+class ReliabilityReportDecision(BaseModel):
+    decision: str
+    notes: str = Field(min_length=3, max_length=2000)
+
+    @field_validator("notes")
+    @classmethod
+    def clean_notes(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 3:
+            raise ValueError("审核意见至少填写 3 个字符")
         return value
 
 
