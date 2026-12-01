@@ -1,6 +1,6 @@
 """Core business endpoints for customer, contract, sample, method, equipment and task records."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -192,7 +192,7 @@ async def create_sample_retention_plan(
         raise HTTPException(422, "Retention owner must be an active laboratory user")
     if payload.aliquot_id is not None:
         aliquot = await db.get(SampleAliquot, payload.aliquot_id)
-        if aliquot is None or aliquot.sample_id != sample.id or aliquot.status not in {"draft", "available"}:
+        if aliquot is None or aliquot.sample_id != sample.id or aliquot.status != "available":
             raise HTTPException(422, "Retention target aliquot must belong to this sample and remain in laboratory custody")
     existing = list((await db.scalars(select(SampleRetentionPlan).where(
         SampleRetentionPlan.sample_id == sample.id,
@@ -230,6 +230,8 @@ async def approve_sample_retention_plan(
         raise HTTPException(404, "Sample retention plan not found")
     if item.status != "draft":
         raise HTTPException(409, "Only draft retention plans can be approved")
+    if sample.receipt_status != "accepted" or sample.status in {"rejected", "quarantined", "destroyed", "returned"}:
+        raise HTTPException(409, "Parent sample is no longer eligible for retention")
     if item.created_by == actor.id:
         raise HTTPException(403, "The retention plan author cannot approve their own plan")
     if item.retention_until <= datetime.now(timezone.utc):
@@ -239,13 +241,13 @@ async def approve_sample_retention_plan(
         raise HTTPException(409, "Retention owner is no longer an active laboratory user")
     if item.aliquot_id is not None:
         aliquot = await db.get(SampleAliquot, item.aliquot_id)
-        if aliquot is None or aliquot.status not in {"draft", "available"}:
+        if aliquot is None or aliquot.status != "available":
             raise HTTPException(409, "Aliquot is no longer eligible for retention")
-    active_plans = await db.scalars(select(SampleRetentionPlan).where(
+    active_plans = list((await db.scalars(select(SampleRetentionPlan).where(
         SampleRetentionPlan.sample_id == sample.id,
         SampleRetentionPlan.aliquot_id == item.aliquot_id,
         SampleRetentionPlan.status == "active",
-    ))
+    ))).all())
     for previous in active_plans:
         previous.status = "superseded"
     item.status = "active"
@@ -288,7 +290,7 @@ async def list_sample_retention_due(
 ):
     if within_days < 0 or within_days > 365:
         raise HTTPException(422, "within_days must be between 0 and 365")
-    cutoff = datetime.now(timezone.utc) + __import__("datetime").timedelta(days=within_days)
+    cutoff = datetime.now(timezone.utc) + timedelta(days=within_days)
     return list((await db.scalars(
         select(SampleRetentionPlan).where(
             SampleRetentionPlan.status == "active",
