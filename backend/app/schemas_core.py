@@ -96,7 +96,7 @@ class SampleReceiptInspectionCreate(BaseModel):
     @model_validator(mode="after")
     def validate_receipt_decision(self):
         if self.decision == "accepted":
-            if self.packaging_condition != "intact":
+            if self.packaging_condition != "intact" or self.seal_condition == "broken":
                 raise ValueError("Damaged or unknown packaging cannot be accepted without conditions")
             if not self.identification_match:
                 raise ValueError("Sample identification must match before acceptance")
