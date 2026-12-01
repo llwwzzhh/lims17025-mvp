@@ -44,13 +44,14 @@ DEFAULT_MAPPING = {
     "unit": "unit",
     "raw_readings": "raw_readings",
     "test_conditions": "test_conditions",
+    "source_verdict": "verdict",
 }
 CONDITION_FIELDS = {
     "led_forward_current_ma", "collector_emitter_voltage_v", "ambient_temperature_c",
     "input_current_ma", "supply_voltage_v", "load_resistance_ohm", "humidity_percent",
 }
 
-ALLOWED_MAPPING_FIELDS = {"unit_identifier", "parameter_code", "measured_value", "unit", "raw_readings", "test_conditions", "measured_at"} | CONDITION_FIELDS
+ALLOWED_MAPPING_FIELDS = {"unit_identifier", "parameter_code", "measured_value", "unit", "raw_readings", "test_conditions", "measured_at", "source_verdict"} | CONDITION_FIELDS
 
 def _normalize_header(value: Any) -> str:
     return " ".join(str(value or "").strip().casefold().replace("_", " ").split())
@@ -151,6 +152,17 @@ def _parse_numeric_cell(value: Any) -> float:
     return number
 
 
+def _normalize_source_verdict(value: Any) -> str | None:
+    if value in (None, ""):
+        return None
+    normalized = str(value).strip().casefold().replace(" ", "").replace("_", "")
+    if normalized in {"pass", "passed", "ok", "合格", "通过", "正常"}:
+        return "pass"
+    if normalized in {"fail", "failed", "ng", "不合格", "失败", "异常"}:
+        return "fail"
+    raise ValueError("测试系统判定列仅支持 PASS/FAIL、OK/NG、合格/不合格")
+
+
 def _parse_source_timestamp(value: Any) -> str | None:
     if value in (None, ""):
         return None
@@ -211,7 +223,7 @@ def _map_export_rows(headers: list[str], rows: list[list[Any]], mapping: dict[st
         if index is None:
             raise HTTPException(422, f"找不到必需列 {field}，请在列映射中指定对应标题")
         indexes[field] = index
-    for field in ("raw_readings", "test_conditions"):
+    for field in ("raw_readings", "test_conditions", "source_verdict"):
         header = mapping.get(field, DEFAULT_MAPPING[field])
         if _normalize_header(header) in header_indexes:
             indexes[field] = header_indexes[_normalize_header(header)]
@@ -228,6 +240,7 @@ def _map_export_rows(headers: list[str], rows: list[list[Any]], mapping: dict[st
             conditions = _parse_conditions(raw.get("test_conditions"), raw)
             readings = _parse_raw_readings(raw.get("raw_readings"))
             source_timestamp = _parse_source_timestamp(raw.get("measured_at"))
+            source_verdict = _normalize_source_verdict(raw.get("source_verdict"))
             payload = LaboratoryOptocouplerTestCreate(
                 sample_id=1, product_id=1,
                 unit_identifier=str(raw.get("unit_identifier") or "").strip(),
@@ -247,6 +260,7 @@ def _map_export_rows(headers: list[str], rows: list[list[Any]], mapping: dict[st
                 "raw_readings": payload.raw_readings,
                 "measured_at": source_timestamp,
                 "measurement_time_basis": "source_export" if source_timestamp else "import_time_fallback",
+                "source_verdict": source_verdict,
                 "unit": payload.unit,
                 "test_conditions": payload.test_conditions,
                 "verdict": None,
@@ -262,6 +276,7 @@ def _map_export_rows(headers: list[str], rows: list[list[Any]], mapping: dict[st
                 "raw_readings": [],
                 "measured_at": None,
                 "measurement_time_basis": "import_time_fallback",
+                "source_verdict": None,
                 "unit": str(raw.get("unit") or "").strip(),
                 "test_conditions": {},
                 "verdict": None,
@@ -340,6 +355,8 @@ def _validate_import_rows(rows: list[dict[str, Any]], spec: ICOptocouplerSpecifi
                     item["verdict"] = "pass"
                 item["lower_limit"], item["upper_limit"] = lower, upper
                 item["failure_category"] = _classify_opto_failure(item["parameter_code"]) if item["verdict"] == "fail" else "none"
+                if item.get("source_verdict") is not None and item["source_verdict"] != item["verdict"]:
+                    errors.append("测试系统 PASS/FAIL 判定与 LIMS 按已批准规格计算的判定不一致")
             if spec.required_test_parameters and item.get("parameter_code") not in spec.required_test_parameters:
                 errors.append("该参数不在批准规格要求的检测项目中")
         item["errors"] = errors
@@ -523,7 +540,7 @@ async def commit_import_batch(
         item = LaboratoryOptocouplerTestRecord(
             sample_id=sample.id, product_id=batch.product_id, unit_identifier=row["unit_identifier"],
             parameter_code=row["parameter_code"], measured_value=row["measured_value"],
-            raw_readings=row["raw_readings"], import_batch_id=batch.id, source_file_row=row["source_row"], measurement_time_basis=row["measurement_time_basis"], unit=row["unit"], lower_limit=row["lower_limit"],
+            raw_readings=row["raw_readings"], import_batch_id=batch.id, source_file_row=row["source_row"], measurement_time_basis=row["measurement_time_basis"], source_verdict=row["source_verdict"], unit=row["unit"], lower_limit=row["lower_limit"],
             upper_limit=row["upper_limit"], verdict=row["verdict"], failure_category=row["failure_category"],
             test_conditions=row["test_conditions"], equipment_id=batch.equipment_id,
             method_document_id=batch.method_document_id, method_version=batch.method_version,
