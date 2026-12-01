@@ -1765,7 +1765,7 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
     </article>
     <article className="panel">
       <div className="panel-head"><div><h2>客户样品检测记录</h2><p>原始记录只追加，不覆盖</p></div><button className="secondary" onClick={()=>void loadRecords(sampleId)}>刷新</button></div>
-      <DataTable columns={['记录 ID','样品 ID','单颗编号','参数','实测值','单位','限值','判定','方法版本','时间']} rows={records.map(x=>[String(x.id),String(x.sample_id),x.unit_identifier,x.parameter_code,String(x.measured_value),x.unit,(x.lower_limit??'—')+' ～ '+(x.upper_limit??'—'),x.verdict.toUpperCase(),x.method_version,new Date(x.measured_at).toLocaleString()])} empty="请选择样品查看检测记录"/>
+      <DataTable columns={['记录 ID','样品 ID','单颗编号','参数','最终值','原始读数','单位','限值','判定','方法版本','时间']} rows={records.map(x=>[String(x.id),String(x.sample_id),x.unit_identifier,x.parameter_code,String(x.measured_value),x.raw_readings?.join(', ')||'—',x.unit,(x.lower_limit??'—')+' ～ '+(x.upper_limit??'—'),x.verdict.toUpperCase(),x.method_version,new Date(x.measured_at).toLocaleString()])} empty="请选择样品查看检测记录"/>
     </article>
     <article className="panel opto-form">
       <div className="panel-head"><div><h2>客户样品正式检测报告</h2><p>以样品检测原始记录生成快照；报告编制、技术审核和批准分岗执行</p></div><button className="secondary" onClick={()=>void loadReports(sampleId)} disabled={!sampleId||!canReadReport}>刷新报告</button></div>
