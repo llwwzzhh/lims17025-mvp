@@ -26,3 +26,21 @@ class PersonnelAuthorization(Base):
     authorized_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     evidence_reference: Mapped[str | None] = mapped_column(String(500))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PersonnelCompetenceAssessment(Base):
+    """Append-only competence evidence for a defined test method and person."""
+    __tablename__ = "personnel_competence_assessments"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), index=True)
+    test_type: Mapped[str] = mapped_column(String(120), index=True)
+    method_code: Mapped[str] = mapped_column(String(120), index=True)
+    assessment_type: Mapped[str] = mapped_column(String(40))
+    outcome: Mapped[str] = mapped_column(String(30), index=True)
+    assessment_notes: Mapped[str] = mapped_column(Text)
+    evidence_reference: Mapped[str] = mapped_column(String(500))
+    assessed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    review_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    assessor_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
