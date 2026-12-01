@@ -645,7 +645,7 @@ async def upload_nonconformity_evidence(
             try:
                 prefix.decode("utf-8-sig")
                 content_sample = temporary.read_bytes()[:65536]
-                if b"\\x00" in content_sample:
+                if b"\x00" in content_sample:
                     raise ValueError("binary")
             except UnicodeDecodeError as exc:
                 raise HTTPException(415, "CSV/TXT evidence must be UTF-8 text") from exc
