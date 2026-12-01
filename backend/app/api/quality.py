@@ -19,7 +19,7 @@ from app.db import get_db
 from app.models.core import ControlledDocument, Sample, TestTask, TestTemplate
 from app.api.personnel import require_current_authorization
 from app.models.identity import AuditLog, User
-from app.models.quality import CAPAAction, DataCorrection, Nonconformity, NonconformityEvent, NonconformityEvidence, RawDataRecord, Report, SystemValidationRecord, WorkflowReview
+from app.models.quality import CAPAAction, DataCorrection, Nonconformity, NonconformityEvent, NonconformityEvidence, CAPADueDateExtension, RawDataRecord, Report, SystemValidationRecord, WorkflowReview
 from app.models.laboratory_reliability import LaboratoryReliabilityObservationCorrection
 from app.schemas_quality import (
     AuditView, CAPAActionApproval, CAPAActionCreate, CAPAActionImplementation, CAPAActionVerification, CAPAActionView, DataCorrectionCreate, DataCorrectionView, NonconformityCreate,
@@ -717,3 +717,118 @@ async def download_nonconformity_evidence(
     return FileResponse(path, media_type=item.media_type, filename=item.original_filename,
         content_disposition_type="attachment",
         headers={"X-Content-SHA256": item.sha256, "X-Content-Type-Options": "nosniff"})
+
+
+@router.get("/capa-actions/overdue", response_model=list[CAPAActionView])
+async def list_overdue_capa_actions(
+    _: Annotated[User, Depends(require_permission("nonconformities.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    """Return approved/implemented CAPA actions past their currently approved due date."""
+    now = datetime.now(timezone.utc)
+    return list((await db.scalars(
+        select(CAPAAction).where(
+            CAPAAction.due_at < now,
+            CAPAAction.status.in_(("approved", "implemented")),
+        ).order_by(CAPAAction.due_at, CAPAAction.id)
+    )).all())
+
+
+@router.post("/capa-actions/{action_id}/due-date-extensions", response_model=CAPADueDateExtensionView, status_code=201)
+async def request_capa_due_date_extension(
+    action_id: int,
+    payload: CAPADueDateExtensionCreate,
+    actor: Annotated[User, Depends(require_permission("nonconformities.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    item = await db.scalar(select(CAPAAction).where(CAPAAction.id == action_id).with_for_update())
+    if item is None:
+        raise HTTPException(404, "CAPA action not found")
+    if item.status not in {"approved", "implemented"}:
+        raise HTTPException(409, "Only active approved CAPA actions may request a due-date extension")
+    now = datetime.now(timezone.utc)
+    current_due = item.due_at if item.due_at.tzinfo else item.due_at.replace(tzinfo=timezone.utc)
+    requested_due = payload.requested_due_at
+    if requested_due.tzinfo is None:
+        raise HTTPException(422, "Requested due date must include a timezone")
+    if requested_due <= current_due or requested_due <= now:
+        raise HTTPException(422, "Extension must move the due date later and into the future")
+    pending = await db.scalar(select(CAPADueDateExtension.id).where(
+        CAPADueDateExtension.action_id == item.id, CAPADueDateExtension.status == "pending"
+    ).limit(1))
+    if pending:
+        raise HTTPException(409, "A due-date extension is already awaiting review")
+    extension = CAPADueDateExtension(
+        action_id=item.id, previous_due_at=current_due, requested_due_at=requested_due,
+        reason=payload.reason, evidence_reference=payload.evidence_reference,
+        requested_by=actor.id,
+    )
+    db.add(extension)
+    await db.flush()
+    _append_nonconformity_event(db, nonconformity_id=item.nonconformity_id,
+        event_type="capa_due_date_extension_requested", actor_id=actor.id,
+        details={"action_id": item.id, "extension_id": extension.id,
+                 "previous_due_at": current_due.isoformat(),
+                 "requested_due_at": requested_due.isoformat(),
+                 "reason": payload.reason, "evidence_reference": payload.evidence_reference})
+    await write_audit(db, actor_user_id=actor.id, action="capa_due_date_extension.request",
+        entity_type="capa_due_date_extension", entity_id=str(extension.id),
+        details={"action_id": item.id, "requested_due_at": requested_due.isoformat()})
+    await db.commit()
+    await db.refresh(extension)
+    return extension
+
+
+@router.get("/capa-actions/{action_id}/due-date-extensions", response_model=list[CAPADueDateExtensionView])
+async def list_capa_due_date_extensions(
+    action_id: int,
+    _: Annotated[User, Depends(require_permission("nonconformities.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    if await db.get(CAPAAction, action_id) is None:
+        raise HTTPException(404, "CAPA action not found")
+    return list((await db.scalars(select(CAPADueDateExtension)
+        .where(CAPADueDateExtension.action_id == action_id)
+        .order_by(CAPADueDateExtension.requested_at, CAPADueDateExtension.id))).all())
+
+
+@router.post("/capa-due-date-extensions/{extension_id}/review", response_model=CAPADueDateExtensionView)
+async def review_capa_due_date_extension(
+    extension_id: int,
+    payload: CAPADueDateExtensionReview,
+    actor: Annotated[User, Depends(require_permission("nonconformities.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    extension = await db.scalar(select(CAPADueDateExtension)
+        .where(CAPADueDateExtension.id == extension_id).with_for_update())
+    if extension is None:
+        raise HTTPException(404, "CAPA due-date extension not found")
+    if extension.status != "pending":
+        raise HTTPException(409, "Only pending extension requests may be reviewed")
+    if extension.requested_by == actor.id:
+        raise HTTPException(403, "Extension requester cannot approve or reject their own request")
+    action = await db.scalar(select(CAPAAction)
+        .where(CAPAAction.id == extension.action_id).with_for_update())
+    if action is None or action.status not in {"approved", "implemented"}:
+        raise HTTPException(409, "CAPA action is no longer active")
+    current_due = action.due_at if action.due_at.tzinfo else action.due_at.replace(tzinfo=timezone.utc)
+    if current_due != extension.previous_due_at:
+        raise HTTPException(409, "CAPA due date changed after this request; submit a new request")
+    extension.status = payload.decision
+    extension.reviewed_by = actor.id
+    extension.reviewed_at = datetime.now(timezone.utc)
+    extension.review_notes = payload.notes
+    if payload.decision == "approved":
+        action.due_at = extension.requested_due_at
+    _append_nonconformity_event(db, nonconformity_id=action.nonconformity_id,
+        event_type="capa_due_date_extension_reviewed", actor_id=actor.id,
+        details={"action_id": action.id, "extension_id": extension.id,
+                 "decision": payload.decision, "previous_due_at": extension.previous_due_at.isoformat(),
+                 "effective_due_at": extension.requested_due_at.isoformat() if payload.decision == "approved" else current_due.isoformat(),
+                 "notes": payload.notes})
+    await write_audit(db, actor_user_id=actor.id, action="capa_due_date_extension.review",
+        entity_type="capa_due_date_extension", entity_id=str(extension.id),
+        details={"action_id": action.id, "decision": payload.decision})
+    await db.commit()
+    await db.refresh(extension)
+    return extension
