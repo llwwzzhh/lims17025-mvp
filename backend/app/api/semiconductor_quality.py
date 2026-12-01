@@ -1,0 +1,1148 @@
+"""IC reliability, manual electrical test, package inspection and FA workflows."""
+from datetime import datetime, timezone
+import io
+import hashlib
+import math
+import os
+import uuid
+from pathlib import Path
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
+from fastapi.responses import FileResponse, Response
+from pydantic import BaseModel, Field, field_validator, model_validator
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.personnel import require_current_authorization
+from app.core.audit import write_audit
+from app.core.config import settings
+from app.core.security import require_permission
+from app.db import get_db
+from app.models.core import ControlledDocument, DocumentVersion, Equipment, Sample
+from app.models.identity import User
+from app.models.semiconductor import ICProduct, ICLot, ICTestRun
+from app.models.optocoupler import ICOptocouplerSpecification
+from app.models.quality import Nonconformity, RawDataRecord
+from app.models.semiconductor_quality import ICFailureAnalysisEvidence, ICFailureAnalysisEvent, ICFailureAnalysisAttachment
+from app.models.semiconductor_quality import ICReliabilityStudy, ICReliabilityObservation, ICReliabilityReport, ICElectricalMeasurement, ICPackageInspection, ICFailureAnalysisCase
+
+router = APIRouter(prefix="/api/ic/quality", tags=["IC quality"])
+
+
+class ReliabilityStudyCreate(BaseModel):
+    study_number: str = Field(min_length=1, max_length=100)
+    product_id: int
+    lot_id: int
+    test_standard: str = Field(min_length=1, max_length=120)
+    test_type: str = Field(min_length=1, max_length=60)
+    sample_quantity: int = Field(gt=0)
+    stress_conditions: dict[str, Any] = Field(min_length=1)
+    planned_duration_hours: float = Field(gt=0, allow_inf_nan=False)
+    planned_observation_hours: list[float] = Field(default_factory=list, max_length=100)
+    equipment_id: int
+    method_document_id: int
+    method_version: str = Field(min_length=1, max_length=40)
+
+    @model_validator(mode="after")
+    def normalize_observation_schedule(self):
+        schedule = self.planned_observation_hours or [self.planned_duration_hours]
+        if any(not math.isfinite(point) or point < 0 or point > self.planned_duration_hours for point in schedule):
+            raise ValueError("Observation schedule points must be finite and within the planned duration")
+        if schedule != sorted(set(schedule)):
+            raise ValueError("Observation schedule points must be unique and in ascending order")
+        self.planned_observation_hours = schedule
+        return self
+
+    @field_validator("study_number", "test_standard", "test_type", "method_version")
+    @classmethod
+    def trim_required_study_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("A non-empty study field is required")
+        return value
+
+
+class ReliabilityReportCreate(BaseModel):
+    report_code: str = Field(min_length=3, max_length=80)
+
+    @field_validator("report_code")
+    @classmethod
+    def clean_report_code(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Report code is required")
+        return value
+
+
+def _validate_reliability_report_technical_review(*, status: str, created_by: int, actor_id: int) -> None:
+    if status != "draft":
+        raise HTTPException(409, "Only draft reliability reports can enter technical review")
+    if created_by == actor_id:
+        raise HTTPException(403, "Reliability report author cannot review their own report")
+
+
+def _validate_reliability_report_approval(
+    *, status: str, created_by: int, technical_reviewed_by: int | None, actor_id: int
+) -> None:
+    if status != "technical_reviewed" or technical_reviewed_by is None:
+        raise HTTPException(409, "Technical review is required before final reliability report approval")
+    if actor_id in {created_by, technical_reviewed_by}:
+        raise HTTPException(403, "Final approver must be independent of report author and technical reviewer")
+
+
+def _reliability_report_view(item: ICReliabilityReport) -> dict[str, Any]:
+    return {
+        "id": item.id, "report_code": item.report_code, "version": item.version,
+        "study_id": item.study_id, "status": item.status, "content": item.content,
+        "created_by": item.created_by, "technical_reviewed_by": item.technical_reviewed_by,
+        "technical_reviewed_at": item.technical_reviewed_at,
+        "approved_by": item.approved_by, "approved_at": item.approved_at, "revision_reason": item.revision_reason,
+        "supersedes_report_id": item.supersedes_report_id,
+        "created_at": item.created_at,
+    }
+
+
+class ReliabilityObservationCreate(BaseModel):
+    observation_time_hours: float = Field(ge=0, allow_inf_nan=False)
+    unit_identifier: str = Field(min_length=1, max_length=120)
+    result: str = Field(pattern="^(pass|fail|invalid)$")
+    measurements: dict[str, Any] = Field(default_factory=dict)
+    notes: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("unit_identifier")
+    @classmethod
+    def trim_unit_identifier(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Unit identifier is required")
+        return value
+
+
+class ElectricalMeasurementCreate(BaseModel):
+    product_id: int
+    lot_id: int | None = None
+    unit_identifier: str
+    parameter_code: str
+    parameter_name: str
+    measured_value: float = Field(allow_inf_nan=False)
+    unit: str = Field(min_length=1, max_length=40)
+    specification_revision: str = Field(min_length=1, max_length=40)
+    test_conditions: dict[str, Any] = Field(default_factory=dict)
+    equipment_id: int | None = None
+    method_document_id: int | None = None
+    method_version: str | None = None
+
+
+class PackageInspectionCreate(BaseModel):
+    product_id: int
+    lot_id: int
+    unit_identifier: str = Field(min_length=1, max_length=120)
+    package_type: str = Field(min_length=1, max_length=100)
+    inspection_item: str = Field(min_length=1, max_length=160)
+    result: str = Field(pattern="^(pass|fail|conditional|not_applicable)$")
+    defect_code: str | None = Field(default=None, max_length=60)
+    evidence_reference: str | None = Field(default=None, max_length=500)
+    inspection_data: dict[str, Any] = Field(default_factory=dict)
+    method_document_id: int
+    method_version: str = Field(min_length=1, max_length=40)
+    equipment_id: int | None = None
+    disposition: str = Field(default="pending", pattern="^(pending|accept|reject|rework|use_as_is)$")
+
+    @model_validator(mode="after")
+    def prevent_premature_acceptance_of_failed_inspection(self):
+        if self.result == "fail" and self.disposition in {"accept", "use_as_is"}:
+            raise ValueError("A failed package inspection cannot be accepted or used as-is; disposition must remain pending, reject or rework")
+        return self
+
+    @field_validator("unit_identifier", "package_type", "inspection_item", "method_version")
+    @classmethod
+    def trim_package_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Package inspection fields cannot be blank")
+        return value
+
+    @field_validator("defect_code", "evidence_reference")
+    @classmethod
+    def trim_optional_package_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        if not value:
+            raise ValueError("Optional package inspection text cannot be blank")
+        return value
+
+
+class FailureCaseCreate(BaseModel):
+    case_number: str = Field(min_length=1, max_length=100)
+    product_id: int
+    lot_id: int | None = None
+    unit_identifier: str = Field(min_length=1, max_length=120)
+    source_test_run_id: int | None = None
+    failure_symptom: str = Field(min_length=5, max_length=4000)
+    owner_user_id: int | None = None
+
+    @field_validator("case_number", "unit_identifier", "failure_symptom")
+    @classmethod
+    def clean_failure_case_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Failure case fields cannot be blank")
+        return value
+
+
+class FailureCaseUpdate(BaseModel):
+    failure_mode: str | None = Field(default=None, max_length=160)
+    analysis_method: str | None = Field(default=None, max_length=160)
+    root_cause: str | None = Field(default=None, max_length=4000)
+    corrective_action: str | None = Field(default=None, max_length=4000)
+    evidence_references: list[str] | None = Field(default=None, max_length=100)
+    owner_user_id: int | None = None
+
+    @field_validator("failure_mode", "analysis_method", "root_cause", "corrective_action")
+    @classmethod
+    def trim_optional_analysis_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        if not value:
+            raise ValueError("Analysis fields cannot be blank")
+        return value
+
+    @field_validator("evidence_references")
+    @classmethod
+    def validate_evidence_references(cls, values: list[str] | None) -> list[str] | None:
+        if values is None:
+            return None
+        cleaned = [value.strip() for value in values]
+        if any(not value or len(value) > 500 for value in cleaned):
+            raise ValueError("Evidence references must be non-empty and at most 500 characters")
+        if len(set(cleaned)) != len(cleaned):
+            raise ValueError("Evidence references must be unique")
+        return cleaned
+
+
+def _apply_reliability_failure_hold(*, lot: ICLot, nonconformity: Nonconformity, actor_id: int, held_at: datetime) -> bool:
+    """Atomically hold a lot after a failed reliability observation without overwriting prior hold evidence."""
+    if lot.status == "hold":
+        return False
+    if lot.status not in {"received", "in_testing", "tested", "released"}:
+        raise HTTPException(409, f"Lot status {lot.status} cannot enter reliability quality hold")
+    lot.hold_previous_status = lot.status
+    lot.hold_reason = f"可靠性试验 FAIL 自动隔离：{nonconformity.nc_code}"
+    lot.hold_nc_id = nonconformity.id
+    lot.held_by = actor_id
+    lot.held_at = held_at
+    lot.status = "hold"
+    return True
+
+
+def _validate_failure_case_closure(case: Any, actor_user_id: int, evidence_count: int = 0) -> None:
+    if case.status == "closed":
+        raise HTTPException(409, "FA case is already closed")
+    if case.created_by == actor_user_id:
+        raise HTTPException(409, "FA case creator cannot approve closure of their own case")
+    required = {
+        "failure mode": case.failure_mode,
+        "analysis method": case.analysis_method,
+        "root cause": case.root_cause,
+        "corrective action": case.corrective_action,
+    }
+    missing = [label for label, value in required.items() if not value or not value.strip()]
+    if missing:
+        raise HTTPException(409, "FA closure requires: " + ", ".join(missing))
+    if evidence_count < 1:
+        raise HTTPException(409, "FA closure requires at least one structured evidence link or uploaded attachment")
+
+
+async def _active_method(db: AsyncSession, document_id: int, version: str) -> ControlledDocument:
+    method = await db.get(ControlledDocument, document_id)
+    if method is None or method.status != "active" or method.current_version != version:
+        raise HTTPException(409, "An active controlled method with the exact current version is required")
+    return method
+
+
+async def _check_equipment(db: AsyncSession, equipment_id: int | None) -> Equipment | None:
+    if equipment_id is None:
+        return None
+    equipment = await db.get(Equipment, equipment_id)
+    now = datetime.now(timezone.utc)
+    due = equipment.calibration_due_at if equipment else None
+    maintenance = equipment.maintenance_due_at if equipment else None
+    if due is not None and due.tzinfo is None:
+        due = due.replace(tzinfo=timezone.utc)
+    if maintenance is not None and maintenance.tzinfo is None:
+        maintenance = maintenance.replace(tzinfo=timezone.utc)
+    if equipment is None or equipment.status != "available" or due is None or due < now or (maintenance and maintenance < now):
+        raise HTTPException(409, "Equipment is unavailable, uncalibrated or overdue")
+    return equipment
+
+
+@router.post("/reliability-studies", status_code=201)
+async def create_reliability_study(payload: ReliabilityStudyCreate, actor: Annotated[User, Depends(require_permission("ic.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    product, lot = await db.get(ICProduct, payload.product_id), await db.get(ICLot, payload.lot_id)
+    if product is None or lot is None or lot.product_id != product.id:
+        raise HTTPException(422, "Reliability study product and lot must match")
+    if payload.sample_quantity > lot.quantity:
+        raise HTTPException(422, "Reliability sample quantity cannot exceed the lot quantity")
+    method = await _active_method(db, payload.method_document_id, payload.method_version)
+    await _check_equipment(db, payload.equipment_id)
+    item = ICReliabilityStudy(**payload.model_dump(), status="planned", created_by=actor.id)
+    db.add(item)
+    await db.flush()
+    await write_audit(db, actor_user_id=actor.id, action="ic.reliability.create", entity_type="ic_reliability_study", entity_id=str(item.id), details={"method": method.document_code})
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.get("/reliability-studies")
+async def list_reliability_studies(_: Annotated[User, Depends(require_permission("ic.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    return list((await db.scalars(select(ICReliabilityStudy).order_by(ICReliabilityStudy.id.desc()).limit(500))).all())
+
+
+@router.post("/reliability-studies/{study_id}/start")
+async def start_reliability_study(study_id: int, actor: Annotated[User, Depends(require_permission("ic.execute"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    item = await db.get(ICReliabilityStudy, study_id)
+    if item is None:
+        raise HTTPException(404, "Reliability study not found")
+    if item.status != "planned":
+        raise HTTPException(409, "Only planned studies can be started")
+    lot = await db.get(ICLot, item.lot_id)
+    if lot is None or lot.status in {"hold", "released", "scrapped"}:
+        raise HTTPException(409, "Reliability study cannot start for a missing, held, released or scrapped lot")
+    method = await _active_method(db, item.method_document_id, item.method_version)
+    await require_current_authorization(db, user_id=actor.id, test_type="reliability", method_code=method.document_code)
+    await _check_equipment(db, item.equipment_id)
+    item.status, item.started_at = "in_progress", datetime.now(timezone.utc)
+    await write_audit(db, actor_user_id=actor.id, action="ic.reliability.start", entity_type="ic_reliability_study", entity_id=str(item.id))
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.post("/reliability-studies/{study_id}/observations", status_code=201)
+async def add_reliability_observation(study_id: int, payload: ReliabilityObservationCreate, actor: Annotated[User, Depends(require_permission("ic.execute"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    study = await db.get(ICReliabilityStudy, study_id)
+    if study is None or study.status != "in_progress":
+        raise HTTPException(409, "An in-progress reliability study is required")
+    lot = await db.get(ICLot, study.lot_id)
+    if lot is None or lot.status in {"hold", "released", "scrapped"}:
+        raise HTTPException(409, "Cannot record reliability observations for a missing, held, released or scrapped lot")
+    method = await _active_method(db, study.method_document_id, study.method_version)
+    await require_current_authorization(db, user_id=actor.id, test_type="reliability", method_code=method.document_code)
+    await _check_equipment(db, study.equipment_id)
+    if payload.observation_time_hours > study.planned_duration_hours:
+        raise HTTPException(422, "Observation time cannot exceed the planned study duration")
+    existing = await db.scalar(select(ICReliabilityObservation).where(ICReliabilityObservation.study_id == study.id, ICReliabilityObservation.unit_identifier == payload.unit_identifier, ICReliabilityObservation.observation_time_hours == payload.observation_time_hours))
+    if existing is not None:
+        raise HTTPException(409, "An observation for this unit at this time already exists; append a new time point instead")
+    if not payload.unit_identifier.strip():
+        raise HTTPException(422, "Unit identifier is required")
+    item = ICReliabilityObservation(study_id=study.id, recorded_by=actor.id, **payload.model_dump())
+    db.add(item)
+    await db.flush()
+    await write_audit(db, actor_user_id=actor.id, action="ic.reliability.observation", entity_type="ic_reliability_observation", entity_id=str(item.id), details={"study_id": study.id, "unit": item.unit_identifier, "result": item.result})
+    if item.result == "fail":
+        nc = Nonconformity(
+            nc_code=f"REL-NC-{item.id:08d}",
+            title=f"可靠性试验不合格：{study.study_number} / {item.unit_identifier}",
+            description=(
+                f"可靠性观察记录 #{item.id} 触发 FAIL。试验编号={study.study_number}，"
+                f"标准={study.test_standard}，试验类型={study.test_type}，"
+                f"样品={item.unit_identifier}，观察时间={item.observation_time_hours} h，"
+                f"测量数据={item.measurements}。请执行风险评估、遏制和原因分析。"
+            ),
+            source="ic_reliability_observation",
+            reliability_observation_id=item.id,
+            created_by=actor.id,
+        )
+        db.add(nc)
+        await db.flush()
+        hold_created = _apply_reliability_failure_hold(
+            lot=lot, nonconformity=nc, actor_id=actor.id, held_at=datetime.now(timezone.utc),
+        )
+        await write_audit(
+            db, actor_user_id=actor.id, action="ic.reliability.nonconformity.auto_create",
+            entity_type="nonconformity", entity_id=str(nc.id),
+            details={"nc_code": nc.nc_code, "observation_id": item.id, "study_id": study.id},
+        )
+        if hold_created:
+            await write_audit(
+                db, actor_user_id=actor.id, action="ic.lot.reliability_quality_hold",
+                entity_type="ic_lot", entity_id=str(lot.id),
+                details={"nonconformity_id": nc.id, "study_id": study.id, "observation_id": item.id, "previous_status": lot.hold_previous_status},
+            )
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.get("/reliability-studies/{study_id}/schedule")
+async def get_reliability_observation_schedule(
+    study_id: int,
+    _: Annotated[User, Depends(require_permission("ic.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    study = await db.get(ICReliabilityStudy, study_id)
+    if study is None:
+        raise HTTPException(404, "Reliability study not found")
+    observations = list((await db.scalars(
+        select(ICReliabilityObservation)
+        .where(ICReliabilityObservation.study_id == study.id)
+        .order_by(ICReliabilityObservation.unit_identifier, ICReliabilityObservation.observation_time_hours)
+    )).all())
+    units = sorted({row.unit_identifier for row in observations})
+    recorded = {(row.unit_identifier, row.observation_time_hours): row for row in observations}
+    now = datetime.now(timezone.utc)
+    started = study.started_at
+    if started is not None and started.tzinfo is None:
+        started = started.replace(tzinfo=timezone.utc)
+    elapsed = max(0.0, (now - started).total_seconds() / 3600) if started else 0.0
+    checkpoints = []
+    for unit in units:
+        for point in study.planned_observation_hours:
+            row = recorded.get((unit, point))
+            state = "recorded" if row else ("due" if elapsed >= point else "upcoming")
+            checkpoints.append({
+                "unit_identifier": unit, "observation_time_hours": point, "status": state,
+                "result": row.result if row else None, "observation_id": row.id if row else None,
+                "observed_at": row.observed_at if row else None,
+            })
+    return {
+        "study_id": study.id, "status": study.status,
+        "planned_observation_hours": study.planned_observation_hours,
+        "elapsed_hours": round(elapsed, 3),
+        "sample_quantity": study.sample_quantity,
+        "observed_unit_count": len(units),
+        "unassigned_sample_count": max(0, study.sample_quantity - len(units)),
+        "checkpoints": checkpoints,
+        "missing_due_count": sum(1 for row in checkpoints if row["status"] == "due"),
+    }
+
+
+@router.post("/reliability-studies/{study_id}/reports", status_code=201)
+async def create_reliability_report(
+    study_id: int,
+    payload: ReliabilityReportCreate,
+    actor: Annotated[User, Depends(require_permission("reports.create"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    study = await db.get(ICReliabilityStudy, study_id)
+    if study is None:
+        raise HTTPException(404, "Reliability study not found")
+    if study.status != "completed":
+        raise HTTPException(409, "Only completed reliability studies can be reported")
+    existing = await db.scalar(select(ICReliabilityReport.id).where(ICReliabilityReport.report_code == payload.report_code))
+    if existing is not None:
+        raise HTTPException(409, "Reliability report code already exists")
+    observations = list((await db.scalars(
+        select(ICReliabilityObservation)
+        .where(ICReliabilityObservation.study_id == study.id)
+        .order_by(ICReliabilityObservation.unit_identifier, ICReliabilityObservation.observation_time_hours, ICReliabilityObservation.id)
+    )).all())
+    units = sorted({row.unit_identifier for row in observations})
+    if len(units) < study.sample_quantity:
+        raise HTTPException(409, "Reliability study does not contain the required number of observed samples")
+    recorded = {(row.unit_identifier, row.observation_time_hours) for row in observations}
+    missing = [(unit, point) for unit in units for point in study.planned_observation_hours if (unit, point) not in recorded]
+    if missing:
+        raise HTTPException(409, f"Reliability report cannot be created: {len(missing)} scheduled observations are missing")
+    product = await db.get(ICProduct, study.product_id)
+    lot = await db.get(ICLot, study.lot_id)
+    method = await db.get(ControlledDocument, study.method_document_id)
+    equipment = await db.get(Equipment, study.equipment_id) if study.equipment_id else None
+    snapshot = {
+        "captured_at": datetime.now(timezone.utc).isoformat(),
+        "study": {
+            "id": study.id, "study_number": study.study_number,
+            "product_id": study.product_id, "product_code": getattr(product, "product_code", None),
+            "lot_id": study.lot_id, "lot_number": getattr(lot, "lot_number", None),
+            "test_standard": study.test_standard, "test_type": study.test_type,
+            "sample_quantity": study.sample_quantity,
+            "stress_conditions": study.stress_conditions,
+            "planned_duration_hours": study.planned_duration_hours,
+            "planned_observation_hours": study.planned_observation_hours,
+            "started_at": study.started_at.isoformat() if study.started_at else None,
+            "completed_at": study.completed_at.isoformat() if study.completed_at else None,
+            "method_document_id": study.method_document_id,
+            "method_code": getattr(method, "document_code", None),
+            "method_version": study.method_version,
+            "equipment_id": study.equipment_id,
+            "equipment_name": getattr(equipment, "name", None),
+        },
+        "summary": {
+            "sample_count": len(units),
+            "observation_count": len(observations),
+            "pass_count": sum(1 for row in observations if row.result == "pass"),
+            "fail_count": sum(1 for row in observations if row.result == "fail"),
+            "invalid_count": sum(1 for row in observations if row.result == "invalid"),
+        },
+        "observations": [{
+            "id": row.id, "unit_identifier": row.unit_identifier,
+            "observation_time_hours": row.observation_time_hours,
+            "result": row.result, "measurements": row.measurements,
+            "observed_at": row.observed_at.isoformat(),
+            "recorded_by": row.recorded_by, "notes": row.notes,
+        } for row in observations],
+    }
+    item = ICReliabilityReport(
+        report_code=payload.report_code, version=1, study_id=study.id,
+        content=snapshot, created_by=actor.id,
+    )
+    db.add(item)
+    await db.flush()
+    await write_audit(
+        db, actor_user_id=actor.id, action="ic.reliability.report.create",
+        entity_type="ic_reliability_report", entity_id=str(item.id),
+        details={"report_code": item.report_code, "study_id": study.id, "observation_count": len(observations)},
+    )
+    await db.commit()
+    await db.refresh(item)
+    return _reliability_report_view(item)
+
+
+@router.get("/reliability-reports")
+async def list_reliability_reports(
+    _: Annotated[User, Depends(require_permission("reports.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    rows = list((await db.scalars(
+        select(ICReliabilityReport).order_by(ICReliabilityReport.created_at.desc(), ICReliabilityReport.id.desc()).limit(500)
+    )).all())
+    return [_reliability_report_view(row) for row in rows]
+
+
+@router.post("/reliability-reports/{report_id}/technical-review")
+async def technical_review_reliability_report(
+    report_id: int,
+    actor: Annotated[User, Depends(require_permission("reports.review"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    item = await db.get(ICReliabilityReport, report_id)
+    if item is None:
+        raise HTTPException(404, "Reliability report not found")
+    _validate_reliability_report_technical_review(status=item.status, created_by=item.created_by, actor_id=actor.id)
+    item.status = "technical_reviewed"
+    item.technical_reviewed_by = actor.id
+    item.technical_reviewed_at = datetime.now(timezone.utc)
+    await write_audit(db, actor_user_id=actor.id, action="ic.reliability.report.technical_review", entity_type="ic_reliability_report", entity_id=str(item.id))
+    await db.commit()
+    await db.refresh(item)
+    return _reliability_report_view(item)
+
+
+@router.post("/reliability-reports/{report_id}/approve")
+async def approve_reliability_report(
+    report_id: int,
+    actor: Annotated[User, Depends(require_permission("reports.approve"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    item = await db.get(ICReliabilityReport, report_id)
+    if item is None:
+        raise HTTPException(404, "Reliability report not found")
+    _validate_reliability_report_approval(
+        status=item.status, created_by=item.created_by,
+        technical_reviewed_by=item.technical_reviewed_by, actor_id=actor.id,
+    )
+    item.status = "approved"
+    item.approved_by = actor.id
+    item.approved_at = datetime.now(timezone.utc)
+    await write_audit(db, actor_user_id=actor.id, action="ic.reliability.report.approve", entity_type="ic_reliability_report", entity_id=str(item.id))
+    await db.commit()
+    await db.refresh(item)
+    return _reliability_report_view(item)
+
+
+@router.post("/reliability-studies/{study_id}/complete")
+async def complete_reliability_study(study_id: int, actor: Annotated[User, Depends(require_permission("ic.execute"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    item = await db.get(ICReliabilityStudy, study_id)
+    if item is None or item.status != "in_progress":
+        raise HTTPException(409, "An in-progress reliability study is required")
+    lot = await db.get(ICLot, item.lot_id)
+    if lot is None or lot.status in {"hold", "released", "scrapped"}:
+        raise HTTPException(409, "Cannot complete a reliability study for a missing, held, released or scrapped lot")
+    method = await _active_method(db, item.method_document_id, item.method_version)
+    await require_current_authorization(db, user_id=actor.id, test_type="reliability", method_code=method.document_code)
+    await _check_equipment(db, item.equipment_id)
+    observations = list((await db.scalars(select(ICReliabilityObservation).where(ICReliabilityObservation.study_id == item.id))).all())
+    covered_units = {o.unit_identifier for o in observations}
+    if len(covered_units) < item.sample_quantity:
+        raise HTTPException(409, f"Cannot complete: {len(covered_units)} distinct units observed, {item.sample_quantity} required")
+    recorded_points = {(o.unit_identifier, o.observation_time_hours) for o in observations}
+    missing_points = [
+        (unit, point)
+        for unit in covered_units
+        for point in item.planned_observation_hours
+        if (unit, point) not in recorded_points
+    ]
+    if missing_points:
+        preview = ", ".join(f"{unit}@{point:g}h" for unit, point in missing_points[:10])
+        suffix = " ..." if len(missing_points) > 10 else ""
+        raise HTTPException(409, f"Cannot complete: {len(missing_points)} scheduled observations are missing ({preview}{suffix})")
+    if len(covered_units) < item.sample_quantity:
+        raise HTTPException(409, "The study does not cover the required sample quantity")
+    item.status, item.completed_at = "completed", datetime.now(timezone.utc)
+    await write_audit(db, actor_user_id=actor.id, action="ic.reliability.complete", entity_type="ic_reliability_study", entity_id=str(item.id))
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.post("/electrical-measurements", status_code=201)
+async def add_electrical_measurement(payload: ElectricalMeasurementCreate, actor: Annotated[User, Depends(require_permission("ic.execute"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    product = await db.get(ICProduct, payload.product_id)
+    lot = await db.get(ICLot, payload.lot_id) if payload.lot_id else None
+    if product is None or (payload.lot_id and (lot is None or lot.product_id != product.id)):
+        raise HTTPException(422, "Product and lot do not match")
+    if not payload.method_document_id or not payload.method_version:
+        raise HTTPException(422, "An active controlled method and exact version are required")
+    method = await _active_method(db, payload.method_document_id, payload.method_version)
+    await require_current_authorization(db, user_id=actor.id, test_type="electrical", method_code=method.document_code)
+    spec = await db.scalar(select(ICOptocouplerSpecification).where(
+        ICOptocouplerSpecification.product_id == product.id,
+        ICOptocouplerSpecification.specification_revision == payload.specification_revision,
+        ICOptocouplerSpecification.status == "approved",
+    ))
+    if spec is None:
+        raise HTTPException(409, "An approved product specification revision is required")
+    limit = spec.acceptance_limits.get(payload.parameter_code)
+    if not isinstance(limit, dict) or limit.get("unit") != payload.unit:
+        raise HTTPException(409, "The parameter or unit is not defined in the approved specification")
+    lower, upper = limit.get("lower"), limit.get("upper")
+    if lower is None and upper is None:
+        raise HTTPException(409, "Approved specification has no numeric acceptance bound")
+    if not math.isfinite(payload.measured_value):
+        raise HTTPException(422, "Measured value must be finite")
+    await _check_equipment(db, payload.equipment_id)
+    verdict = "pass"
+    if lower is not None and payload.measured_value < lower:
+        verdict = "fail"
+    if upper is not None and payload.measured_value > upper:
+        verdict = "fail"
+    item = ICElectricalMeasurement(
+        **payload.model_dump(),
+        lower_limit=lower,
+        upper_limit=upper,
+        verdict=verdict,
+        recorded_by=actor.id,
+    )
+    db.add(item)
+    await db.flush()
+    await write_audit(db, actor_user_id=actor.id, action="ic.electrical.record", entity_type="ic_electrical_measurement", entity_id=str(item.id), details={"parameter": item.parameter_code, "verdict": verdict, "specification_revision": item.specification_revision})
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.get("/electrical-measurements")
+async def list_electrical_measurements(_: Annotated[User, Depends(require_permission("ic.read"))], db: Annotated[AsyncSession, Depends(get_db)], lot_id: int | None = None):
+    query = select(ICElectricalMeasurement).order_by(ICElectricalMeasurement.id.desc()).limit(1000)
+    if lot_id is not None:
+        query = query.where(ICElectricalMeasurement.lot_id == lot_id)
+    return list((await db.scalars(query)).all())
+
+
+@router.post("/package-inspections", status_code=201)
+async def add_package_inspection(payload: PackageInspectionCreate, actor: Annotated[User, Depends(require_permission("ic.execute"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    product, lot = await db.get(ICProduct, payload.product_id), await db.get(ICLot, payload.lot_id)
+    if product is None or lot is None or lot.product_id != product.id:
+        raise HTTPException(422, "Inspection product and lot must match")
+    if lot.status in {"hold", "released", "scrapped"}:
+        raise HTTPException(409, "Package inspection cannot be recorded for a held, released or scrapped lot")
+    method = await _active_method(db, payload.method_document_id, payload.method_version)
+    await require_current_authorization(db, user_id=actor.id, test_type="package", method_code=method.document_code)
+    equipment = await _check_equipment(db, payload.equipment_id)
+    item = ICPackageInspection(**payload.model_dump(), inspected_by=actor.id)
+    db.add(item)
+    await db.flush()
+    details = {"unit": item.unit_identifier, "result": item.result, "method_code": method.document_code,
+               "method_version": payload.method_version, "equipment_id": equipment.id if equipment else None}
+    await write_audit(db, actor_user_id=actor.id, action="ic.package.inspect", entity_type="ic_package_inspection", entity_id=str(item.id), details=details)
+    if item.result == "fail":
+        nc = Nonconformity(
+            nc_code=f"PKG-NC-{item.id:08d}",
+            title=f"封装检查不合格：{product.product_code} / {lot.lot_number} / {item.unit_identifier}",
+            description=(f"封装检查记录 #{item.id} 触发 FAIL。检查项目={item.inspection_item}，"
+                         f"封装={item.package_type}，缺陷代码={item.defect_code or '未填写'}，"
+                         f"检查数据={item.inspection_data}。请进行风险评估、遏制和原因分析。"),
+            source="ic_package_inspection",
+            created_by=actor.id,
+        )
+        db.add(nc)
+        await db.flush()
+        item.nonconformity_id = nc.id
+        hold_created = False
+        if lot.status != "hold":
+            if lot.status not in {"received", "in_testing", "tested"}:
+                raise HTTPException(409, f"Lot status {lot.status} cannot enter package quality hold")
+            lot.hold_previous_status = lot.status
+            lot.hold_reason = f"封装检查 FAIL 自动隔离：{nc.nc_code}"
+            lot.hold_nc_id = nc.id
+            lot.held_by = actor.id
+            lot.held_at = datetime.now(timezone.utc)
+            lot.status = "hold"
+            hold_created = True
+        await write_audit(db, actor_user_id=actor.id, action="ic.package.nonconformity.auto_create",
+                          entity_type="nonconformity", entity_id=str(nc.id),
+                          details={"nc_code": nc.nc_code, "inspection_id": item.id, "lot_id": lot.id})
+        if hold_created:
+            await write_audit(db, actor_user_id=actor.id, action="ic.lot.package_quality_hold",
+                              entity_type="ic_lot", entity_id=str(lot.id),
+                              details={"nonconformity_id": nc.id, "inspection_id": item.id,
+                                       "previous_status": lot.hold_previous_status})
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.get("/package-inspections")
+async def list_package_inspections(_: Annotated[User, Depends(require_permission("ic.read"))], db: Annotated[AsyncSession, Depends(get_db)], lot_id: int | None = None):
+    query = select(ICPackageInspection).order_by(ICPackageInspection.id.desc()).limit(1000)
+    if lot_id is not None:
+        query = query.where(ICPackageInspection.lot_id == lot_id)
+    return list((await db.scalars(query)).all())
+
+
+@router.post("/failure-cases", status_code=201)
+async def create_failure_case(payload: FailureCaseCreate, actor: Annotated[User, Depends(require_permission("ic.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    product = await db.get(ICProduct, payload.product_id)
+    if product is None:
+        raise HTTPException(404, "IC product not found")
+    if payload.lot_id is not None:
+        lot = await db.get(ICLot, payload.lot_id)
+        if lot is None or lot.product_id != product.id:
+            raise HTTPException(422, "Failure case lot does not belong to product")
+    if payload.source_test_run_id is not None:
+        run = await db.get(ICTestRun, payload.source_test_run_id)
+        if run is None or (payload.lot_id is not None and run.lot_id != payload.lot_id):
+            raise HTTPException(422, "Source test run does not match failure case lot")
+    item = ICFailureAnalysisCase(**payload.model_dump(), created_by=actor.id, status="open")
+    db.add(item)
+    await db.flush()
+    db.add(ICFailureAnalysisEvent(case_id=item.id, event_type="created", event_data={"symptom": item.failure_symptom}, actor_user_id=actor.id))
+    await write_audit(db, actor_user_id=actor.id, action="ic.fa.create", entity_type="ic_failure_analysis_case", entity_id=payload.case_number)
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.patch("/failure-cases/{case_id}")
+async def update_failure_case(case_id: int, payload: FailureCaseUpdate, actor: Annotated[User, Depends(require_permission("ic.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    item = await db.get(ICFailureAnalysisCase, case_id)
+    if item is None:
+        raise HTTPException(404, "Failure case not found")
+    if item.status == "closed":
+        raise HTTPException(409, "Closed FA cases are immutable")
+    changes = payload.model_dump(exclude_unset=True)
+    for key, value in changes.items():
+        setattr(item, key, value)
+    if changes:
+        db.add(ICFailureAnalysisEvent(case_id=item.id, event_type="investigation_updated", event_data=changes, actor_user_id=actor.id))
+    await write_audit(db, actor_user_id=actor.id, action="ic.fa.update", entity_type="ic_failure_analysis_case", entity_id=item.case_number)
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.post("/failure-cases/{case_id}/close")
+async def close_failure_case(case_id: int, actor: Annotated[User, Depends(require_permission("ic.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    item = await db.get(ICFailureAnalysisCase, case_id)
+    if item is None:
+        raise HTTPException(404, "Failure case not found")
+    linked_count = await db.scalar(select(func.count(ICFailureAnalysisEvidence.id)).where(ICFailureAnalysisEvidence.case_id == item.id))
+    attachment_count = await db.scalar(select(func.count(ICFailureAnalysisAttachment.id)).where(ICFailureAnalysisAttachment.case_id == item.id))
+    _validate_failure_case_closure(item, actor.id, (linked_count or 0) + (attachment_count or 0))
+    item.status, item.closed_at = "closed", datetime.now(timezone.utc)
+    db.add(ICFailureAnalysisEvent(case_id=item.id, event_type="closed", event_data={"root_cause": item.root_cause, "corrective_action": item.corrective_action}, actor_user_id=actor.id))
+    await write_audit(db, actor_user_id=actor.id, action="ic.fa.close", entity_type="ic_failure_analysis_case", entity_id=item.case_number)
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+
+
+class FailureCaseEvidenceCreate(BaseModel):
+    document_version_id: int | None = None
+    raw_data_record_id: int | None = None
+    reliability_observation_id: int | None = None
+    electrical_measurement_id: int | None = None
+    package_inspection_id: int | None = None
+    description: str = Field(min_length=3, max_length=500)
+
+    @model_validator(mode="after")
+    def require_exactly_one_source(self):
+        source_ids = (
+            self.document_version_id, self.raw_data_record_id,
+            self.reliability_observation_id, self.electrical_measurement_id,
+            self.package_inspection_id,
+        )
+        if sum(value is not None for value in source_ids) != 1:
+            raise ValueError("Exactly one controlled source record must be linked")
+        return self
+
+    @field_validator("description")
+    @classmethod
+    def trim_evidence_description(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Evidence description cannot be blank")
+        return value
+
+    @field_validator("document_version_id", "raw_data_record_id", "reliability_observation_id", "electrical_measurement_id", "package_inspection_id")
+    @classmethod
+    def positive_reference_id(cls, value: int | None) -> int | None:
+        if value is not None and value <= 0:
+            raise ValueError("Evidence reference IDs must be positive")
+        return value
+
+
+@router.post("/failure-cases/{case_id}/evidence", status_code=201)
+async def link_failure_case_evidence(case_id: int, payload: FailureCaseEvidenceCreate, actor: Annotated[User, Depends(require_permission("ic.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    case = await db.get(ICFailureAnalysisCase, case_id)
+    if case is None:
+        raise HTTPException(404, "Failure case not found")
+    if case.status == "closed":
+        raise HTTPException(409, "Closed FA cases are immutable")
+    refs = {
+        "document_version_id": payload.document_version_id,
+        "raw_data_record_id": payload.raw_data_record_id,
+        "reliability_observation_id": payload.reliability_observation_id,
+        "electrical_measurement_id": payload.electrical_measurement_id,
+        "package_inspection_id": payload.package_inspection_id,
+    }
+    selected = [(key, value) for key, value in refs.items() if value is not None]
+    if len(selected) != 1:
+        raise HTTPException(422, "Exactly one controlled source record must be linked")
+    key, value = selected[0]
+    source_models = {
+        "document_version_id": DocumentVersion,
+        "raw_data_record_id": RawDataRecord,
+        "reliability_observation_id": ICReliabilityObservation,
+        "electrical_measurement_id": ICElectricalMeasurement,
+        "package_inspection_id": ICPackageInspection,
+    }
+    source = await db.get(source_models[key], value)
+    if source is None:
+        raise HTTPException(404, "Evidence source record not found")
+    if key == "document_version_id":
+        if source.status != "approved":
+            raise HTTPException(409, "Only an approved controlled document version can be linked as evidence")
+    elif key == "raw_data_record_id":
+        sample = await db.get(Sample, source.sample_id)
+        product = await db.get(ICProduct, case.product_id)
+        if sample is None or product is None or sample.model != product.product_name:
+            raise HTTPException(422, "Raw data sample does not match the FA product")
+    else:
+        source_lot_id = getattr(source, "lot_id", None)
+        source_unit = getattr(source, "unit_identifier", None)
+        if source_lot_id is not None and case.lot_id is not None and source_lot_id != case.lot_id:
+            raise HTTPException(422, "Evidence lot does not match the FA case")
+        if source_unit is not None and source_unit != case.unit_identifier:
+            raise HTTPException(422, "Evidence unit does not match the FA case")
+        if key == "reliability_observation_id":
+            study = await db.get(ICReliabilityStudy, source.study_id)
+            if study is None or study.product_id != case.product_id or (case.lot_id is not None and study.lot_id != case.lot_id):
+                raise HTTPException(422, "Reliability evidence does not match the FA product and lot")
+        elif getattr(source, "product_id", case.product_id) != case.product_id:
+            raise HTTPException(422, "Evidence product does not match the FA case")
+    evidence = ICFailureAnalysisEvidence(case_id=case.id, linked_by=actor.id, description=payload.description, **refs)
+    db.add(evidence)
+    await db.flush()
+    db.add(ICFailureAnalysisEvent(case_id=case.id, event_type="evidence_linked", event_data={"evidence_id": evidence.id, "source_type": key, "source_id": value, "description": payload.description}, actor_user_id=actor.id))
+    await write_audit(db, actor_user_id=actor.id, action="ic.fa.evidence.link", entity_type="ic_failure_analysis_evidence", entity_id=str(evidence.id), details={"case_id": case.id, "source_type": key, "source_id": value})
+    await db.commit()
+    await db.refresh(evidence)
+    return evidence
+
+
+@router.get("/failure-cases/{case_id}/evidence")
+async def list_failure_case_evidence(case_id: int, _: Annotated[User, Depends(require_permission("ic.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    if await db.get(ICFailureAnalysisCase, case_id) is None:
+        raise HTTPException(404, "Failure case not found")
+    return list((await db.scalars(select(ICFailureAnalysisEvidence).where(ICFailureAnalysisEvidence.case_id == case_id).order_by(ICFailureAnalysisEvidence.linked_at, ICFailureAnalysisEvidence.id))).all())
+
+
+@router.get("/failure-cases/{case_id}/events")
+async def list_failure_case_events(case_id: int, _: Annotated[User, Depends(require_permission("ic.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    case = await db.get(ICFailureAnalysisCase, case_id)
+    if case is None:
+        raise HTTPException(404, "Failure case not found")
+    return list((await db.scalars(select(ICFailureAnalysisEvent).where(ICFailureAnalysisEvent.case_id == case_id).order_by(ICFailureAnalysisEvent.id.asc()))).all())
+
+
+@router.get("/failure-cases")
+async def list_failure_cases(_: Annotated[User, Depends(require_permission("ic.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    return list((await db.scalars(select(ICFailureAnalysisCase).order_by(ICFailureAnalysisCase.id.desc()).limit(500))).all())
+
+
+_ALLOWED_FA_UPLOADS = {
+    ".pdf": ("application/pdf", b"%PDF-"),
+    ".png": ("image/png", bytes.fromhex("89504e470d0a1a0a")),
+    ".jpg": ("image/jpeg", bytes.fromhex("ffd8ff")),
+    ".jpeg": ("image/jpeg", bytes.fromhex("ffd8ff")),
+}
+
+
+def _safe_attachment_name(filename: str | None) -> str:
+    name = Path(filename or "attachment").name.replace(chr(13), "").replace(chr(10), "").strip()
+    if not name or len(name) > 255 or name in {".", ".."}:
+        raise HTTPException(422, "Invalid attachment filename")
+    return name
+
+
+@router.post("/failure-cases/{case_id}/attachments", status_code=201)
+async def upload_failure_case_attachment(
+    case_id: int,
+    upload: UploadFile = File(...),
+    actor: User = Depends(require_permission("ic.manage")),
+    db: AsyncSession = Depends(get_db),
+):
+    case = await db.get(ICFailureAnalysisCase, case_id)
+    if case is None:
+        raise HTTPException(404, "Failure case not found")
+    if case.status == "closed":
+        raise HTTPException(409, "Closed FA cases are immutable")
+    filename = _safe_attachment_name(upload.filename)
+    extension = Path(filename).suffix.lower()
+    expected = _ALLOWED_FA_UPLOADS.get(extension)
+    if expected is None:
+        raise HTTPException(415, "Only PDF, PNG and JPEG evidence files are accepted")
+    declared_type, signature = expected
+    if upload.content_type and upload.content_type.lower() != declared_type:
+        raise HTTPException(415, "File extension and declared media type do not match")
+    root = Path(settings.attachment_storage_root).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    storage_key = uuid.uuid4().hex
+    temporary = root / (storage_key + ".part")
+    destination = root / storage_key
+    digest = hashlib.sha256()
+    size = 0
+    prefix = b""
+    try:
+        with temporary.open("xb") as output:
+            while True:
+                chunk = await upload.read(1024 * 1024)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > settings.attachment_max_bytes:
+                    raise HTTPException(413, "Attachment exceeds the configured size limit")
+                if len(prefix) < len(signature):
+                    prefix += chunk[:len(signature) - len(prefix)]
+                digest.update(chunk)
+                output.write(chunk)
+        if size == 0 or not prefix.startswith(signature):
+            raise HTTPException(415, "File content does not match an accepted file signature")
+        os.replace(temporary, destination)
+        item = ICFailureAnalysisAttachment(
+            case_id=case.id,
+            original_filename=filename,
+            media_type=declared_type,
+            size_bytes=size,
+            sha256=digest.hexdigest(),
+            storage_key=storage_key,
+            uploaded_by=actor.id,
+        )
+        db.add(item)
+        await db.flush()
+        db.add(ICFailureAnalysisEvent(
+            case_id=case.id,
+            event_type="attachment_uploaded",
+            event_data={"attachment_id": item.id, "filename": filename, "sha256": item.sha256, "size_bytes": size},
+            actor_user_id=actor.id,
+        ))
+        await write_audit(
+            db, actor_user_id=actor.id, action="ic.fa.attachment.upload",
+            entity_type="ic_failure_analysis_attachment", entity_id=str(item.id),
+            details={"case_id": case.id, "sha256": item.sha256, "size_bytes": size},
+        )
+        await db.commit()
+        await db.refresh(item)
+        return item
+    except Exception:
+        await db.rollback()
+        if destination.exists():
+            destination.unlink()
+        raise
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+        await upload.close()
+
+
+@router.get("/failure-cases/{case_id}/attachments")
+async def list_failure_case_attachments(
+    case_id: int,
+    _: User = Depends(require_permission("ic.read")),
+    db: AsyncSession = Depends(get_db),
+):
+    if await db.get(ICFailureAnalysisCase, case_id) is None:
+        raise HTTPException(404, "Failure case not found")
+    return list((await db.scalars(
+        select(ICFailureAnalysisAttachment)
+        .where(ICFailureAnalysisAttachment.case_id == case_id)
+        .order_by(ICFailureAnalysisAttachment.uploaded_at, ICFailureAnalysisAttachment.id)
+    )).all())
+
+
+@router.get("/failure-cases/{case_id}/attachments/{attachment_id}/download")
+async def download_failure_case_attachment(
+    case_id: int,
+    attachment_id: int,
+    _: User = Depends(require_permission("ic.read")),
+    db: AsyncSession = Depends(get_db),
+):
+    item = await db.get(ICFailureAnalysisAttachment, attachment_id)
+    if item is None or item.case_id != case_id:
+        raise HTTPException(404, "FA attachment not found")
+    root = Path(settings.attachment_storage_root).resolve()
+    path = (root / item.storage_key).resolve()
+    if path.parent != root or not path.is_file():
+        raise HTTPException(404, "FA attachment content is unavailable")
+    actual = hashlib.sha256(path.read_bytes()).hexdigest()
+    if actual != item.sha256:
+        raise HTTPException(409, "FA attachment integrity check failed")
+    return FileResponse(
+        path,
+        media_type=item.media_type,
+        filename=item.original_filename,
+        content_disposition_type="attachment",
+        headers={"X-Content-SHA256": item.sha256, "X-Content-Type-Options": "nosniff"},
+    )
+
+
+class ReliabilityReportRevisionCreate(BaseModel):
+    revision_reason: str = Field(min_length=5, max_length=2000)
+
+    @field_validator("revision_reason")
+    @classmethod
+    def clean_revision_reason(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 5:
+            raise ValueError("A meaningful revision reason is required")
+        return value
+
+
+def _validate_reliability_report_revision(*, status: str, is_latest: bool) -> None:
+    if status != "approved":
+        raise HTTPException(409, "Only an approved reliability report can be revised")
+    if not is_latest:
+        raise HTTPException(409, "A revision must be based on the latest report version")
+
+
+@router.post("/reliability-reports/{report_id}/revisions", status_code=201)
+async def create_reliability_report_revision(
+    report_id: int,
+    payload: ReliabilityReportRevisionCreate,
+    actor: Annotated[User, Depends(require_permission("reports.create"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    source = await db.get(ICReliabilityReport, report_id)
+    if source is None:
+        raise HTTPException(404, "Reliability report not found")
+    latest = await db.scalar(
+        select(ICReliabilityReport)
+        .where(ICReliabilityReport.report_code == source.report_code)
+        .order_by(ICReliabilityReport.version.desc())
+        .limit(1)
+    )
+    _validate_reliability_report_revision(status=source.status, is_latest=latest is not None and latest.id == source.id)
+    revision = ICReliabilityReport(
+        report_code=source.report_code,
+        version=source.version + 1,
+        study_id=source.study_id,
+        status="draft",
+        content=source.content,
+        created_by=actor.id,
+        revision_reason=payload.revision_reason,
+        supersedes_report_id=source.id,
+    )
+    db.add(revision)
+    await db.flush()
+    await write_audit(
+        db, actor_user_id=actor.id, action="ic.reliability.report.create_revision",
+        entity_type="ic_reliability_report", entity_id=str(revision.id),
+        details={"report_code": revision.report_code, "version": revision.version,
+                 "supersedes_report_id": source.id, "revision_reason": payload.revision_reason},
+    )
+    await db.commit()
+    await db.refresh(revision)
+    return _reliability_report_view(revision)
+
+
+@router.get("/reliability-reports/{report_id}/pdf")
+async def download_reliability_report_pdf(
+    report_id: int,
+    actor: Annotated[User, Depends(require_permission("reports.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    from xml.sax.saxutils import escape
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+    from reportlab.lib.units import mm
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+    item = await db.get(ICReliabilityReport, report_id)
+    if item is None:
+        raise HTTPException(404, "Reliability report not found")
+    if item.status != "approved":
+        raise HTTPException(409, "Only finally approved reliability reports may be exported")
+    pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle("ReliabilityTitle", parent=styles["Title"], fontName="STSong-Light", fontSize=17, leading=22)
+    body_style = ParagraphStyle("ReliabilityBody", parent=styles["BodyText"], fontName="STSong-Light", fontSize=8, leading=11)
+    heading_style = ParagraphStyle("ReliabilityHeading", parent=styles["Heading2"], fontName="STSong-Light", fontSize=11, leading=15)
+    data = item.content or {}
+    study = data.get("study", {})
+    summary = data.get("summary", {})
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(buffer, pagesize=landscape(A4), rightMargin=12*mm, leftMargin=12*mm, topMargin=12*mm, bottomMargin=12*mm)
+    story = [
+        Paragraph("半导体产品可靠性试验报告", title_style),
+        Paragraph(f"报告编号：{escape(item.report_code)}　版本：v{item.version}　状态：已批准", body_style),
+        Paragraph(f"修订原因：{escape(item.revision_reason or '初始版本')}", body_style),
+        Spacer(1, 4*mm), Paragraph("一、试验信息", heading_style),
+    ]
+    info = [
+        ["试验编号", study.get("study_number", ""), "产品型号", study.get("product_code", "")],
+        ["批次号", study.get("lot_number", ""), "试验类型", study.get("test_type", "")],
+        ["受控标准", study.get("test_standard", ""), "样品数量", str(study.get("sample_quantity", ""))],
+        ["计划时长(h)", str(study.get("planned_duration_hours", "")), "观察时点(h)", ", ".join(map(str, study.get("planned_observation_hours", [])))],
+        ["方法", f"{study.get('method_code') or study.get('method_document_id') or ''} / {study.get('method_version') or ''}", "设备", study.get("equipment_name") or str(study.get("equipment_id") or "未关联")],
+        ["应力条件", str(study.get("stress_conditions", {})), "完成时间", study.get("completed_at") or ""],
+    ]
+    table = Table([[Paragraph(escape(str(cell)), body_style) for cell in row] for row in info], colWidths=[25*mm, 85*mm, 25*mm, 125*mm])
+    table.setStyle(TableStyle([("GRID",(0,0),(-1,-1),0.35,colors.grey),("BACKGROUND",(0,0),(0,-1),colors.whitesmoke),("BACKGROUND",(2,0),(2,-1),colors.whitesmoke),("VALIGN",(0,0),(-1,-1),"TOP")]))
+    story += [table, Spacer(1,4*mm), Paragraph("二、观察结果汇总", heading_style)]
+    story.append(Paragraph(
+        f"样品数：{summary.get('sample_count',0)}　观察记录：{summary.get('observation_count',0)}　"
+        f"PASS：{summary.get('pass_count',0)}　FAIL：{summary.get('fail_count',0)}　无效：{summary.get('invalid_count',0)}",
+        body_style))
+    story += [Spacer(1,3*mm), Paragraph("三、逐项观察记录", heading_style)]
+    rows = [["单颗编号","观察时点(h)","结果","测量数据","记录时间","记录人","备注"]]
+    for row in data.get("observations", []):
+        rows.append([Paragraph(escape(str(value)), body_style) for value in [
+            row.get("unit_identifier",""), row.get("observation_time_hours",""), row.get("result",""),
+            row.get("measurements",{}), row.get("observed_at",""), row.get("recorded_by",""), row.get("notes") or ""
+        ]])
+    result_table = Table(rows, repeatRows=1, colWidths=[28*mm,23*mm,18*mm,80*mm,43*mm,18*mm,50*mm])
+    result_table.setStyle(TableStyle([("GRID",(0,0),(-1,-1),0.25,colors.grey),("BACKGROUND",(0,0),(-1,0),colors.lightgrey),("VALIGN",(0,0),(-1,-1),"TOP"),("FONTSIZE",(0,0),(-1,-1),7)]))
+    story += [result_table, Spacer(1,4*mm), Paragraph("四、审批记录", heading_style)]
+    story.append(Paragraph(
+        f"编制人 ID：{item.created_by}　技术审核人 ID：{item.technical_reviewed_by}　最终批准人 ID：{item.approved_by}",
+        body_style))
+    doc.build(story)
+    filename = f"{item.report_code}-v{item.version}.pdf"
+    await write_audit(db, actor_user_id=actor.id, action="ic.reliability.report.export_pdf",
+                      entity_type="ic_reliability_report", entity_id=str(item.id),
+                      details={"filename": filename})
+    await db.commit()
+    return Response(
+        content=buffer.getvalue(), media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
