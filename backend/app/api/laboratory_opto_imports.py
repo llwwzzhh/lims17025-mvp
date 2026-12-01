@@ -310,9 +310,9 @@ async def preview_test_system_export(
     method_document_id: Annotated[int, Form(gt=0)],
     method_version: Annotated[str, Form(min_length=1, max_length=40)],
     specification_revision: Annotated[str, Form(min_length=1, max_length=40)],
+    actor: Annotated[User, Depends(require_permission("laboratory.opto_tests.execute"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
     column_mapping: Annotated[str, Form()] = "{}",
-    actor: Annotated[User, Depends(require_permission("laboratory.opto_tests.execute"))] = None,
-    db: Annotated[AsyncSession, Depends(get_db)] = None,
 ):
     data = await file.read(MAX_FILE_SIZE + 1)
     if not data or len(data) > MAX_FILE_SIZE:
@@ -429,10 +429,11 @@ async def commit_import_batch(
     if batch.invalid_count or batch.valid_count != batch.row_count:
         raise HTTPException(409, "批次存在校验失败行，必须先修正源文件并重新预览")
     sample, _, _, _, spec = await _validate_batch_context(db, batch, actor)
-    existing = set((await db.execute(select(
+    existing_result = await db.execute(select(
         LaboratoryOptocouplerTestRecord.unit_identifier,
         LaboratoryOptocouplerTestRecord.parameter_code,
-    ).where(LaboratoryOptocouplerTestRecord.sample_id == sample.id))).all())
+    ).where(LaboratoryOptocouplerTestRecord.sample_id == sample.id))
+    existing = {(record[0], record[1]) for record in existing_result.all()}
     checked = _validate_import_rows(batch.parsed_rows, spec, sample, existing)
     if any(not row.get("valid") for row in checked):
         batch.parsed_rows = checked
@@ -445,7 +446,7 @@ async def commit_import_batch(
         item = LaboratoryOptocouplerTestRecord(
             sample_id=sample.id, product_id=batch.product_id, unit_identifier=row["unit_identifier"],
             parameter_code=row["parameter_code"], measured_value=row["measured_value"],
-            raw_readings=row["raw_readings"], import_batch_id=batch.id, unit=row["unit"], lower_limit=row["lower_limit"],
+            raw_readings=row["raw_readings"], import_batch_id=batch.id, source_file_row=row["source_row"], unit=row["unit"], lower_limit=row["lower_limit"],
             upper_limit=row["upper_limit"], verdict=row["verdict"], failure_category=row["failure_category"],
             test_conditions=row["test_conditions"], equipment_id=batch.equipment_id,
             method_document_id=batch.method_document_id, method_version=batch.method_version,
