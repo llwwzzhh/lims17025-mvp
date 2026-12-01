@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, JSON, String, Text
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -198,7 +198,7 @@ class CAPADueDateExtension(Base):
 class CAPAEvidenceLink(Base):
     """Append-only link from a CAPA action to immutable NC investigation evidence."""
     __tablename__ = "capa_evidence_links"
-    __table_args__ = (Index("ix_capa_evidence_links_action", "action_id"), Index("ix_capa_evidence_links_evidence", "evidence_id"))
+    __table_args__ = (Index("ix_capa_evidence_links_action", "action_id"), Index("ix_capa_evidence_links_evidence", "evidence_id"), UniqueConstraint("action_id", "evidence_id", name="uq_capa_evidence_action_evidence"))
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     action_id: Mapped[int] = mapped_column(ForeignKey("capa_actions.id", ondelete="RESTRICT"), nullable=False, index=True)
