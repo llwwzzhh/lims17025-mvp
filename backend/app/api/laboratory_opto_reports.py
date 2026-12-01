@@ -186,7 +186,7 @@ def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
         Paragraph("光电耦合器客户样品检测报告", title_style), Spacer(1, 5*mm),
         info_table, Spacer(1, 5*mm), Paragraph("检测结果明细", heading_style), Spacer(1, 2*mm),
     ]
-    headers = ["单颗编号", "参数", "实测值", "原始读数（人工录入）", "单位", "下限", "上限", "判定", "方法版本", "设备", "测试条件"]
+    headers = ["单颗编号", "参数", "实测值", "原始读数", "单位", "下限", "上限", "判定", "方法版本", "设备", "测试条件", "测量时间", "时间依据", "导入批次", "源文件行"]
     rows = [[Paragraph(escape(h), body_style) for h in headers]]
     for row in content.get("observations", []):
         rows.append([Paragraph(escape(str(value if value is not None else "—")), body_style) for value in [
@@ -196,8 +196,11 @@ def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
             str(row.get("verdict", "")).upper(), row.get("method_version", ""),
             row.get("equipment_code") or row.get("equipment_id", ""),
             json.dumps(row.get("test_conditions") or {}, ensure_ascii=False, sort_keys=True),
+            row.get("measured_at", ""),
+            {"source_export": "测试系统导出时间", "import_time_fallback": "导入时间（源时间缺失）", "manual_entry": "人工录入时间"}.get(row.get("measurement_time_basis"), ""),
+            row.get("import_batch_id") or "—", row.get("source_file_row") or "—",
         ]])
-    result_table = Table(rows, repeatRows=1, colWidths=[22*mm, 15*mm, 16*mm, 25*mm, 10*mm, 14*mm, 14*mm, 13*mm, 19*mm, 18*mm, 40*mm])
+    result_table = Table(rows, repeatRows=1, colWidths=[19*mm, 13*mm, 14*mm, 21*mm, 9*mm, 11*mm, 11*mm, 10*mm, 15*mm, 15*mm, 29*mm, 25*mm, 18*mm, 13*mm, 13*mm])
     result_table.setStyle(TableStyle([
         ("FONTNAME", (0,0), (-1,-1), "STSong-Light"), ("BACKGROUND", (0,0), (-1,0), colors.lightgrey),
         ("GRID", (0,0), (-1,-1), 0.35, colors.grey), ("VALIGN", (0,0), (-1,-1), "MIDDLE"),
@@ -211,10 +214,10 @@ def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
             source_files[observation["import_batch_id"]] = observation
     if source_files:
         content_flow.extend([Spacer(1, 4*mm), Paragraph("测试系统导出文件来源追溯", heading_style)])
-        source_rows = [[Paragraph(escape(value), body_style) for value in ["导入批次", "原始文件名", "SHA-256", "源文件行号"]]]
+        source_rows = [[Paragraph(escape(value), body_style) for value in ["导入批次", "原始文件名", "SHA-256"]]]
         for batch_id, observation in sorted(source_files.items()):
-            source_rows.append([Paragraph(escape(str(value or "—")), body_style) for value in [batch_id, observation.get("source_filename"), observation.get("source_file_sha256"), observation.get("source_file_row")]])
-        source_table = Table(source_rows, repeatRows=1, colWidths=[25*mm, 65*mm, 105*mm, 20*mm])
+            source_rows.append([Paragraph(escape(str(value or "—")), body_style) for value in [batch_id, observation.get("source_filename"), observation.get("source_file_sha256")]])
+        source_table = Table(source_rows, repeatRows=1, colWidths=[25*mm, 75*mm, 115*mm])
         source_table.setStyle(TableStyle([("FONTNAME", (0,0), (-1,-1), "STSong-Light"), ("BACKGROUND", (0,0), (-1,0), colors.lightgrey), ("GRID", (0,0), (-1,-1), 0.35, colors.grey), ("VALIGN", (0,0), (-1,-1), "MIDDLE")]))
         content_flow.extend([source_table])
     content_flow.extend([Spacer(1, 5*mm), Paragraph(escape(str(content.get("disclaimer", ""))), body_style)])
