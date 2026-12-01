@@ -56,6 +56,7 @@ class Sample(Base):
     quantity: Mapped[int] = mapped_column(Integer)
     condition_on_receipt: Mapped[str | None] = mapped_column(Text)
     receipt_status: Mapped[str] = mapped_column(String(30), default="pending", index=True)
+    current_location: Mapped[str | None] = mapped_column(String(200))
     status: Mapped[str] = mapped_column(String(30), default="received", index=True)
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
@@ -207,3 +208,20 @@ class SampleReceiptInspection(Base):
     discrepancy_notes: Mapped[str | None] = mapped_column(Text)
     reviewed_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     reviewed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SampleCustodyTransfer(Base):
+    __tablename__ = "sample_custody_transfers"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    sample_id: Mapped[int] = mapped_column(ForeignKey("samples.id"), index=True)
+    from_location: Mapped[str] = mapped_column(String(200))
+    to_location: Mapped[str] = mapped_column(String(200))
+    sender_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    recipient_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
+    dispatch_condition: Mapped[str] = mapped_column(Text)
+    received_condition: Mapped[str | None] = mapped_column(Text)
+    decision_notes: Mapped[str | None] = mapped_column(Text)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
