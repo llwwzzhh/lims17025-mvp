@@ -14,11 +14,19 @@ from app.api.quality import (
 class CAPAActionWorkflowTests(unittest.TestCase):
     def test_nonconformity_cannot_close_with_unverified_capa(self):
         with self.assertRaises(HTTPException) as ctx:
-            _check_capa_closure(["verified", "implemented"])
+            _check_capa_closure([(1, "verified", None), (2, "implemented", None)])
         self.assertEqual(ctx.exception.status_code, 409)
 
     def test_nonconformity_can_close_when_all_capa_actions_verified(self):
-        _check_capa_closure(["verified", "verified"])
+        _check_capa_closure([(1, "verified", None), (2, "verified", None)])
+
+    def test_ineffective_action_needs_verified_follow_up_before_closure(self):
+        _check_capa_closure([(10, "ineffective", None), (11, "verified", 10)])
+
+    def test_ineffective_action_without_follow_up_blocks_closure(self):
+        with self.assertRaises(HTTPException) as ctx:
+            _check_capa_closure([(10, "ineffective", None)])
+        self.assertEqual(ctx.exception.status_code, 409)
 
     def test_legacy_nonconformity_without_capa_actions_remains_eligible(self):
         _check_capa_closure([])
