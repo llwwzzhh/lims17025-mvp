@@ -186,18 +186,18 @@ def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
         Paragraph("光电耦合器客户样品检测报告", title_style), Spacer(1, 5*mm),
         info_table, Spacer(1, 5*mm), Paragraph("检测结果明细", heading_style), Spacer(1, 2*mm),
     ]
-    headers = ["单颗编号", "参数", "实测值", "单位", "下限", "上限", "判定", "方法版本", "设备", "测试条件"]
+    headers = ["单颗编号", "参数", "实测值", "原始读数（人工录入）", "单位", "下限", "上限", "判定", "方法版本", "设备", "测试条件"]
     rows = [[Paragraph(escape(h), body_style) for h in headers]]
     for row in content.get("observations", []):
         rows.append([Paragraph(escape(str(value if value is not None else "—")), body_style) for value in [
             row.get("unit_identifier", ""), row.get("parameter_code", ""),
-            row.get("measured_value", ""), row.get("unit", ""),
+            row.get("measured_value", ""), ", ".join(str(value) for value in (row.get("raw_readings") or [])) or "—", row.get("unit", ""),
             row.get("lower_limit", "—"), row.get("upper_limit", "—"),
             str(row.get("verdict", "")).upper(), row.get("method_version", ""),
             row.get("equipment_code") or row.get("equipment_id", ""),
             json.dumps(row.get("test_conditions") or {}, ensure_ascii=False, sort_keys=True),
         ]])
-    result_table = Table(rows, repeatRows=1, colWidths=[25*mm, 18*mm, 18*mm, 12*mm, 16*mm, 16*mm, 15*mm, 22*mm, 22*mm, 45*mm])
+    result_table = Table(rows, repeatRows=1, colWidths=[22*mm, 15*mm, 16*mm, 25*mm, 10*mm, 14*mm, 14*mm, 13*mm, 19*mm, 18*mm, 40*mm])
     result_table.setStyle(TableStyle([
         ("FONTNAME", (0,0), (-1,-1), "STSong-Light"), ("BACKGROUND", (0,0), (-1,0), colors.lightgrey),
         ("GRID", (0,0), (-1,-1), 0.35, colors.grey), ("VALIGN", (0,0), (-1,-1), "MIDDLE"),
@@ -293,6 +293,7 @@ async def create_report(
             "unit_identifier": row.unit_identifier,
             "parameter_code": row.parameter_code,
             "measured_value": row.measured_value,
+            "raw_readings": row.raw_readings or [],
             "unit": row.unit,
             "lower_limit": row.lower_limit,
             "upper_limit": row.upper_limit,
