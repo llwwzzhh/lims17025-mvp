@@ -17,7 +17,7 @@ from app.schemas_core import (
     ContractCreate, ContractReview, ContractView, CustomerCreate, CustomerView,
     DocumentCreate, DocumentVersionCreate, DocumentVersionView, DocumentView,
     EquipmentCreate, EquipmentStatusUpdate, EquipmentView, SampleCreate,
-    SampleEventCreate, SampleEventView, SampleReceiptInspectionCreate, SampleReceiptInspectionView, SampleCustodyTransferCreate, SampleCustodyTransferDecision, SampleCustodyTransferView, SampleCustodianView, SampleAliquotCreate, SampleAliquotView, SampleView, TaskCreate, TaskView,
+    SampleEventCreate, SampleEventView, SampleReceiptInspectionCreate, SampleReceiptInspectionView, SampleCustodyTransferCreate, SampleCustodyTransferDecision, SampleCustodyTransferView, SampleCustodianView, SampleAliquotCreate, SampleAliquotView, SamplePreparationMethodView, SampleView, TaskCreate, TaskView,
     TemplateCreate, TemplateView,
 )
 
@@ -168,6 +168,26 @@ async def list_sample_receipt_inspections(
 
 
 
+
+
+
+@router.get("/sample-preparation-methods", response_model=list[SamplePreparationMethodView])
+async def list_sample_preparation_methods(
+    _: Annotated[User, Depends(require_permission("samples.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    rows = await db.scalars(
+        select(ControlledDocument).join(
+            DocumentVersion,
+            (DocumentVersion.document_id == ControlledDocument.id)
+            & (DocumentVersion.version == ControlledDocument.current_version)
+            & (DocumentVersion.status == "approved"),
+        ).where(ControlledDocument.status == "active").order_by(ControlledDocument.document_code)
+    )
+    return [
+        {"id": row.id, "document_code": row.document_code, "title": row.title, "current_version": row.current_version}
+        for row in rows.unique().all()
+    ]
 
 
 async def _validate_sample_aliquot_method(db: AsyncSession, document_id: int, version: str) -> ControlledDocument:
