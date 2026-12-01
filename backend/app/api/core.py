@@ -173,6 +173,23 @@ async def list_sample_receipt_inspections(
 
 
 
+
+def _validate_sample_disposition_approval(*, status: str, requested_by: int, actor_id: int) -> None:
+    if status != "requested":
+        raise HTTPException(409, "Only requested dispositions can be approved")
+    if requested_by == actor_id:
+        raise HTTPException(403, "The disposition requester cannot approve their own request")
+
+
+def _validate_sample_disposition_completion(*, status: str, requested_by: int, approved_by: int | None, actor_id: int, witness_user_id: int | None) -> None:
+    if status != "approved":
+        raise HTTPException(409, "Only approved dispositions can be completed")
+    if actor_id in {requested_by, approved_by}:
+        raise HTTPException(403, "Disposition completion must be performed by a person independent of requester and approver")
+    if witness_user_id is not None and witness_user_id in {requested_by, approved_by, actor_id}:
+        raise HTTPException(409, "Destruction witness must be independent of requester, approver and completer")
+
+
 @router.post("/samples/{sample_id}/dispositions", response_model=SampleDispositionView, status_code=201)
 async def create_sample_disposition(
     sample_id: int,
@@ -237,10 +254,7 @@ async def approve_sample_disposition(
     item = await db.get(SampleDisposition, disposition_id)
     if sample is None or item is None or item.sample_id != sample_id:
         raise HTTPException(404, "Sample disposition request not found")
-    if item.status != "requested":
-        raise HTTPException(409, "Only requested dispositions can be approved")
-    if item.requested_by == actor.id:
-        raise HTTPException(403, "The disposition requester cannot approve their own request")
+    _validate_sample_disposition_approval(status=item.status, requested_by=item.requested_by, actor_id=actor.id)
     if sample.receipt_status != "accepted" or sample.status in {"rejected", "quarantined", "destroyed", "returned"}:
         raise HTTPException(409, "Parent sample is no longer eligible for disposition")
     if item.aliquot_id is not None:
@@ -276,14 +290,14 @@ async def complete_sample_disposition(
     item = await db.get(SampleDisposition, disposition_id)
     if sample is None or item is None or item.sample_id != sample_id:
         raise HTTPException(404, "Sample disposition request not found")
-    if item.status != "approved":
-        raise HTTPException(409, "Only approved dispositions can be completed")
-    if actor.id in {item.requested_by, item.approved_by}:
-        raise HTTPException(403, "Disposition completion must be performed by a person independent of requester and approver")
+    _validate_sample_disposition_completion(
+        status=item.status, requested_by=item.requested_by, approved_by=item.approved_by,
+        actor_id=actor.id, witness_user_id=item.witness_user_id,
+    )
     if item.witness_user_id is not None:
         witness = await db.get(User, item.witness_user_id)
-        if witness is None or not witness.is_active or witness.id in {item.requested_by, item.approved_by, actor.id}:
-            raise HTTPException(409, "Destruction witness must be active and independent of requester, approver and completer")
+        if witness is None or not witness.is_active:
+            raise HTTPException(409, "Destruction witness must remain active at completion")
     outcome = "returned" if item.action == "return_to_customer" else "destroyed"
     if item.aliquot_id is not None:
         aliquot = await db.get(SampleAliquot, item.aliquot_id)
