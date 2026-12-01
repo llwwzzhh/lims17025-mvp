@@ -161,3 +161,27 @@ class LaboratoryReliabilityObservationCorrection(Base):
     approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     approval_notes: Mapped[str | None] = mapped_column(Text)
+
+
+class LaboratoryReliabilityReportNotice(Base):
+    """Customer notice and acknowledgement for a superseded delivered report."""
+    __tablename__ = "laboratory_reliability_report_notices"
+    __table_args__ = (UniqueConstraint("original_delivery_id", name="uq_lab_rel_notice_original_delivery"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    original_report_id: Mapped[int] = mapped_column(ForeignKey("laboratory_reliability_reports.id"), nullable=False, index=True)
+    replacement_report_id: Mapped[int] = mapped_column(ForeignKey("laboratory_reliability_reports.id"), nullable=False, index=True)
+    original_delivery_id: Mapped[int] = mapped_column(ForeignKey("laboratory_reliability_report_deliveries.id"), nullable=False, unique=True)
+    recipient_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    recipient_email: Mapped[str | None] = mapped_column(String(320))
+    channel: Mapped[str] = mapped_column(String(20), nullable=False)
+    status: Mapped[str] = mapped_column(String(30), default="pending_notification", nullable=False, index=True)
+    notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    notification_evidence_reference: Mapped[str | None] = mapped_column(String(1000))
+    notification_notes: Mapped[str | None] = mapped_column(Text)
+    notified_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    acknowledgement_reference: Mapped[str | None] = mapped_column(String(1000))
+    acknowledgement_notes: Mapped[str | None] = mapped_column(Text)
+    acknowledged_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
