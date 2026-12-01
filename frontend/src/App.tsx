@@ -185,6 +185,9 @@ type OptoStatisticRow = { product_id: number; lot_id: number; parameter_code: st
 type OptoReportRow = { id: number; report_code: string; version: number; product_id: number; lot_id: number; specification_revision: string; status: string; content: { summary?: { total?: number; pass?: number; fail?: number }; lot?: { lot_number?: string }; product?: { product_code?: string } }; revision_reason?: string | null; created_by: number; technical_reviewed_by?: number | null; approved_by?: number | null; created_at: string };
 type OptoIssueStatisticRow = { product_id: number; lot_id: number; parameter_code: string; total_count: number; fail_count: number; issue_count: number; open_issue_count: number; retest_count: number; retest_pass_count: number; retest_pass_rate: number | null };
 type ReliabilityStudyRow = { id: number; study_number: string; product_id: number; lot_id: number; test_type: string; sample_quantity: number; planned_duration_hours: number; planned_observation_hours: number[]; status: string };
+type ReliabilityScheduleRow = { unit_identifier: string; observation_time_hours: number; status: 'recorded' | 'due' | 'upcoming'; result?: string | null; observation_id?: number | null; observed_at?: string | null };
+type ReliabilitySchedule = { study_id: number; elapsed_hours: number; sample_quantity: number; observed_unit_count: number; unassigned_sample_count: number; missing_due_count: number; checkpoints: ReliabilityScheduleRow[] };
+type ReliabilityReportRow = { id: number; report_code: string; version: number; study_id: number; status: string; content: { study?: { study_number?: string }; summary?: { sample_count?: number; observation_count?: number; pass_count?: number; fail_count?: number; invalid_count?: number } }; created_by: number; technical_reviewed_by?: number | null; approved_by?: number | null; created_at: string };
 type FailureCaseRow = { id: number; case_number: string; product_id: number; lot_id?: number | null; unit_identifier: string; failure_symptom: string; failure_mode?: string | null; root_cause?: string | null; corrective_action?: string | null; status: string };
 type FAEventRow = { id: number; event_type: string; event_data: Record<string, unknown>; actor_user_id: number; created_at: string };
 type FAAttachmentRow = { id: number; case_id: number; original_filename: string; media_type: string; size_bytes: number; sha256: string; uploaded_by: number; uploaded_at: string };
@@ -202,6 +205,9 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
   const [retests, setRetests] = useState<OptoRetestRow[]>([]);
   const [retestForm, setRetestForm] = useState({ original_record_id: '', retest_test_record_id: '', reason: '' });
   const [studies, setStudies] = useState<ReliabilityStudyRow[]>([]);
+  const [reliabilitySchedule, setReliabilitySchedule] = useState<ReliabilitySchedule | null>(null);
+  const [reliabilityReports, setReliabilityReports] = useState<ReliabilityReportRow[]>([]);
+  const [reliabilityReportForm, setReliabilityReportForm] = useState({study_id:'',report_code:''});
   const [faCases, setFaCases] = useState<FailureCaseRow[]>([]);
   const [faEvents, setFaEvents] = useState<FAEventRow[]>([]);
   const [faAttachments, setFaAttachments] = useState<FAAttachmentRow[]>([]);
@@ -234,12 +240,44 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
       api<FailureCaseRow[]>('/api/ic/quality/failure-cases', token),
     ]);
     setProducts(results[0].filter(x => x.device_family.toLowerCase().includes("opto"))); setLots(results[1]); setRecords(results[2]); setStatistics(results[3]); setIssueStatistics(results[4]); setStudies(results[5]); setFaCases(results[6]);
+    const reliabilityReportRows = await api<ReliabilityReportRow[]>('/api/ic/quality/reliability-reports', token).catch(() => []);
+    setReliabilityReports(reliabilityReportRows);
     const ncRows = await api<Nonconformity[]>('/api/nonconformities', token).catch(() => []);
     setQualityNcs(ncRows);
     const reportRows = await api<OptoReportRow[]>('/api/ic/optocouplers/reports', token).catch(() => []);
     setOptoReports(reportRows);
   }
   useEffect(() => { load().catch(e => setError(e instanceof Error ? e.message : '加载光耦数据失败')); }, [token]);
+
+  async function loadReliabilitySchedule(studyId: string) {
+    if (!studyId) { setReliabilitySchedule(null); return; }
+    try { setReliabilitySchedule(await api<ReliabilitySchedule>(`/api/ic/quality/reliability-studies/${studyId}/schedule`, token)); }
+    catch (e) { setError(e instanceof Error ? e.message : '加载可靠性观察时点失败'); }
+  }
+
+  async function createReliabilityReport() {
+    if (!reliabilityReportForm.study_id || !reliabilityReportForm.report_code.trim()) { setError('请选择已完成试验并填写报告编号'); return; }
+    setBusy(true); setError('');
+    try {
+      await api(`/api/ic/quality/reliability-studies/${reliabilityReportForm.study_id}/reports`, token, {
+        method: 'POST', body: JSON.stringify({ report_code: reliabilityReportForm.report_code.trim() }),
+      });
+      setReliabilityReportForm(value => ({ ...value, report_code: '' }));
+      await load();
+      setError('可靠性报告快照已生成；原始观察数据不会随之后的记录变化而覆盖。');
+    } catch (e) { setError(e instanceof Error ? e.message : '生成可靠性报告失败'); }
+    finally { setBusy(false); }
+  }
+
+  async function actOnReliabilityReport(reportId: number, action: 'technical-review' | 'approve') {
+    setBusy(true); setError('');
+    try {
+      await api(`/api/ic/quality/reliability-reports/${reportId}/${action}`, token, { method: 'POST' });
+      await load();
+      setError(action === 'technical-review' ? '可靠性报告技术审核已完成。' : '可靠性报告已最终批准。');
+    } catch (e) { setError(e instanceof Error ? e.message : '可靠性报告审批操作失败'); }
+    finally { setBusy(false); }
+  }
 
   async function submitBatchTests() {
     const rows = batchText.split(/\\r?\\n/).map(line => line.trim()).filter(Boolean);
