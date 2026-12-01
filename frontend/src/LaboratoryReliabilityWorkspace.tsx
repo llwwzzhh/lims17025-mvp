@@ -12,15 +12,17 @@ type ImportBatch = {id:number;original_filename:string;sha256:string;row_count:n
 type ReliabilityEvent = {id:number;event_type:string;reason:string|null;event_data:Record<string,unknown>;actor_user_id:number;created_at:string};
 type StudyDetail = {study:Study;events:ReliabilityEvent[];observations:Observation[];import_batches:ImportBatch[]};
 type ReliabilityReport = {id:number;report_code:string;version:number;study_id:number;status:string;snapshot_sha256:string;revision_reason:string|null;created_by:number;technical_reviewed_by:number|null;approved_by:number|null;approved_at:string|null};
+type ReliabilityDelivery = {id:number;report_id:number;channel:string;recipient_name:string;recipient_email:string|null;evidence_reference:string;notes:string|null;delivered_by:number;delivered_at:string};
 type Preview = {id:number;study_id:number;original_filename:string;sha256:string;row_count:number;valid_count:number;invalid_count:number;status:string;rows:Array<{source_row:number;unit_identifier:string;observation_time_hours:number|null;result:string|null;measurements:Record<string,unknown>;errors:string[]}>};
 
-export default function LaboratoryReliabilityWorkspace({token,canManage,canExecute,canCreateReport,canReviewReport,canApproveReport,canReadReports}:{token:string;canManage:boolean;canExecute:boolean;canCreateReport:boolean;canReviewReport:boolean;canApproveReport:boolean;canReadReports:boolean}){
+export default function LaboratoryReliabilityWorkspace({token,canManage,canExecute,canCreateReport,canReviewReport,canApproveReport,canReadReports,canDeliverReport}:{token:string;canManage:boolean;canExecute:boolean;canCreateReport:boolean;canReviewReport:boolean;canApproveReport:boolean;canReadReports:boolean;canDeliverReport:boolean}){
   const [samples,setSamples]=useState<SampleOption[]>([]);
   const [products,setProducts]=useState<ProductOption[]>([]);
   const [equipment,setEquipment]=useState<EquipmentOption[]>([]);
   const [methods,setMethods]=useState<MethodOption[]>([]);
   const [studies,setStudies]=useState<Study[]>([]);
   const [reports,setReports]=useState<ReliabilityReport[]>([]);
+  const [deliveries,setDeliveries]=useState<Record<number,ReliabilityDelivery[]>>({});
   const [detail,setDetail]=useState<StudyDetail|null>(null);
   const [selectedStudyId,setSelectedStudyId]=useState('');
   const [sampleId,setSampleId]=useState('');
@@ -49,7 +51,7 @@ export default function LaboratoryReliabilityWorkspace({token,canManage,canExecu
       if(!current)setSelectedStudyId('');
     }
   }
-  async function loadReports(id:string){if(!id||!canReadReports){setReports([]);return;}setReports(await api<ReliabilityReport[]>('/api/laboratory/reliability/reports?study_id='+id,token));}
+  async function loadReports(id:string){if(!id||!canReadReports){setReports([]);setDeliveries({});return;}const rows=await api<ReliabilityReport[]>('/api/laboratory/reliability/reports?study_id='+id,token);setReports(rows);const pairs=await Promise.all(rows.map(async report=>[report.id,await api<ReliabilityDelivery[]>('/api/laboratory/reliability/reports/'+report.id+'/deliveries',token)] as const));setDeliveries(Object.fromEntries(pairs));}
   async function loadDetail(id:string){
     if(!id){setDetail(null);return;}
     setDetail(await api<StudyDetail>('/api/laboratory/reliability/studies/'+id,token));
@@ -181,7 +183,9 @@ export default function LaboratoryReliabilityWorkspace({token,canManage,canExecu
          {report.status==='draft'&&canCreateReport&&<button className="secondary" disabled={busy} onClick={()=>void action('reports/'+report.id+'/submit-technical-review')}>提交技术审核</button>}
          {report.status==='technical_review'&&canReviewReport&&<div className="form-actions"><button className="secondary" disabled={busy} onClick={()=>{const notes=window.prompt('填写技术审核意见（至少 3 个字符）');if(notes?.trim())void action('reports/'+report.id+'/technical-review',{decision:'accepted',notes:notes.trim()});}}>审核通过</button><button className="secondary" disabled={busy} onClick={()=>{const notes=window.prompt('填写退回修改意见（至少 3 个字符）');if(notes?.trim())void action('reports/'+report.id+'/technical-review',{decision:'rejected',notes:notes.trim()});}}>退回修改</button></div>}
          {report.status==='technically_reviewed'&&canApproveReport&&<button className="primary" disabled={busy} onClick={()=>void action('reports/'+report.id+'/approve')}>独立批准报告</button>}
-         {report.status==='approved'&&canReadReports&&<button className="secondary" disabled={busy} onClick={()=>void downloadReportPdf(report.id,report.report_code+'-v'+report.version+'.pdf')}>下载正式 PDF</button>}
+         {report.status==='approved'&&canReadReports&&<button className="secondary" disabled={busy} onClick={()=>void downloadReportPdf(report.id,report.report_code+'-v'+report.version+'.pdf')}>下载正式 PDF</button>
+{report.status==='approved'&&canDeliverReport&&<button className="primary" disabled={busy} onClick={async()=>{const recipient=window.prompt('客户接收人/部门');if(!recipient?.trim())return;const channel=window.prompt('交付方式：email / portal / physical','portal');if(!channel?.trim())return;const normalized=channel.trim().toLowerCase();if(!['email','portal','physical'].includes(normalized)){setError('交付方式只能是 email、portal 或 physical');return;}const email=normalized==='email'?window.prompt('客户接收邮箱'):null;if(normalized==='email'&&!email?.trim())return;const evidence=window.prompt('交付凭证编号或可追溯位置（必填）');if(!evidence?.trim())return;const notes=window.prompt('交付备注（可选）')??'';setBusy(true);setError('');try{await api<ReliabilityDelivery>('/api/laboratory/reliability/reports/'+report.id+'/deliveries',token,{method:'POST',body:JSON.stringify({recipient_name:recipient.trim(),channel:normalized,recipient_email:email?.trim()||null,evidence_reference:evidence.trim(),notes:notes.trim()||null})});await loadReports(selectedStudyId);}catch(e){setError(e instanceof Error?e.message:'登记可靠性报告交付失败');}finally{setBusy(false);}}}>登记客户交付</button>}
+{(deliveries[report.id]??[]).length>0&&<div className="wide"><strong>客户交付留痕</strong><ul>{(deliveries[report.id]??[]).map(item=><li key={item.id}>{new Date(item.delivered_at).toLocaleString()} · {({email:'邮件',portal:'客户门户',physical:'纸质/现场'} as Record<string,string>)[item.channel]??item.channel} · {item.recipient_name}{item.recipient_email?'（'+item.recipient_email+'）':''} · 凭证：{item.evidence_reference} · 登记人 #{item.delivered_by}</li>)}</ul></div>}}
        </div>)}</section>}
        {detail&&<><h4>试验生命周期与中断记录</h4><div className="table-wrap"><table><thead><tr><th>时间</th><th>事件</th><th>操作人 ID</th><th>原因 / 恢复依据</th></tr></thead><tbody>{detail.events.map(event=><tr key={event.id}><td>{new Date(event.created_at).toLocaleString()}</td><td>{({started:'启动',paused:'中断并暂停',resumed:'核验后恢复'} as Record<string,string>)[event.event_type]??event.event_type}</td><td>{event.actor_user_id}</td><td>{event.reason??'—'}</td></tr>)}</tbody></table></div><h4>观察记录与时间节点</h4><div className="table-wrap"><table><thead><tr><th>单颗编号</th><th>时间点(h)</th><th>判定</th><th>测量数据</th><th>导入批次</th><th>源文件行</th><th>记录时间</th></tr></thead><tbody>{detail.observations.map(x=><tr key={x.id}><td>{x.unit_identifier}</td><td>{x.observation_time_hours}</td><td>{x.result.toUpperCase()}</td><td><code>{JSON.stringify(x.measurements)}</code></td><td>{x.import_batch_id??'人工记录'}</td><td>{x.source_file_row??'—'}</td><td>{new Date(x.observed_at).toLocaleString()}</td></tr>)}</tbody></table></div>
         <h4>测试系统文件导入（CSV / XLSX / XLS）</h4>
