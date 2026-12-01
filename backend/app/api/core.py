@@ -10,14 +10,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
 from app.core.security import current_user, require_permission
 from app.db import get_db
-from app.models.core import Contract, ControlledDocument, Customer, DocumentVersion, Equipment, Sample, SampleEvent, TestTask, TestTemplate
+from app.models.core import Contract, ControlledDocument, Customer, DocumentVersion, Equipment, Sample, SampleEvent, SampleReceiptInspection, TestTask, TestTemplate
 from app.models.identity import User
 from app.api.personnel import require_current_authorization
 from app.schemas_core import (
     ContractCreate, ContractReview, ContractView, CustomerCreate, CustomerView,
     DocumentCreate, DocumentVersionCreate, DocumentVersionView, DocumentView,
     EquipmentCreate, EquipmentStatusUpdate, EquipmentView, SampleCreate,
-    SampleEventCreate, SampleEventView, SampleView, TaskCreate, TaskView,
+    SampleEventCreate, SampleEventView, SampleReceiptInspectionCreate, SampleReceiptInspectionView, SampleView, TaskCreate, TaskView,
     TemplateCreate, TemplateView,
 )
 
@@ -96,6 +96,75 @@ async def create_sample(payload: SampleCreate, actor: Annotated[User, Depends(re
 @router.get("/samples", response_model=list[SampleView])
 async def list_samples(_: Annotated[User, Depends(require_permission("samples.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
     return list((await db.scalars(select(Sample).order_by(Sample.id.desc()))).all())
+
+
+
+def _validate_sample_receipt_decision(*, decision: str, quantity_received: int, declared_quantity: int, packaging_condition: str, seal_condition: str | None, identification_match: bool, discrepancy_notes: str | None) -> None:
+    if decision == "accepted":
+        if quantity_received != declared_quantity:
+            raise HTTPException(422, "Received quantity must match the declared quantity for unconditional acceptance")
+        if packaging_condition != "intact" or seal_condition == "broken" or not identification_match:
+            raise HTTPException(422, "Packaging, seal and sample identification must be satisfactory for unconditional acceptance")
+        if discrepancy_notes and discrepancy_notes.strip():
+            raise HTTPException(422, "Resolve discrepancies or use conditional acceptance")
+
+
+@router.post("/samples/{sample_id}/receipt-inspections", response_model=SampleReceiptInspectionView, status_code=201)
+async def create_sample_receipt_inspection(
+    sample_id: int,
+    payload: SampleReceiptInspectionCreate,
+    actor: Annotated[User, Depends(require_permission("samples.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    sample = await db.get(Sample, sample_id)
+    if sample is None:
+        raise HTTPException(404, "Sample not found")
+    if sample.created_by == actor.id:
+        raise HTTPException(403, "The sample registrar cannot independently inspect and accept the same sample")
+    if sample.receipt_status == "accepted":
+        raise HTTPException(409, "An accepted sample cannot be re-inspected through the receipt workflow")
+    _validate_sample_receipt_decision(
+        decision=payload.decision,
+        quantity_received=payload.quantity_received,
+        declared_quantity=sample.quantity,
+        packaging_condition=payload.packaging_condition,
+        seal_condition=payload.seal_condition,
+        identification_match=payload.identification_match,
+        discrepancy_notes=payload.discrepancy_notes,
+    )
+    item = SampleReceiptInspection(sample_id=sample.id, reviewed_by=actor.id, **payload.model_dump())
+    db.add(item)
+    sample.receipt_status = payload.decision
+    sample.status = {"accepted": "accepted_for_testing", "conditional": "quarantined", "rejected": "rejected"}[payload.decision]
+    await db.flush()
+    db.add(SampleEvent(
+        sample_id=sample.id,
+        event_type="receipt_inspection",
+        location=None,
+        notes=f"Receipt inspection decision: {payload.decision}; inspection record #{item.id}",
+        actor_user_id=actor.id,
+    ))
+    await write_audit(
+        db, actor_user_id=actor.id, action="sample.receipt_inspection",
+        entity_type="sample", entity_id=str(sample.id),
+        details={"inspection_id": item.id, "decision": payload.decision, "quantity_received": payload.quantity_received, "declared_quantity": sample.quantity},
+    )
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.get("/samples/{sample_id}/receipt-inspections", response_model=list[SampleReceiptInspectionView])
+async def list_sample_receipt_inspections(
+    sample_id: int,
+    _: Annotated[User, Depends(require_permission("samples.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    if await db.get(Sample, sample_id) is None:
+        raise HTTPException(404, "Sample not found")
+    return list((await db.scalars(
+        select(SampleReceiptInspection).where(SampleReceiptInspection.sample_id == sample_id).order_by(SampleReceiptInspection.reviewed_at.desc(), SampleReceiptInspection.id.desc())
+    )).all())
 
 
 @router.post("/samples/{sample_id}/events", response_model=SampleEventView, status_code=201)
@@ -231,6 +300,8 @@ async def create_task(payload: TaskCreate, actor: Annotated[User, Depends(requir
     template = await db.get(TestTemplate, payload.template_id)
     if sample is None or template is None or not template.is_active:
         raise HTTPException(422, "Sample and active test template are required")
+    if sample.receipt_status != "accepted":
+        raise HTTPException(409, "Sample must pass independent receipt inspection before a test task can be created")
     if payload.equipment_id is not None:
         equipment = await db.get(Equipment, payload.equipment_id)
         if equipment is None or equipment.status != "available":
@@ -261,6 +332,9 @@ async def start_task(task_id: int, actor: Annotated[User, Depends(require_permis
         raise HTTPException(404, "Task not found")
     if item.status != "planned":
         raise HTTPException(409, "Only planned tasks can be started")
+    sample = await db.get(Sample, item.sample_id)
+    if sample is None or sample.receipt_status != "accepted":
+        raise HTTPException(409, "Sample must have an accepted independent receipt inspection before testing")
     template = await db.get(TestTemplate, item.template_id)
     if template is None or not template.is_active:
         raise HTTPException(409, "Active test template is required")
