@@ -339,7 +339,7 @@ async def get_laboratory_reliability_study(
     batches = list((await db.scalars(select(LaboratoryReliabilityImportBatch).where(LaboratoryReliabilityImportBatch.study_id == study.id).order_by(LaboratoryReliabilityImportBatch.id.desc()))).all())
     events = list((await db.scalars(select(LaboratoryReliabilityEvent).where(LaboratoryReliabilityEvent.study_id == study.id).order_by(LaboratoryReliabilityEvent.created_at, LaboratoryReliabilityEvent.id))).all())
     return {
-        "study": _study_view(study),
+        "study": {**_study_view(study), "started_at": study.started_at.isoformat() if study.started_at else None, "completed_at": study.completed_at.isoformat() if study.completed_at else None, "created_at": study.created_at.isoformat() if study.created_at else None},
         "events": [{
             "id": event.id, "event_type": event.event_type, "reason": event.reason,
             "event_data": event.event_data, "actor_user_id": event.actor_user_id,
@@ -771,7 +771,7 @@ async def create_reliability_report(
     }
     canonical = json.dumps(content, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     report = LaboratoryReliabilityReport(
-        report_code=f"{study.study_number}-RPT", version=1, study_id=study.id,
+        report_code=f"{study.study_number[:96]}-RPT", version=1, study_id=study.id,
         status="draft", content=content, snapshot_sha256=hashlib.sha256(canonical).hexdigest(),
         created_by=actor.id,
     )
