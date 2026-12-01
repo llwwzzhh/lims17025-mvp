@@ -1811,7 +1811,7 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
       <div className="panel-head"><div><h2>测试系统导出文件批量导入</h2><p>支持 CSV、Excel XLSX 和旧版 XLS；先预览校验，再由授权检测人员确认写入</p></div></div>
       <form className="form-grid" onSubmit={previewExportImport}>
         <label className="wide">选择测试系统导出文件<input type="file" accept=".csv,.xlsx,.xls" required onChange={e=>{setImportFile(e.target.files?.[0]??null);setImportBatch(null);}}/><small className="muted">最大 20 MiB；保留原始文件内容及 SHA-256 摘要。</small></label>
-        <label className="wide">列标题映射 JSON（可选）<textarea rows={2} value={importColumnMapping} onChange={e=>setImportColumnMapping(e.target.value)} placeholder='例如 {"unit_identifier":"序列号","parameter_code":"测试项目","measured_value":"测量值","unit":"单位"}'/><small className="muted">默认识别 unit_identifier、parameter_code、measured_value、unit；可将系统实际列标题映射到这些字段。测试条件列可使用 test_conditions JSON，或映射各条件字段；若映射 measured_at，源时间必须带时区偏移（ISO 8601），否则系统会明确标记为导入时间。</small></label>
+        <label className="wide">列标题映射 JSON（可选）<textarea rows={2} value={importColumnMapping} onChange={e=>setImportColumnMapping(e.target.value)} placeholder='例如 {"unit_identifier":"序列号","parameter_code":"测试项目","measured_value":"测量值","unit":"单位"}'/><small className="muted">默认识别 unit_identifier、parameter_code、measured_value、unit；可将系统实际列标题映射到这些字段。测试条件列可使用 test_conditions JSON，或映射各条件字段；可将 verdict 映射到测试系统 PASS/FAIL 列，系统会与批准规格计算结果交叉校验；若映射 measured_at，源时间必须带时区偏移（ISO 8601），否则系统会明确标记为导入时间。</small></label>
         <button className="primary" type="submit" disabled={!canExecute||busy||!importFile||!sampleId||!productId||!spec||spec.status!=='approved'||!equipmentId||!selectedMethod}>预览并校验导出文件</button>
       </form>
       {importBatch&&<div className="stack">
