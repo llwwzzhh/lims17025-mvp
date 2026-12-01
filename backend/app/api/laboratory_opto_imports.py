@@ -120,7 +120,7 @@ def _read_export_file(filename: str, data: bytes) -> tuple[list[str], list[list[
             sheet = workbook.active
             rows = []
             for row_number, row in enumerate(sheet.iter_rows(values_only=True)):
-                if row_number > MAX_ROWS + 1:
+                if row_number >= MAX_ROWS + 1:
                     raise ValueError(f"单次最多允许 {MAX_ROWS} 条检测记录")
                 rows.append(list(row))
             workbook.close()
