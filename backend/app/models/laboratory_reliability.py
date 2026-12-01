@@ -142,13 +142,18 @@ class LaboratoryReliabilityReportDelivery(Base):
 class LaboratoryReliabilityObservationCorrection(Base):
     """Append-only controlled correction proposal for a report observation."""
     __tablename__ = "laboratory_reliability_observation_corrections"
-    __table_args__ = (Index("ix_lab_rel_obs_correction_report_status", "report_id", "status"),)
+    __table_args__ = (
+        Index("ix_lab_rel_obs_correction_report_status", "report_id", "status"),
+        Index("ix_lab_rel_corr_observation_id", "observation_id"),
+        Index("ix_lab_rel_corr_nonconformity_id", "nonconformity_id"),
+        Index("ix_lab_rel_corr_impact_status", "impact_assessment_status"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     report_id: Mapped[int] = mapped_column(ForeignKey("laboratory_reliability_reports.id"), index=True)
-    observation_id: Mapped[int] = mapped_column(ForeignKey("laboratory_reliability_observations.id"), index=True)
-    nonconformity_id: Mapped[int | None] = mapped_column(ForeignKey("nonconformities.id"), nullable=True, index=True)
-    impact_assessment_status: Mapped[str] = mapped_column(String(40), default="awaiting_approval", nullable=False, index=True)
+    observation_id: Mapped[int] = mapped_column(ForeignKey("laboratory_reliability_observations.id"))
+    nonconformity_id: Mapped[int | None] = mapped_column(ForeignKey("nonconformities.id"), nullable=True)
+    impact_assessment_status: Mapped[str] = mapped_column(String(40), default="awaiting_approval", nullable=False)
     impact_assessment_decision: Mapped[str | None] = mapped_column(String(40))
     impact_assessment_notes: Mapped[str | None] = mapped_column(Text)
     impact_assessment_evidence_reference: Mapped[str | None] = mapped_column(String(1000))
