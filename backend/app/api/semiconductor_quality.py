@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -96,7 +96,8 @@ def _reliability_report_view(item: ICReliabilityReport) -> dict[str, Any]:
         "study_id": item.study_id, "status": item.status, "content": item.content,
         "created_by": item.created_by, "technical_reviewed_by": item.technical_reviewed_by,
         "technical_reviewed_at": item.technical_reviewed_at,
-        "approved_by": item.approved_by, "approved_at": item.approved_at,
+        "approved_by": item.approved_by, "approved_at": item.approved_at, "revision_reason": item.revision_reason,
+        "supersedes_report_id": item.supersedes_report_id,
         "created_at": item.created_at,
     }
 
@@ -943,4 +944,138 @@ async def download_failure_case_attachment(
         filename=item.original_filename,
         content_disposition_type="attachment",
         headers={"X-Content-SHA256": item.sha256, "X-Content-Type-Options": "nosniff"},
+    )
+
+
+class ReliabilityReportRevisionCreate(BaseModel):
+    revision_reason: str = Field(min_length=5, max_length=2000)
+
+    @field_validator("revision_reason")
+    @classmethod
+    def clean_revision_reason(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 5:
+            raise ValueError("A meaningful revision reason is required")
+        return value
+
+
+def _validate_reliability_report_revision(*, status: str, is_latest: bool) -> None:
+    if status != "approved":
+        raise HTTPException(409, "Only an approved reliability report can be revised")
+    if not is_latest:
+        raise HTTPException(409, "A revision must be based on the latest report version")
+
+
+@router.post("/reliability-reports/{report_id}/revisions", status_code=201)
+async def create_reliability_report_revision(
+    report_id: int,
+    payload: ReliabilityReportRevisionCreate,
+    actor: Annotated[User, Depends(require_permission("reports.create"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    source = await db.get(ICReliabilityReport, report_id)
+    if source is None:
+        raise HTTPException(404, "Reliability report not found")
+    latest = await db.scalar(
+        select(ICReliabilityReport)
+        .where(ICReliabilityReport.report_code == source.report_code)
+        .order_by(ICReliabilityReport.version.desc())
+        .limit(1)
+    )
+    _validate_reliability_report_revision(status=source.status, is_latest=latest is not None and latest.id == source.id)
+    revision = ICReliabilityReport(
+        report_code=source.report_code,
+        version=source.version + 1,
+        study_id=source.study_id,
+        status="draft",
+        content=source.content,
+        created_by=actor.id,
+        revision_reason=payload.revision_reason,
+        supersedes_report_id=source.id,
+    )
+    db.add(revision)
+    await db.flush()
+    await write_audit(
+        db, actor_user_id=actor.id, action="ic.reliability.report.create_revision",
+        entity_type="ic_reliability_report", entity_id=str(revision.id),
+        details={"report_code": revision.report_code, "version": revision.version,
+                 "supersedes_report_id": source.id, "revision_reason": payload.revision_reason},
+    )
+    await db.commit()
+    await db.refresh(revision)
+    return _reliability_report_view(revision)
+
+
+@router.get("/reliability-reports/{report_id}/pdf")
+async def download_reliability_report_pdf(
+    report_id: int,
+    actor: Annotated[User, Depends(require_permission("reports.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    from xml.sax.saxutils import escape
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+    from reportlab.lib.units import mm
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+    item = await db.get(ICReliabilityReport, report_id)
+    if item is None:
+        raise HTTPException(404, "Reliability report not found")
+    if item.status != "approved":
+        raise HTTPException(409, "Only finally approved reliability reports may be exported")
+    pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle("ReliabilityTitle", parent=styles["Title"], fontName="STSong-Light", fontSize=17, leading=22)
+    body_style = ParagraphStyle("ReliabilityBody", parent=styles["BodyText"], fontName="STSong-Light", fontSize=8, leading=11)
+    heading_style = ParagraphStyle("ReliabilityHeading", parent=styles["Heading2"], fontName="STSong-Light", fontSize=11, leading=15)
+    data = item.content or {}
+    study = data.get("study", {})
+    summary = data.get("summary", {})
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(buffer, pagesize=landscape(A4), rightMargin=12*mm, leftMargin=12*mm, topMargin=12*mm, bottomMargin=12*mm)
+    story = [
+        Paragraph("半导体产品可靠性试验报告", title_style),
+        Paragraph(f"报告编号：{escape(item.report_code)}　版本：v{item.version}　状态：已批准", body_style),
+        Paragraph(f"修订原因：{escape(item.revision_reason or '初始版本')}", body_style),
+        Spacer(1, 4*mm), Paragraph("一、试验信息", heading_style),
+    ]
+    info = [
+        ["试验编号", study.get("study_number", ""), "产品型号", study.get("product_code", "")],
+        ["批次号", study.get("lot_number", ""), "试验类型", study.get("test_type", "")],
+        ["受控标准", study.get("test_standard", ""), "样品数量", str(study.get("sample_quantity", ""))],
+        ["计划时长(h)", str(study.get("planned_duration_hours", "")), "观察时点(h)", ", ".join(map(str, study.get("planned_observation_hours", [])))],
+        ["方法", f"{study.get('method_code') or study.get('method_document_id') or ''} / {study.get('method_version') or ''}", "设备", study.get("equipment_name") or str(study.get("equipment_id") or "未关联")],
+        ["应力条件", str(study.get("stress_conditions", {})), "完成时间", study.get("completed_at") or ""],
+    ]
+    table = Table([[Paragraph(escape(str(cell)), body_style) for cell in row] for row in info], colWidths=[25*mm, 85*mm, 25*mm, 125*mm])
+    table.setStyle(TableStyle([("GRID",(0,0),(-1,-1),0.35,colors.grey),("BACKGROUND",(0,0),(0,-1),colors.whitesmoke),("BACKGROUND",(2,0),(2,-1),colors.whitesmoke),("VALIGN",(0,0),(-1,-1),"TOP")]))
+    story += [table, Spacer(1,4*mm), Paragraph("二、观察结果汇总", heading_style)]
+    story.append(Paragraph(
+        f"样品数：{summary.get('sample_count',0)}　观察记录：{summary.get('observation_count',0)}　"
+        f"PASS：{summary.get('pass_count',0)}　FAIL：{summary.get('fail_count',0)}　无效：{summary.get('invalid_count',0)}",
+        body_style))
+    story += [Spacer(1,3*mm), Paragraph("三、逐项观察记录", heading_style)]
+    rows = [["单颗编号","观察时点(h)","结果","测量数据","记录时间","记录人","备注"]]
+    for row in data.get("observations", []):
+        rows.append([Paragraph(escape(str(value)), body_style) for value in [
+            row.get("unit_identifier",""), row.get("observation_time_hours",""), row.get("result",""),
+            row.get("measurements",{}), row.get("observed_at",""), row.get("recorded_by",""), row.get("notes") or ""
+        ]])
+    result_table = Table(rows, repeatRows=1, colWidths=[28*mm,23*mm,18*mm,80*mm,43*mm,18*mm,50*mm])
+    result_table.setStyle(TableStyle([("GRID",(0,0),(-1,-1),0.25,colors.grey),("BACKGROUND",(0,0),(-1,0),colors.lightgrey),("VALIGN",(0,0),(-1,-1),"TOP"),("FONTSIZE",(0,0),(-1,-1),7)]))
+    story += [result_table, Spacer(1,4*mm), Paragraph("四、审批记录", heading_style)]
+    story.append(Paragraph(
+        f"编制人 ID：{item.created_by}　技术审核人 ID：{item.technical_reviewed_by}　最终批准人 ID：{item.approved_by}",
+        body_style))
+    doc.build(story)
+    filename = f"{item.report_code}-v{item.version}.pdf"
+    await write_audit(db, actor_user_id=actor.id, action="ic.reliability.report.export_pdf",
+                      entity_type="ic_reliability_report", entity_id=str(item.id),
+                      details={"filename": filename})
+    await db.commit()
+    return Response(
+        content=buffer.getvalue(), media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
