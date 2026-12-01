@@ -83,3 +83,18 @@ class LaboratoryReliabilityImportBatch(Base):
     imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     committed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     committed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+
+class LaboratoryReliabilityEvent(Base):
+    """Append-only lifecycle and interruption history for a reliability study."""
+    __tablename__ = "laboratory_reliability_events"
+    __table_args__ = (Index("ix_lab_reliability_event_study_time", "study_id", "created_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    study_id: Mapped[int] = mapped_column(ForeignKey("laboratory_reliability_studies.id"), index=True)
+    event_type: Mapped[str] = mapped_column(String(30), index=True)
+    reason: Mapped[str | None] = mapped_column(Text)
+    event_data: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    actor_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
