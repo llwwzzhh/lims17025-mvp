@@ -33,7 +33,13 @@ def _validate_optocoupler_nc_transition(
     effectiveness_check: str | None,
     created_by: int,
     actor_id: int,
+    optocoupler_test_record_id: int | None = None,
+    laboratory_optocoupler_test_record_id: int | None = None,
 ) -> None:
+    # Apply the stricter semiconductor controls to both internal production tests
+    # and customer-sample measurements performed by the independent laboratory.
+    if optocoupler_test_record_id is None and laboratory_optocoupler_test_record_id is None:
+        return
     if target_status in {"investigating", "action_pending", "effectiveness_check", "closed"} and not immediate_action:
         raise HTTPException(422, "Record containment / immediate action before advancing this optocoupler nonconformity")
     if target_status in {"effectiveness_check", "closed"} and (not root_cause or not corrective_action):
@@ -234,7 +240,7 @@ async def update_nonconformity(nc_id: int, payload: NonconformityUpdate, actor: 
     if item.status == "closed":
         raise HTTPException(409, "Closed records cannot be edited")
     changes = payload.model_dump(exclude_unset=True)
-    if item.optocoupler_test_record_id is not None:
+    if item.optocoupler_test_record_id is not None or item.laboratory_optocoupler_test_record_id is not None:
         _validate_optocoupler_nc_transition(
             target_status=changes.get("status", item.status),
             immediate_action=changes.get("immediate_action", item.immediate_action),
@@ -243,6 +249,8 @@ async def update_nonconformity(nc_id: int, payload: NonconformityUpdate, actor: 
             effectiveness_check=changes.get("effectiveness_check", item.effectiveness_check),
             created_by=item.created_by,
             actor_id=actor.id,
+            optocoupler_test_record_id=item.optocoupler_test_record_id,
+            laboratory_optocoupler_test_record_id=item.laboratory_optocoupler_test_record_id,
         )
     for key, value in changes.items():
         setattr(item, key, value)
