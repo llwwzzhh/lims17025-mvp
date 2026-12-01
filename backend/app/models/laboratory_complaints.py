@@ -19,6 +19,7 @@ class LaboratoryComplaint(Base):
     customer_id: Mapped[int] = mapped_column(ForeignKey("customers.id"), index=True)
     sample_id: Mapped[int | None] = mapped_column(ForeignKey("samples.id"), index=True)
     report_id: Mapped[int | None] = mapped_column(ForeignKey("reports.id"), index=True)
+    laboratory_report_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_optocoupler_reports.id"), index=True)
     source: Mapped[str] = mapped_column(String(30), index=True)
     subject: Mapped[str] = mapped_column(String(240))
     description: Mapped[str] = mapped_column(Text)
