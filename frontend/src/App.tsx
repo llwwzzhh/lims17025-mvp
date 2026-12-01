@@ -1769,7 +1769,7 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
       </form>}
       {canReadReport?<DataTable columns={['报告编号','版本','检测记录','PASS / FAIL','状态','编制人','技术审核人','批准人']} rows={reports.map(x=>[
         x.report_code,'v'+x.version,String(x.content?.observation_count??0),(x.content?.pass_count??0)+' / '+(x.content?.fail_count??0),
-        ({draft:'草稿',technical_review:'待技术审核',technically_reviewed:'技术审核通过',approved:'已批准'} as Record<string,string>)[x.status]??x.status,
+        ({draft:'草稿',technical_review:'待技术审核',technically_reviewed:'技术审核通过',approved:'已批准',superseded:'已被更正版本替代'} as Record<string,string>)[x.status]??x.status,
         String(x.created_by),x.technical_reviewed_by?String(x.technical_reviewed_by):'—',x.approved_by?String(x.approved_by):'—'
       ])} empty="请选择客户样品查看报告版本"/>:<p className="muted">当前账号没有报告读取权限。</p>}
       {reports.map(report=><div className="form-actions" key={report.id}>
