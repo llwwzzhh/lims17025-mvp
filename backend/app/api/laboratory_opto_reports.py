@@ -470,6 +470,46 @@ async def create_report_revision(
     return item
 
 
+
+def check_replacement_delivery(*, report_status: str, supersedes_report_id: int | None,
+                               replaces_delivery_id: int | None, predecessor_delivery_report_id: int | None,
+                               old_recipient_name: str | None, new_recipient_name: str,
+                               old_recipient_email: str | None, new_recipient_email: str | None,
+                               already_replaced: bool) -> None:
+    if report_status != "approved":
+        raise HTTPException(409, "Only approved reports can be delivered to customers")
+    if supersedes_report_id is not None:
+        if replaces_delivery_id is None:
+            raise HTTPException(422, "A replacement report delivery must reference the exact predecessor delivery being replaced")
+        if predecessor_delivery_report_id != supersedes_report_id:
+            raise HTTPException(422, "The predecessor delivery does not belong to the report being superseded")
+        if (old_recipient_name or "").strip().casefold() != new_recipient_name.strip().casefold():
+            raise HTTPException(422, "Replacement report recipient must match the predecessor delivery recipient")
+        if (old_recipient_email or "").strip().casefold() != (new_recipient_email or "").strip().casefold():
+            raise HTTPException(422, "Replacement report recipient email must match the predecessor delivery")
+        if already_replaced:
+            raise HTTPException(409, "This predecessor delivery already has a replacement delivery")
+    elif replaces_delivery_id is not None:
+        raise HTTPException(422, "Only a revised report can replace a predecessor delivery")
+
+
+def check_supersession_notice(*, original_status: str, replacement_status: str,
+                              original_report_id: int, replacement_predecessor_id: int | None,
+                              original_report_code: str, replacement_report_code: str,
+                              original_delivery_report_id: int | None,
+                              replacement_delivery_exists: bool, notice_exists: bool) -> None:
+    if original_status != "superseded" or replacement_status != "approved":
+        raise HTTPException(409, "The predecessor must be superseded and its replacement report approved")
+    if replacement_predecessor_id != original_report_id or replacement_report_code != original_report_code:
+        raise HTTPException(422, "Replacement report must be the approved next version of this report")
+    if original_delivery_report_id != original_report_id:
+        raise HTTPException(422, "Original delivery does not belong to the superseded report")
+    if not replacement_delivery_exists:
+        raise HTTPException(409, "The replacement report must first be delivered to this exact customer recipient")
+    if notice_exists:
+        raise HTTPException(409, "A customer supersession notice is already recorded for this original delivery")
+
+
 @router.post("/{report_id}/deliveries", status_code=201)
 async def record_report_delivery(
     report_id: int,
@@ -478,29 +518,23 @@ async def record_report_delivery(
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     report = await _report_or_404(db, report_id)
-    if report.status != "approved":
-        raise HTTPException(409, "Only approved reports can be delivered to customers")
     if payload.channel == "email" and not payload.recipient_email:
         raise HTTPException(422, "An email address is required for email delivery")
-    if report.supersedes_report_id is not None:
-        if payload.replaces_delivery_id is None:
-            raise HTTPException(422, "A replacement report delivery must reference the exact predecessor delivery being replaced")
-        old_delivery = await db.get(LaboratoryOptocouplerReportDelivery, payload.replaces_delivery_id)
-        if old_delivery is None or old_delivery.report_id != report.supersedes_report_id:
-            raise HTTPException(422, "The predecessor delivery does not belong to the report being superseded")
-        if old_delivery.recipient_name.strip().casefold() != payload.recipient_name.strip().casefold():
-            raise HTTPException(422, "Replacement report recipient must match the predecessor delivery recipient")
-        old_email = (old_delivery.recipient_email or "").strip().casefold()
-        new_email = (payload.recipient_email or "").strip().casefold()
-        if old_email != new_email:
-            raise HTTPException(422, "Replacement report recipient email must match the predecessor delivery")
+    old_delivery = await db.get(LaboratoryOptocouplerReportDelivery, payload.replaces_delivery_id) if payload.replaces_delivery_id else None
+    existing_replacement = False
+    if old_delivery is not None:
         existing_replacement = await db.scalar(select(LaboratoryOptocouplerReportDelivery.id).where(
             LaboratoryOptocouplerReportDelivery.replaces_delivery_id == old_delivery.id
-        ).limit(1))
-        if existing_replacement is not None:
-            raise HTTPException(409, "This predecessor delivery already has a replacement delivery")
-    elif payload.replaces_delivery_id is not None:
-        raise HTTPException(422, "Only a revised report can replace a predecessor delivery")
+        ).limit(1)) is not None
+    check_replacement_delivery(
+        report_status=report.status, supersedes_report_id=report.supersedes_report_id,
+        replaces_delivery_id=payload.replaces_delivery_id,
+        predecessor_delivery_report_id=old_delivery.report_id if old_delivery else None,
+        old_recipient_name=old_delivery.recipient_name if old_delivery else None,
+        new_recipient_name=payload.recipient_name,
+        old_recipient_email=old_delivery.recipient_email if old_delivery else None,
+        new_recipient_email=payload.recipient_email, already_replaced=existing_replacement,
+    )
     item = LaboratoryOptocouplerReportDelivery(
         report_id=report.id,
         channel=payload.channel,
@@ -566,24 +600,24 @@ async def record_report_supersession_notice(
 ):
     original = await _report_or_404(db, report_id)
     replacement = await _report_or_404(db, payload.replacement_report_id)
-    if original.status != "superseded" or replacement.status != "approved":
-        raise HTTPException(409, "The predecessor must be superseded and its replacement report approved")
-    if replacement.supersedes_report_id != original.id or replacement.report_code != original.report_code:
-        raise HTTPException(422, "Replacement report must be the approved next version of this report")
     original_delivery = await db.get(LaboratoryOptocouplerReportDelivery, payload.original_delivery_id)
-    if original_delivery is None or original_delivery.report_id != original.id:
-        raise HTTPException(422, "Original delivery does not belong to the superseded report")
-    replacement_delivery = await db.scalar(select(LaboratoryOptocouplerReportDelivery).where(
-        LaboratoryOptocouplerReportDelivery.replaces_delivery_id == original_delivery.id,
-        LaboratoryOptocouplerReportDelivery.report_id == replacement.id,
-    ))
-    if replacement_delivery is None:
-        raise HTTPException(409, "The replacement report must first be delivered to this exact customer recipient")
-    existing = await db.scalar(select(LaboratoryOptocouplerReportNotice.id).where(
-        LaboratoryOptocouplerReportNotice.original_delivery_id == original_delivery.id
-    ).limit(1))
-    if existing is not None:
-        raise HTTPException(409, "A customer supersession notice is already recorded for this original delivery")
+    replacement_delivery = None
+    existing = None
+    if original_delivery is not None:
+        replacement_delivery = await db.scalar(select(LaboratoryOptocouplerReportDelivery).where(
+            LaboratoryOptocouplerReportDelivery.replaces_delivery_id == original_delivery.id,
+            LaboratoryOptocouplerReportDelivery.report_id == replacement.id,
+        ))
+        existing = await db.scalar(select(LaboratoryOptocouplerReportNotice.id).where(
+            LaboratoryOptocouplerReportNotice.original_delivery_id == original_delivery.id
+        ).limit(1))
+    check_supersession_notice(
+        original_status=original.status, replacement_status=replacement.status,
+        original_report_id=original.id, replacement_predecessor_id=replacement.supersedes_report_id,
+        original_report_code=original.report_code, replacement_report_code=replacement.report_code,
+        original_delivery_report_id=original_delivery.report_id if original_delivery else None,
+        replacement_delivery_exists=replacement_delivery is not None, notice_exists=existing is not None,
+    )
     item = LaboratoryOptocouplerReportNotice(
         original_report_id=original.id, replacement_report_id=replacement.id,
         original_delivery_id=original_delivery.id, replacement_delivery_id=replacement_delivery.id,
