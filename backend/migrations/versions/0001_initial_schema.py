@@ -30,6 +30,7 @@ POST_BASELINE_TABLES = {
     "ic_package_inspections",
     "ic_failure_analysis_cases",
     "ic_failure_analysis_events",
+    "ic_failure_analysis_evidence",
     "ic_optocoupler_specifications",
     "ic_optocoupler_test_records",
     "ic_optocoupler_retests",
