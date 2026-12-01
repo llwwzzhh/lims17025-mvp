@@ -1,0 +1,44 @@
+import unittest
+from pydantic import ValidationError
+
+from app.schemas_core import SampleAliquotCreate
+
+
+class SampleAliquotPreparationSchemaTests(unittest.TestCase):
+    def test_aliquot_requires_positive_piece_quantity(self):
+        with self.assertRaises(ValidationError):
+            SampleAliquotCreate(
+                aliquot_code="S-001-A", quantity=0, purpose="CTR test",
+                preparation_method_document_id=1, preparation_method_version="A",
+                preparation_condition="ESD protected", storage_location="Cabinet A",
+            )
+
+    def test_aliquot_requires_controlled_method_version_and_location(self):
+        with self.assertRaises(ValidationError):
+            SampleAliquotCreate(
+                aliquot_code="S-001-A", quantity=2, purpose="CTR test",
+                preparation_method_document_id=1, preparation_method_version=" ",
+                preparation_condition="ESD protected", storage_location="Cabinet A",
+            )
+
+    def test_only_piece_count_is_supported_for_discrete_ic_samples(self):
+        with self.assertRaises(ValidationError):
+            SampleAliquotCreate(
+                aliquot_code="S-001-A", quantity=2, unit="kg", purpose="CTR test",
+                preparation_method_document_id=1, preparation_method_version="A",
+                preparation_condition="ESD protected", storage_location="Cabinet A",
+            )
+
+    def test_valid_aliquot_fields_are_trimmed(self):
+        payload = SampleAliquotCreate(
+            aliquot_code=" S-001-A ", quantity=2, purpose=" CTR test ",
+            preparation_method_document_id=1, preparation_method_version=" A ",
+            preparation_condition=" ESD protected ", storage_location=" Cabinet A ",
+        )
+        self.assertEqual(payload.aliquot_code, "S-001-A")
+        self.assertEqual(payload.purpose, "CTR test")
+        self.assertEqual(payload.preparation_method_version, "A")
+
+
+if __name__ == "__main__":
+    unittest.main()
