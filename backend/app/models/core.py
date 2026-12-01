@@ -35,6 +35,7 @@ class Contract(Base):
     method_requirements: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     review_status: Mapped[str] = mapped_column(String(30), default="pending", index=True)
     review_notes: Mapped[str | None] = mapped_column(Text)
+    review_checklist: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
