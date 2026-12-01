@@ -62,6 +62,7 @@ from app.api.method_validations import router as method_validations_router
 from app.api.measurement_uncertainty import router as measurement_uncertainty_router
 from app.api.audit_finding_links import router as audit_finding_links_router
 from app.api.environmental_conditions import router as environmental_conditions_router
+from app.api.document_read_assignments import router as document_read_assignments_router
 app.include_router(identity_router)
 app.include_router(core_router)
 app.include_router(quality_router)
@@ -73,6 +74,7 @@ app.include_router(method_validations_router)
 app.include_router(measurement_uncertainty_router)
 app.include_router(audit_finding_links_router)
 app.include_router(environmental_conditions_router)
+app.include_router(document_read_assignments_router)
 app.include_router(personnel_router)
 app.include_router(equipment_router)
 app.include_router(semiconductor_router)
