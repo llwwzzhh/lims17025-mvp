@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 from fastapi import HTTPException
 
+from app.api.quality import _validate_optocoupler_nc_transition
 from app.api.laboratory_reliability import (
     IMPORT_FIELDS,
     ReliabilityStudyCreate,
@@ -184,6 +185,58 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
         self.assertEqual(revised["fail_count"], 1)
         self.assertEqual(revised["applied_data_corrections"][0]["nonconformity_id"], 88)
         self.assertEqual(revised["applied_data_corrections"][0]["impact_assessment_decision"], "existing_nc_sufficient")
+
+    def test_fail_to_pass_correction_keeps_source_and_existing_nc_reference(self):
+        original = SimpleNamespace(id=22, report_code="REL-022-RPT", version=1)
+        source = {"pass_count": 0, "fail_count": 1, "observations": [
+            {"id": 14, "unit_identifier": "U003", "result": "fail", "measurements": {"CTR": 39.2}, "notes": None}
+        ]}
+        correction = SimpleNamespace(
+            id=34, observation_id=14, field_name="result",
+            original_value="fail", proposed_value="pass",
+            reason="复核原始测试系统记录确认该样品判定为通过",
+            evidence_reference="RAW-EXPORT-SHA256-004",
+            requested_by=1, reviewed_by=2, approved_by=3,
+            nonconformity_id=89, impact_assessment_status="follow_up_required",
+            impact_assessment_decision="follow_up_required",
+            impact_assessment_notes="原不符合项不自动关闭，质量负责人仍需确认调查及处置影响",
+            impact_assessment_evidence_reference="NC-FOLLOWUP-089",
+            impact_assessed_by=4, impact_assessed_at=datetime(2026, 12, 1, tzinfo=timezone.utc),
+        )
+        revised = _apply_approved_reliability_corrections(
+            source, [correction], original, "受控更正可靠性结果", datetime(2026, 12, 1, tzinfo=timezone.utc),
+        )
+        self.assertEqual(source["observations"][0]["result"], "fail")
+        self.assertEqual(revised["observations"][0]["result"], "pass")
+        self.assertEqual(revised["pass_count"], 1)
+        self.assertEqual(revised["fail_count"], 0)
+        self.assertEqual(revised["applied_data_corrections"][0]["nonconformity_id"], 89)
+        self.assertEqual(revised["applied_data_corrections"][0]["impact_assessment_status"], "follow_up_required")
+
+    def test_reliability_nonconformity_requires_containment_before_progress(self):
+        with self.assertRaises(HTTPException) as context:
+            _validate_optocoupler_nc_transition(
+                target_status="investigating", immediate_action=None,
+                root_cause=None, corrective_action=None, effectiveness_check=None,
+                created_by=1, actor_id=2, laboratory_reliability_observation_id=12,
+            )
+        self.assertEqual(context.exception.status_code, 422)
+
+    def test_reliability_nonconformity_closure_requires_independent_effectiveness(self):
+        common = dict(
+            target_status="closed", immediate_action="已隔离相关客户样品并暂停报告",
+            root_cause="确认测试夹具接触异常导致误判", corrective_action="更换夹具并重新培训操作人员",
+            effectiveness_check="连续三批验证结果符合要求", created_by=1, actor_id=3,
+            laboratory_reliability_observation_id=12, effectiveness_outcome="passed",
+            effectiveness_evidence_reference="VERIFY-REL-NC-012",
+        )
+        with self.assertRaises(HTTPException) as context:
+            _validate_optocoupler_nc_transition(**common, effectiveness_verified_by=3)
+        self.assertEqual(context.exception.status_code, 403)
+        with self.assertRaises(HTTPException) as context:
+            _validate_optocoupler_nc_transition(**{**common, "actor_id": 1}, effectiveness_verified_by=2)
+        self.assertEqual(context.exception.status_code, 403)
+        _validate_optocoupler_nc_transition(**common, effectiveness_verified_by=2)
 
     def test_correction_rejects_snapshot_original_value_mismatch(self):
         original = SimpleNamespace(id=20, report_code="REL-020-RPT", version=1)
