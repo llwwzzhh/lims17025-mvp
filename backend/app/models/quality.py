@@ -87,6 +87,8 @@ class Nonconformity(Base):
     corrective_action: Mapped[str | None] = mapped_column(Text)
     effectiveness_check: Mapped[str | None] = mapped_column(Text)
     due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    risk_level: Mapped[str] = mapped_column(String(20), default="medium", index=True)
+    risk_assessment: Mapped[str | None] = mapped_column(Text)
     effectiveness_verified_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     effectiveness_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     effectiveness_outcome: Mapped[str | None] = mapped_column(String(20))
