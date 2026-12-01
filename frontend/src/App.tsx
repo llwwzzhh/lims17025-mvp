@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { api, type Contract, type Customer, type Equipment, type Nonconformity, type RawData, type Report, type Sample, type Task, type Template, type User, type SampleCustodyTransfer, type SampleCustodian, type SampleAliquot, type SamplePreparationMethod, type SampleRetentionPlan, type LaboratoryTechnicalScope, type LaboratoryComplaint, type LaboratoryComplaintEvent, label } from './api';
+import { api, type Contract, type Customer, type Equipment, type Nonconformity, type RawData, type Report, type Sample, type Task, type Template, type User, type SampleCustodyTransfer, type SampleCustodian, type SampleAliquot, type SamplePreparationMethod, type SampleRetentionPlan, type LaboratoryTechnicalScope, type LaboratoryComplaint, type LaboratoryComplaintEvent, type LaboratoryOptocouplerTestRecord, label } from './api';
 
-type Section = 'overview' | 'customers' | 'contracts' | 'samples' | 'tasks' | 'equipment' | 'reports' | 'quality' | 'impartiality' | 'confidentiality' | 'scope' | 'complaints' | 'optocouplers';
+type Section = 'overview' | 'customers' | 'contracts' | 'samples' | 'tasks' | 'equipment' | 'reports' | 'quality' | 'impartiality' | 'confidentiality' | 'scope' | 'complaints' | 'sampleOptoTests' | 'optocouplers';
 type LoginResponse = { access_token: string; token_type: string };
 
 const sections: { key: Section; title: string; permission?: string }[] = [
@@ -17,6 +17,7 @@ const sections: { key: Section; title: string; permission?: string }[] = [
   { key: 'confidentiality', title: '保密管理', permission: 'laboratory.confidentiality.read' },
   { key: 'scope', title: '检测能力范围', permission: 'laboratory.scope.read' },
   { key: 'complaints', title: '客户投诉与申诉', permission: 'laboratory.complaints.read' },
+  { key: 'sampleOptoTests', title: '客户样品光耦检测', permission: 'laboratory.opto_tests.read' },
   { key: 'optocouplers', title: '光耦检测', permission: 'ic.read' },
 ];
 
