@@ -1,7 +1,7 @@
 """Customer complaints and appeals for an independent testing laboratory."""
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -55,3 +55,16 @@ class LaboratoryComplaintEvent(Base):
     notes: Mapped[str] = mapped_column(Text)
     actor_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+class LaboratoryComplaintNonconformity(Base):
+    """Traceable many-to-many link between a customer complaint and laboratory NCRs."""
+    __tablename__ = "laboratory_complaint_nonconformities"
+    __table_args__ = (UniqueConstraint("complaint_id", "nonconformity_id", name="uq_lab_complaint_nonconformity"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    complaint_id: Mapped[int] = mapped_column(ForeignKey("laboratory_complaints.id", ondelete="CASCADE"), index=True)
+    nonconformity_id: Mapped[int] = mapped_column(ForeignKey("nonconformities.id", ondelete="RESTRICT"), index=True)
+    linkage_reason: Mapped[str] = mapped_column(Text)
+    linked_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    linked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
