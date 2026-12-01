@@ -9,11 +9,15 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.add_column(
-        "contracts",
-        sa.Column("review_checklist", sa.JSON(), nullable=False, server_default=sa.text("'{}'")),
-    )
+    existing_columns = {column["name"] for column in sa.inspect(op.get_bind()).get_columns("contracts")}
+    if "review_checklist" not in existing_columns:
+        op.add_column(
+            "contracts",
+            sa.Column("review_checklist", sa.JSON(), nullable=False, server_default=sa.text("'{}'")),
+        )
 
 
 def downgrade() -> None:
-    op.drop_column("contracts", "review_checklist")
+    existing_columns = {column["name"] for column in sa.inspect(op.get_bind()).get_columns("contracts")}
+    if "review_checklist" in existing_columns:
+        op.drop_column("contracts", "review_checklist")
