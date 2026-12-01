@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { api, type Contract, type Customer, type Equipment, type Nonconformity, type RawData, type Report, type Sample, type Task, type Template, type User, type SampleCustodyTransfer, type SampleCustodian, type SampleAliquot, label } from './api';
+import { api, type Contract, type Customer, type Equipment, type Nonconformity, type RawData, type Report, type Sample, type Task, type Template, type User, type SampleCustodyTransfer, type SampleCustodian, type SampleAliquot, type SamplePreparationMethod, label } from './api';
 
 type Section = 'overview' | 'customers' | 'contracts' | 'samples' | 'tasks' | 'equipment' | 'reports' | 'quality' | 'impartiality' | 'confidentiality' | 'capabilities' | 'optocouplers';
 type LoginResponse = { access_token: string; token_type: string };
@@ -224,7 +224,7 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
   const [packageReports, setPackageReports] = useState<PackageInspectionReportRow[]>([]);
   const [packageReportForm, setPackageReportForm] = useState({report_code:'',lot_id:''});
   const [packageProfileForm, setPackageProfileForm] = useState({profile_code:'OPTO-DIP4',revision:'A',package_type:'DIP-4',change_reason:'初版封装检查标准',inspection_items:'[]'});
-  const [packageMethods, setPackageMethods] = useState<ControlledMethodOption[]>([]);
+  const [packageMethods, setPackageMethods] = useState<SamplePreparationMethod[]>([]);
   const [packageEquipment, setPackageEquipment] = useState<Equipment[]>([]);
   const [packageForm, setPackageForm] = useState({product_id:'',lot_id:'',unit_identifier:'',package_type:'DIP-4',inspection_item:'外观检查',result:'pass',defect_code:'',evidence_reference:'',inspection_data:'{}',method_document_id:'',method_version:'',equipment_id:'',profile_id:''});
   const [faEvents, setFaEvents] = useState<FAEventRow[]>([]);
@@ -1205,7 +1205,7 @@ function SampleReceiptWorkspace({ token, canManage, samples, userId, onReviewed 
   const selected = samples.find(x=>String(x.id)===sampleId);
   useEffect(() => {
     if (canManage) api<SampleCustodian[]>('/api/sample-custodians',token).then(setCustodians).catch(()=>setCustodians([]));
-    api<ControlledMethodOption[]>('/api/documents',token).then(rows=>setPrepMethods(rows.filter(x=>x.status==='active'))).catch(()=>setPrepMethods([]));
+    api<SamplePreparationMethod[]>('/api/sample-preparation-methods',token).then(setPrepMethods).catch(()=>setPrepMethods([]));
   }, [token, canManage]);
   useEffect(() => {
     if (!sampleId) { setTransfers([]); setAliquots([]); return; }
