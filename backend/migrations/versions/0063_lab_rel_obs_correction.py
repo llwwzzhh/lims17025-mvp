@@ -32,13 +32,13 @@ def upgrade() -> None:
     )
     op.create_index("ix_lab_rel_obs_correction_report_status", "laboratory_reliability_observation_corrections", ["report_id", "status"])
     op.create_index("ix_laboratory_reliability_observation_corrections_report_id", "laboratory_reliability_observation_corrections", ["report_id"])
-    op.create_index("ix_laboratory_reliability_observation_corrections_observation_id", "laboratory_reliability_observation_corrections", ["observation_id"])
+    op.create_index("ix_lab_rel_corr_observation_id", "laboratory_reliability_observation_corrections", ["observation_id"])
     op.create_index("ix_laboratory_reliability_observation_corrections_status", "laboratory_reliability_observation_corrections", ["status"])
 
 
 def downgrade() -> None:
     op.drop_index("ix_laboratory_reliability_observation_corrections_status", table_name="laboratory_reliability_observation_corrections")
-    op.drop_index("ix_laboratory_reliability_observation_corrections_observation_id", table_name="laboratory_reliability_observation_corrections")
+    op.drop_index("ix_lab_rel_corr_observation_id", table_name="laboratory_reliability_observation_corrections")
     op.drop_index("ix_laboratory_reliability_observation_corrections_report_id", table_name="laboratory_reliability_observation_corrections")
     op.drop_index("ix_lab_rel_obs_correction_report_status", table_name="laboratory_reliability_observation_corrections")
     op.drop_table("laboratory_reliability_observation_corrections")
