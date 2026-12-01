@@ -46,7 +46,7 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
                 "observation_count": 1, "pass_count": 1, "fail_count": 0,
                 "observations": [{
                     "unit_identifier": "U001", "parameter_code": "CTR",
-                    "measured_value": 125.0, "unit": "%",
+                    "measured_value": 125.0, "raw_readings": [124.8, 125.1, 125.0], "unit": "%",
                     "lower_limit": 100.0, "upper_limit": 200.0,
                     "verdict": "pass", "method_version": "A",
                     "equipment_code": "EQ-01",
