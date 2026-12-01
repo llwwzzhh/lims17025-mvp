@@ -154,10 +154,10 @@ class SemiconductorQualityValidationTests(unittest.TestCase):
 
     def test_package_profile_requires_acceptance_criteria_and_unique_item_codes(self):
         from app.api.semiconductor_quality import PackageInspectionProfileCreate
-        base = dict(profile_code="DIP-4", revision="A", package_type="DIP-4", change_reason="Initial controlled profile", inspection_items=[{"code":"VIS","name":"Visual inspection","unit":"grade","acceptance_criteria":{"standard":"No cracks"}}])
+        base = dict(profile_code="DIP-4", revision="A", package_type="DIP-4", change_reason="Initial controlled profile", inspection_items=[{"code":"VIS","name":"Visual inspection","unit":"grade","acceptance_criteria":{"criterion":"按引用的受控产品规范判定"},"criteria_document_id":12,"criteria_document_version":"A"}])
         self.assertEqual(PackageInspectionProfileCreate(**base).inspection_items[0].code, "VIS")
         with self.assertRaises(ValidationError):
-            PackageInspectionProfileCreate(**{**base, "inspection_items":[{"code":"VIS","name":"Visual inspection","unit":"grade","acceptance_criteria":{} }]})
+            PackageInspectionProfileCreate(**{**base, "inspection_items":[{"code":"VIS","name":"Visual inspection","unit":"grade","acceptance_criteria":{},"criteria_document_id":12,"criteria_document_version":"A" }]})
         with self.assertRaises(ValidationError):
             PackageInspectionProfileCreate(**{**base, "inspection_items":[base["inspection_items"][0],base["inspection_items"][0]]})
 
