@@ -83,6 +83,44 @@ class SampleCreate(BaseModel):
     condition_on_receipt: str | None = None
 
 
+
+class SampleReceiptInspectionCreate(BaseModel):
+    quantity_received: int = Field(gt=0)
+    packaging_condition: str = Field(pattern="^(intact|damaged|unknown)$")
+    seal_condition: str | None = Field(default=None, pattern="^(intact|broken|missing|not_applicable|unknown)$")
+    identification_match: bool
+    decision: str = Field(pattern="^(accepted|conditional|rejected)$")
+    condition_notes: str | None = None
+    discrepancy_notes: str | None = None
+
+    @model_validator(mode="after")
+    def validate_receipt_decision(self):
+        if self.decision == "accepted":
+            if self.packaging_condition != "intact":
+                raise ValueError("Damaged or unknown packaging cannot be accepted without conditions")
+            if not self.identification_match:
+                raise ValueError("Sample identification must match before acceptance")
+            if self.discrepancy_notes and self.discrepancy_notes.strip():
+                raise ValueError("Accepted sample cannot have unresolved discrepancy notes")
+        if self.decision in {"conditional", "rejected"} and not (self.discrepancy_notes or "").strip():
+            raise ValueError("Conditional acceptance or rejection requires discrepancy notes")
+        return self
+
+
+class SampleReceiptInspectionView(ORMModel):
+    id: int
+    sample_id: int
+    quantity_received: int
+    packaging_condition: str
+    seal_condition: str | None
+    identification_match: bool
+    decision: str
+    condition_notes: str | None
+    discrepancy_notes: str | None
+    reviewed_by: int
+    reviewed_at: datetime
+
+
 class SampleEventCreate(BaseModel):
     event_type: str = Field(min_length=1, max_length=40)
     location: str | None = None
@@ -100,7 +138,8 @@ class SampleView(ORMModel):
     serial_number: str | None
     quantity: int
     condition_on_receipt: str | None
-    status: str
+    receipt_status: str
+    status:
     received_at: datetime
     created_by: int
 
