@@ -1,4 +1,5 @@
 import unittest
+from types import SimpleNamespace
 
 from fastapi import HTTPException
 
@@ -8,6 +9,8 @@ from app.api.laboratory_reliability import (
     ReliabilityInterruptionRequest,
     _finite_tree,
     _parse_reliability_rows,
+    ReliabilityReportDecision,
+    _build_reliability_report_pdf,
 )
 
 
@@ -66,6 +69,25 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
         self.assertIn("设备温度控制异常", payload.reason)
         with self.assertRaises(ValueError):
             ReliabilityInterruptionRequest(reason="故障")
+
+
+    def test_report_review_requires_a_meaningful_decision_note(self):
+        payload = ReliabilityReportDecision(decision="accepted", notes="试验数据及原始文件追溯完整")
+        self.assertEqual(payload.decision, "accepted")
+        with self.assertRaises(ValueError):
+            ReliabilityReportDecision(decision="accepted", notes=" ")
+
+    def test_unapproved_reliability_report_cannot_be_exported_as_formal_pdf(self):
+        report = SimpleNamespace(status="draft", content={}, snapshot_sha256="")
+        with self.assertRaises(HTTPException) as context:
+            _build_reliability_report_pdf(report)
+        self.assertEqual(context.exception.status_code, 409)
+
+    def test_tampered_reliability_report_snapshot_is_rejected(self):
+        report = SimpleNamespace(status="approved", content={"observations": []}, snapshot_sha256="0" * 64)
+        with self.assertRaises(HTTPException) as context:
+            _build_reliability_report_pdf(report)
+        self.assertEqual(context.exception.status_code, 409)
 
     def test_measurements_reject_non_finite_values(self):
         with self.assertRaises(ValueError):
