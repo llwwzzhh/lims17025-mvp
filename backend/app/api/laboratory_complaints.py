@@ -13,8 +13,8 @@ from app.core.security import require_permission
 from app.db import get_db
 from app.models.core import Customer, Sample, TestTask
 from app.models.identity import User
-from app.models.quality import Report
-from app.models.laboratory_complaints import LaboratoryComplaint, LaboratoryComplaintEvent
+from app.models.quality import Nonconformity, Report
+from app.models.laboratory_complaints import LaboratoryComplaint, LaboratoryComplaintEvent, LaboratoryComplaintNonconformity
 from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportNotice
 
 router = APIRouter(prefix="/api/laboratory", tags=["independent laboratory complaints"])
@@ -48,6 +48,26 @@ class ComplaintCreate(BaseModel):
         if self.report_id is not None and self.laboratory_report_id is not None:
             raise ValueError("Select either a general LIMS report or an optocoupler laboratory report")
         return self
+
+
+class ComplaintNonconformityLinkCreate(BaseModel):
+    nonconformity_id: int = Field(gt=0)
+    linkage_reason: str = Field(min_length=5, max_length=4000)
+
+    @field_validator("linkage_reason", mode="before")
+    @classmethod
+    def trim_reason(cls, value):
+        return _clean_required(value) if isinstance(value, str) else value
+
+
+class ComplaintNonconformityLinkView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    complaint_id: int
+    nonconformity_id: int
+    linkage_reason: str
+    linked_by: int
+    linked_at: datetime
 
 
 class ComplaintAssign(BaseModel):
@@ -188,6 +208,17 @@ def _check_complaint_reopen(*, status: str, created_by: int, assigned_to: int | 
         raise HTTPException(409, "Only a closed complaint can be reopened")
     if actor_id in {created_by, assigned_to, reviewed_by, sent_by, closed_by}:
         raise HTTPException(403, "Complaint reopening requires an independent quality authority")
+
+
+def _check_linked_nonconformities_closed(statuses: list[str]) -> None:
+    open_count = sum(item_status != "closed" for item_status in statuses)
+    if open_count:
+        raise HTTPException(409, f"Complaint cannot close while {open_count} linked nonconformity record(s) remain open")
+
+
+def _check_nonconformity_sample_consistency(*, complaint_sample_id: int | None, nonconformity_sample_id: int | None) -> None:
+    if complaint_sample_id is not None and nonconformity_sample_id != complaint_sample_id:
+        raise HTTPException(422, "Linked nonconformity sample must match the complaint sample")
 
 
 def _check_superseded_report_closure(*, report_status: str, deliveries: list, notices: list) -> None:
@@ -392,6 +423,11 @@ async def close_complaint(
     if item is None:
         raise HTTPException(404, "Complaint not found")
     _check_complaint_closure(status=item.status, created_by=item.created_by, assigned_to=item.assigned_to, reviewed_by=item.response_reviewed_by, sent_by=item.response_sent_by, actor_id=actor.id)
+    linked_ncs = list((await db.scalars(select(Nonconformity).join(
+        LaboratoryComplaintNonconformity,
+        LaboratoryComplaintNonconformity.nonconformity_id == Nonconformity.id,
+    ).where(LaboratoryComplaintNonconformity.complaint_id == item.id))).all())
+    _check_linked_nonconformities_closed([nc.status for nc in linked_ncs])
     if item.laboratory_report_id is not None:
         linked_report = await db.get(LaboratoryOptocouplerReport, item.laboratory_report_id)
         if linked_report is None:
@@ -474,6 +510,53 @@ async def reopen_complaint(
     await db.commit()
     await db.refresh(item)
     return item
+
+
+@router.post("/complaints/{complaint_id}/nonconformities", response_model=ComplaintNonconformityLinkView, status_code=201)
+async def link_complaint_nonconformity(
+    complaint_id: int,
+    payload: ComplaintNonconformityLinkCreate,
+    actor: Annotated[User, Depends(require_permission("laboratory.complaints.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    complaint = await db.get(LaboratoryComplaint, complaint_id)
+    if complaint is None:
+        raise HTTPException(404, "Complaint not found")
+    if complaint.status == "closed":
+        raise HTTPException(409, "Closed complaints cannot be linked to additional nonconformities")
+    nc = await db.get(Nonconformity, payload.nonconformity_id)
+    if nc is None:
+        raise HTTPException(404, "Nonconformity not found")
+    _check_nonconformity_sample_consistency(complaint_sample_id=complaint.sample_id, nonconformity_sample_id=nc.sample_id)
+    existing = await db.scalar(select(LaboratoryComplaintNonconformity.id).where(
+        LaboratoryComplaintNonconformity.complaint_id == complaint.id,
+        LaboratoryComplaintNonconformity.nonconformity_id == nc.id,
+    ))
+    if existing is not None:
+        raise HTTPException(409, "This nonconformity is already linked to the complaint")
+    link = LaboratoryComplaintNonconformity(
+        complaint_id=complaint.id, nonconformity_id=nc.id,
+        linkage_reason=payload.linkage_reason, linked_by=actor.id,
+    )
+    db.add(link)
+    await db.flush()
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.complaint.nonconformity_link", entity_type="laboratory_complaint", entity_id=str(complaint.id), details={"nonconformity_id": nc.id, "nc_code": nc.nc_code, "linkage_reason": payload.linkage_reason})
+    await db.commit()
+    await db.refresh(link)
+    return link
+
+
+@router.get("/complaints/{complaint_id}/nonconformities", response_model=list[ComplaintNonconformityLinkView])
+async def list_complaint_nonconformities(
+    complaint_id: int,
+    _: Annotated[User, Depends(require_permission("laboratory.complaints.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    if await db.get(LaboratoryComplaint, complaint_id) is None:
+        raise HTTPException(404, "Complaint not found")
+    return list((await db.scalars(select(LaboratoryComplaintNonconformity).where(
+        LaboratoryComplaintNonconformity.complaint_id == complaint_id
+    ).order_by(LaboratoryComplaintNonconformity.linked_at, LaboratoryComplaintNonconformity.id))).all())
 
 
 @router.get("/complaints/{complaint_id}/events", response_model=list[ComplaintEventView])
