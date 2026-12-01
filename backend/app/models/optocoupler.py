@@ -171,6 +171,7 @@ class LaboratoryOptocouplerReportDelivery(Base):
     evidence_reference: Mapped[str] = mapped_column(String(1000))
     notes: Mapped[str | None] = mapped_column(String(2000))
     delivered_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    replaces_delivery_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_optocoupler_report_deliveries.id"), nullable=True, unique=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -193,3 +194,25 @@ class LaboratoryOptocouplerDataCorrection(Base):
     reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     review_notes: Mapped[str | None] = mapped_column(Text)
+
+
+
+class LaboratoryOptocouplerReportNotice(Base):
+    """Immutable customer notification that a delivered report was superseded or recalled."""
+    __tablename__ = "laboratory_optocoupler_report_notices"
+    __table_args__ = (UniqueConstraint("original_delivery_id", name="uq_lab_opto_notice_original_delivery"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    original_report_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_reports.id"), index=True)
+    replacement_report_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_reports.id"), index=True)
+    original_delivery_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_report_deliveries.id"), index=True)
+    replacement_delivery_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_report_deliveries.id"), index=True)
+    notice_type: Mapped[str] = mapped_column(String(20), default="superseded")
+    channel: Mapped[str] = mapped_column(String(20))
+    recipient_name: Mapped[str] = mapped_column(String(200))
+    recipient_email: Mapped[str | None] = mapped_column(String(320))
+    notified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    evidence_reference: Mapped[str] = mapped_column(String(1000))
+    notes: Mapped[str | None] = mapped_column(String(2000))
+    notified_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
