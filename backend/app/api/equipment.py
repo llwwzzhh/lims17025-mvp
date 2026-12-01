@@ -10,9 +10,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
-from app.models.core import Equipment, EquipmentCalibration, EquipmentCalibrationImpactAssessment, EquipmentCheck, EquipmentMaintenance, Sample
+from app.models.core import Equipment, EquipmentCalibration, EquipmentCalibrationImpactAssessment, EquipmentCalibrationImpactNonconformity, EquipmentCheck, EquipmentMaintenance, Sample
 from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord
 from app.models.identity import User
+from app.models.quality import Nonconformity
 
 router = APIRouter(prefix="/api/equipment", tags=["equipment lifecycle"])
 
@@ -145,6 +146,28 @@ def _validate_impact_assessment_review(*, status: str, created_by: int, actor_id
     if created_by == actor_id:
         raise HTTPException(403, "The assessment author cannot independently review the same assessment")
 
+
+
+def _validate_calibration_impact_nc_link(*, assessment_status: str, nc_status: str, already_linked: bool) -> None:
+    if assessment_status != "reviewed":
+        raise HTTPException(409, "Calibration impact assessment must be independently reviewed before NCR linkage")
+    if nc_status == "closed":
+        raise HTTPException(409, "A closed nonconformity cannot be linked to a new calibration impact assessment")
+    if already_linked:
+        raise HTTPException(409, "This nonconformity is already linked to the calibration impact assessment")
+
+
+class CalibrationImpactNonconformityLinkCreate(BaseModel):
+    nonconformity_id: int
+    linkage_reason: str = Field(min_length=5, max_length=4000)
+
+    @field_validator("linkage_reason")
+    @classmethod
+    def trim_linkage_reason(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Linkage reason is required")
+        return value
 
 def _as_utc(value: datetime | None) -> datetime | None:
     if value is None:
@@ -578,4 +601,61 @@ async def list_calibration_impact_assessments(
         select(EquipmentCalibrationImpactAssessment)
         .where(EquipmentCalibrationImpactAssessment.equipment_id == equipment_id)
         .order_by(EquipmentCalibrationImpactAssessment.created_at.desc(), EquipmentCalibrationImpactAssessment.id.desc())
+    )).all())
+
+
+@router.post("/calibration-impact-assessments/{assessment_id}/nonconformities", status_code=201)
+async def link_calibration_impact_nonconformity(
+    assessment_id: int,
+    payload: CalibrationImpactNonconformityLinkCreate,
+    actor: Annotated[User, Depends(require_permission("equipment.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    assessment = await db.get(EquipmentCalibrationImpactAssessment, assessment_id)
+    if assessment is None:
+        raise HTTPException(404, "Calibration impact assessment not found")
+    nc = await db.get(Nonconformity, payload.nonconformity_id)
+    if nc is None:
+        raise HTTPException(404, "Nonconformity not found")
+    existing = await db.scalar(
+        select(EquipmentCalibrationImpactNonconformity.id).where(
+            EquipmentCalibrationImpactNonconformity.assessment_id == assessment_id,
+            EquipmentCalibrationImpactNonconformity.nonconformity_id == nc.id,
+        )
+    )
+    _validate_calibration_impact_nc_link(
+        assessment_status=assessment.status,
+        nc_status=nc.status,
+        already_linked=existing is not None,
+    )
+    item = EquipmentCalibrationImpactNonconformity(
+        assessment_id=assessment.id,
+        nonconformity_id=nc.id,
+        linkage_reason=payload.linkage_reason,
+        linked_by=actor.id,
+    )
+    db.add(item)
+    await db.flush()
+    await write_audit(
+        db, actor_user_id=actor.id, action="equipment.calibration_impact.nonconformity.link",
+        entity_type="equipment_calibration_impact_assessment", entity_id=str(assessment.id),
+        details={"nonconformity_id": nc.id, "link_id": item.id, "linkage_reason": payload.linkage_reason},
+    )
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.get("/calibration-impact-assessments/{assessment_id}/nonconformities")
+async def list_calibration_impact_nonconformities(
+    assessment_id: int,
+    _: Annotated[User, Depends(require_permission("equipment.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    if await db.get(EquipmentCalibrationImpactAssessment, assessment_id) is None:
+        raise HTTPException(404, "Calibration impact assessment not found")
+    return list((await db.scalars(
+        select(EquipmentCalibrationImpactNonconformity)
+        .where(EquipmentCalibrationImpactNonconformity.assessment_id == assessment_id)
+        .order_by(EquipmentCalibrationImpactNonconformity.linked_at, EquipmentCalibrationImpactNonconformity.id)
     )).all())
