@@ -10,14 +10,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
 from app.core.security import current_user, require_permission
 from app.db import get_db
-from app.models.core import Contract, ControlledDocument, Customer, DocumentVersion, Equipment, Sample, SampleEvent, SampleReceiptInspection, TestTask, TestTemplate
+from app.models.core import Contract, ControlledDocument, Customer, DocumentVersion, Equipment, Sample, SampleEvent, SampleReceiptInspection, SampleCustodyTransfer, TestTask, TestTemplate
 from app.models.identity import User
 from app.api.personnel import require_current_authorization
 from app.schemas_core import (
     ContractCreate, ContractReview, ContractView, CustomerCreate, CustomerView,
     DocumentCreate, DocumentVersionCreate, DocumentVersionView, DocumentView,
     EquipmentCreate, EquipmentStatusUpdate, EquipmentView, SampleCreate,
-    SampleEventCreate, SampleEventView, SampleReceiptInspectionCreate, SampleReceiptInspectionView, SampleView, TaskCreate, TaskView,
+    SampleEventCreate, SampleEventView, SampleReceiptInspectionCreate, SampleReceiptInspectionView, SampleCustodyTransferCreate, SampleCustodyTransferDecision, SampleCustodyTransferView, SampleView, TaskCreate, TaskView,
     TemplateCreate, TemplateView,
 )
 
@@ -164,6 +164,116 @@ async def list_sample_receipt_inspections(
         raise HTTPException(404, "Sample not found")
     return list((await db.scalars(
         select(SampleReceiptInspection).where(SampleReceiptInspection.sample_id == sample_id).order_by(SampleReceiptInspection.reviewed_at.desc(), SampleReceiptInspection.id.desc())
+    )).all())
+
+
+
+@router.post("/samples/{sample_id}/custody-transfers", response_model=SampleCustodyTransferView, status_code=201)
+async def create_sample_custody_transfer(
+    sample_id: int,
+    payload: SampleCustodyTransferCreate,
+    actor: Annotated[User, Depends(require_permission("samples.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    sample = await db.get(Sample, sample_id)
+    if sample is None:
+        raise HTTPException(404, "Sample not found")
+    if sample.receipt_status != "accepted" or sample.status in {"rejected", "quarantined", "destroyed", "returned"}:
+        raise HTTPException(409, "Only accepted samples in laboratory custody can be transferred")
+    if payload.recipient_user_id == actor.id:
+        raise HTTPException(422, "Sender and recipient must be different people")
+    recipient = await db.get(User, payload.recipient_user_id)
+    if recipient is None or not recipient.is_active:
+        raise HTTPException(422, "The receiving staff member must be an active laboratory user")
+    pending = await db.scalar(select(SampleCustodyTransfer.id).where(
+        SampleCustodyTransfer.sample_id == sample.id,
+        SampleCustodyTransfer.status == "pending",
+    ).limit(1))
+    if pending is not None:
+        raise HTTPException(409, "A custody transfer is already awaiting confirmation")
+    if sample.current_location and sample.current_location.casefold() != payload.from_location.casefold():
+        raise HTTPException(409, "Transfer source does not match the sample's recorded current location")
+    item = SampleCustodyTransfer(
+        sample_id=sample.id,
+        sender_user_id=actor.id,
+        status="pending",
+        **payload.model_dump(),
+    )
+    db.add(item)
+    await db.flush()
+    db.add(SampleEvent(
+        sample_id=sample.id, event_type="custody_transfer_dispatched",
+        location=payload.from_location,
+        notes=f"Custody transfer #{item.id} dispatched to user #{recipient.id}; awaiting recipient confirmation",
+        actor_user_id=actor.id,
+    ))
+    await write_audit(
+        db, actor_user_id=actor.id, action="sample.custody_transfer.dispatch",
+        entity_type="sample", entity_id=str(sample.id),
+        details={"transfer_id": item.id, "from_location": payload.from_location, "to_location": payload.to_location, "recipient_user_id": recipient.id},
+    )
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.post("/samples/{sample_id}/custody-transfers/{transfer_id}/confirm", response_model=SampleCustodyTransferView)
+async def confirm_sample_custody_transfer(
+    sample_id: int,
+    transfer_id: int,
+    payload: SampleCustodyTransferDecision,
+    actor: Annotated[User, Depends(require_permission("samples.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    sample = await db.get(Sample, sample_id)
+    item = await db.get(SampleCustodyTransfer, transfer_id)
+    if sample is None or item is None or item.sample_id != sample_id:
+        raise HTTPException(404, "Sample custody transfer not found")
+    if item.status != "pending":
+        raise HTTPException(409, "Only pending custody transfers can be confirmed")
+    if item.recipient_user_id != actor.id:
+        raise HTTPException(403, "Only the designated recipient can confirm this custody transfer")
+    if item.sender_user_id == actor.id:
+        raise HTTPException(403, "The sender cannot confirm their own custody transfer")
+    if payload.decision == "accepted":
+        if sample.current_location and sample.current_location.casefold() != item.from_location.casefold():
+            raise HTTPException(409, "Sample location changed after dispatch; reconcile custody before accepting")
+        item.status = "accepted"
+        sample.current_location = item.to_location
+        event_type = "custody_transfer_accepted"
+        event_location = item.to_location
+    else:
+        item.status = "rejected"
+        event_type = "custody_transfer_rejected"
+        event_location = item.from_location
+    item.received_condition = payload.received_condition
+    item.decision_notes = payload.decision_notes
+    item.confirmed_at = datetime.now(timezone.utc)
+    db.add(SampleEvent(
+        sample_id=sample.id, event_type=event_type, location=event_location,
+        notes=f"Custody transfer #{item.id}: {item.status}; received condition: {payload.received_condition}; notes: {payload.decision_notes or ''}",
+        actor_user_id=actor.id,
+    ))
+    await write_audit(
+        db, actor_user_id=actor.id, action=f"sample.custody_transfer.{item.status}",
+        entity_type="sample", entity_id=str(sample.id),
+        details={"transfer_id": item.id, "decision": item.status, "received_condition": payload.received_condition, "decision_notes": payload.decision_notes, "current_location": sample.current_location},
+    )
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.get("/samples/{sample_id}/custody-transfers", response_model=list[SampleCustodyTransferView])
+async def list_sample_custody_transfers(
+    sample_id: int,
+    _: Annotated[User, Depends(require_permission("samples.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    if await db.get(Sample, sample_id) is None:
+        raise HTTPException(404, "Sample not found")
+    return list((await db.scalars(
+        select(SampleCustodyTransfer).where(SampleCustodyTransfer.sample_id == sample_id).order_by(SampleCustodyTransfer.created_at.desc(), SampleCustodyTransfer.id.desc())
     )).all())
 
 
