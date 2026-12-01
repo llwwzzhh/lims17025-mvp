@@ -93,7 +93,7 @@ async def create_laboratory_optocoupler_test(
     actor: Annotated[User, Depends(require_permission("laboratory.opto_tests.execute"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    sample = await db.get(Sample, payload.sample_id)
+    sample = await db.scalar(select(Sample).where(Sample.id == payload.sample_id).with_for_update())
     product = await db.get(ICProduct, payload.product_id)
     if sample is None or product is None:
         raise HTTPException(404, "Customer sample or laboratory product catalogue entry not found")
@@ -102,6 +102,8 @@ async def create_laboratory_optocoupler_test(
     contract = await db.get(Contract, sample.contract_id)
     if contract is None or contract.customer_id != sample.customer_id or contract.review_status != "accepted":
         raise HTTPException(409, "The customer contract must remain accepted for this sample")
+    if "opto" not in product.device_family.casefold():
+        raise HTTPException(422, "The selected product catalogue entry is not an optocoupler product")
     if sample.model.strip().casefold() not in {product.product_code.strip().casefold(), product.product_name.strip().casefold()}:
         raise HTTPException(422, "The selected laboratory product does not match the model declared on the customer sample")
     existing_unit = await db.scalar(select(LaboratoryOptocouplerTestRecord.id).where(
@@ -139,11 +141,20 @@ async def create_laboratory_optocoupler_test(
     if spec is None or spec.status != "approved":
         raise HTTPException(409, "An approved product specification revision is required")
     limit = spec.acceptance_limits.get(payload.parameter_code)
-    if limit is None:
-        raise HTTPException(422, "No approved acceptance limit exists for this parameter")
+    if not isinstance(limit, dict) or not isinstance(limit.get("unit"), str):
+        raise HTTPException(422, "No structured approved acceptance limit exists for this parameter")
     if payload.unit != limit["unit"]:
         raise HTTPException(422, "Measurement unit does not match the approved product specification")
     lower, upper = limit.get("lower"), limit.get("upper")
+    if lower is None and upper is None:
+        raise HTTPException(422, "Approved acceptance limit must define at least one numeric boundary")
+    for bound in (lower, upper):
+        if bound is not None and (isinstance(bound, bool) or not isinstance(bound, (int, float)) or not math.isfinite(bound)):
+            raise HTTPException(422, "Approved acceptance limits must be finite numeric values")
+    if lower is not None and upper is not None and lower > upper:
+        raise HTTPException(422, "Approved acceptance lower limit cannot exceed upper limit")
+    if spec.required_test_parameters and payload.parameter_code not in spec.required_test_parameters:
+        raise HTTPException(422, "The selected parameter is not included in the approved required test parameter list")
     verdict = "pass"
     if lower is not None and payload.measured_value < lower:
         verdict = "fail"
