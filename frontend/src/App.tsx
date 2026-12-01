@@ -1664,7 +1664,8 @@ type LabMethodOption = {id:number;document_code:string;title:string;current_vers
 type LabOptoSpecification = {specification_revision:string;status:string;acceptance_limits:Record<string,{lower?:number|null;upper?:number|null;unit:string}>;required_test_parameters:string[]};
 
 type LabOptoReport = {id:number;report_code:string;version:number;sample_id:number;status:string;content:Record<string,any>;created_by:number;technical_reviewed_by:number|null;approved_by:number|null;revision_reason:string|null;created_at:string};
-type LabOptoDelivery = {id:number;report_id:number;channel:string;recipient_name:string;recipient_email:string|null;delivered_at:string;evidence_reference:string;notes:string|null;delivered_by:number};
+type LabOptoDelivery = {id:number;report_id:number;channel:string;recipient_name:string;recipient_email:string|null;delivered_at:string;evidence_reference:string;notes:string|null;delivered_by:number;replaces_delivery_id?:number|null};
+type LabOptoNotice = {id:number;original_report_id:number;replacement_report_id:number;original_delivery_id:number;replacement_delivery_id:number;notice_type:string;channel:string;recipient_name:string;recipient_email:string|null;notified_at:string;evidence_reference:string;notes:string|null;notified_by:number};
 
 function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadReport,canCreateReport,canReviewReport,canApproveReport,canDeliverReport,canReadComplaints,canReviewCorrection}:{token:string;canExecute:boolean;userId:number;canReadReport:boolean;canCreateReport:boolean;canReviewReport:boolean;canApproveReport:boolean;canDeliverReport:boolean;canReadComplaints:boolean;canReviewCorrection:boolean}){
   const [samples,setSamples]=useState<LabSampleOption[]>([]);
@@ -1674,6 +1675,7 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
   const [records,setRecords]=useState<LaboratoryOptocouplerTestRecord[]>([]);
   const [reports,setReports]=useState<LabOptoReport[]>([]);
   const [deliveries,setDeliveries]=useState<Record<number,LabOptoDelivery[]>>({});
+  const [notices,setNotices]=useState<Record<number,LabOptoNotice[]>>({});
   const [corrections,setCorrections]=useState<LabOptoCorrection[]>([]);
   const [complaints,setComplaints]=useState<LaboratoryComplaint[]>([]);
   const [correctionForm,setCorrectionForm]=useState({reportId:'',complaintId:'',recordId:'',value:'',reason:'',evidenceReference:''});
@@ -1693,7 +1695,7 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
   const selectedLimit=spec?.acceptance_limits?.[parameter];
   const selectedMethod=methods.find(x=>String(x.id)===methodId);
   async function loadRecords(id:string){setRecords(id?await api<LaboratoryOptocouplerTestRecord[]>('/api/laboratory/optocoupler-tests?sample_id='+id,token):[]);}
-  async function loadReports(id:string){if(!canReadReport){setReports([]);setDeliveries({});setCorrections([]);return;}const items=id?await api<LabOptoReport[]>('/api/laboratory/optocoupler-tests/reports?sample_id='+id,token):[];setReports(items);const history:Record<number,LabOptoDelivery[]>={};const correctionRows:LabOptoCorrection[]=[];await Promise.all(items.map(async item=>{try{history[item.id]=await api<LabOptoDelivery[]>('/api/laboratory/optocoupler-tests/reports/'+item.id+'/deliveries',token);}catch{history[item.id]=[];}try{correctionRows.push(...await api<LabOptoCorrection[]>('/api/laboratory/optocoupler-tests/corrections?report_id='+item.id,token));}catch{}}));setDeliveries(history);setCorrections(correctionRows);}
+  async function loadReports(id:string){if(!canReadReport){setReports([]);setDeliveries({});setNotices({});setCorrections([]);return;}const items=id?await api<LabOptoReport[]>('/api/laboratory/optocoupler-tests/reports?sample_id='+id,token):[];setReports(items);const history:Record<number,LabOptoDelivery[]>={};const noticeHistory:Record<number,LabOptoNotice[]>={};const correctionRows:LabOptoCorrection[]=[];await Promise.all(items.map(async item=>{try{history[item.id]=await api<LabOptoDelivery[]>('/api/laboratory/optocoupler-tests/reports/'+item.id+'/deliveries',token);}catch{history[item.id]=[];}try{noticeHistory[item.id]=await api<LabOptoNotice[]>('/api/laboratory/optocoupler-tests/reports/'+item.id+'/supersession-notices',token);}catch{noticeHistory[item.id]=[];}try{correctionRows.push(...await api<LabOptoCorrection[]>('/api/laboratory/optocoupler-tests/corrections?report_id='+item.id,token));}catch{}}));setDeliveries(history);setNotices(noticeHistory);setCorrections(correctionRows);}
   async function downloadReportPdf(id:number,code:string,version:number){setBusy(true);setError('');try{const response=await fetch((import.meta.env.VITE_API_BASE??'')+'/api/laboratory/optocoupler-tests/reports/'+id+'/pdf',{headers:{Authorization:'Bearer '+token}});if(!response.ok){const body=await response.json().catch(()=>({}));throw new Error(body.detail??'下载报告 PDF 失败');}const blob=await response.blob();const url=URL.createObjectURL(blob);const anchor=document.createElement('a');anchor.href=url;anchor.download=code+'-v'+version+'.pdf';document.body.appendChild(anchor);anchor.click();anchor.remove();URL.revokeObjectURL(url);}catch(e){setError(e instanceof Error?e.message:'下载报告 PDF 失败');}finally{setBusy(false);}}
   async function loadSpec(id:string){
     setSpec(null);setParameter('CTR');
@@ -1779,17 +1781,29 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
         {report.status==='technically_reviewed' && canApproveReport && report.created_by!==userId && report.technical_reviewed_by!==userId && <button className="primary" disabled={busy} onClick={async()=>{if(!window.confirm('确认批准该客户样品检测报告？'))return;setBusy(true);setError('');try{await api<LabOptoReport>('/api/laboratory/optocoupler-tests/reports/'+report.id+'/approve',token,{method:'POST'});await loadReports(sampleId);}catch(e){setError(e instanceof Error?e.message:'批准报告失败');}finally{setBusy(false);}}}>批准正式报告</button>}
         {['approved','superseded'].includes(report.status) && canReadReport && <button className="secondary" disabled={busy} onClick={()=>void downloadReportPdf(report.id,report.report_code,report.version)}>下载正式 PDF</button>}
         {report.status==='approved' && canDeliverReport && <button className="primary" disabled={busy} onClick={async()=>{
-          const recipient=window.prompt('填写客户接收人/部门');if(!recipient?.trim())return;
-          const channel=window.prompt('交付方式：email / portal / physical','portal');if(!channel?.trim())return;
-          const email=channel.trim().toLowerCase()==='email'?window.prompt('填写接收邮箱'):null;
+          const priorDeliveries=report.supersedes_report_id?deliveries[report.supersedes_report_id]??[]:[];
+          let replacesDeliveryId:number|null=null;
+          if(report.supersedes_report_id){
+            if(!priorDeliveries.length){setError('旧报告没有交付记录，无法建立更正版交付关系');return;}
+            const choices=priorDeliveries.map(x=>'#'+x.id+' '+x.recipient_name+' '+(x.recipient_email??'')+' ['+x.channel+']').join('\n');
+            const chosen=window.prompt('输入本次要替代的旧版交付记录 ID：\n'+choices,String(priorDeliveries[0].id));
+            if(!chosen?.trim())return;
+            replacesDeliveryId=Number(chosen);
+            if(!priorDeliveries.some(x=>x.id===replacesDeliveryId)){setError('所选旧版交付记录不属于该报告');return;}
+          }
+          const prior=priorDeliveries.find(x=>x.id===replacesDeliveryId);
+          const recipient=prior?.recipient_name??window.prompt('填写客户接收人/部门');
+          if(!recipient?.trim())return;
+          const channel=window.prompt('交付方式：email / portal / physical',prior?.channel??'portal');if(!channel?.trim())return;
+          const email=channel.trim().toLowerCase()==='email'?(prior?.recipient_email??window.prompt('填写接收邮箱')):prior?.recipient_email??null;
           if(channel.trim().toLowerCase()==='email'&&!email?.trim())return;
           const evidence=window.prompt('填写交付凭证编号或可追溯位置（必填）');if(!evidence?.trim())return;
           const notes=window.prompt('交付备注（可选）')??'';
           setBusy(true);setError('');
-          try{await api<LabOptoDelivery>('/api/laboratory/optocoupler-tests/reports/'+report.id+'/deliveries',token,{method:'POST',body:JSON.stringify({recipient_name:recipient.trim(),channel:channel.trim().toLowerCase(),recipient_email:email?.trim()||null,evidence_reference:evidence.trim(),notes:notes.trim()||null})});await loadReports(sampleId);}
+          try{await api<LabOptoDelivery>('/api/laboratory/optocoupler-tests/reports/'+report.id+'/deliveries',token,{method:'POST',body:JSON.stringify({recipient_name:recipient.trim(),channel:channel.trim().toLowerCase(),recipient_email:email?.trim()||null,evidence_reference:evidence.trim(),notes:notes.trim()||null,replaces_delivery_id:replacesDeliveryId})});await loadReports(sampleId);}
           catch(e){setError(e instanceof Error?e.message:'登记报告交付失败');}
           finally{setBusy(false);}
-        }}>登记客户交付</button>}
+        }}>{report.supersedes_report_id?'登记更正报告交付':'登记客户交付'}</button>}
 
 
       </div>)}
@@ -1797,6 +1811,33 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
         <h3>{report.report_code} v{report.version} · 客户交付记录</h3>
         <DataTable columns={['交付时间','方式','接收人','邮箱','凭证/位置','登记人']} rows={(deliveries[report.id]??[]).map(item=>[new Date(item.delivered_at).toLocaleString(),({email:'邮件',portal:'客户门户',physical:'纸质/现场'} as Record<string,string>)[item.channel]??item.channel,item.recipient_name,item.recipient_email??'—',item.evidence_reference,String(item.delivered_by)])} empty="暂无交付记录"/>
       </div>)}
+      {reports.filter(report=>report.status==='superseded'&&(deliveries[report.id]??[]).length>0).map(original=>{
+        const replacement=reports.find(x=>x.supersedes_report_id===original.id&&x.status==='approved');
+        return <div className="wide panel" key={'notice-'+original.id}>
+          <h3>{original.report_code} v{original.version} · 客户旧报告替代通知</h3>
+          {replacement&&<p className="muted">替代版本：{replacement.report_code} v{replacement.version}。每位旧版接收人需先收到新版本，再单独登记旧版替代通知。</p>}
+          <DataTable columns={['旧版交付 ID','客户接收人','新版本交付 ID','通知状态','通知凭证']} rows={(deliveries[original.id]??[]).map(old=>{
+            const notice=(notices[original.id]??[]).find(x=>x.original_delivery_id===old.id);
+            const next=(replacement?deliveries[replacement.id]??[]:[]).find(x=>x.replaces_delivery_id===old.id);
+            return [String(old.id),old.recipient_name,next?String(next.id):'尚未交付',notice?'已通知':'待通知',notice?.evidence_reference??'—'];
+          })} empty="暂无旧版接收人"/>
+          {(deliveries[original.id]??[]).map(old=>{
+            const notice=(notices[original.id]??[]).find(x=>x.original_delivery_id===old.id);
+            const next=(replacement?deliveries[replacement.id]??[]:[]).find(x=>x.replaces_delivery_id===old.id);
+            if(!replacement||!next||notice||!canDeliverReport)return null;
+            return <button className="secondary" key={'notify-'+old.id} disabled={busy} onClick={async()=>{
+              const channel=window.prompt('旧版替代/召回通知渠道：email / portal / physical',old.channel);if(!channel?.trim())return;
+              const evidence=window.prompt('客户已收到替代/召回通知的凭证编号或可追溯位置');if(!evidence?.trim())return;
+              const notes=window.prompt('通知备注（可选）')??'';
+              setBusy(true);setError('');
+              try{await api<LabOptoNotice>('/api/laboratory/optocoupler-tests/reports/'+original.id+'/supersession-notices',token,{method:'POST',body:JSON.stringify({replacement_report_id:replacement.id,original_delivery_id:old.id,channel:channel.trim().toLowerCase(),evidence_reference:evidence.trim(),notes:notes.trim()||null})});await loadReports(sampleId);}
+              catch(e){setError(e instanceof Error?e.message:'登记客户旧报告替代通知失败');}
+              finally{setBusy(false);}
+            }}>登记通知：旧版交付 #{old.id}</button>;
+          })}
+        </div>;
+      })}
+
       <section className="wide panel">
         <div className="panel-head"><div><h3>报告数据更正与版本替代</h3><p>必须先完成客户异议调查和独立回复审核；更正原始检测记录不覆盖历史数据。</p></div></div>
         {canCreateReport&&<form className="form-grid" onSubmit={async event=>{
