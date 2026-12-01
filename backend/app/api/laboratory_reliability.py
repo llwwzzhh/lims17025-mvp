@@ -150,6 +150,20 @@ class ReliabilityObservationCorrectionDecision(BaseModel):
         return value
 
 
+class ReliabilityCorrectionImpactAssessment(BaseModel):
+    decision: str = Field(pattern="^(no_additional_nc|existing_nc_sufficient|follow_up_required|new_nc_required)$")
+    notes: str = Field(min_length=10, max_length=4000)
+    evidence_reference: str = Field(min_length=3, max_length=1000)
+
+    @field_validator("notes", "evidence_reference")
+    @classmethod
+    def clean_impact_assessment_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("影响评估说明和证据引用不能为空")
+        return value
+
+
 class ReliabilityReportDecision(BaseModel):
     decision: str
     notes: str = Field(min_length=3, max_length=2000)
@@ -589,19 +603,67 @@ async def get_laboratory_reliability_schedule(
     }
 
 
-async def _record_failure_nonconformity(db: AsyncSession, study: LaboratoryReliabilityStudy, observation: LaboratoryReliabilityObservation, actor: User):
+async def _find_reliability_observation_nonconformity(
+    db: AsyncSession,
+    observation: LaboratoryReliabilityObservation,
+) -> Nonconformity | None:
+    nc = await db.scalar(select(Nonconformity).where(
+        Nonconformity.laboratory_reliability_observation_id == observation.id
+    ).with_for_update())
+    if nc is not None:
+        return nc
+    # Backfill the deterministic key used by earlier releases, which created an NC
+    # but did not persist a foreign-key link to the independent-lab observation.
+    legacy_code = f"LAB-REL-NC-{observation.id:08d}"
+    nc = await db.scalar(select(Nonconformity).where(Nonconformity.nc_code == legacy_code).with_for_update())
+    if nc is not None:
+        nc.laboratory_reliability_observation_id = observation.id
+        await db.flush()
+        return nc
+    return None
+
+
+async def _get_or_create_reliability_observation_nonconformity(
+    db: AsyncSession,
+    study: LaboratoryReliabilityStudy,
+    observation: LaboratoryReliabilityObservation,
+    actor: User,
+    *,
+    source: str = "laboratory_reliability_observation",
+    detail: str | None = None,
+) -> Nonconformity:
+    existing = await _find_reliability_observation_nonconformity(db, observation)
+    if existing is not None:
+        return existing
+    description = (
+        f"独立实验室可靠性试验观察记录 #{observation.id}，单颗样品 {observation.unit_identifier}，"
+        f"时间点 {observation.observation_time_hours} h。客户样品 ID={study.sample_id}，"
+        f"试验类型={study.test_type}，标准={study.test_standard}，原始观察判定={observation.result}，"
+        f"测量数据={observation.measurements}。请按实验室不符合工作流程评估影响并处置。"
+    )
+    if detail:
+        description += f" 关联更正/评估：{detail}"
     nc = Nonconformity(
         nc_code=f"LAB-REL-NC-{observation.id:08d}",
-        title=f"客户样品可靠性试验不合格：{study.study_number}/{observation.unit_identifier}",
-        description=f"独立实验室可靠性试验观察记录 #{observation.id} 判定 FAIL。客户样品 ID={study.sample_id}，试验类型={study.test_type}，标准={study.test_standard}，观察时间={observation.observation_time_hours} h，数据={observation.measurements}。请按实验室不符合工作流程评估影响并处置。",
-        source="laboratory_reliability_observation",
+        title=f"客户样品可靠性试验不符合项：{study.study_number}/{observation.unit_identifier}",
+        description=description,
+        source=source,
         sample_id=study.sample_id,
+        laboratory_reliability_observation_id=observation.id,
         created_by=actor.id,
     )
     db.add(nc)
     await db.flush()
-    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.nonconformity.create", entity_type="nonconformity", entity_id=str(nc.id), details={"observation_id": observation.id, "study_id": study.id, "nc_code": nc.nc_code})
+    await write_audit(
+        db, actor_user_id=actor.id, action="laboratory.reliability.nonconformity.create",
+        entity_type="nonconformity", entity_id=str(nc.id),
+        details={"observation_id": observation.id, "study_id": study.id, "nc_code": nc.nc_code, "source": source, "detail": detail},
+    )
     return nc
+
+
+async def _record_failure_nonconformity(db: AsyncSession, study: LaboratoryReliabilityStudy, observation: LaboratoryReliabilityObservation, actor: User):
+    return await _get_or_create_reliability_observation_nonconformity(db, study, observation, actor)
 
 
 @router.post("/studies/{study_id}/observations", status_code=201)
@@ -837,6 +899,23 @@ def _correction_field_value(observation: dict[str, Any], field_name: str) -> Any
     raise HTTPException(422, "仅允许更正 result、notes 或 measurements.<单层字段>")
 
 
+def _initial_correction_impact_status(field_name: str) -> str:
+    # A note-only change does not change the technical conformity decision.
+    return "not_required" if field_name == "notes" else "pending_assessment"
+
+
+def _validate_correction_impact_decision(*, decision: str, has_nonconformity: bool) -> None:
+    allowed = {"no_additional_nc", "existing_nc_sufficient", "follow_up_required", "new_nc_required"}
+    if decision not in allowed:
+        raise HTTPException(422, "无效的更正影响评估结论")
+    if decision == "no_additional_nc" and has_nonconformity:
+        raise HTTPException(409, "已关联不符合项，不能选择无需新增不符合项；请评估现有不符合项或后续跟进")
+    if decision in {"existing_nc_sufficient", "follow_up_required"} and not has_nonconformity:
+        raise HTTPException(409, "当前没有关联不符合项，请选择无需新增或新建不符合项")
+    if decision == "new_nc_required" and has_nonconformity:
+        raise HTTPException(409, "该观察记录已关联不符合项，不得重复新建")
+
+
 def _apply_approved_reliability_corrections(
     original_content: dict[str, Any],
     corrections: list[LaboratoryReliabilityObservationCorrection],
@@ -877,6 +956,13 @@ def _apply_approved_reliability_corrections(
             "requested_by": correction.requested_by,
             "reviewed_by": correction.reviewed_by,
             "approved_by": correction.approved_by,
+            "nonconformity_id": correction.nonconformity_id,
+            "impact_assessment_status": correction.impact_assessment_status,
+            "impact_assessment_decision": correction.impact_assessment_decision,
+            "impact_assessment_notes": correction.impact_assessment_notes,
+            "impact_assessment_evidence_reference": correction.impact_assessment_evidence_reference,
+            "impact_assessed_by": correction.impact_assessed_by,
+            "impact_assessed_at": correction.impact_assessed_at.isoformat() if correction.impact_assessed_at else None,
         })
     content["pass_count"] = sum(row.get("result") == "pass" for row in observations.values())
     content["fail_count"] = sum(row.get("result") == "fail" for row in observations.values())
@@ -903,7 +989,14 @@ def _reliability_observation_correction_view(row: LaboratoryReliabilityObservati
         "requested_by": row.requested_by, "requested_at": row.requested_at,
         "reviewed_by": row.reviewed_by, "reviewed_at": row.reviewed_at,
         "review_notes": row.review_notes, "approved_by": row.approved_by,
-        "approved_at": row.approved_at, "approval_notes": row.approval_notes, "created_at": row.created_at,
+        "approved_at": row.approved_at, "approval_notes": row.approval_notes,
+        "nonconformity_id": row.nonconformity_id,
+        "impact_assessment_status": row.impact_assessment_status,
+        "impact_assessment_decision": row.impact_assessment_decision,
+        "impact_assessment_notes": row.impact_assessment_notes,
+        "impact_assessment_evidence_reference": row.impact_assessment_evidence_reference,
+        "impact_assessed_by": row.impact_assessed_by, "impact_assessed_at": row.impact_assessed_at,
+        "created_at": row.created_at,
     }
 
 
@@ -1059,6 +1152,16 @@ async def create_reliability_report_revision(
         LaboratoryReliabilityObservationCorrection.report_id == original.id,
         LaboratoryReliabilityObservationCorrection.status == "approved",
     ).order_by(LaboratoryReliabilityObservationCorrection.id))).all())
+    resolved_impact_states = {
+        "not_required", "assessed_no_additional_nc", "assessed_existing_nc",
+        "follow_up_required", "nc_created",
+    }
+    unassessed = [
+        row.id for row in approved_corrections
+        if row.impact_assessment_status not in resolved_impact_states
+    ]
+    if unassessed:
+        raise HTTPException(409, f"以下已批准数据更正尚未完成影响评估，暂不能形成修订报告：{unassessed}")
     content = _apply_approved_reliability_corrections(original.content, approved_corrections, original, payload.reason, datetime.now(timezone.utc))
     revised_canonical = json.dumps(content, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     revised = LaboratoryReliabilityReport(
@@ -1211,11 +1314,111 @@ async def approve_reliability_observation_correction(
     snapshot_observation = next((row for row in report.content.get("observations", []) if row.get("id") == correction.observation_id), None)
     if snapshot_observation is None or _correction_field_value(snapshot_observation, correction.field_name) != correction.original_value:
         raise HTTPException(409, "更正原值已与报告快照不一致，不能批准")
+    source_observation = await db.get(LaboratoryReliabilityObservation, correction.observation_id)
+    if source_observation is None or source_observation.study_id != report.study_id:
+        raise HTTPException(409, "更正所引用的原始观察记录已不存在或不属于该试验")
+    source_values = {
+        "result": source_observation.result,
+        "notes": source_observation.notes,
+        "measurements": source_observation.measurements or {},
+    }
+    if _correction_field_value(source_values, correction.field_name) != correction.original_value:
+        raise HTTPException(409, "更正原值与不可变原始观察记录不一致，不能批准")
+    study = await db.get(LaboratoryReliabilityStudy, source_observation.study_id)
+    if study is None:
+        raise HTTPException(409, "可靠性试验记录不存在，不能评估更正影响")
+    if correction.field_name == "result" and correction.proposed_value == "fail":
+        nc = await _get_or_create_reliability_observation_nonconformity(
+            db, study, source_observation, actor,
+            source="laboratory_reliability_observation_correction",
+            detail=f"更正申请 #{correction.id} 将报告判定从 {correction.original_value} 更正为 fail；证据：{correction.evidence_reference}",
+        )
+        correction.nonconformity_id = nc.id
+    elif correction.field_name != "notes":
+        linked_nc = await _find_reliability_observation_nonconformity(db, source_observation)
+        correction.nonconformity_id = linked_nc.id if linked_nc else None
+    correction.impact_assessment_status = _initial_correction_impact_status(correction.field_name)
     correction.status = "approved"
     correction.approved_by = actor.id
     correction.approved_at = datetime.now(timezone.utc)
     correction.approval_notes = payload.notes
-    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.observation_correction.approve", entity_type="laboratory_reliability_observation_correction", entity_id=str(correction.id), details={"report_id": report.id, "observation_id": correction.observation_id, "field_name": correction.field_name, "evidence_reference": correction.evidence_reference})
+    await write_audit(
+        db, actor_user_id=actor.id, action="laboratory.reliability.observation_correction.approve",
+        entity_type="laboratory_reliability_observation_correction", entity_id=str(correction.id),
+        details={
+            "report_id": report.id, "observation_id": correction.observation_id,
+            "field_name": correction.field_name, "evidence_reference": correction.evidence_reference,
+            "impact_assessment_status": correction.impact_assessment_status,
+            "nonconformity_id": correction.nonconformity_id,
+        },
+    )
+    await db.commit()
+    await db.refresh(correction)
+    return _reliability_observation_correction_view(correction)
+
+
+@router.post("/corrections/{correction_id}/impact-assessment")
+async def assess_reliability_correction_impact(
+    correction_id: int,
+    payload: ReliabilityCorrectionImpactAssessment,
+    actor: Annotated[User, Depends(require_permission("nonconformities.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    correction = await db.scalar(select(LaboratoryReliabilityObservationCorrection).where(
+        LaboratoryReliabilityObservationCorrection.id == correction_id
+    ).with_for_update())
+    if correction is None:
+        raise HTTPException(404, "数据更正申请不存在")
+    if correction.status != "approved":
+        raise HTTPException(409, "只有已独立批准的数据更正才可进行影响评估")
+    if correction.impact_assessment_status != "pending_assessment":
+        raise HTTPException(409, "该更正不处于待影响评估状态")
+    if actor.id in {correction.requested_by, correction.reviewed_by, correction.approved_by}:
+        raise HTTPException(403, "更正申请人、技术审核人和批准人不得执行更正影响评估")
+    observation = await db.get(LaboratoryReliabilityObservation, correction.observation_id)
+    report = await db.get(LaboratoryReliabilityReport, correction.report_id)
+    if observation is None or report is None:
+        raise HTTPException(409, "原始观察记录或报告已不存在")
+    study = await db.get(LaboratoryReliabilityStudy, observation.study_id)
+    if study is None or study.id != report.study_id:
+        raise HTTPException(409, "观察记录与报告不属于同一可靠性试验")
+    linked_nc = await _find_reliability_observation_nonconformity(db, observation)
+    _validate_correction_impact_decision(
+        decision=payload.decision,
+        has_nonconformity=linked_nc is not None,
+    )
+    if payload.decision == "existing_nc_sufficient" and linked_nc.status == "closed":
+        raise HTTPException(409, "关联不符合项已关闭；请提交后续跟进评估，不得将已关闭记录直接视为当前风险已解决")
+    if payload.decision == "new_nc_required":
+        linked_nc = await _get_or_create_reliability_observation_nonconformity(
+            db, study, observation, actor,
+            source="laboratory_reliability_correction_impact",
+            detail=f"更正申请 #{correction.id} 的影响评估要求另行启动不符合项；结论：{payload.notes}；证据：{payload.evidence_reference}",
+        )
+        correction.nonconformity_id = linked_nc.id
+    elif linked_nc is not None:
+        correction.nonconformity_id = linked_nc.id
+    status_by_decision = {
+        "no_additional_nc": "assessed_no_additional_nc",
+        "existing_nc_sufficient": "assessed_existing_nc",
+        "follow_up_required": "follow_up_required",
+        "new_nc_required": "nc_created",
+    }
+    correction.impact_assessment_status = status_by_decision[payload.decision]
+    correction.impact_assessment_decision = payload.decision
+    correction.impact_assessment_notes = payload.notes
+    correction.impact_assessment_evidence_reference = payload.evidence_reference
+    correction.impact_assessed_by = actor.id
+    correction.impact_assessed_at = datetime.now(timezone.utc)
+    await write_audit(
+        db, actor_user_id=actor.id, action="laboratory.reliability.observation_correction.impact_assess",
+        entity_type="laboratory_reliability_observation_correction", entity_id=str(correction.id),
+        details={
+            "decision": payload.decision, "nonconformity_id": correction.nonconformity_id,
+            "notes": payload.notes, "evidence_reference": payload.evidence_reference,
+            "source_observation_unchanged": True,
+        },
+    )
     await db.commit()
     await db.refresh(correction)
     return _reliability_observation_correction_view(correction)
