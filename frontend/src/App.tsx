@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api, type Contract, type Customer, type Equipment, type Nonconformity, type RawData, type Report, type Sample, type Task, type Template, type User, label } from './api';
 
-type Section = 'overview' | 'customers' | 'contracts' | 'samples' | 'tasks' | 'equipment' | 'reports' | 'quality' | 'impartiality' | 'optocouplers';
+type Section = 'overview' | 'customers' | 'contracts' | 'samples' | 'tasks' | 'equipment' | 'reports' | 'quality' | 'impartiality' | 'confidentiality' | 'optocouplers';
 type LoginResponse = { access_token: string; token_type: string };
 
 const sections: { key: Section; title: string; permission?: string }[] = [
@@ -14,6 +14,7 @@ const sections: { key: Section; title: string; permission?: string }[] = [
   { key: 'reports', title: '报告', permission: 'reports.read' },
   { key: 'quality', title: '质量管理', permission: 'nonconformities.read' },
   { key: 'impartiality', title: '公正性风险', permission: 'laboratory.impartiality.read' },
+  { key: 'confidentiality', title: '保密管理', permission: 'laboratory.confidentiality.read' },
   { key: 'optocouplers', title: '光耦检测', permission: 'ic.read' },
 ];
 
@@ -118,6 +119,7 @@ function App() {
         {section === 'equipment' && <DataTable columns={['设备编号', '设备名称', '状态', '校准到期']} rows={equipment.map(x => [x.equipment_code, x.name, label(x.status), x.calibration_due_at ? new Date(x.calibration_due_at).toLocaleDateString() : '未设置'])} empty="暂无设备" />}
         {section === 'reports' && <DataTable columns={['报告编号', '任务 ID', '版本', '状态', '创建时间']} rows={reports.map(x => [x.report_code, String(x.task_id), `v${x.version}`, label(x.status), new Date(x.created_at).toLocaleDateString()])} empty="暂无报告" />}
         {section === 'impartiality' && <ImpartialityWorkspace token={token} canManage={can('laboratory.impartiality.manage')} canReview={can('laboratory.impartiality.review')} />}
+        {section === 'confidentiality' && <ConfidentialityWorkspace token={token} canManage={can('laboratory.confidentiality.manage')} canReview={can('laboratory.confidentiality.review')} />}
         {section === 'optocouplers' && <OptocouplerWorkspace token={token} canManage={can('ic.manage')} canExecute={can('ic.execute')} canApproveSpec={can('ic.specifications.approve')} canManageQuality={can('nonconformities.manage')} canCreateReport={can('reports.create')} canReviewReport={can('reports.review')} canApproveReport={can('reports.approve')} />}
         {section === 'quality' && <div className="dashboard-grid">
           <article className="panel">
@@ -1001,6 +1003,90 @@ function ImpartialityWorkspace({ token, canManage, canReview }: { token: string;
         <button className="primary" type="submit" disabled={!canReview || busy}>提交独立评审</button>
       </form>
     </article>}
+  </div>;
+}
+
+type ConfidentialityRow = {
+  id: number; record_code: string; record_type: string; subject_name: string;
+  subject_reference: string | null; information_scope: string; purpose_or_legal_basis: string | null;
+  evidence_reference: string; effective_at: string; expires_at: string | null;
+  status: string; created_by: number; approved_by: number | null; approved_at: string | null;
+  review_notes: string | null; created_at: string;
+};
+
+function ConfidentialityWorkspace({ token, canManage, canReview }: { token: string; canManage: boolean; canReview: boolean }) {
+  const [items, setItems] = useState<ConfidentialityRow[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [form, setForm] = useState({
+    record_code: '', record_type: 'personnel_undertaking', subject_name: '',
+    subject_reference: '', information_scope: '', purpose_or_legal_basis: '',
+    evidence_reference: '', effective_at: new Date().toISOString().slice(0,16), expires_at: '',
+  });
+  async function load() {
+    try { setItems(await api<ConfidentialityRow[]>('/api/laboratory/confidentiality-records', token)); }
+    catch (e) { setError(e instanceof Error ? e.message : '无法加载保密记录'); }
+  }
+  useEffect(() => { void load(); }, [token]);
+  async function createRecord(event: React.FormEvent) {
+    event.preventDefault(); setBusy(true); setError('');
+    try {
+      await api<ConfidentialityRow>('/api/laboratory/confidentiality-records', token, {
+        method: 'POST',
+        body: JSON.stringify({
+          ...form,
+          effective_at: new Date(form.effective_at).toISOString(),
+          expires_at: form.expires_at ? new Date(form.expires_at).toISOString() : null,
+          subject_reference: form.subject_reference || null,
+          purpose_or_legal_basis: form.purpose_or_legal_basis || null,
+        }),
+      });
+      setForm({record_code:'',record_type:'personnel_undertaking',subject_name:'',subject_reference:'',information_scope:'',purpose_or_legal_basis:'',evidence_reference:'',effective_at:new Date().toISOString().slice(0,16),expires_at:''});
+      await load();
+    } catch (e) { setError(e instanceof Error ? e.message : '创建保密记录失败'); }
+    finally { setBusy(false); }
+  }
+  async function reviewRecord(item: ConfidentialityRow, decision: 'approved'|'rejected') {
+    const notes = window.prompt(decision==='approved'?'填写批准依据':'填写拒绝原因');
+    if (!notes?.trim()) return;
+    setBusy(true); setError('');
+    try {
+      await api<ConfidentialityRow>(`/api/laboratory/confidentiality-records/${item.id}/review`,token,{
+        method:'POST',body:JSON.stringify({decision,review_notes:notes.trim()}),
+      });
+      await load();
+    } catch(e) { setError(e instanceof Error ? e.message : '保密记录评审失败'); }
+    finally { setBusy(false); }
+  }
+  return <div className="dashboard-grid">
+    {error && <div className="error-banner" role="alert">{error}<button onClick={()=>setError('')}>关闭</button></div>}
+    <article className="panel opto-form">
+      <h2>保密承诺与信息披露授权</h2>
+      <p className="muted">登记人员保密承诺、客户保密约定和经授权的信息披露。请关联已签署文件或正式授权文件的受控编号；此处只登记证据索引，不上传或展示客户机密内容。</p>
+      <form className="form-grid" onSubmit={createRecord}>
+        <label>记录编号<input required value={form.record_code} onChange={e=>setForm({...form,record_code:e.target.value})} placeholder="CONF-2026-001"/></label>
+        <label>记录类型<select value={form.record_type} onChange={e=>setForm({...form,record_type:e.target.value})}><option value="personnel_undertaking">人员保密承诺</option><option value="customer_confidentiality_agreement">客户保密约定</option><option value="authorized_disclosure">授权信息披露</option></select></label>
+        <label>承诺人 / 客户 / 接收方<input required value={form.subject_name} onChange={e=>setForm({...form,subject_name:e.target.value})}/></label>
+        <label>关联编号（可选）<input value={form.subject_reference} onChange={e=>setForm({...form,subject_reference:e.target.value})}/></label>
+        <label className="wide">保密信息范围<textarea required rows={3} value={form.information_scope} onChange={e=>setForm({...form,information_scope:e.target.value})}/></label>
+        <label className="wide">披露目的 / 法律依据（授权披露必填）<textarea rows={2} value={form.purpose_or_legal_basis} onChange={e=>setForm({...form,purpose_or_legal_basis:e.target.value})}/></label>
+        <label>签署 / 授权证据编号<input required value={form.evidence_reference} onChange={e=>setForm({...form,evidence_reference:e.target.value})}/></label>
+        <label>生效时间<input type="datetime-local" required value={form.effective_at} onChange={e=>setForm({...form,effective_at:e.target.value})}/></label>
+        <label>到期时间（可选）<input type="datetime-local" value={form.expires_at} onChange={e=>setForm({...form,expires_at:e.target.value})}/></label>
+        <button className="primary" type="submit" disabled={!canManage || busy}>登记保密记录</button>
+      </form>
+      {!canManage && <p className="muted">当前账号没有保密记录登记权限。</p>}
+    </article>
+    <article className="panel">
+      <div className="panel-head"><div><h2>保密记录台账</h2><p>人员承诺、客户约定、授权披露及独立审批</p></div><button className="secondary" onClick={()=>void load()}>刷新</button></div>
+      <DataTable columns={['编号','类型','主体','信息范围','证据编号','状态','审批人']} rows={items.map(x=>[
+        x.record_code,label(x.record_type),x.subject_name,x.information_scope,x.evidence_reference,label(x.status),x.approved_by?String(x.approved_by):'—'
+      ])} empty="暂无保密记录"/>
+      {items.filter(x=>x.status==='draft').map(x=><div className="form-actions" key={x.id}>
+        <span><b>{x.record_code}</b> · {x.subject_name}</span>
+        {canReview && <><button className="secondary" disabled={busy} onClick={()=>reviewRecord(x,'approved')}>独立批准</button><button disabled={busy} onClick={()=>reviewRecord(x,'rejected')}>退回</button></>}
+      </div>)}
+    </article>
   </div>;
 }
 
