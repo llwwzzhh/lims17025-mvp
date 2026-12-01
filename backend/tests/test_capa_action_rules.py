@@ -4,7 +4,8 @@ import unittest
 from fastapi import HTTPException
 
 from app.api.quality import (
-    _check_capa_approval,\n    _check_capa_closure,
+    _check_capa_approval,
+    _check_capa_closure,
     _check_capa_implementation,
     _check_capa_verification,
 )
