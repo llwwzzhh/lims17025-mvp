@@ -316,7 +316,7 @@ function App() {
           <article className="panel wide"><div className="panel-head"><div><h2>CAPA 逾期跟踪与期限变更审批</h2><p>只统计已批准或已实施且超过当前批准期限的措施；延期必须有理由、证据并经独立人员批准</p></div></div>
             <div className="panel">
               <div className="panel-head"><div><h3>我的 CAPA 期限提醒</h3><p>责任人和提出人收到站内提醒；未读提醒可在此确认</p></div><button className="secondary" disabled={busy || !can('nonconformities.manage')} onClick={()=>void generateCapaReminders()}>立即扫描并生成提醒</button></div>
-              <DataTable columns={['CAPA','提醒级别','提醒内容','生成时间','状态','操作']} rows={capaReminders.map(x=>[x.action_id,({due_soon:'提前3天',due_today:'今日到期',overdue:'已逾期'} as Record<string,string>)[x.reminder_type] ?? x.reminder_type,x.message,new Date(x.created_at).toLocaleString(),x.read_at?'已读':'未读',x.read_at?'—':<button className="secondary" disabled={busy} onClick={()=>void markCapaReminderRead(x.id)}>标记已读</button>])} empty="暂无 CAPA 期限提醒"/>
+              <DataTable columns={['CAPA','提醒级别','提醒内容','生成时间','状态','操作']} rows={capaReminders.map(x=>[x.action_id,({due_soon:'提前3天',due_today:'今日到期',overdue:'已逾期',overdue_escalated:'逾期升级（质量负责人）'} as Record<string,string>)[x.reminder_type] ?? x.reminder_type,x.message,new Date(x.created_at).toLocaleString(),x.read_at?'已读':'未读',x.read_at?'—':<button className="secondary" disabled={busy} onClick={()=>void markCapaReminderRead(x.id)}>标记已读</button>])} empty="暂无 CAPA 期限提醒"/>
             </div>
             <DataTable columns={['CAPA编号','不符合项','责任人','当前期限','状态']} rows={overdueCapa.map(x=>[x.id,x.nonconformity_id,x.owner_id,new Date(x.due_at).toLocaleString(),x.status])} empty="当前没有逾期 CAPA" />
             <div className="form-grid">
