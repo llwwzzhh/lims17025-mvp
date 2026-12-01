@@ -12,7 +12,7 @@ def upgrade():
   sa.Column("minimum_value",sa.Float()),sa.Column("maximum_value",sa.Float()),sa.Column("effective_from",sa.DateTime(timezone=True),nullable=False),
   sa.Column("effective_until",sa.DateTime(timezone=True)),sa.Column("method_reference",sa.Text(),nullable=False),sa.Column("status",sa.String(24),nullable=False),
   sa.Column("created_by",sa.Integer(),sa.ForeignKey("users.id",ondelete="RESTRICT"),nullable=False),sa.Column("reviewed_by",sa.Integer(),sa.ForeignKey("users.id",ondelete="RESTRICT")),
-  sa.Column("reviewed_at",sa.DateTime(timezone=True)),sa.Column("created_at",sa.DateTime(timezone=True),nullable=False))
+  sa.Column("reviewed_at",sa.DateTime(timezone=True)),sa.Column("review_conclusion",sa.Text()),sa.Column("created_at",sa.DateTime(timezone=True),nullable=False))
  for name,col in [("limit_code","limit_code"),("location","location"),("parameter","parameter"),("status","status")]:
   op.create_index(f"ix_environmental_condition_limits_{name}","environmental_condition_limits",[col])
  op.create_table("environmental_condition_readings",
