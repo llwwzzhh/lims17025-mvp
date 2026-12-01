@@ -126,6 +126,7 @@ class LaboratoryOptocouplerTestRecord(Base):
     raw_readings: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     import_batch_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_optocoupler_import_batches.id"), index=True)
     source_file_row: Mapped[int | None] = mapped_column(Integer)
+    measurement_time_basis: Mapped[str] = mapped_column(String(30), default="manual_entry", nullable=False)
     unit: Mapped[str] = mapped_column(String(30))
     lower_limit: Mapped[float | None] = mapped_column(Float)
     upper_limit: Mapped[float | None] = mapped_column(Float)
