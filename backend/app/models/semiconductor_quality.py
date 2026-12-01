@@ -121,3 +121,19 @@ class ICFailureAnalysisEvent(Base):
     event_data: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     actor_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ICFailureAnalysisEvidence(Base):
+    """Immutable links from an FA case to controlled source records."""
+    __tablename__ = "ic_failure_analysis_evidence"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    case_id: Mapped[int] = mapped_column(ForeignKey("ic_failure_analysis_cases.id", ondelete="CASCADE"), index=True)
+    document_version_id: Mapped[int | None] = mapped_column(ForeignKey("document_versions.id"), index=True)
+    raw_data_record_id: Mapped[int | None] = mapped_column(ForeignKey("raw_data_records.id"), index=True)
+    reliability_observation_id: Mapped[int | None] = mapped_column(ForeignKey("ic_reliability_observations.id"), index=True)
+    electrical_measurement_id: Mapped[int | None] = mapped_column(ForeignKey("ic_electrical_measurements.id"), index=True)
+    package_inspection_id: Mapped[int | None] = mapped_column(ForeignKey("ic_package_inspections.id"), index=True)
+    description: Mapped[str] = mapped_column(String(500))
+    linked_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    linked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
