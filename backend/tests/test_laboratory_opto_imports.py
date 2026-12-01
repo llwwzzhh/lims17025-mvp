@@ -12,6 +12,7 @@ from app.api.laboratory_opto_imports import (
     _normalize_source_verdict,
     _read_export_file,
     _validate_import_rows,
+    _validate_template_mapping,
 )
 
 
@@ -77,6 +78,17 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
     def test_non_finite_test_conditions_are_rejected(self):
         with self.assertRaises(ValueError):
             _parse_conditions({"ambient_temperature_c": float("nan")}, {})
+
+    def test_template_mapping_requires_all_mandatory_columns(self):
+        mapping = {"unit_identifier": "序列号", "parameter_code": "项目", "measured_value": "结果", "unit": "单位"}
+        self.assertEqual(_validate_template_mapping(mapping, "xlsx"), mapping)
+        with self.assertRaises(ValueError):
+            _validate_template_mapping({"unit_identifier": "序列号"}, "xlsx")
+
+    def test_template_mapping_rejects_duplicate_source_headers(self):
+        mapping = {"unit_identifier": "序列号", "parameter_code": "序列号", "measured_value": "结果", "unit": "单位"}
+        with self.assertRaises(ValueError):
+            _validate_template_mapping(mapping, "csv")
 
     def test_source_verdict_normalization(self):
         self.assertEqual(_normalize_source_verdict("PASS"), "pass")
