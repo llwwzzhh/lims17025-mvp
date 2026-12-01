@@ -301,3 +301,18 @@ class CAPAEvidenceLinkView(ORMModel):
     size_bytes: int
     sha256: str
     evidence_type: str
+
+
+class CAPAReminderView(ORMModel):
+    id: int
+    action_id: int
+    recipient_id: int
+    reminder_type: str
+    due_at_snapshot: datetime
+    message: str
+    created_at: datetime
+    read_at: datetime | None
+
+
+class CAPAReminderRead(BaseModel):
+    read: bool = True
