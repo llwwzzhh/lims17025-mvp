@@ -8,7 +8,8 @@ from app.api.quality import (
     _check_capa_closure,
     _check_capa_implementation,
     _check_capa_verification,
-    _append_nonconformity_event,\n    _safe_nc_evidence_name,
+    _append_nonconformity_event,
+    _safe_nc_evidence_name,
 )
 
 
@@ -75,7 +76,12 @@ class CAPAActionWorkflowTests(unittest.TestCase):
             _check_capa_verification(status_value="approved", proposed_by=1, owner_id=2, implemented_by=2, actor_id=5)
         self.assertEqual(ctx.exception.status_code, 409)
 
-    def test_evidence_filename_is_sanitized_and_bounded(self):\n        self.assertEqual(_safe_nc_evidence_name('folder\\\\result.pdf'), 'result.pdf')\n        with self.assertRaises(HTTPException):\n            _safe_nc_evidence_name('..')\n\n    def test_nonconformity_timeline_event_is_append_only_record_with_actor_and_details(self):
+    def test_evidence_filename_is_sanitized_and_bounded(self):
+        self.assertEqual(_safe_nc_evidence_name('folder\\\\result.pdf'), 'result.pdf')
+        with self.assertRaises(HTTPException):
+            _safe_nc_evidence_name('..')
+
+    def test_nonconformity_timeline_event_is_append_only_record_with_actor_and_details(self):
         class Collector:
             def __init__(self):
                 self.items = []
