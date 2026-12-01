@@ -652,7 +652,7 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
   }
   return <div className="opto-workspace">
     <div className="opto-tabs">
-      {(['overview','retest','product','lot','spec','test','package','reliability','fa','reports'] as const).map(key => <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>{({overview:'业务总览',retest:'异常复测',product:'产品建档',lot:'批次登记',spec:'规格版本',test:'单颗检测',package:'封装检查',packageProfiles:'封装标准库',reliability:'可靠性试验',fa:'失效分析 FA',reports:'检测报告'})[key]}</button>)}
+      {(['overview','retest','product','lot','spec','test','package','packageProfiles','reliability','fa','reports'] as const).map(key => <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>{({overview:'业务总览',retest:'异常复测',product:'产品建档',lot:'批次登记',spec:'规格版本',test:'单颗检测',package:'封装检查',packageProfiles:'封装标准库',reliability:'可靠性试验',fa:'失效分析 FA',reports:'检测报告'})[key]}</button>)}
     </div>
     {error && <div className="error-banner" role="alert">{error}<button onClick={() => setError('')}>关闭</button></div>}
     {tab === 'reports' && <article className="panel opto-form">
