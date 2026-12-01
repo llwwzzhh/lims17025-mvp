@@ -48,13 +48,18 @@ def _validate_optocoupler_nc_transition(
     actor_id: int,
     optocoupler_test_record_id: int | None = None,
     laboratory_optocoupler_test_record_id: int | None = None,
+    laboratory_reliability_observation_id: int | None = None,
     effectiveness_verified_by: int | None = None,
     effectiveness_outcome: str | None = None,
     effectiveness_evidence_reference: str | None = None,
 ) -> None:
     # Apply the stricter semiconductor controls to both internal production tests
     # and customer-sample measurements performed by the independent laboratory.
-    if optocoupler_test_record_id is None and laboratory_optocoupler_test_record_id is None:
+    if (
+        optocoupler_test_record_id is None
+        and laboratory_optocoupler_test_record_id is None
+        and laboratory_reliability_observation_id is None
+    ):
         return
     if target_status in {"investigating", "action_pending", "effectiveness_check", "closed"} and not immediate_action:
         raise HTTPException(422, "Record containment / immediate action before advancing this optocoupler nonconformity")
@@ -314,7 +319,11 @@ async def update_nonconformity(nc_id: int, payload: NonconformityUpdate, actor: 
         risk_assessment=changes.get("risk_assessment", item.risk_assessment),
         due_at=changes.get("due_at", item.due_at),
     )
-    if item.optocoupler_test_record_id is not None or item.laboratory_optocoupler_test_record_id is not None:
+    if (
+        item.optocoupler_test_record_id is not None
+        or item.laboratory_optocoupler_test_record_id is not None
+        or item.laboratory_reliability_observation_id is not None
+    ):
         _validate_optocoupler_nc_transition(
             target_status=changes.get("status", item.status),
             immediate_action=changes.get("immediate_action", item.immediate_action),
@@ -325,6 +334,7 @@ async def update_nonconformity(nc_id: int, payload: NonconformityUpdate, actor: 
             actor_id=actor.id,
             optocoupler_test_record_id=item.optocoupler_test_record_id,
             laboratory_optocoupler_test_record_id=item.laboratory_optocoupler_test_record_id,
+            laboratory_reliability_observation_id=item.laboratory_reliability_observation_id,
             effectiveness_verified_by=item.effectiveness_verified_by,
             effectiveness_outcome=item.effectiveness_outcome,
             effectiveness_evidence_reference=item.effectiveness_evidence_reference,
