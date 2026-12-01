@@ -69,7 +69,7 @@ class Report(Base):
 
 class Nonconformity(Base):
     __tablename__ = "nonconformities"
-    __table_args__ = (Index("ix_nonconformities_optocoupler_test_record_id", "optocoupler_test_record_id", unique=True), Index("ix_nonconformities_laboratory_opto_record_id", "laboratory_optocoupler_test_record_id", unique=True),)
+    __table_args__ = (Index("ix_nonconformities_optocoupler_test_record_id", "optocoupler_test_record_id", unique=True), Index("ix_nonconformities_laboratory_opto_record_id", "laboratory_optocoupler_test_record_id", unique=True), Index("ix_nonconformities_lab_rel_observation_id", "laboratory_reliability_observation_id", unique=True),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     nc_code: Mapped[str] = mapped_column(String(80), unique=True, index=True)
@@ -82,6 +82,7 @@ class Nonconformity(Base):
     optocoupler_test_record_id: Mapped[int | None] = mapped_column(ForeignKey("ic_optocoupler_test_records.id"), index=True)
     laboratory_optocoupler_test_record_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_optocoupler_test_records.id"), index=True)
     reliability_observation_id: Mapped[int | None] = mapped_column(ForeignKey("ic_reliability_observations.id"), index=True)
+    laboratory_reliability_observation_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_reliability_observations.id"), nullable=True)
     immediate_action: Mapped[str | None] = mapped_column(Text)
     root_cause: Mapped[str | None] = mapped_column(Text)
     corrective_action: Mapped[str | None] = mapped_column(Text)
