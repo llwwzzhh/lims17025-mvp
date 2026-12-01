@@ -119,3 +119,19 @@ class LaboratoryReliabilityReport(Base):
     approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class LaboratoryReliabilityReportDelivery(Base):
+    """Append-only evidence that an approved reliability report was delivered."""
+    __tablename__ = "laboratory_reliability_report_deliveries"
+    __table_args__ = (Index("ix_lab_rel_report_delivery_report_time", "report_id", "delivered_at"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    report_id: Mapped[int] = mapped_column(ForeignKey("laboratory_reliability_reports.id"), index=True)
+    channel: Mapped[str] = mapped_column(String(20), nullable=False)
+    recipient_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    recipient_email: Mapped[str | None] = mapped_column(String(320))
+    evidence_reference: Mapped[str] = mapped_column(String(1000), nullable=False)
+    notes: Mapped[str | None] = mapped_column(Text)
+    delivered_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    delivered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
