@@ -5,6 +5,7 @@ from openpyxl import Workbook
 
 from app.api.laboratory_opto_imports import (
     _map_export_rows,
+    _parse_conditions,
     _parse_raw_readings,
     _parse_source_timestamp,
     _read_export_file,
@@ -55,6 +56,10 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
     def test_missing_required_column_is_rejected(self):
         with self.assertRaises(Exception):
             _map_export_rows(["unit_identifier", "parameter_code"], [["U001", "VCE"]], {})
+
+    def test_non_finite_test_conditions_are_rejected(self):
+        with self.assertRaises(ValueError):
+            _parse_conditions({"ambient_temperature_c": float("nan")}, {})
 
     def test_source_timestamp_requires_explicit_timezone(self):
         self.assertEqual(_parse_source_timestamp("2026-12-01T14:30:00+08:00"), "2026-12-01T14:30:00+08:00")
