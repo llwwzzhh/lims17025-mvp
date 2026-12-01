@@ -1,0 +1,68 @@
+"""Change-control impact review for revisions of controlled laboratory test methods."""
+from datetime import datetime,timezone
+from typing import Annotated
+from fastapi import APIRouter,Depends,HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.audit import write_audit
+from app.core.security import require_permission
+from app.db import get_db
+from app.models.core import ControlledDocument,DocumentVersion,Report,TestTask,TestTemplate
+from app.models.identity import User
+from app.models.method_validation import MethodValidation
+from app.models.method_change_impact import MethodChangeImpactAssessment,MethodChangeImpactEvent
+from app.schemas_method_change_impact import MethodChangeImpactCreate,MethodChangeImpactReview,MethodChangeImpactView
+router=APIRouter(prefix="/api/method-change-impacts",tags=["controlled method change control"])
+@router.post("",response_model=MethodChangeImpactView,status_code=201)
+async def create_change_impact(payload:MethodChangeImpactCreate,actor:Annotated[User,Depends(require_permission("laboratory.methods.manage"))],db:Annotated[AsyncSession,Depends(get_db)]):
+ doc=await db.get(ControlledDocument,payload.method_document_id)
+ if doc is None or doc.status!="active" or doc.current_version!=payload.to_version:raise HTTPException(409,"New method version must be the current active controlled document version")
+ new_version=await db.scalar(select(DocumentVersion).where(DocumentVersion.document_id==doc.id,DocumentVersion.version==payload.to_version))
+ if new_version is None or new_version.status!="approved":raise HTTPException(409,"New method document version must be approved")
+ old_validation=await db.scalar(select(MethodValidation.id).where(MethodValidation.method_document_id==doc.id,MethodValidation.method_version==payload.from_version,MethodValidation.status=="approved"))
+ if old_validation is None:raise HTTPException(409,"A prior approved validation/verification record for the old method version is required")
+ if await db.scalar(select(MethodChangeImpactAssessment.id).where(MethodChangeImpactAssessment.change_code==payload.change_code)):raise HTTPException(409,"Change code already exists")
+ existing=await db.scalar(select(MethodChangeImpactAssessment.id).where(MethodChangeImpactAssessment.method_document_id==doc.id,MethodChangeImpactAssessment.from_version==payload.from_version,MethodChangeImpactAssessment.to_version==payload.to_version))
+ if existing is not None:raise HTTPException(409,"An impact assessment already exists for this method version transition")
+ templates=list((await db.scalars(select(TestTemplate).where(TestTemplate.method_document_id==doc.id,TestTemplate.method_version==payload.from_version))).all())
+ template_ids=sorted(t.id for t in templates)
+ tasks=[]
+ if template_ids:
+  tasks=list((await db.scalars(select(TestTask).where(TestTask.template_id.in_(template_ids),TestTask.status.notin_({"completed","cancelled"})))).all())
+ task_ids=sorted(t.id for t in tasks)
+ reports=[]
+ if task_ids:reports=list((await db.scalars(select(Report).where(Report.task_id.in_(task_ids)).order_by(Report.id))).all())
+ item=MethodChangeImpactAssessment(change_code=payload.change_code,method_document_id=doc.id,from_version=payload.from_version,to_version=payload.to_version,change_summary=payload.change_summary,technical_change_details=payload.technical_change_details,impact_evaluation=payload.impact_evaluation,evidence_references=payload.evidence_references,affected_template_ids=template_ids,affected_task_ids=task_ids,affected_report_ids=sorted(r.id for r in reports),status="pending",created_by=actor.id)
+ db.add(item);await db.flush()
+ db.add(MethodChangeImpactEvent(assessment_id=item.id,event_type="impact_assessment_created",details={"document_code":doc.document_code,"from_version":payload.from_version,"to_version":payload.to_version,"affected_template_ids":template_ids,"affected_task_ids":task_ids,"affected_report_ids":sorted(r.id for r in reports)},actor_id=actor.id))
+ await write_audit(db,actor_user_id=actor.id,action="laboratory.method_change_impact.create",entity_type="method_change_impact",entity_id=str(item.id),details={"change_code":item.change_code,"from_version":item.from_version,"to_version":item.to_version,"affected_task_count":len(task_ids),"affected_report_count":len(reports)})
+ await db.commit();await db.refresh(item);return item
+@router.get("",response_model=list[MethodChangeImpactView])
+async def list_change_impacts(_:Annotated[User,Depends(require_permission("laboratory.methods.read"))],db:Annotated[AsyncSession,Depends(get_db)],status_filter:str|None=None):
+ q=select(MethodChangeImpactAssessment).order_by(MethodChangeImpactAssessment.created_at.desc()).limit(500)
+ if status_filter:
+  if status_filter not in {"pending","approved","rejected"}:raise HTTPException(422,"Invalid status filter")
+  q=q.where(MethodChangeImpactAssessment.status==status_filter)
+ return list((await db.scalars(q)).all())
+@router.post("/{assessment_id}/review",response_model=MethodChangeImpactView)
+async def review_change_impact(assessment_id:int,payload:MethodChangeImpactReview,actor:Annotated[User,Depends(require_permission("laboratory.methods.review"))],db:Annotated[AsyncSession,Depends(get_db)]):
+ item=await db.get(MethodChangeImpactAssessment,assessment_id)
+ if item is None:raise HTTPException(404,"Method change impact assessment not found")
+ if item.status!="pending":raise HTTPException(409,"Only pending method change assessments can be reviewed")
+ if actor.id==item.created_by:raise HTTPException(403,"Assessment author cannot independently approve the change impact")
+ doc=await db.get(ControlledDocument,item.method_document_id)
+ if doc is None or doc.status!="active" or doc.current_version!=item.to_version:raise HTTPException(409,"The proposed new method version is no longer the current active version; reassess the change")
+ new_version=await db.scalar(select(DocumentVersion).where(DocumentVersion.document_id==doc.id,DocumentVersion.version==item.to_version))
+ if new_version is None or new_version.status!="approved":raise HTTPException(409,"New method version is no longer approved")
+ if payload.disposition=="revalidation_required":
+  validation=await db.scalar(select(MethodValidation.id).where(MethodValidation.method_document_id==doc.id,MethodValidation.method_version==item.to_version,MethodValidation.status=="approved"))
+  if validation is None:raise HTTPException(409,"An independently approved method validation/verification for the new version is required before this disposition can be approved")
+ item.proposed_disposition=payload.disposition;item.review_conclusion=payload.review_conclusion.strip();item.status="approved";item.reviewed_by=actor.id;item.reviewed_at=datetime.now(timezone.utc)
+ db.add(MethodChangeImpactEvent(assessment_id=item.id,event_type="impact_assessment_reviewed",details={"disposition":item.proposed_disposition,"review_conclusion":item.review_conclusion,"affected_template_ids":item.affected_template_ids,"affected_task_ids":item.affected_task_ids,"affected_report_ids":item.affected_report_ids},actor_id=actor.id))
+ await write_audit(db,actor_user_id=actor.id,action="laboratory.method_change_impact.review",entity_type="method_change_impact",entity_id=str(item.id),details={"disposition":item.proposed_disposition,"status":item.status})
+ await db.commit();await db.refresh(item);return item
+@router.get("/{assessment_id}/events")
+async def list_change_impact_events(assessment_id:int,_:Annotated[User,Depends(require_permission("laboratory.methods.read"))],db:Annotated[AsyncSession,Depends(get_db)]):
+ if await db.get(MethodChangeImpactAssessment,assessment_id) is None:raise HTTPException(404,"Method change impact assessment not found")
+ events=await db.scalars(select(MethodChangeImpactEvent).where(MethodChangeImpactEvent.assessment_id==assessment_id).order_by(MethodChangeImpactEvent.created_at,MethodChangeImpactEvent.id))
+ return [{"id":e.id,"event_type":e.event_type,"details":e.details,"actor_id":e.actor_id,"created_at":e.created_at} for e in events]
