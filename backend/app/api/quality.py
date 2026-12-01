@@ -450,6 +450,7 @@ async def create_capa_action(nc_id: int, payload: CAPAActionCreate, actor: Annot
     item = CAPAAction(nonconformity_id=nc.id, **payload.model_dump(), proposed_by=actor.id)
     db.add(item)
     await db.flush()
+    _append_nonconformity_event(db, nonconformity_id=nc.id, event_type="capa_action_proposed", actor_id=actor.id, details={"action_id": item.id, "action_type": item.action_type, "description": item.description, "owner_id": item.owner_id, "due_at": item.due_at.isoformat(), "supersedes_action_id": item.supersedes_action_id})
     await write_audit(db, actor_user_id=actor.id, action="capa_action.create", entity_type="capa_action", entity_id=str(item.id), details={"nonconformity_id": nc.id, "action_type": item.action_type, "owner_id": item.owner_id})
     await db.commit()
     await db.refresh(item)
@@ -473,6 +474,7 @@ async def review_capa_action(action_id: int, payload: CAPAActionApproval, actor:
     item.approved_by = actor.id
     item.approved_at = datetime.now(timezone.utc)
     item.approval_notes = payload.notes
+    _append_nonconformity_event(db, nonconformity_id=item.nonconformity_id, event_type="capa_action_reviewed", actor_id=actor.id, details={"action_id": item.id, "decision": payload.decision, "notes": payload.notes})
     await write_audit(db, actor_user_id=actor.id, action="capa_action.review", entity_type="capa_action", entity_id=str(item.id), details={"decision": payload.decision, "notes": payload.notes})
     await db.commit()
     await db.refresh(item)
@@ -490,6 +492,7 @@ async def implement_capa_action(action_id: int, payload: CAPAActionImplementatio
     item.implementation_evidence = payload.evidence_reference
     item.implemented_by = actor.id
     item.implemented_at = datetime.now(timezone.utc)
+    _append_nonconformity_event(db, nonconformity_id=item.nonconformity_id, event_type="capa_action_implemented", actor_id=actor.id, details={"action_id": item.id, "summary": payload.summary, "evidence_reference": payload.evidence_reference})
     await write_audit(db, actor_user_id=actor.id, action="capa_action.implement", entity_type="capa_action", entity_id=str(item.id), details={"evidence_reference": payload.evidence_reference})
     await db.commit()
     await db.refresh(item)
@@ -508,6 +511,7 @@ async def verify_capa_action(action_id: int, payload: CAPAActionVerification, ac
     item.verification_notes = payload.notes
     item.verified_by = actor.id
     item.verified_at = datetime.now(timezone.utc)
+    _append_nonconformity_event(db, nonconformity_id=item.nonconformity_id, event_type="capa_action_verified", actor_id=actor.id, details={"action_id": item.id, "outcome": payload.outcome, "evidence_reference": payload.evidence_reference, "notes": payload.notes})
     await write_audit(db, actor_user_id=actor.id, action="capa_action.verify", entity_type="capa_action", entity_id=str(item.id), details={"outcome": payload.outcome, "evidence_reference": payload.evidence_reference, "notes": payload.notes})
     await db.commit()
     await db.refresh(item)
