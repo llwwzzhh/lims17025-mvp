@@ -171,7 +171,7 @@ class LaboratoryOptocouplerReportDelivery(Base):
     evidence_reference: Mapped[str] = mapped_column(String(1000))
     notes: Mapped[str | None] = mapped_column(String(2000))
     delivered_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
-    replaces_delivery_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_optocoupler_report_deliveries.id"), nullable=True, unique=True, index=True)
+    replaces_delivery_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_optocoupler_report_deliveries.id"), nullable=True, unique=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
