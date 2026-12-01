@@ -19,6 +19,7 @@ POST_BASELINE_TABLES = {
     "laboratory_confidentiality_records",
     "laboratory_technical_scopes",
     "laboratory_complaint_events",
+    "laboratory_complaint_nonconformities",
     "laboratory_complaints",
     "laboratory_optocoupler_test_records",
     "laboratory_optocoupler_reports",
