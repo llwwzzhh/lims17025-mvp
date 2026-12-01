@@ -40,7 +40,8 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
         parsed = _map_export_rows(headers, rows, {})
         self.assertEqual(parsed[0]["unit_identifier"], "U002")
         self.assertEqual(parsed[0]["measured_value"], 1.5)
-        self.assertTrue(parsed[0]["valid"] is False or "valid" not in parsed[0])
+        self.assertEqual(parsed[0]["errors"], [])
+        self.assertEqual(parsed[0]["source_row"], 2)
 
     def test_missing_required_column_is_rejected(self):
         with self.assertRaises(Exception):
