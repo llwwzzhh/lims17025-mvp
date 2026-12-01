@@ -4,7 +4,13 @@ from datetime import datetime, timezone
 
 from sqlalchemy.dialects import sqlite
 
-from app.api.equipment import _calibration_impact_query, _reports_referencing_test_records
+from fastapi import HTTPException
+
+from app.api.equipment import (
+    _calibration_impact_query,
+    _reports_referencing_test_records,
+    _validate_impact_assessment_review,
+)
 
 
 class EquipmentCalibrationImpactQueryTests(unittest.TestCase):
@@ -39,6 +45,15 @@ class EquipmentCalibrationImpactQueryTests(unittest.TestCase):
         self.assertEqual(matches[0]["report_id"], 11)
         self.assertEqual(matches[0]["linked_test_record_ids"], [101])
         self.assertTrue(matches[0]["review_required"])
+
+    def test_impact_assessment_requires_independent_review(self):
+        with self.assertRaises(HTTPException) as same_actor:
+            _validate_impact_assessment_review(status="pending", created_by=4, actor_id=4)
+        self.assertEqual(same_actor.exception.status_code, 403)
+        with self.assertRaises(HTTPException) as already_reviewed:
+            _validate_impact_assessment_review(status="reviewed", created_by=4, actor_id=5)
+        self.assertEqual(already_reviewed.exception.status_code, 409)
+        _validate_impact_assessment_review(status="pending", created_by=4, actor_id=5)
 
     def test_impact_query_without_prior_pass_covers_all_history_until_calibration(self):
         end = datetime(2026, 3, 1, tzinfo=timezone.utc)
