@@ -18,7 +18,7 @@ from app.core.security import require_permission
 from app.db import get_db
 from app.models.core import ControlledDocument, Sample, TestTask, TestTemplate
 from app.api.personnel import require_current_authorization
-from app.models.identity import AuditLog, User
+from app.models.identity import AuditLog, Role, User
 from app.models.quality import CAPAAction, DataCorrection, Nonconformity, NonconformityEvent, NonconformityEvidence, CAPADueDateExtension, CAPAEvidenceLink, CAPAReminder, RawDataRecord, Report, SystemValidationRecord, WorkflowReview
 from app.models.laboratory_reliability import LaboratoryReliabilityObservationCorrection
 from app.schemas_quality import (
@@ -42,7 +42,7 @@ def _classify_capa_reminder(*, due_at: datetime, now: datetime) -> str | None:
     due = _normalize_capa_datetime(due_at)
     current = _normalize_capa_datetime(now)
     if due.date() < current.date():
-        return "overdue"
+        return "overdue_escalated" if current - due >= timedelta(days=3) else "overdue"
     if due.date() == current.date():
         return "due_today"
     if due <= current + timedelta(days=3):
@@ -843,13 +843,24 @@ async def generate_capa_reminders(
         reminder_type = _classify_capa_reminder(due_at=due, now=now)
         if reminder_type == "overdue":
             message = f"CAPA #{action.id} 已逾期，请责任人尽快更新处理进展"
+            recipients = {action.owner_id, action.proposed_by}
+        elif reminder_type == "overdue_escalated":
+            message = f"CAPA #{action.id} 已逾期至少3天，已升级通知质量负责人，请立即评估风险并处理"
+            recipients = {action.owner_id, action.proposed_by}
+            quality_managers = list((await db.scalars(
+                select(User).join(User.roles).where(
+                    User.is_active.is_(True), Role.key == "quality_manager"
+                )
+            )).all())
+            recipients.update(user.id for user in quality_managers)
         elif reminder_type == "due_today":
             message = f"CAPA #{action.id} 今日到期，请按期完成并提交证据"
+            recipients = {action.owner_id, action.proposed_by}
         elif reminder_type == "due_soon":
             message = f"CAPA #{action.id} 将于 {due.date().isoformat()} 到期，请提前安排"
+            recipients = {action.owner_id, action.proposed_by}
         else:
             continue
-        recipients = {action.owner_id, action.proposed_by}
         for recipient_id in recipients:
             exists = await db.scalar(select(CAPAReminder.id).where(
                 CAPAReminder.action_id == action.id,
