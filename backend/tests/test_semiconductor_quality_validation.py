@@ -39,7 +39,14 @@ class SemiconductorQualityValidationTests(unittest.TestCase):
             planned_duration_hours=100, equipment_id=1,
             method_document_id=1, method_version="A",
         )
-        self.assertEqual(ReliabilityStudyCreate(**base).planned_duration_hours, 100)
+        study = ReliabilityStudyCreate(**base)
+        self.assertEqual(study.planned_duration_hours, 100)
+        self.assertEqual(study.planned_observation_hours, [100.0])
+        scheduled = ReliabilityStudyCreate(**{**base, "planned_observation_hours": [24, 72, 100]})
+        self.assertEqual(scheduled.planned_observation_hours, [24.0, 72.0, 100.0])
+        for invalid_schedule in ([24, 24], [101], [float("nan")], [72, 24]):
+            with self.subTest(schedule=invalid_schedule), self.assertRaises(ValidationError):
+                ReliabilityStudyCreate(**{**base, "planned_observation_hours": invalid_schedule})
         with self.assertRaises(ValidationError):
             ReliabilityStudyCreate(**{**base, "stress_conditions": {}})
         with self.assertRaises(ValidationError):
