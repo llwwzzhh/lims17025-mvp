@@ -110,7 +110,11 @@ def _read_export_file(filename: str, data: bytes) -> tuple[list[str], list[list[
                 dialect = csv.Sniffer().sniff(decoded[:4096], delimiters=",;\t")
             except csv.Error:
                 dialect = csv.excel
-            rows = list(csv.reader(io.StringIO(decoded, newline=""), dialect=dialect))
+            rows = []
+            for row in csv.reader(io.StringIO(decoded, newline=""), dialect=dialect):
+                if len(rows) >= MAX_ROWS + 1:
+                    raise ValueError(f"单次最多读取 {MAX_ROWS} 条检测记录")
+                rows.append(row)
         elif suffix == ".xlsx":
             workbook = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
             sheet = workbook.active
@@ -138,11 +142,13 @@ def _read_export_file(filename: str, data: bytes) -> tuple[list[str], list[list[
     nonempty = [value for value in normalized if value]
     if len(nonempty) != len(set(nonempty)):
         raise HTTPException(422, "文件包含重复列标题，请先整理导出文件")
-    data_rows = [row for row in rows[1:] if any(value not in (None, "") for value in row)]
-    if not data_rows:
+    data_rows = rows[1:]
+    nonempty_rows = [row for row in data_rows if any(value not in (None, "") for value in row)]
+    if not nonempty_rows:
         raise HTTPException(422, "文件标题行之后没有检测数据")
-    if len(data_rows) > MAX_ROWS:
+    if len(nonempty_rows) > MAX_ROWS:
         raise HTTPException(413, f"单次最多导入 {MAX_ROWS} 条检测记录")
+    # Keep blank physical rows so the stored source_row remains the exact spreadsheet/CSV line number.
     return headers, data_rows
 
 
@@ -274,6 +280,8 @@ def _map_export_rows(headers: list[str], rows: list[list[Any]], mapping: dict[st
             indexes[field] = header_indexes[_normalize_header(condition_header)]
     result = []
     for line_number, values in enumerate(rows, start=2):
+        if not any(value not in (None, "") for value in values):
+            continue
         raw = {field: (values[index] if index < len(values) else None) for field, index in indexes.items()}
         try:
             conditions = _parse_conditions(raw.get("test_conditions"), raw)
