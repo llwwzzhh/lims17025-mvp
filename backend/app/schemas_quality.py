@@ -189,6 +189,7 @@ class CAPAActionCreate(BaseModel):
     description: str = Field(min_length=10, max_length=4000)
     owner_id: int
     due_at: datetime
+    supersedes_action_id: int | None = None
 
 
 class CAPAActionApproval(BaseModel):
