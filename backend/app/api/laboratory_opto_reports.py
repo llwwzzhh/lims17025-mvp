@@ -204,7 +204,20 @@ def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
         ("LEFTPADDING", (0,0), (-1,-1), 4), ("RIGHTPADDING", (0,0), (-1,-1), 4),
         ("TOPPADDING", (0,0), (-1,-1), 4), ("BOTTOMPADDING", (0,0), (-1,-1), 4),
     ]))
-    content_flow.extend([result_table, Spacer(1, 5*mm), Paragraph(escape(str(content.get("disclaimer", ""))), body_style)])
+    content_flow.extend([result_table])
+    source_files = {}
+    for observation in content.get("observations", []):
+        if observation.get("import_batch_id"):
+            source_files[observation["import_batch_id"]] = observation
+    if source_files:
+        content_flow.extend([Spacer(1, 4*mm), Paragraph("测试系统导出文件来源追溯", heading_style)])
+        source_rows = [[Paragraph(escape(value), body_style) for value in ["导入批次", "原始文件名", "SHA-256", "源文件行号"]]]
+        for batch_id, observation in sorted(source_files.items()):
+            source_rows.append([Paragraph(escape(str(value or "—")), body_style) for value in [batch_id, observation.get("source_filename"), observation.get("source_file_sha256"), observation.get("source_file_row")]])
+        source_table = Table(source_rows, repeatRows=1, colWidths=[25*mm, 65*mm, 105*mm, 20*mm])
+        source_table.setStyle(TableStyle([("FONTNAME", (0,0), (-1,-1), "STSong-Light"), ("BACKGROUND", (0,0), (-1,0), colors.lightgrey), ("GRID", (0,0), (-1,-1), 0.35, colors.grey), ("VALIGN", (0,0), (-1,-1), "MIDDLE")]))
+        content_flow.extend([source_table])
+    content_flow.extend([Spacer(1, 5*mm), Paragraph(escape(str(content.get("disclaimer", ""))), body_style)])
     correction_history = content.get("correction_history") or []
     if correction_history:
         content_flow.extend([Spacer(1, 5*mm), Paragraph("报告更正与版本追溯", heading_style)])
