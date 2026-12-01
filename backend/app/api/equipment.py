@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
-from app.models.core import Equipment, EquipmentCalibration, EquipmentCheck, EquipmentMaintenance, Sample
+from app.models.core import Equipment, EquipmentCalibration, EquipmentCalibrationImpactAssessment, EquipmentCheck, EquipmentMaintenance, Sample
 from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord
 from app.models.identity import User
 
@@ -111,6 +111,32 @@ class ReturnToServiceRequest(BaseModel):
             raise ValueError("A meaningful return-to-service reason is required")
         return value.strip()
 
+
+
+class CalibrationImpactAssessmentCreate(BaseModel):
+    assessment_rationale: str = Field(min_length=10, max_length=4000)
+    evidence_reference: str = Field(min_length=3, max_length=1000)
+
+    @field_validator("assessment_rationale", "evidence_reference")
+    @classmethod
+    def trim_impact_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Assessment rationale and evidence are required")
+        return value
+
+
+class CalibrationImpactAssessmentReview(BaseModel):
+    disposition: str = Field(pattern="^(no_impact|retest_required|report_restriction|report_revision|report_withdrawal)$")
+    review_notes: str = Field(min_length=10, max_length=4000)
+
+    @field_validator("review_notes")
+    @classmethod
+    def trim_review_notes(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Independent review notes are required")
+        return value
 
 def _as_utc(value: datetime | None) -> datetime | None:
     if value is None:
@@ -429,3 +455,122 @@ async def list_maintenance(
         raise HTTPException(404, "Equipment not found")
     rows = await db.scalars(select(EquipmentMaintenance).where(EquipmentMaintenance.equipment_id == equipment_id).order_by(EquipmentMaintenance.performed_at.desc()))
     return list(rows.all())
+
+
+@router.post("/{equipment_id}/calibrations/{calibration_id}/impact-assessments", status_code=201)
+async def create_calibration_impact_assessment(
+    equipment_id: int,
+    calibration_id: int,
+    payload: CalibrationImpactAssessmentCreate,
+    actor: Annotated[User, Depends(require_permission("equipment.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    equipment = await db.get(Equipment, equipment_id)
+    calibration = await db.get(EquipmentCalibration, calibration_id)
+    if equipment is None:
+        raise HTTPException(404, "Equipment not found")
+    if calibration is None or calibration.equipment_id != equipment_id:
+        raise HTTPException(404, "Calibration record not found for this equipment")
+    if calibration.result == "pass":
+        raise HTTPException(409, "A passing calibration does not require an adverse calibration impact assessment")
+    existing = await db.scalar(select(EquipmentCalibrationImpactAssessment.id).where(
+        EquipmentCalibrationImpactAssessment.calibration_id == calibration_id
+    ))
+    if existing is not None:
+        raise HTTPException(409, "An impact assessment already exists for this calibration")
+
+    previous_pass = await db.scalar(
+        select(EquipmentCalibration)
+        .where(
+            EquipmentCalibration.equipment_id == equipment_id,
+            EquipmentCalibration.result == "pass",
+            EquipmentCalibration.calibrated_at < calibration.calibrated_at,
+        )
+        .order_by(EquipmentCalibration.calibrated_at.desc(), EquipmentCalibration.id.desc())
+        .limit(1)
+    )
+    rows = (await db.execute(_calibration_impact_query(
+        equipment_id=equipment_id,
+        start_at=previous_pass.calibrated_at if previous_pass else None,
+        end_at=calibration.calibrated_at,
+    ))).all()
+    test_record_ids = sorted({row.LaboratoryOptocouplerTestRecord.id for row in rows})
+    sample_ids = {row.LaboratoryOptocouplerTestRecord.sample_id for row in rows}
+    report_ids = []
+    if sample_ids and test_record_ids:
+        reports = list((await db.scalars(
+            select(LaboratoryOptocouplerReport).where(
+                LaboratoryOptocouplerReport.sample_id.in_(sample_ids),
+                LaboratoryOptocouplerReport.status.in_(["approved", "superseded"]),
+            )
+        )).all())
+        report_ids = sorted(
+            item["report_id"]
+            for item in _reports_referencing_test_records(reports, set(test_record_ids))
+        )
+    item = EquipmentCalibrationImpactAssessment(
+        equipment_id=equipment_id,
+        calibration_id=calibration_id,
+        candidate_test_record_ids=test_record_ids,
+        affected_report_ids=report_ids,
+        assessment_rationale=payload.assessment_rationale,
+        evidence_reference=payload.evidence_reference,
+        status="pending",
+        created_by=actor.id,
+    )
+    db.add(item)
+    await db.flush()
+    await write_audit(
+        db, actor_user_id=actor.id, action="equipment.calibration_impact.assessment.create",
+        entity_type="equipment_calibration_impact_assessment", entity_id=str(item.id),
+        details={"equipment_id": equipment_id, "calibration_id": calibration_id,
+                 "candidate_test_record_count": len(test_record_ids), "affected_report_count": len(report_ids)},
+    )
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.post("/calibration-impact-assessments/{assessment_id}/review")
+async def review_calibration_impact_assessment(
+    assessment_id: int,
+    payload: CalibrationImpactAssessmentReview,
+    actor: Annotated[User, Depends(require_permission("equipment.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    item = await db.get(EquipmentCalibrationImpactAssessment, assessment_id)
+    if item is None:
+        raise HTTPException(404, "Calibration impact assessment not found")
+    if item.status != "pending":
+        raise HTTPException(409, "Only pending impact assessments can be reviewed")
+    if item.created_by == actor.id:
+        raise HTTPException(403, "The assessment author cannot independently review the same assessment")
+    item.disposition = payload.disposition
+    item.review_notes = payload.review_notes
+    item.status = "reviewed"
+    item.reviewed_by = actor.id
+    item.reviewed_at = datetime.now(timezone.utc)
+    await write_audit(
+        db, actor_user_id=actor.id, action="equipment.calibration_impact.assessment.review",
+        entity_type="equipment_calibration_impact_assessment", entity_id=str(item.id),
+        details={"disposition": item.disposition, "candidate_test_record_count": len(item.candidate_test_record_ids),
+                 "affected_report_count": len(item.affected_report_ids)},
+    )
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.get("/{equipment_id}/calibration-impact-assessments")
+async def list_calibration_impact_assessments(
+    equipment_id: int,
+    _: Annotated[User, Depends(require_permission("equipment.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    if await db.get(Equipment, equipment_id) is None:
+        raise HTTPException(404, "Equipment not found")
+    return list((await db.scalars(
+        select(EquipmentCalibrationImpactAssessment)
+        .where(EquipmentCalibrationImpactAssessment.equipment_id == equipment_id)
+        .order_by(EquipmentCalibrationImpactAssessment.created_at.desc(), EquipmentCalibrationImpactAssessment.id.desc())
+    )).all())
