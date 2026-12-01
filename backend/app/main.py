@@ -20,6 +20,7 @@ from app.api.laboratory_complaints import router as laboratory_complaints_router
 from app.api.laboratory_opto_tests import router as laboratory_opto_tests_router
 from app.api.laboratory_opto_summary import router as laboratory_opto_summary_router
 from app.api.laboratory_opto_reports import router as laboratory_opto_reports_router
+from app.api.laboratory_opto_corrections import router as laboratory_opto_corrections_router
 
 DEFAULT_ROLES = [
     ("admin", "系统管理员", ["*"]),
@@ -66,6 +67,7 @@ app.include_router(laboratory_complaints_router)
 app.include_router(laboratory_opto_tests_router)
 app.include_router(laboratory_opto_summary_router)
 app.include_router(laboratory_opto_reports_router)
+app.include_router(laboratory_opto_corrections_router)
 
 
 @app.get("/health/live", tags=["health"])
