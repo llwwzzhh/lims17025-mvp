@@ -192,6 +192,62 @@ class SamplePreparationMethodView(BaseModel):
 
 
 
+
+class SampleDispositionCreate(BaseModel):
+    aliquot_id: int | None = Field(default=None, gt=0)
+    action: str = Field(pattern="^(return_to_customer|destroy)$")
+    reason: str = Field(min_length=1, max_length=2000)
+    customer_authorization_reference: str = Field(min_length=1, max_length=500)
+    disposition_method: str | None = Field(default=None, max_length=500)
+    customer_recipient_name: str | None = Field(default=None, max_length=200)
+    witness_user_id: int | None = Field(default=None, gt=0)
+
+    @field_validator("reason", "customer_authorization_reference", "disposition_method", "customer_recipient_name", mode="before")
+    @classmethod
+    def trim_disposition_text(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def validate_action_evidence(self):
+        if self.action == "return_to_customer" and not (self.customer_recipient_name or "").strip():
+            raise ValueError("Customer recipient name is required for sample return")
+        if self.action == "destroy":
+            if not (self.disposition_method or "").strip():
+                raise ValueError("A controlled destruction method is required")
+            if self.witness_user_id is None:
+                raise ValueError("A witness is required for sample destruction")
+        return self
+
+
+class SampleDispositionComplete(BaseModel):
+    completion_evidence: str = Field(min_length=1, max_length=1000)
+
+    @field_validator("completion_evidence", mode="before")
+    @classmethod
+    def trim_completion_evidence(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
+class SampleDispositionView(ORMModel):
+    id: int
+    sample_id: int
+    aliquot_id: int | None
+    action: str
+    reason: str
+    customer_authorization_reference: str
+    disposition_method: str | None
+    customer_recipient_name: str | None
+    witness_user_id: int | None
+    status: str
+    requested_by: int
+    requested_at: datetime
+    approved_by: int | None
+    approved_at: datetime | None
+    completed_by: int | None
+    completed_at: datetime | None
+    completion_evidence: str | None
+
+
 class SampleRetentionPlanCreate(BaseModel):
     aliquot_id: int | None = Field(default=None, gt=0)
     retention_until: datetime
