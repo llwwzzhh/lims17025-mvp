@@ -243,6 +243,7 @@ class LaboratoryOptocouplerImportBatch(Base):
     sha256: Mapped[str] = mapped_column(String(64), index=True)
     raw_file_data: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
     column_mapping: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    source_headers: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     sample_id: Mapped[int] = mapped_column(ForeignKey("samples.id"), index=True)
     product_id: Mapped[int] = mapped_column(ForeignKey("ic_products.id"), index=True)
     equipment_id: Mapped[int] = mapped_column(ForeignKey("equipment.id"))
