@@ -441,7 +441,8 @@ async def close_failure_case(case_id: int, actor: Annotated[User, Depends(requir
     item = await db.get(ICFailureAnalysisCase, case_id)
     if item is None:
         raise HTTPException(404, "Failure case not found")
-    evidence_count = await db.scalar(select(func.count(ICFailureAnalysisEvidence.id)).where(ICFailureAnalysisEvidence.case_id == item.id))\n    _validate_failure_case_closure(item, actor.id, evidence_count or 0)
+    evidence_count = await db.scalar(select(func.count(ICFailureAnalysisEvidence.id)).where(ICFailureAnalysisEvidence.case_id == item.id))
+    _validate_failure_case_closure(item, actor.id, evidence_count or 0)
     item.status, item.closed_at = "closed", datetime.now(timezone.utc)
     db.add(ICFailureAnalysisEvent(case_id=item.id, event_type="closed", event_data={"root_cause": item.root_cause, "corrective_action": item.corrective_action}, actor_user_id=actor.id))
     await write_audit(db, actor_user_id=actor.id, action="ic.fa.close", entity_type="ic_failure_analysis_case", entity_id=item.case_number)
