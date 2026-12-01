@@ -136,3 +136,27 @@ class LaboratoryReliabilityReportDelivery(Base):
     delivered_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
     delivered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class LaboratoryReliabilityObservationCorrection(Base):
+    """Append-only controlled correction proposal for a report observation."""
+    __tablename__ = "laboratory_reliability_observation_corrections"
+    __table_args__ = (Index("ix_lab_rel_obs_correction_report_status", "report_id", "status"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    report_id: Mapped[int] = mapped_column(ForeignKey("laboratory_reliability_reports.id"), index=True)
+    observation_id: Mapped[int] = mapped_column(ForeignKey("laboratory_reliability_observations.id"), index=True)
+    field_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    original_value: Mapped[Any] = mapped_column(JSON, nullable=True)
+    proposed_value: Mapped[Any] = mapped_column(JSON, nullable=True)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    evidence_reference: Mapped[str] = mapped_column(String(1000), nullable=False)
+    status: Mapped[str] = mapped_column(String(30), default="pending_review", index=True)
+    requested_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    review_notes: Mapped[str | None] = mapped_column(Text)
+    approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    approval_notes: Mapped[str | None] = mapped_column(Text)
