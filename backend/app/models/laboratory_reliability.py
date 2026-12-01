@@ -113,6 +113,7 @@ class LaboratoryReliabilityReport(Base):
     content: Mapped[dict] = mapped_column(JSON, nullable=False)
     snapshot_sha256: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     revision_reason: Mapped[str | None] = mapped_column(Text)
+    supersedes_report_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_reliability_reports.id"), nullable=True, index=True)
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     technical_reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     technical_reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
