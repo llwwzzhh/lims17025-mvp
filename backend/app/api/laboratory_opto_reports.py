@@ -180,7 +180,7 @@ async def create_report(
     payload: ReportCreate,
     actor: Annotated[User, Depends(require_permission("reports.create"))],
     db: Annotated[AsyncSession, Depends(get_db)],
-) -> LaboratoryOptocouplerReport:
+):
     sample = await db.get(Sample, payload.sample_id)
     if sample is None:
         raise HTTPException(404, "Customer laboratory sample not found")
