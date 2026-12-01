@@ -225,3 +225,23 @@ class SampleCustodyTransfer(Base):
     decision_notes: Mapped[str | None] = mapped_column(Text)
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SampleAliquot(Base):
+    __tablename__ = "sample_aliquots"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    sample_id: Mapped[int] = mapped_column(ForeignKey("samples.id"), index=True)
+    aliquot_code: Mapped[str] = mapped_column(String(100), unique=True, index=True)
+    quantity: Mapped[int] = mapped_column(Integer)
+    unit: Mapped[str] = mapped_column(String(20), default="pcs")
+    purpose: Mapped[str] = mapped_column(String(240))
+    preparation_method_document_id: Mapped[int] = mapped_column(ForeignKey("controlled_documents.id"))
+    preparation_method_version: Mapped[str] = mapped_column(String(40))
+    preparation_condition: Mapped[str] = mapped_column(Text)
+    storage_location: Mapped[str] = mapped_column(String(200))
+    status: Mapped[str] = mapped_column(String(30), default="draft", index=True)
+    prepared_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    prepared_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
