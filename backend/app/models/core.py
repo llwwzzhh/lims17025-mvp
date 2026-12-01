@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, JSON, String, Text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, JSON, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -306,3 +306,22 @@ class EquipmentCalibrationImpactAssessment(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class EquipmentCalibrationImpactNonconformity(Base):
+    """Traceable link between a calibration impact assessment and an NCR."""
+    __tablename__ = "equipment_calibration_impact_nonconformities"
+    __table_args__ = (
+        UniqueConstraint("assessment_id", "nonconformity_id", name="uq_calibration_impact_nc"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    assessment_id: Mapped[int] = mapped_column(
+        ForeignKey("equipment_calibration_impact_assessments.id", ondelete="RESTRICT"), index=True
+    )
+    nonconformity_id: Mapped[int] = mapped_column(
+        ForeignKey("nonconformities.id", ondelete="RESTRICT"), index=True
+    )
+    linkage_reason: Mapped[str] = mapped_column(Text)
+    linked_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    linked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
