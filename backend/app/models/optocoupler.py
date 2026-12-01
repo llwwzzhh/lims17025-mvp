@@ -172,3 +172,23 @@ class LaboratoryOptocouplerReportDelivery(Base):
     notes: Mapped[str | None] = mapped_column(String(2000))
     delivered_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class LaboratoryOptocouplerDataCorrection(Base):
+    """Immutable proposed correction to a published customer-sample measurement."""
+    __tablename__ = "laboratory_optocoupler_data_corrections"
+    __table_args__ = (UniqueConstraint("report_id", "test_record_id", name="uq_lab_opto_correction_report_record"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    report_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_reports.id"), index=True)
+    complaint_id: Mapped[int] = mapped_column(ForeignKey("laboratory_complaints.id"), index=True)
+    test_record_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_test_records.id"), index=True)
+    previous_values: Mapped[dict] = mapped_column(JSON, nullable=False)
+    corrected_values: Mapped[dict] = mapped_column(JSON, nullable=False)
+    reason: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
+    requested_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    review_notes: Mapped[str | None] = mapped_column(Text)
