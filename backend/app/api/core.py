@@ -17,7 +17,7 @@ from app.schemas_core import (
     ContractCreate, ContractReview, ContractView, CustomerCreate, CustomerView,
     DocumentCreate, DocumentVersionCreate, DocumentVersionView, DocumentView,
     EquipmentCreate, EquipmentStatusUpdate, EquipmentView, SampleCreate,
-    SampleEventCreate, SampleEventView, SampleReceiptInspectionCreate, SampleReceiptInspectionView, SampleCustodyTransferCreate, SampleCustodyTransferDecision, SampleCustodyTransferView, SampleView, TaskCreate, TaskView,
+    SampleEventCreate, SampleEventView, SampleReceiptInspectionCreate, SampleReceiptInspectionView, SampleCustodyTransferCreate, SampleCustodyTransferDecision, SampleCustodyTransferView, SampleCustodianView, SampleView, TaskCreate, TaskView,
     TemplateCreate, TemplateView,
 )
 
@@ -166,6 +166,16 @@ async def list_sample_receipt_inspections(
         select(SampleReceiptInspection).where(SampleReceiptInspection.sample_id == sample_id).order_by(SampleReceiptInspection.reviewed_at.desc(), SampleReceiptInspection.id.desc())
     )).all())
 
+
+
+
+@router.get("/sample-custodians", response_model=list[SampleCustodianView])
+async def list_sample_custodians(
+    _: Annotated[User, Depends(require_permission("samples.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    users = await db.scalars(select(User).where(User.is_active.is_(True)).order_by(User.full_name, User.id))
+    return [{"id": user.id, "username": user.username, "full_name": user.full_name} for user in users]
 
 
 @router.post("/samples/{sample_id}/custody-transfers", response_model=SampleCustodyTransferView, status_code=201)
