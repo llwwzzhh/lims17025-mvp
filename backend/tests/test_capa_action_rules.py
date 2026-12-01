@@ -4,13 +4,24 @@ import unittest
 from fastapi import HTTPException
 
 from app.api.quality import (
-    _check_capa_approval,
+    _check_capa_approval,\n    _check_capa_closure,
     _check_capa_implementation,
     _check_capa_verification,
 )
 
 
 class CAPAActionWorkflowTests(unittest.TestCase):
+    def test_nonconformity_cannot_close_with_unverified_capa(self):
+        with self.assertRaises(HTTPException) as ctx:
+            _check_capa_closure(["verified", "implemented"])
+        self.assertEqual(ctx.exception.status_code, 409)
+
+    def test_nonconformity_can_close_when_all_capa_actions_verified(self):
+        _check_capa_closure(["verified", "verified"])
+
+    def test_legacy_nonconformity_without_capa_actions_remains_eligible(self):
+        _check_capa_closure([])
+
     def test_proposer_cannot_approve(self):
         with self.assertRaises(HTTPException) as ctx:
             _check_capa_approval(status_value="proposed", proposed_by=1, owner_id=2, actor_id=1)
