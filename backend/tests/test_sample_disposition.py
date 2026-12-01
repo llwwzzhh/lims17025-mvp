@@ -1,0 +1,60 @@
+import unittest
+from fastapi import HTTPException
+from pydantic import ValidationError
+
+from app.api.core import _validate_sample_disposition_approval, _validate_sample_disposition_completion
+from app.schemas_core import SampleDispositionCreate, SampleDispositionComplete
+
+
+class SampleDispositionTests(unittest.TestCase):
+    def test_return_requires_customer_recipient(self):
+        with self.assertRaises(ValidationError):
+            SampleDispositionCreate(
+                action="return_to_customer", reason="Contract completed",
+                customer_authorization_reference="Customer email 123",
+            )
+
+    def test_destruction_requires_method_and_independent_witness(self):
+        with self.assertRaises(ValidationError):
+            SampleDispositionCreate(
+                action="destroy", reason="Retention period ended",
+                customer_authorization_reference="Customer authorization 456",
+            )
+        payload = SampleDispositionCreate(
+            action="destroy", reason="Retention period ended",
+            customer_authorization_reference="Customer authorization 456",
+            disposition_method="Approved e-waste destruction process",
+            witness_user_id=9,
+        )
+        self.assertEqual(payload.witness_user_id, 9)
+
+    def test_completion_evidence_is_required(self):
+        with self.assertRaises(ValidationError):
+            SampleDispositionComplete(completion_evidence="  ")
+
+    def test_requester_cannot_approve_own_disposition(self):
+        with self.assertRaises(HTTPException) as context:
+            _validate_sample_disposition_approval(status="requested", requested_by=7, actor_id=7)
+        self.assertEqual(context.exception.status_code, 403)
+
+    def test_completion_requires_distinct_requester_approver_completer_and_witness(self):
+        with self.assertRaises(HTTPException) as context:
+            _validate_sample_disposition_completion(
+                status="approved", requested_by=7, approved_by=8,
+                actor_id=8, witness_user_id=9,
+            )
+        self.assertEqual(context.exception.status_code, 403)
+        with self.assertRaises(HTTPException) as context:
+            _validate_sample_disposition_completion(
+                status="approved", requested_by=7, approved_by=8,
+                actor_id=9, witness_user_id=9,
+            )
+        self.assertEqual(context.exception.status_code, 409)
+        _validate_sample_disposition_completion(
+            status="approved", requested_by=7, approved_by=8,
+            actor_id=9, witness_user_id=10,
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
