@@ -158,6 +158,33 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
         self.assertEqual(revised["pass_count"], 1)
         self.assertEqual(revised["fail_count"], 0)
 
+    def test_pass_to_fail_correction_recalculates_report_and_preserves_source(self):
+        original = SimpleNamespace(id=21, report_code="REL-021-RPT", version=1)
+        source = {"pass_count": 1, "fail_count": 0, "observations": [
+            {"id": 13, "unit_identifier": "U002", "result": "pass", "measurements": {"CTR": 82.0}, "notes": None}
+        ]}
+        correction = SimpleNamespace(
+            id=33, observation_id=13, field_name="result",
+            original_value="pass", proposed_value="fail",
+            reason="复核测试系统原始导出记录确认判定应为失败",
+            evidence_reference="RAW-EXPORT-SHA256-003",
+            requested_by=1, reviewed_by=2, approved_by=3,
+            nonconformity_id=88, impact_assessment_status="assessed_existing_nc",
+            impact_assessment_decision="existing_nc_sufficient",
+            impact_assessment_notes="已关联观察记录对应的不符合项并纳入调查处置",
+            impact_assessment_evidence_reference="NC-CASE-088",
+            impact_assessed_by=4, impact_assessed_at=datetime(2026, 12, 1, tzinfo=timezone.utc),
+        )
+        revised = _apply_approved_reliability_corrections(
+            source, [correction], original, "更正可靠性观察判定", datetime(2026, 12, 1, tzinfo=timezone.utc),
+        )
+        self.assertEqual(source["observations"][0]["result"], "pass")
+        self.assertEqual(revised["observations"][0]["result"], "fail")
+        self.assertEqual(revised["pass_count"], 0)
+        self.assertEqual(revised["fail_count"], 1)
+        self.assertEqual(revised["applied_data_corrections"][0]["nonconformity_id"], 88)
+        self.assertEqual(revised["applied_data_corrections"][0]["impact_assessment_decision"], "existing_nc_sufficient")
+
     def test_correction_rejects_snapshot_original_value_mismatch(self):
         original = SimpleNamespace(id=20, report_code="REL-020-RPT", version=1)
         source = {"observations": [{"id": 12, "result": "pass", "measurements": {}}]}
