@@ -38,6 +38,11 @@ def _normalize_capa_datetime(value: datetime) -> datetime:
     return value.astimezone(timezone.utc)
 
 
+def _check_capa_extension_reviewer(*, requested_by: int, action_owner_id: int, action_proposed_by: int, actor_id: int) -> None:
+    if actor_id in {requested_by, action_owner_id, action_proposed_by}:
+        raise HTTPException(403, "Extension requester, CAPA owner, and CAPA proposer cannot review the extension")
+
+
 def _validate_capa_due_date_extension(*, status_value: str, current_due_at: datetime, requested_due_at: datetime, now: datetime) -> tuple[datetime, datetime]:
     if status_value not in {"approved", "implemented"}:
         raise HTTPException(409, "Only active approved CAPA actions may request a due-date extension")
@@ -831,12 +836,14 @@ async def review_capa_due_date_extension(
         raise HTTPException(404, "CAPA due-date extension not found")
     if extension.status != "pending":
         raise HTTPException(409, "Only pending extension requests may be reviewed")
-    if extension.requested_by == actor.id:
-        raise HTTPException(403, "Extension requester cannot approve or reject their own request")
     action = await db.scalar(select(CAPAAction)
         .where(CAPAAction.id == extension.action_id).with_for_update())
     if action is None or action.status not in {"approved", "implemented"}:
         raise HTTPException(409, "CAPA action is no longer active")
+    _check_capa_extension_reviewer(
+        requested_by=extension.requested_by, action_owner_id=action.owner_id,
+        action_proposed_by=action.proposed_by, actor_id=actor.id,
+    )
     current_due = _normalize_capa_datetime(action.due_at)
     previous_due = _normalize_capa_datetime(extension.previous_due_at)
     if current_due != previous_due:
