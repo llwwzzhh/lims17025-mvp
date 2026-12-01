@@ -193,3 +193,17 @@ class CAPADueDateExtension(Base):
     reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     review_notes: Mapped[str | None] = mapped_column(Text)
+
+
+class CAPAEvidenceLink(Base):
+    """Append-only link from a CAPA action to immutable NC investigation evidence."""
+    __tablename__ = "capa_evidence_links"
+    __table_args__ = (Index("ix_capa_evidence_links_action", "action_id"), Index("ix_capa_evidence_links_evidence", "evidence_id"))
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    action_id: Mapped[int] = mapped_column(ForeignKey("capa_actions.id", ondelete="RESTRICT"), nullable=False, index=True)
+    evidence_id: Mapped[int] = mapped_column(ForeignKey("nonconformity_evidence.id", ondelete="RESTRICT"), nullable=False, index=True)
+    link_type: Mapped[str] = mapped_column(String(30), nullable=False)
+    note: Mapped[str | None] = mapped_column(Text)
+    linked_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    linked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
