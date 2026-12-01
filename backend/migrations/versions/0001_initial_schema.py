@@ -26,6 +26,7 @@ POST_BASELINE_TABLES = {
     "ic_test_results",
     "ic_reliability_studies",
     "ic_reliability_observations",
+    "ic_reliability_reports",
     "ic_electrical_measurements",
     "ic_package_inspections",
     "ic_failure_analysis_cases",
