@@ -1,5 +1,6 @@
 """IC reliability, manual electrical test, package inspection and FA workflows."""
 from datetime import datetime, timezone
+import io
 import hashlib
 import math
 import os
