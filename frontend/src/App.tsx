@@ -191,6 +191,7 @@ type ReliabilityReportRow = { id: number; report_code: string; version: number; 
 type PackageInspectionProfileRow = { id:number; profile_code:string; revision:string; package_type:string; inspection_items:{code:string;name:string;unit:string;acceptance_criteria:Record<string,unknown>;criteria_document_id:number;criteria_document_version:string;required:boolean}[]; change_reason:string; status:string; created_by:number; approved_by?:number|null };
 type ControlledMethodOption = { id: number; document_code: string; title: string; document_type: string; current_version: string; status: string };
 type PackageInspectionRow = { id: number; product_id: number; lot_id: number; unit_identifier: string; package_type: string; inspection_item: string; result: string; defect_code?: string | null; method_document_id?: number | null; method_version?: string | null; equipment_id?: number | null; nonconformity_id?: number | null; inspected_at: string; disposition: string };
+type PackageInspectionReportRow = { id:number; report_code:string; version:number; lot_id:number; status:string; created_by:number; technical_reviewed_by?:number|null; approved_by?:number|null };
 type FailureCaseRow = { id: number; case_number: string; product_id: number; lot_id?: number | null; unit_identifier: string; failure_symptom: string; failure_mode?: string | null; root_cause?: string | null; corrective_action?: string | null; status: string };
 type FAEventRow = { id: number; event_type: string; event_data: Record<string, unknown>; actor_user_id: number; created_at: string };
 type FAAttachmentRow = { id: number; case_id: number; original_filename: string; media_type: string; size_bytes: number; sha256: string; uploaded_by: number; uploaded_at: string };
@@ -214,6 +215,8 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
   const [faCases, setFaCases] = useState<FailureCaseRow[]>([]);
   const [packageInspections, setPackageInspections] = useState<PackageInspectionRow[]>([]);
   const [packageProfiles, setPackageProfiles] = useState<PackageInspectionProfileRow[]>([]);
+  const [packageReports, setPackageReports] = useState<PackageInspectionReportRow[]>([]);
+  const [packageReportForm, setPackageReportForm] = useState({report_code:'',lot_id:''});
   const [packageProfileForm, setPackageProfileForm] = useState({profile_code:'OPTO-DIP4',revision:'A',package_type:'DIP-4',change_reason:'初版封装检查标准',inspection_items:'[]'});
   const [packageMethods, setPackageMethods] = useState<ControlledMethodOption[]>([]);
   const [packageEquipment, setPackageEquipment] = useState<Equipment[]>([]);
@@ -251,6 +254,7 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
     setProducts(results[0].filter(x => x.device_family.toLowerCase().includes("opto"))); setLots(results[1]); setRecords(results[2]); setStatistics(results[3]); setIssueStatistics(results[4]); setStudies(results[5]); setFaCases(results[6]);
     setPackageInspections(await api<PackageInspectionRow[]>('/api/ic/quality/package-inspections', token).catch(() => []));
     setPackageProfiles(await api<PackageInspectionProfileRow[]>('/api/ic/quality/package-inspection-profiles', token).catch(() => []));
+    setPackageReports(await api<PackageInspectionReportRow[]>('/api/ic/quality/package-inspection-reports', token).catch(() => []));
     const methodRows = await api<ControlledMethodOption[]>('/api/documents', token).catch(() => []);
     setPackageMethods(methodRows.filter(x => x.status === 'active' && /method|procedure|test/i.test(x.document_type + ' ' + x.document_code)));
     setPackageEquipment(await api<Equipment[]>('/api/equipment', token).catch(() => []));
@@ -617,6 +621,36 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
     setBusy(true); setError('');
     try { await api('/api/ic/quality/package-inspection-profiles/'+id+'/approve',token,{method:'POST'}); await load(); setError('封装检查标准已批准并生效，旧的同代码有效版本已转为 superseded。'); }
     catch(e) { setError(e instanceof Error ? e.message : '批准封装检查标准失败'); }
+    finally { setBusy(false); }
+  }
+
+
+  async function createPackageInspectionReport() {
+    if (!packageReportForm.report_code.trim() || !packageReportForm.lot_id) { setError('请填写封装检查报告编号并选择批次'); return; }
+    setBusy(true); setError('');
+    try {
+      await api('/api/ic/quality/package-inspection-reports', token, {method:'POST',body:JSON.stringify({report_code:packageReportForm.report_code.trim(),lot_id:Number(packageReportForm.lot_id)})});
+      setPackageReportForm(v=>({...v,report_code:''})); await load();
+      setError('封装检查报告快照已生成，后续原始记录变化不会覆盖该报告。');
+    } catch(e) { setError(e instanceof Error ? e.message : '生成封装检查报告失败'); }
+    finally { setBusy(false); }
+  }
+
+  async function actOnPackageReport(reportId:number, action:'technical-review'|'approve') {
+    setBusy(true); setError('');
+    try { await api('/api/ic/quality/package-inspection-reports/'+reportId+'/'+action,token,{method:'POST'}); await load(); setError(action==='technical-review'?'封装检查报告技术审核已完成。':'封装检查报告已最终批准。'); }
+    catch(e) { setError(e instanceof Error ? e.message : '封装检查报告审批失败'); }
+    finally { setBusy(false); }
+  }
+
+  async function downloadPackageReportPdf(row:PackageInspectionReportRow) {
+    setBusy(true); setError('');
+    try {
+      const response=await fetch('/api/ic/quality/package-inspection-reports/'+row.id+'/pdf',{headers:{Authorization:'Bearer '+token}});
+      if(!response.ok){const body=await response.json().catch(()=>({}));throw new Error(body.detail||'PDF 导出失败 ('+response.status+')');}
+      const blob=await response.blob(); const url=URL.createObjectURL(blob); const anchor=document.createElement('a');
+      anchor.href=url; anchor.download=row.report_code+'-v'+row.version+'.pdf'; anchor.click(); URL.revokeObjectURL(url);
+    } catch(e) { setError(e instanceof Error ? e.message : '封装检查报告 PDF 导出失败'); }
     finally { setBusy(false); }
   }
 
