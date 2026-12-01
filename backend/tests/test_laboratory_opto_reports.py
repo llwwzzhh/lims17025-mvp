@@ -2,7 +2,7 @@ import unittest
 from fastapi import HTTPException
 from types import SimpleNamespace
 
-from app.api.laboratory_opto_reports import build_report_pdf, check_approval, check_revision, check_technical_review
+from app.api.laboratory_opto_reports import build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate
 
 
 class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
@@ -58,6 +58,25 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
         pdf = build_report_pdf(approved)
         self.assertTrue(pdf.startswith(b"%PDF"))
         self.assertGreater(len(pdf), 1000)
+
+    def test_delivery_requires_recipient_and_evidence(self):
+        payload = ReportDeliveryCreate(
+            channel="email", recipient_name="客户质量部",
+            recipient_email="qa@example.com", evidence_reference="MAIL-2026-001",
+        )
+        self.assertEqual(payload.channel, "email")
+        self.assertEqual(payload.recipient_name, "客户质量部")
+        with self.assertRaises(Exception):
+            ReportDeliveryCreate(channel="fax", recipient_name="客户", evidence_reference="REF-1")
+        with self.assertRaises(Exception):
+            ReportDeliveryCreate(channel="email", recipient_name="客户", evidence_reference="REF-1")
+
+    def test_delivery_channel_is_normalized(self):
+        payload = ReportDeliveryCreate(
+            channel=" PORTAL ", recipient_name="客户质量部",
+            evidence_reference="PORTAL-ACK-001",
+        )
+        self.assertEqual(payload.channel, "portal")
 
     def test_only_approved_report_can_be_revised(self):
         with self.assertRaises(HTTPException) as ctx:
