@@ -75,7 +75,7 @@ class SemiconductorQualityValidationTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as ctx:
             _validate_failure_case_closure(case, 7)
         self.assertEqual(ctx.exception.status_code, 409)
-        _validate_failure_case_closure(case, 8)
+        _validate_failure_case_closure(case, 8, evidence_count=1)
 
     def test_fa_closure_requires_complete_analysis_and_evidence(self):
         case = SimpleNamespace(
@@ -84,7 +84,7 @@ class SemiconductorQualityValidationTests(unittest.TestCase):
             corrective_action="process correction", evidence_references=[],
         )
         with self.assertRaises(HTTPException):
-            _validate_failure_case_closure(case, 8)
+            _validate_failure_case_closure(case, 8, evidence_count=1)
 
     def test_reliability_failure_places_lot_on_hold_and_preserves_existing_hold(self):
         lot = SimpleNamespace(
