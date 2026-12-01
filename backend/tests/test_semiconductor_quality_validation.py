@@ -15,10 +15,20 @@ from app.api.semiconductor_quality import (
     ReliabilityStudyCreate,
     _apply_reliability_failure_hold,
     _validate_failure_case_closure,
+    _ALLOWED_FA_UPLOADS,
+    _safe_attachment_name,
 )
 
 
 class SemiconductorQualityValidationTests(unittest.TestCase):
+    def test_fa_attachment_filename_and_binary_signatures(self):
+        self.assertEqual(_safe_attachment_name("micrograph.png"), "micrograph.png")
+        with self.assertRaises(HTTPException):
+            _safe_attachment_name("../bad\\nname.png")
+        self.assertEqual(_ALLOWED_FA_UPLOADS[".png"][1], bytes.fromhex("89504e470d0a1a0a"))
+        self.assertEqual(_ALLOWED_FA_UPLOADS[".jpg"][1], bytes.fromhex("ffd8ff"))
+        self.assertTrue(_ALLOWED_FA_UPLOADS[".pdf"][1].startswith(b"%PDF-"))
+
     def test_reliability_duration_must_be_finite_and_positive(self):
         base = dict(
             study_number="REL-001", product_id=1, lot_id=1,
