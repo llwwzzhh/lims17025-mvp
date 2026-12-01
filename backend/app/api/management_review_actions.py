@@ -1,0 +1,56 @@
+"""Management review action execution and immutable event history."""
+from datetime import datetime, timezone
+from typing import Annotated
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.audit import write_audit
+from app.core.security import require_permission
+from app.db import get_db
+from app.models.identity import User
+from app.models.quality_management import ManagementReview
+from app.models.management_review_actions import ManagementReviewAction, ManagementReviewActionEvent
+from app.schemas_management_review_actions import ManagementReviewActionCreate, ManagementReviewActionUpdate, ManagementReviewActionView
+
+router=APIRouter(prefix="/api/quality-management/actions",tags=["management review action tracking"])
+
+@router.post("",response_model=ManagementReviewActionView,status_code=201)
+async def create_action(payload:ManagementReviewActionCreate,actor:Annotated[User,Depends(require_permission("laboratory.management_review.manage"))],db:Annotated[AsyncSession,Depends(get_db)]):
+    review=await db.get(ManagementReview,payload.review_id)
+    if review is None or review.status!="approved":
+        raise HTTPException(409,"Action must belong to an approved management review")
+    owner=await db.get(User,payload.owner_id)
+    if owner is None or not owner.is_active: raise HTTPException(422,"Action owner must be an active user")
+    if payload.due_at.tzinfo is None: raise HTTPException(422,"due_at must include timezone")
+    if await db.scalar(select(ManagementReviewAction.id).where(ManagementReviewAction.action_code==payload.action_code)):
+        raise HTTPException(409,"Action code already exists")
+    item=ManagementReviewAction(**payload.model_dump(),created_by=actor.id)
+    db.add(item); await db.flush()
+    db.add(ManagementReviewActionEvent(action_id=item.id,event_type="created",details={"review_id":review.id,"owner_id":owner.id,"due_at":payload.due_at.isoformat()},actor_id=actor.id))
+    await write_audit(db,actor_user_id=actor.id,action="quality.management_review.action.create",entity_type="management_review_action",entity_id=str(item.id),details={"action_code":item.action_code})
+    await db.commit(); await db.refresh(item); return item
+
+@router.get("",response_model=list[ManagementReviewActionView])
+async def list_actions(_:Annotated[User,Depends(require_permission("laboratory.management_review.read"))],db:Annotated[AsyncSession,Depends(get_db)],review_id:int|None=None):
+    q=select(ManagementReviewAction).order_by(ManagementReviewAction.due_at.asc()).limit(500)
+    if review_id is not None:q=q.where(ManagementReviewAction.review_id==review_id)
+    return list((await db.scalars(q)).all())
+
+@router.post("/{action_id}/update",response_model=ManagementReviewActionView)
+async def update_action(action_id:int,payload:ManagementReviewActionUpdate,actor:Annotated[User,Depends(require_permission("laboratory.management_review.manage"))],db:Annotated[AsyncSession,Depends(get_db)]):
+    item=await db.get(ManagementReviewAction,action_id)
+    if item is None: raise HTTPException(404,"Action not found")
+    if item.status in {"completed","cancelled"}: raise HTTPException(409,"Closed actions cannot be overwritten")
+    if actor.id!=item.owner_id and not any("*" in (r.permissions or []) for r in actor.roles): raise HTTPException(403,"Only the assigned owner or system administrator may update this action")
+    if payload.status=="completed" and not payload.completion_evidence.strip(): raise HTTPException(422,"Completion evidence is required")
+    previous=item.status
+    item.status=payload.status; item.completion_evidence=payload.completion_evidence.strip(); item.updated_at=datetime.now(timezone.utc)
+    db.add(ManagementReviewActionEvent(action_id=item.id,event_type="status_changed",details={"from":previous,"to":item.status,"evidence":item.completion_evidence},actor_id=actor.id))
+    await write_audit(db,actor_user_id=actor.id,action="quality.management_review.action.update",entity_type="management_review_action",entity_id=str(item.id),details={"from":previous,"to":item.status})
+    await db.commit(); await db.refresh(item); return item
+
+@router.get("/{action_id}/events")
+async def list_action_events(action_id:int,_:Annotated[User,Depends(require_permission("laboratory.management_review.read"))],db:Annotated[AsyncSession,Depends(get_db)]):
+    if await db.get(ManagementReviewAction,action_id) is None: raise HTTPException(404,"Action not found")
+    events=await db.scalars(select(ManagementReviewActionEvent).where(ManagementReviewActionEvent.action_id==action_id).order_by(ManagementReviewActionEvent.created_at.asc()))
+    return [{"id":e.id,"event_type":e.event_type,"details":e.details,"actor_id":e.actor_id,"created_at":e.created_at} for e in events]
