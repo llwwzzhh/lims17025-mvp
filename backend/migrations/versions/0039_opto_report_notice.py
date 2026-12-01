@@ -20,7 +20,7 @@ def upgrade() -> None:
         ["replaces_delivery_id"], ["id"],
     )
     op.create_index(
-        "ix_laboratory_optocoupler_report_deliveries_replaces_delivery_id",
+        "uq_opto_delivery_replaces",
         "laboratory_optocoupler_report_deliveries",
         ["replaces_delivery_id"], unique=True,
     )
