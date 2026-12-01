@@ -1,0 +1,123 @@
+"""Independent laboratory technical scope and capability register."""
+from datetime import datetime, timezone
+from typing import Annotated
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.audit import write_audit
+from app.core.security import require_permission
+from app.db import get_db
+from app.models.core import ControlledDocument
+from app.models.identity import User
+from app.models.laboratory_scope import LaboratoryTechnicalScope
+
+router = APIRouter(prefix="/api/laboratory", tags=["independent laboratory technical scope"])
+
+class TechnicalScopeCreate(BaseModel):
+    scope_code: str = Field(min_length=1, max_length=80)
+    revision: int = Field(default=1, ge=1)
+    product_family: str = Field(min_length=1, max_length=120)
+    test_stage: str = Field(min_length=1, max_length=60)
+    test_item: str = Field(min_length=1, max_length=160)
+    parameter_code: str = Field(min_length=1, max_length=80)
+    method_document_id: int = Field(gt=0)
+    method_version: str = Field(min_length=1, max_length=40)
+    range_min: float | None = None
+    range_max: float | None = None
+    unit: str = Field(min_length=1, max_length=40)
+    facility: str = Field(min_length=1, max_length=200)
+    measurement_uncertainty: str | None = Field(default=None, max_length=2000)
+    decision_rule: str = Field(min_length=1, max_length=2000)
+    change_reason: str = Field(min_length=5, max_length=2000)
+
+    @field_validator("scope_code", "product_family", "test_stage", "test_item", "parameter_code", "method_version", "unit", "facility", "measurement_uncertainty", "decision_rule", "change_reason", mode="before")
+    @classmethod
+    def trim_text(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def validate_range(self):
+        if self.range_min is not None and self.range_max is not None and self.range_min > self.range_max:
+            raise ValueError("range_min cannot exceed range_max")
+        for name in ("scope_code", "product_family", "test_stage", "test_item", "parameter_code", "method_version", "unit", "facility", "decision_rule", "change_reason"):
+            if not getattr(self, name):
+                raise ValueError(f"{name} cannot be blank")
+        return self
+
+class TechnicalScopeView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    scope_code: str
+    revision: int
+    product_family: str
+    test_stage: str
+    test_item: str
+    parameter_code: str
+    method_document_id: int
+    method_version: str
+    range_min: float | None
+    range_max: float | None
+    unit: str
+    facility: str
+    measurement_uncertainty: str | None
+    decision_rule: str
+    status: str
+    change_reason: str
+    created_by: int
+    approved_by: int | None
+    approved_at: datetime | None
+    created_at: datetime
+
+def _validate_scope_approval(*, status: str, created_by: int, actor_id: int) -> None:
+    if status != "draft":
+        raise HTTPException(409, "Only draft technical scopes can be approved")
+    if created_by == actor_id:
+        raise HTTPException(403, "Technical scope author cannot approve their own scope")
+
+@router.post("/technical-scopes", response_model=TechnicalScopeView, status_code=201)
+async def create_technical_scope(payload: TechnicalScopeCreate, actor: Annotated[User, Depends(require_permission("laboratory.scope.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    if await db.scalar(select(LaboratoryTechnicalScope.id).where(LaboratoryTechnicalScope.scope_code == payload.scope_code, LaboratoryTechnicalScope.revision == payload.revision)):
+        raise HTTPException(409, "Technical scope code and revision already exist")
+    method = await db.get(ControlledDocument, payload.method_document_id)
+    if method is None or method.status != "active" or method.current_version != payload.method_version:
+        raise HTTPException(409, "Technical scope must reference the exact current active controlled method version")
+    item = LaboratoryTechnicalScope(**payload.model_dump(), created_by=actor.id, status="draft")
+    db.add(item)
+    await db.flush()
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.technical_scope.create", entity_type="laboratory_technical_scope", entity_id=str(item.id), details={"scope_code": item.scope_code, "revision": item.revision, "method_version": item.method_version})
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+@router.get("/technical-scopes", response_model=list[TechnicalScopeView])
+async def list_technical_scopes(_: Annotated[User, Depends(require_permission("laboratory.scope.read"))], db: Annotated[AsyncSession, Depends(get_db)], status_filter: str | None = None, product_family: str | None = None):
+    query = select(LaboratoryTechnicalScope).order_by(LaboratoryTechnicalScope.scope_code, LaboratoryTechnicalScope.revision.desc()).limit(1000)
+    if status_filter:
+        if status_filter not in {"draft", "active", "superseded"}:
+            raise HTTPException(422, "Invalid technical scope status")
+        query = query.where(LaboratoryTechnicalScope.status == status_filter)
+    if product_family:
+        query = query.where(LaboratoryTechnicalScope.product_family == product_family.strip())
+    return list((await db.scalars(query)).all())
+
+@router.post("/technical-scopes/{scope_id}/approve", response_model=TechnicalScopeView)
+async def approve_technical_scope(scope_id: int, actor: Annotated[User, Depends(require_permission("laboratory.scope.approve"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    item = await db.get(LaboratoryTechnicalScope, scope_id)
+    if item is None:
+        raise HTTPException(404, "Technical scope not found")
+    _validate_scope_approval(status=item.status, created_by=item.created_by, actor_id=actor.id)
+    method = await db.get(ControlledDocument, item.method_document_id)
+    if method is None or method.status != "active" or method.current_version != item.method_version:
+        raise HTTPException(409, "The referenced controlled method is no longer the current active version")
+    active = list((await db.scalars(select(LaboratoryTechnicalScope).where(LaboratoryTechnicalScope.scope_code == item.scope_code, LaboratoryTechnicalScope.status == "active"))).all())
+    now = datetime.now(timezone.utc)
+    for previous in active:
+        previous.status = "superseded"
+    item.status = "active"
+    item.approved_by = actor.id
+    item.approved_at = now
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.technical_scope.approve", entity_type="laboratory_technical_scope", entity_id=str(item.id), details={"scope_code": item.scope_code, "revision": item.revision, "superseded_ids": [old.id for old in active]})
+    await db.commit()
+    await db.refresh(item)
+    return item
