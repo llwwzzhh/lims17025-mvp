@@ -1,0 +1,467 @@
+"""Import exported optocoupler test-system results from CSV, XLSX and legacy XLS files."""
+from __future__ import annotations
+
+import csv
+import hashlib
+import io
+import json
+import math
+from datetime import datetime, timezone
+from pathlib import PurePosixPath
+from typing import Annotated, Any
+
+import xlrd
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import Response
+from openpyxl import load_workbook
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.laboratory_opto_tests import LaboratoryOptocouplerTestCreate, _classify_opto_failure
+from app.api.personnel import require_current_authorization
+from app.core.audit import write_audit
+from app.core.security import require_permission
+from app.db import get_db
+from app.models.core import Contract, ControlledDocument, Equipment, Sample
+from app.models.identity import User
+from app.models.optocoupler import (
+    ICOptocouplerSpecification,
+    LaboratoryOptocouplerImportBatch,
+    LaboratoryOptocouplerTestRecord,
+)
+from app.models.quality import Nonconformity
+from app.models.semiconductor import ICProduct
+
+router = APIRouter(prefix="/api/laboratory/optocoupler-tests/imports", tags=["independent laboratory test-system file imports"])
+
+MAX_FILE_SIZE = 20 * 1024 * 1024
+MAX_ROWS = 5000
+ALLOWED_FORMATS = {".csv", ".xlsx", ".xls"}
+ALLOWED_MAPPING_FIELDS = {"unit_identifier", "parameter_code", "measured_value", "unit", "raw_readings", "test_conditions"}
+DEFAULT_MAPPING = {
+    "unit_identifier": "unit_identifier",
+    "parameter_code": "parameter_code",
+    "measured_value": "measured_value",
+    "unit": "unit",
+    "raw_readings": "raw_readings",
+    "test_conditions": "test_conditions",
+}
+CONDITION_FIELDS = {
+    "led_forward_current_ma", "collector_emitter_voltage_v", "ambient_temperature_c",
+    "input_current_ma", "supply_voltage_v", "load_resistance_ohm", "humidity_percent",
+}
+
+
+def _normalize_header(value: Any) -> str:
+    return " ".join(str(value or "").strip().casefold().replace("_", " ").split())
+
+
+def _read_export_file(filename: str, data: bytes) -> tuple[list[str], list[list[Any]]]:
+    suffix = PurePosixPath(filename.replace("\\", "/")).suffix.casefold()
+    if suffix not in ALLOWED_FORMATS:
+        raise HTTPException(415, "仅支持 CSV、XLSX 和 XLS 文件")
+    try:
+        if suffix == ".csv":
+            try:
+                decoded = data.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                decoded = data.decode("gb18030")
+            rows = list(csv.reader(io.StringIO(decoded, newline="")))
+        elif suffix == ".xlsx":
+            workbook = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+            sheet = workbook.active
+            rows = [list(row) for row in sheet.iter_rows(values_only=True)]
+            workbook.close()
+        else:
+            workbook = xlrd.open_workbook(file_contents=data, on_demand=True)
+            sheet = workbook.sheet_by_index(0)
+            rows = [sheet.row_values(index) for index in range(sheet.nrows)]
+            workbook.release_resources()
+    except (UnicodeDecodeError, csv.Error, ValueError, OSError, xlrd.XLRDError, Exception) as exc:
+        raise HTTPException(422, "无法读取导出文件，请确认文件未损坏且格式与扩展名一致") from exc
+    if not rows:
+        raise HTTPException(422, "导出文件没有数据")
+    headers = [str(value or "").strip() for value in rows[0]]
+    if not any(headers):
+        raise HTTPException(422, "文件首行必须包含列标题")
+    normalized = [_normalize_header(value) for value in headers]
+    nonempty = [value for value in normalized if value]
+    if len(nonempty) != len(set(nonempty)):
+        raise HTTPException(422, "文件包含重复列标题，请先整理导出文件")
+    data_rows = [row for row in rows[1:] if any(value not in (None, "") for value in row)]
+    if not data_rows:
+        raise HTTPException(422, "文件标题行之后没有检测数据")
+    if len(data_rows) > MAX_ROWS:
+        raise HTTPException(413, f"单次最多导入 {MAX_ROWS} 条检测记录")
+    return headers, data_rows
+
+
+def _parse_conditions(value: Any, row: dict[str, Any]) -> dict[str, Any]:
+    conditions: dict[str, Any] = {}
+    if value not in (None, ""):
+        if isinstance(value, dict):
+            conditions.update(value)
+        elif isinstance(value, str):
+            try:
+                parsed = json.loads(value)
+            except json.JSONDecodeError as exc:
+                raise ValueError("test_conditions 列必须是有效 JSON 对象") from exc
+            if not isinstance(parsed, dict):
+                raise ValueError("test_conditions 必须是 JSON 对象")
+            conditions.update(parsed)
+        else:
+            raise ValueError("test_conditions 必须是 JSON 对象或 JSON 文本")
+    for key in CONDITION_FIELDS:
+        if row.get(key) not in (None, ""):
+            try:
+                conditions[key] = float(row[key])
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"{key} 必须是数字") from exc
+    return conditions
+
+
+def _parse_raw_readings(value: Any) -> list[float]:
+    if value in (None, ""):
+        return []
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        values = [value]
+    elif isinstance(value, list):
+        values = value
+    else:
+        values = str(value).replace("，", ",").replace("；", ",").replace(";", ",").split(",")
+    if len(values) > 100:
+        raise ValueError("单条记录最多允许 100 个原始读数")
+    result = []
+    for item in values:
+        if isinstance(item, str) and not item.strip():
+            continue
+        if isinstance(item, bool):
+            raise ValueError("原始读数不能是布尔值")
+        try:
+            number = float(item)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("原始读数必须全部是数字") from exc
+        if not math.isfinite(number):
+            raise ValueError("原始读数必须是有限数值")
+        result.append(number)
+    return result
+
+
+def _map_export_rows(headers: list[str], rows: list[list[Any]], mapping: dict[str, str]) -> list[dict[str, Any]]:
+    header_indexes = {_normalize_header(header): index for index, header in enumerate(headers)}
+    indexes: dict[str, int] = {}
+    for field in ("unit_identifier", "parameter_code", "measured_value", "unit"):
+        header = mapping.get(field, DEFAULT_MAPPING[field])
+        index = header_indexes.get(_normalize_header(header))
+        if index is None:
+            raise HTTPException(422, f"找不到必需列 {field}，请在列映射中指定对应标题")
+        indexes[field] = index
+    for field in ("raw_readings", "test_conditions"):
+        header = mapping.get(field, DEFAULT_MAPPING[field])
+        if _normalize_header(header) in header_indexes:
+            indexes[field] = header_indexes[_normalize_header(header)]
+    for field in CONDITION_FIELDS:
+        if _normalize_header(field) in header_indexes:
+            indexes[field] = header_indexes[_normalize_header(field)]
+    result = []
+    for line_number, values in enumerate(rows, start=2):
+        raw = {field: (values[index] if index < len(values) else None) for field, index in indexes.items()}
+        try:
+            conditions = _parse_conditions(raw.get("test_conditions"), raw)
+            readings = _parse_raw_readings(raw.get("raw_readings"))
+            payload = LaboratoryOptocouplerTestCreate(
+                sample_id=1, product_id=1,
+                unit_identifier=str(raw.get("unit_identifier") or "").strip(),
+                parameter_code=str(raw.get("parameter_code") or "").strip(),
+                measured_value=float(raw.get("measured_value")),
+                raw_readings=readings,
+                unit=str(raw.get("unit") or "").strip(),
+                test_conditions=conditions,
+                equipment_id=1, method_document_id=1,
+                method_version="import", specification_revision="import",
+            )
+            result.append({
+                "source_row": line_number,
+                "unit_identifier": payload.unit_identifier,
+                "parameter_code": payload.parameter_code,
+                "measured_value": payload.measured_value,
+                "raw_readings": payload.raw_readings,
+                "unit": payload.unit,
+                "test_conditions": payload.test_conditions,
+                "verdict": None,
+                "failure_category": None,
+                "errors": [],
+            })
+        except Exception as exc:
+            result.append({
+                "source_row": line_number,
+                "unit_identifier": str(raw.get("unit_identifier") or "").strip(),
+                "parameter_code": str(raw.get("parameter_code") or "").strip().upper(),
+                "measured_value": None,
+                "raw_readings": [],
+                "unit": str(raw.get("unit") or "").strip(),
+                "test_conditions": {},
+                "verdict": None,
+                "failure_category": None,
+                "errors": [str(exc)],
+            })
+    return result
+
+
+async def _validate_batch_context(db: AsyncSession, batch: LaboratoryOptocouplerImportBatch, actor: User):
+    sample = await db.scalar(select(Sample).where(Sample.id == batch.sample_id).with_for_update())
+    product = await db.get(ICProduct, batch.product_id)
+    if sample is None or product is None:
+        raise HTTPException(404, "客户样品或实验室产品目录不存在")
+    if sample.receipt_status != "accepted" or sample.status not in {"accepted_for_testing", "in_testing"}:
+        raise HTTPException(409, "只有已独立验收并允许检测的客户样品才能导入结果")
+    contract = await db.get(Contract, sample.contract_id)
+    if contract is None or contract.customer_id != sample.customer_id or contract.review_status != "accepted":
+        raise HTTPException(409, "客户合同必须处于已接受状态")
+    if "opto" not in product.device_family.casefold() or sample.model.strip().casefold() not in {product.product_code.strip().casefold(), product.product_name.strip().casefold()}:
+        raise HTTPException(422, "产品目录与客户样品型号不匹配，或不是光电耦合器")
+    method = await db.get(ControlledDocument, batch.method_document_id)
+    if method is None or method.status != "active" or method.current_version != batch.method_version:
+        raise HTTPException(409, "检测方法必须为有效受控文件且版本完全匹配")
+    await require_current_authorization(db, user_id=actor.id, test_type="electrical", method_code=method.document_code)
+    equipment = await db.get(Equipment, batch.equipment_id)
+    now = datetime.now(timezone.utc)
+    due = equipment.calibration_due_at if equipment else None
+    maintenance = equipment.maintenance_due_at if equipment else None
+    if due is not None and due.tzinfo is None:
+        due = due.replace(tzinfo=timezone.utc)
+    if maintenance is not None and maintenance.tzinfo is None:
+        maintenance = maintenance.replace(tzinfo=timezone.utc)
+    if equipment is None or equipment.status != "available" or due is None or due < now or (maintenance and maintenance < now):
+        raise HTTPException(409, "检测设备必须可用、校准有效且在维护周期内")
+    spec = await db.scalar(select(ICOptocouplerSpecification).where(
+        ICOptocouplerSpecification.product_id == product.id,
+        ICOptocouplerSpecification.specification_revision == batch.specification_revision,
+    ))
+    if spec is None or spec.status != "approved":
+        raise HTTPException(409, "必须选择已批准的产品规格版本")
+    return sample, product, method, equipment, spec
+
+
+def _validate_import_rows(rows: list[dict[str, Any]], spec: ICOptocouplerSpecification, sample: Sample, db_existing: set[tuple[str, str]]) -> list[dict[str, Any]]:
+    seen: set[tuple[str, str]] = set()
+    result = []
+    for row in rows:
+        item = dict(row)
+        errors = list(item.get("errors") or [])
+        key = (item.get("unit_identifier", ""), item.get("parameter_code", ""))
+        if key in seen:
+            errors.append("文件内存在重复的单颗编号与检测参数")
+        seen.add(key)
+        if key in db_existing:
+            errors.append("数据库中已存在该样品、单颗编号和检测参数的原始结果")
+        limit = spec.acceptance_limits.get(item.get("parameter_code"))
+        if not isinstance(limit, dict) or not isinstance(limit.get("unit"), str):
+            errors.append("批准规格中没有该参数的结构化限值")
+        else:
+            if item.get("unit") != limit["unit"]:
+                errors.append("导入单位与批准规格单位不一致")
+            lower, upper = limit.get("lower"), limit.get("upper")
+            if lower is None and upper is None:
+                errors.append("批准规格必须至少定义一个上下限")
+            elif isinstance(item.get("measured_value"), (int, float)):
+                if lower is not None and item["measured_value"] < lower:
+                    item["verdict"] = "fail"
+                if upper is not None and item["measured_value"] > upper:
+                    item["verdict"] = "fail"
+                if item.get("verdict") is None:
+                    item["verdict"] = "pass"
+                item["lower_limit"], item["upper_limit"] = lower, upper
+                item["failure_category"] = _classify_opto_failure(item["parameter_code"]) if item["verdict"] == "fail" else "none"
+            if spec.required_test_parameters and item.get("parameter_code") not in spec.required_test_parameters:
+                errors.append("该参数不在批准规格要求的检测项目中")
+        item["errors"] = errors
+        item["valid"] = not errors
+        result.append(item)
+    unique_units = {row["unit_identifier"] for row in result if row.get("unit_identifier")}
+    existing_units = {unit for unit, _ in db_existing}
+    if len(unique_units | existing_units) > sample.quantity:
+        for row in result:
+            row["errors"].append("导入后检测单颗数量将超过客户送样数量")
+            row["valid"] = False
+    return result
+
+
+def _batch_view(batch: LaboratoryOptocouplerImportBatch) -> dict[str, Any]:
+    return {
+        "id": batch.id, "original_filename": batch.original_filename, "file_format": batch.file_format,
+        "content_type": batch.content_type, "file_size": batch.file_size, "sha256": batch.sha256,
+        "sample_id": batch.sample_id, "product_id": batch.product_id, "equipment_id": batch.equipment_id,
+        "method_document_id": batch.method_document_id, "method_version": batch.method_version,
+        "specification_revision": batch.specification_revision, "column_mapping": batch.column_mapping,
+        "row_count": batch.row_count, "valid_count": batch.valid_count, "invalid_count": batch.invalid_count,
+        "status": batch.status, "imported_by": batch.imported_by, "imported_at": batch.imported_at,
+        "committed_by": batch.committed_by, "committed_at": batch.committed_at,
+        "rows": batch.parsed_rows,
+    }
+
+
+@router.post("/preview", status_code=201)
+async def preview_test_system_export(
+    file: Annotated[UploadFile, File()],
+    sample_id: Annotated[int, Form(gt=0)],
+    product_id: Annotated[int, Form(gt=0)],
+    equipment_id: Annotated[int, Form(gt=0)],
+    method_document_id: Annotated[int, Form(gt=0)],
+    method_version: Annotated[str, Form(min_length=1, max_length=40)],
+    specification_revision: Annotated[str, Form(min_length=1, max_length=40)],
+    column_mapping: Annotated[str, Form()] = "{}",
+    actor: Annotated[User, Depends(require_permission("laboratory.opto_tests.execute"))] = None,
+    db: Annotated[AsyncSession, Depends(get_db)] = None,
+):
+    data = await file.read(MAX_FILE_SIZE + 1)
+    if not data or len(data) > MAX_FILE_SIZE:
+        raise HTTPException(413, "导入文件必须非空且不超过 20 MiB")
+    filename = PurePosixPath((file.filename or "").replace("\\", "/")).name[:255]
+    suffix = PurePosixPath(filename).suffix.casefold()
+    if suffix not in ALLOWED_FORMATS:
+        raise HTTPException(415, "仅支持 CSV、XLSX 和 XLS 文件")
+    try:
+        mapping = json.loads(column_mapping or "{}")
+    except json.JSONDecodeError as exc:
+        raise HTTPException(422, "column_mapping 必须是 JSON 对象") from exc
+    if not isinstance(mapping, dict) or set(mapping) - ALLOWED_MAPPING_FIELDS or any(not isinstance(v, str) or not v.strip() for v in mapping.values()):
+        raise HTTPException(422, "列映射必须是允许字段到非空列标题的 JSON 对象")
+    headers, source_rows = _read_export_file(filename, data)
+    rows = _map_export_rows(headers, source_rows, {**DEFAULT_MAPPING, **mapping})
+    batch = LaboratoryOptocouplerImportBatch(
+        original_filename=filename, file_format=suffix[1:], content_type=file.content_type,
+        file_size=len(data), sha256=hashlib.sha256(data).hexdigest(), raw_file_data=data,
+        column_mapping={**DEFAULT_MAPPING, **mapping}, sample_id=sample_id, product_id=product_id,
+        equipment_id=equipment_id, method_document_id=method_document_id, method_version=method_version.strip(),
+        specification_revision=specification_revision.strip(), parsed_rows=rows, row_count=len(rows),
+        valid_count=0, invalid_count=len(rows), status="previewed", imported_by=actor.id,
+    )
+    db.add(batch)
+    await db.flush()
+    try:
+        sample, _, _, _, spec = await _validate_batch_context(db, batch, actor)
+        existing = set((await db.execute(select(
+            LaboratoryOptocouplerTestRecord.unit_identifier,
+            LaboratoryOptocouplerTestRecord.parameter_code,
+        ).where(LaboratoryOptocouplerTestRecord.sample_id == sample.id))).all())
+        rows = _validate_import_rows(rows, spec, sample, existing)
+    except HTTPException as exc:
+        for row in rows:
+            row["errors"].append(exc.detail)
+            row["valid"] = False
+    batch.parsed_rows = rows
+    batch.valid_count = sum(1 for row in rows if row.get("valid"))
+    batch.invalid_count = batch.row_count - batch.valid_count
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.opto_import.preview", entity_type="laboratory_opto_import_batch", entity_id=str(batch.id), details={"filename": filename, "sha256": batch.sha256, "rows": batch.row_count, "valid": batch.valid_count, "invalid": batch.invalid_count})
+    await db.commit()
+    await db.refresh(batch)
+    return _batch_view(batch)
+
+
+@router.get("")
+async def list_import_batches(
+    _: Annotated[User, Depends(require_permission("laboratory.opto_tests.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    sample_id: int | None = None,
+):
+    query = select(LaboratoryOptocouplerImportBatch).order_by(
+        LaboratoryOptocouplerImportBatch.imported_at.desc(), LaboratoryOptocouplerImportBatch.id.desc()
+    ).limit(200)
+    if sample_id is not None:
+        query = query.where(LaboratoryOptocouplerImportBatch.sample_id == sample_id)
+    batches = (await db.scalars(query)).all()
+    return [_batch_view(batch) | {"rows": []} for batch in batches]
+
+
+@router.get("/{batch_id}")
+async def get_import_batch(
+    batch_id: int,
+    _: Annotated[User, Depends(require_permission("laboratory.opto_tests.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    batch = await db.get(LaboratoryOptocouplerImportBatch, batch_id)
+    if batch is None:
+        raise HTTPException(404, "导入批次不存在")
+    return _batch_view(batch)
+
+
+@router.get("/{batch_id}/source")
+async def download_original_export(
+    batch_id: int,
+    _: Annotated[User, Depends(require_permission("laboratory.opto_tests.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    batch = await db.get(LaboratoryOptocouplerImportBatch, batch_id)
+    if batch is None:
+        raise HTTPException(404, "导入批次不存在")
+    return Response(
+        content=batch.raw_file_data,
+        media_type=batch.content_type or "application/octet-stream",
+        headers={
+            "Content-Disposition": f'attachment; filename="{batch.original_filename}"',
+            "X-Content-SHA256": batch.sha256,
+        },
+    )
+
+
+@router.post("/{batch_id}/commit")
+async def commit_import_batch(
+    batch_id: int,
+    actor: Annotated[User, Depends(require_permission("laboratory.opto_tests.execute"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    batch = await db.scalar(select(LaboratoryOptocouplerImportBatch).where(
+        LaboratoryOptocouplerImportBatch.id == batch_id
+    ).with_for_update())
+    if batch is None:
+        raise HTTPException(404, "导入批次不存在")
+    if batch.status != "previewed":
+        raise HTTPException(409, "只有待确认的预览批次可以导入，已导入批次不可重复提交")
+    if batch.invalid_count or batch.valid_count != batch.row_count:
+        raise HTTPException(409, "批次存在校验失败行，必须先修正源文件并重新预览")
+    sample, _, _, _, spec = await _validate_batch_context(db, batch, actor)
+    existing = set((await db.execute(select(
+        LaboratoryOptocouplerTestRecord.unit_identifier,
+        LaboratoryOptocouplerTestRecord.parameter_code,
+    ).where(LaboratoryOptocouplerTestRecord.sample_id == sample.id))).all())
+    checked = _validate_import_rows(batch.parsed_rows, spec, sample, existing)
+    if any(not row.get("valid") for row in checked):
+        batch.parsed_rows = checked
+        batch.valid_count = sum(1 for row in checked if row.get("valid"))
+        batch.invalid_count = batch.row_count - batch.valid_count
+        await db.commit()
+        raise HTTPException(409, "预览后数据或样品状态发生变化，批次已重新校验并标记异常，请重新检查")
+    now = datetime.now(timezone.utc)
+    for row in checked:
+        item = LaboratoryOptocouplerTestRecord(
+            sample_id=sample.id, product_id=batch.product_id, unit_identifier=row["unit_identifier"],
+            parameter_code=row["parameter_code"], measured_value=row["measured_value"],
+            raw_readings=row["raw_readings"], unit=row["unit"], lower_limit=row["lower_limit"],
+            upper_limit=row["upper_limit"], verdict=row["verdict"], failure_category=row["failure_category"],
+            test_conditions=row["test_conditions"], equipment_id=batch.equipment_id,
+            method_document_id=batch.method_document_id, method_version=batch.method_version,
+            specification_revision=batch.specification_revision, recorded_by=actor.id, measured_at=now,
+        )
+        db.add(item)
+        await db.flush()
+        if item.verdict == "fail":
+            nc = Nonconformity(
+                nc_code=f"LAB-OPTO-NC-{item.id:08d}",
+                title=f"客户送检光耦检测不符合：{sample.sample_code} / {item.unit_identifier} / {item.parameter_code}",
+                description=f"由测试系统文件导入的独立实验室检测记录 #{item.id} 触发。样品={sample.sample_code}，单颗={item.unit_identifier}，参数={item.parameter_code}，失效分类={item.failure_category}，实测值={item.measured_value} {item.unit}，批准限值={item.lower_limit}～{item.upper_limit} {item.unit}。该结果不自动代表客户整批报废或制造端隔离。",
+                source="laboratory_optocoupler_test", sample_id=sample.id,
+                laboratory_optocoupler_test_record_id=item.id, created_by=actor.id,
+            )
+            db.add(nc)
+            await db.flush()
+            await write_audit(db, actor_user_id=actor.id, action="laboratory.opto_import.nonconformity.create", entity_type="nonconformity", entity_id=str(nc.id), details={"record_id": item.id, "batch_id": batch.id})
+    if sample.status == "accepted_for_testing":
+        sample.status = "in_testing"
+    batch.status = "committed"
+    batch.committed_by = actor.id
+    batch.committed_at = now
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.opto_import.commit", entity_type="laboratory_opto_import_batch", entity_id=str(batch.id), details={"sha256": batch.sha256, "rows_imported": batch.row_count, "sample_id": sample.id})
+    await db.commit()
+    await db.refresh(batch)
+    return _batch_view(batch)
