@@ -9,18 +9,18 @@ class OptocouplerDataCorrectionTests(unittest.TestCase):
     def test_correction_requires_source_ids_finite_value_and_reason(self):
         item = CorrectionCreate(
             report_id=1, complaint_id=2, test_record_id=3,
-            corrected_measured_value=128.5, reason="Transcription error confirmed from raw instrument log",
+            corrected_measured_value=128.5, reason="Transcription error confirmed from raw instrument log", evidence_reference="RAWLOG-2026-001",
         )
         self.assertEqual(item.corrected_measured_value, 128.5)
         with self.assertRaises(ValidationError):
             CorrectionCreate(
                 report_id=1, complaint_id=2, test_record_id=3,
-                corrected_measured_value=float("nan"), reason="Invalid numeric result",
+                corrected_measured_value=float("nan"), reason="Invalid numeric result", evidence_reference="RAWLOG-001",
             )
         with self.assertRaises(ValidationError):
             CorrectionCreate(
                 report_id=1, complaint_id=2, test_record_id=3,
-                corrected_measured_value=1.0, reason="   ",
+                corrected_measured_value=1.0, reason="   ", evidence_reference="RAWLOG-001",
             )
 
     def test_correction_review_requires_independent_reviewer(self):
