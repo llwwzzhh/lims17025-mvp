@@ -195,6 +195,24 @@ class CAPADueDateExtension(Base):
     review_notes: Mapped[str | None] = mapped_column(Text)
 
 
+class CAPAReminder(Base):
+    """Deduplicated in-app reminder generated from an approved CAPA due date."""
+    __tablename__ = "capa_reminders"
+    __table_args__ = (
+        UniqueConstraint("action_id", "recipient_id", "reminder_type", "due_at_snapshot", name="uq_capa_reminder_recipient_window"),
+        Index("ix_capa_reminders_recipient_read", "recipient_id", "read_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    action_id: Mapped[int] = mapped_column(ForeignKey("capa_actions.id", ondelete="RESTRICT"), nullable=False, index=True)
+    recipient_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True)
+    reminder_type: Mapped[str] = mapped_column(String(30), nullable=False)
+    due_at_snapshot: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    message: Mapped[str] = mapped_column(String(1000), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class CAPAEvidenceLink(Base):
     """Append-only link from a CAPA action to immutable NC investigation evidence."""
     __tablename__ = "capa_evidence_links"
