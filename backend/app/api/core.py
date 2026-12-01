@@ -292,9 +292,10 @@ async def add_sample_event(sample_id: int, payload: SampleEventCreate, actor: An
     sample = await db.get(Sample, sample_id)
     if sample is None:
         raise HTTPException(404, "Sample not found")
+    # Timeline entries are append-only evidence. They must never mutate the sample
+    # lifecycle state; receipt, custody, testing and return workflows own those transitions.
     item = SampleEvent(sample_id=sample.id, actor_user_id=actor.id, **payload.model_dump())
     db.add(item)
-    sample.status = payload.event_type
     await write_audit(db, actor_user_id=actor.id, action="sample.event", entity_type="sample", entity_id=str(sample.id), details=payload.model_dump())
     await db.commit()
     await db.refresh(item)
