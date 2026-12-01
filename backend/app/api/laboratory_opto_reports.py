@@ -168,6 +168,8 @@ async def export_approved_report_pdf(
 ):
     item = await _report_or_404(db, report_id)
     pdf = build_report_pdf(item)
+    await write_audit(db, actor_user_id=_.id, action="laboratory.optocoupler_report.pdf.export", entity_type="laboratory_optocoupler_report", entity_id=str(item.id), details={"report_code": item.report_code, "version": item.version})
+    await db.commit()
     return Response(
         content=pdf, media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{item.report_code}-v{item.version}.pdf"'},
