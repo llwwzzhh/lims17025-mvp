@@ -4,7 +4,7 @@ import { api, type Contract, type Customer, type Equipment, type Nonconformity, 
 
 type Section = 'overview' | 'customers' | 'contracts' | 'samples' | 'tasks' | 'equipment' | 'reports' | 'quality' | 'impartiality' | 'confidentiality' | 'scope' | 'complaints' | 'sampleOptoTests' | 'reliability' | 'optocouplers';
 type LoginResponse = { access_token: string; token_type: string };
-type NonconformityEventRow = { id: number; event_type: string; details: Record<string, unknown>; actor_id: number; created_at: string };
+type NonconformityEventRow = { id: number; event_type: string; details: Record<string, unknown>; actor_id: number; created_at: string };\ntype NonconformityEvidenceRow = { id: number; nonconformity_id: number; event_id: number | null; original_filename: string; media_type: string; size_bytes: number; sha256: string; evidence_type: string; description: string | null; uploaded_by: number; uploaded_at: string };
 
 const sections: { key: Section; title: string; permission?: string }[] = [
   { key: 'overview', title: '工作台' },
@@ -55,7 +55,7 @@ function App() {
   const [reports, setReports] = useState<Report[]>([]); const [ncs, setNcs] = useState<Nonconformity[]>([]); const [rawData, setRawData] = useState<RawData[]>([]);
   const [modal, setModal] = useState<Section | null>(null);
   const [selectedNcId, setSelectedNcId] = useState('');
-  const [ncEvents, setNcEvents] = useState<NonconformityEventRow[]>([]);
+  const [ncEvents, setNcEvents] = useState<NonconformityEventRow[]>([]);\n  const [ncEvidence, setNcEvidence] = useState<NonconformityEvidenceRow[]>([]);\n  const [ncEvidenceFile, setNcEvidenceFile] = useState<File | null>(null);\n  const [ncEvidenceType, setNcEvidenceType] = useState('investigation');\n  const [ncEvidenceDescription, setNcEvidenceDescription] = useState('');
   const [capaForm, setCapaForm] = useState({ immediate_action: '', root_cause: '', corrective_action: '', effectiveness_check: '', status: 'investigating' });
 
 
@@ -75,13 +75,43 @@ function App() {
   }
 
   useEffect(() => {
-    if (!token || !selectedNcId) { setNcEvents([]); return; }
+    if (!token || !selectedNcId) { setNcEvents([]); setNcEvidence([]); return; }
     let cancelled = false;
     api<NonconformityEventRow[]>(`/api/nonconformities/${selectedNcId}/events`, token)
       .then(rows => { if (!cancelled) setNcEvents(rows); })
       .catch(() => { if (!cancelled) setNcEvents([]); });
     return () => { cancelled = true; };
   }, [token, selectedNcId, refresh]);
+
+  async function uploadNcEvidence() {
+    if (!selectedNcId || !ncEvidenceFile) { setError('请选择不符合项和证据文件'); return; }
+    setBusy(true); setError('');
+    try {
+      const form = new FormData(); form.append('upload', ncEvidenceFile);
+      form.append('evidence_type', ncEvidenceType); form.append('description', ncEvidenceDescription);
+      const response = await fetch((import.meta.env.VITE_API_BASE ?? '') + `/api/nonconformities/${selectedNcId}/evidence`, {
+        method: 'POST', headers: { Authorization: 'Bearer ' + token }, body: form,
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.detail ?? '证据上传失败');
+      setNcEvidenceFile(null); setNcEvidenceDescription('');
+      setNcEvidence(await api<NonconformityEvidenceRow[]>(`/api/nonconformities/${selectedNcId}/evidence`, token));
+      setNcEvents(await api<NonconformityEventRow[]>(`/api/nonconformities/${selectedNcId}/events`, token));
+    } catch (e) { setError(e instanceof Error ? e.message : '证据上传失败'); }
+    finally { setBusy(false); }
+  }
+
+  async function downloadNcEvidence(item: NonconformityEvidenceRow) {
+    if (!selectedNcId) return;
+    setBusy(true); setError('');
+    try {
+      const response = await fetch((import.meta.env.VITE_API_BASE ?? '') + `/api/nonconformities/${selectedNcId}/evidence/${item.id}/download`, { headers: { Authorization: 'Bearer ' + token } });
+      if (!response.ok) { const body = await response.json().catch(() => ({})); throw new Error(body.detail ?? '证据下载失败或完整性校验未通过'); }
+      const blob = await response.blob(); const url = URL.createObjectURL(blob); const link = document.createElement('a');
+      link.href = url; link.download = item.original_filename; document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
+    } catch (e) { setError(e instanceof Error ? e.message : '证据下载失败'); }
+    finally { setBusy(false); }
+  }
 
   function login(value: string, account: User) { setToken(value); setUser(account); setError(''); }
   function logout() { setToken(''); setUser(null); setSection('overview'); }
@@ -159,6 +189,15 @@ function App() {
           <article className="panel"><div className="panel-head"><div><h2>不符合项调查与 CAPA 时间线</h2><p>{selectedNcId ? `异常 #${selectedNcId} · ${ncEvents.length} 条追加记录` : '选择一条不符合项查看调查、措施和验证历史'}</p></div></div>
             <DataTable columns={['时间','事件','操作人 ID','记录详情']} rows={ncEvents.map(x=>[new Date(x.created_at).toLocaleString(),({created:'创建异常',updated:'更新处置',reopened:'重新开启',effectiveness_verified:'有效性验证',capa_action_proposed:'提出 CAPA',capa_action_reviewed:'CAPA 审核',capa_action_implemented:'CAPA 实施',capa_action_verified:'CAPA 验证'} as Record<string,string>)[x.event_type] ?? x.event_type,String(x.actor_id),JSON.stringify(x.details)])} empty="该不符合项暂无时间线记录" />
             <p className="muted">时间线为追加式记录；原调查、处置及验证历史不会因后续修改而覆盖。</p>
+          </article>
+          <article className="panel wide"><div className="panel-head"><div><h2>不符合项调查证据</h2><p>{selectedNcId ? `异常 #${selectedNcId} · ${ncEvidence.length} 份原始证据` : '选择不符合项后上传调查材料'}</p></div></div>
+            {selectedNcId && <><div className="form-grid">
+              <label>证据类型<select value={ncEvidenceType} onChange={e=>setNcEvidenceType(e.target.value)}><option value="investigation">调查证据</option><option value="containment">遏制措施</option><option value="root_cause">根因分析</option><option value="corrective_action">纠正措施</option><option value="effectiveness">有效性验证</option><option value="other">其他</option></select></label>
+              <label>选择文件<input type="file" accept=".pdf,.png,.jpg,.jpeg,.xls,.xlsx,.csv,.txt" onChange={e=>setNcEvidenceFile(e.target.files?.[0] ?? null)} /></label>
+              <label className="wide">说明<textarea rows={2} value={ncEvidenceDescription} onChange={e=>setNcEvidenceDescription(e.target.value)} placeholder="说明文件来源、调查步骤或证据用途"/></label>
+              <div className="wide"><button className="primary" disabled={!can('nonconformities.manage') || busy || !ncEvidenceFile || ncs.find(x=>String(x.id)===selectedNcId)?.status==='closed'} onClick={()=>void uploadNcEvidence()}>上传并登记证据</button><p className="muted">支持 PDF、PNG/JPEG、Excel、CSV、TXT；服务端计算 SHA-256，原件只读保存。文件大小受服务器配置限制。</p></div>
+            </div>
+            <DataTable columns={['文件','类型','大小','SHA-256','上传人','上传时间','操作']} rows={ncEvidence.map(x=>[x.original_filename,x.evidence_type,Math.ceil(x.size_bytes/1024)+' KB',x.sha256,x.uploaded_by,new Date(x.uploaded_at).toLocaleString(),<button className="secondary" disabled={busy} onClick={()=>void downloadNcEvidence(x)}>校验并下载</button>])} empty="尚未上传调查证据" /></>}
           </article>
           <article className="panel"><div className="panel-head"><div><h2>原始数据</h2><p>检测记录数量 {rawData.length}</p></div></div><DataTable columns={['记录 ID','任务 ID','类型','记录时间']} rows={rawData.slice(0,8).map(x=>[String(x.id),String(x.task_id),x.record_type,new Date(x.recorded_at).toLocaleString()])} empty="暂无原始数据" /></article>
         </div>}
