@@ -188,7 +188,7 @@ type ReliabilityStudyRow = { id: number; study_number: string; product_id: numbe
 type ReliabilityScheduleRow = { unit_identifier: string; observation_time_hours: number; status: 'recorded' | 'due' | 'upcoming'; result?: string | null; observation_id?: number | null; observed_at?: string | null };
 type ReliabilitySchedule = { study_id: number; elapsed_hours: number; sample_quantity: number; observed_unit_count: number; unassigned_sample_count: number; missing_due_count: number; checkpoints: ReliabilityScheduleRow[] };
 type ReliabilityReportRow = { id: number; report_code: string; version: number; study_id: number; status: string; content: { study?: { study_number?: string }; summary?: { sample_count?: number; observation_count?: number; pass_count?: number; fail_count?: number; invalid_count?: number } }; created_by: number; technical_reviewed_by?: number | null; approved_by?: number | null; created_at: string; revision_reason?: string | null; supersedes_report_id?: number | null };
-type PackageInspectionProfileRow = { id:number; profile_code:string; revision:string; package_type:string; inspection_items:{code:string;name:string;unit:string;acceptance_criteria:Record<string,unknown>;required:boolean}[]; change_reason:string; status:string; created_by:number; approved_by?:number|null };
+type PackageInspectionProfileRow = { id:number; profile_code:string; revision:string; package_type:string; inspection_items:{code:string;name:string;unit:string;acceptance_criteria:Record<string,unknown>;criteria_document_id:number;criteria_document_version:string;required:boolean}[]; change_reason:string; status:string; created_by:number; approved_by?:number|null };
 type ControlledMethodOption = { id: number; document_code: string; title: string; document_type: string; current_version: string; status: string };
 type PackageInspectionRow = { id: number; product_id: number; lot_id: number; unit_identifier: string; package_type: string; inspection_item: string; result: string; defect_code?: string | null; method_document_id?: number | null; method_version?: string | null; equipment_id?: number | null; nonconformity_id?: number | null; inspected_at: string; disposition: string };
 type FailureCaseRow = { id: number; case_number: string; product_id: number; lot_id?: number | null; unit_identifier: string; failure_symptom: string; failure_mode?: string | null; root_cause?: string | null; corrective_action?: string | null; status: string };
@@ -214,7 +214,7 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
   const [faCases, setFaCases] = useState<FailureCaseRow[]>([]);
   const [packageInspections, setPackageInspections] = useState<PackageInspectionRow[]>([]);
   const [packageProfiles, setPackageProfiles] = useState<PackageInspectionProfileRow[]>([]);
-  const [packageProfileForm, setPackageProfileForm] = useState({profile_code:'OPTO-DIP4',revision:'A',package_type:'DIP-4',change_reason:'初版封装检查标准',inspection_items:'[{\"code\":\"VISUAL\",\"name\":\"外观检查\",\"unit\":\"等级\",\"acceptance_criteria\":{\"criteria\":\"无裂纹、污染、变形及标识错误\"},\"required\":true},{\"code\":\"LEAD_COPLANARITY\",\"name\":\"引脚共面度\",\"unit\":\"um\",\"acceptance_criteria\":{\"max\":100},\"required\":true}]'});
+  const [packageProfileForm, setPackageProfileForm] = useState({profile_code:'OPTO-DIP4',revision:'A',package_type:'DIP-4',change_reason:'初版封装检查标准',inspection_items:'[]'});
   const [packageMethods, setPackageMethods] = useState<ControlledMethodOption[]>([]);
   const [packageEquipment, setPackageEquipment] = useState<Equipment[]>([]);
   const [packageForm, setPackageForm] = useState({product_id:'',lot_id:'',unit_identifier:'',package_type:'DIP-4',inspection_item:'外观检查',result:'pass',defect_code:'',evidence_reference:'',inspection_data:'{}',method_document_id:'',method_version:'',equipment_id:'',profile_id:''});
@@ -775,12 +775,12 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
       </article>
     </>}
     {tab === 'packageProfiles' && <>
-      <article className="panel opto-form"><h2>光耦封装检查标准库</h2><p className="muted">按封装类型建立受控检查项目和验收准则。创建者不能批准自己的标准；只有批准后状态为 active 的版本才能作为有效标准。修改标准请创建新 revision，批准后旧版本自动 superseded。</p><div className="form-grid">
+      <article className="panel opto-form"><h2>光耦封装检查标准库</h2><p className="muted">按封装类型建立受控检查项目和验收准则。创建者不能批准自己的标准；每个项目必须引用当前有效的受控产品规范/检验规范文件 ID 与版本，并填写明确验收准则；系统不会预设未经确认的尺寸或共面度限值。只有批准后状态为 active 的版本才能作为有效标准。修改标准请创建新 revision，批准后旧版本自动 superseded。</p><div className="form-grid">
         <label>标准代码<input value={packageProfileForm.profile_code} onChange={e=>setPackageProfileForm({...packageProfileForm,profile_code:e.target.value})}/></label>
         <label>版本<input value={packageProfileForm.revision} onChange={e=>setPackageProfileForm({...packageProfileForm,revision:e.target.value})}/></label>
         <label>封装类型<input value={packageProfileForm.package_type} onChange={e=>setPackageProfileForm({...packageProfileForm,package_type:e.target.value})}/></label>
         <label>变更原因<input value={packageProfileForm.change_reason} onChange={e=>setPackageProfileForm({...packageProfileForm,change_reason:e.target.value})}/></label>
-        <label className="wide">检查项目及验收准则（JSON 数组）<textarea rows={8} value={packageProfileForm.inspection_items} onChange={e=>setPackageProfileForm({...packageProfileForm,inspection_items:e.target.value})}/></label>
+        <label className="wide">检查项目、验收准则及其受控来源（JSON 数组）<textarea rows={8} value={packageProfileForm.inspection_items} onChange={e=>setPackageProfileForm({...packageProfileForm,inspection_items:e.target.value})}/></label>
       </div><button className="primary" disabled={!canManage || busy} onClick={createPackageProfile}>保存标准草稿</button></article>
       <article className="panel"><h3>标准版本台账</h3><DataTable columns={['ID','标准代码','版本','封装类型','检查项目数','状态','创建人','批准人']} rows={packageProfiles.map(x=>[String(x.id),x.profile_code,x.revision,x.package_type,String(x.inspection_items?.length??0),label(x.status),String(x.created_by),x.approved_by?String(x.approved_by):'—'])} empty="暂无封装检查标准"/>
       {packageProfiles.filter(x=>x.status==='draft').map(x=><div className="form-actions" key={x.id}><span>{x.profile_code} / {x.revision} · {x.package_type}</span><button disabled={!canApproveSpec || busy} onClick={()=>approvePackageProfile(x.id)}>批准并生效</button></div>)}
