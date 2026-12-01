@@ -106,3 +106,11 @@ export type SampleDisposition = {
   requested_by: number; requested_at: string; approved_by?: number | null; approved_at?: string | null;
   completed_by?: number | null; completed_at?: string | null; completion_evidence?: string | null;
 };
+
+
+export type LabOptoCorrection = {
+  id:number; report_id:number; complaint_id:number; test_record_id:number;
+  previous_values:Record<string,unknown>; corrected_values:Record<string,unknown>;
+  reason:string; status:string; requested_by:number; requested_at:string;
+  reviewed_by?:number|null; reviewed_at?:string|null; review_notes?:string|null;
+};
