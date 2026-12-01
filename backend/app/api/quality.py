@@ -14,6 +14,7 @@ from app.models.core import ControlledDocument, Sample, TestTask, TestTemplate
 from app.api.personnel import require_current_authorization
 from app.models.identity import AuditLog, User
 from app.models.quality import CAPAAction, DataCorrection, Nonconformity, RawDataRecord, Report, SystemValidationRecord, WorkflowReview
+from app.models.laboratory_reliability import LaboratoryReliabilityObservationCorrection
 from app.schemas_quality import (
     AuditView, CAPAActionApproval, CAPAActionCreate, CAPAActionImplementation, CAPAActionVerification, CAPAActionView, DataCorrectionCreate, DataCorrectionView, NonconformityCreate,
     NonconformityEffectivenessVerification, NonconformityReopen, NonconformityUpdate, NonconformityView, RawDataCreate, RawDataView,
@@ -72,6 +73,16 @@ def _validate_optocoupler_nc_transition(
             raise HTTPException(403, "Effectiveness verification must be performed by an independent person")
         if created_by == actor_id:
             raise HTTPException(403, "The person who opened the optocoupler nonconformity cannot close it")
+
+
+def _validate_reliability_correction_nc_closure(impact_statuses: list[str]) -> None:
+    """Do not close a reliability NC while an approved data correction awaits impact review."""
+    blocking = {"awaiting_approval", "pending_assessment"}
+    if any(value in blocking for value in impact_statuses):
+        raise HTTPException(
+            409,
+            "该可靠性不符合项仍关联待完成的数据更正影响评估；完成独立评估后方可关闭",
+        )
 
 
 
@@ -308,7 +319,7 @@ async def list_nonconformities(_: Annotated[User, Depends(require_permission("no
 
 @router.patch("/nonconformities/{nc_id}", response_model=NonconformityView)
 async def update_nonconformity(nc_id: int, payload: NonconformityUpdate, actor: Annotated[User, Depends(require_permission("nonconformities.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    item = await db.get(Nonconformity, nc_id)
+    item = await db.scalar(select(Nonconformity).where(Nonconformity.id == nc_id).with_for_update())
     if item is None:
         raise HTTPException(404, "Nonconformity not found")
     if item.status == "closed":
@@ -342,6 +353,14 @@ async def update_nonconformity(nc_id: int, payload: NonconformityUpdate, actor: 
     for key, value in changes.items():
         setattr(item, key, value)
     if item.status == "closed":
+        if item.laboratory_reliability_observation_id is not None:
+            correction_impact_statuses = list((await db.scalars(
+                select(LaboratoryReliabilityObservationCorrection.impact_assessment_status).where(
+                    LaboratoryReliabilityObservationCorrection.nonconformity_id == item.id,
+                    LaboratoryReliabilityObservationCorrection.status == "approved",
+                )
+            )).all())
+            _validate_reliability_correction_nc_closure(correction_impact_statuses)
         capa_statuses = list((await db.scalars(select(CAPAAction.status).where(CAPAAction.nonconformity_id == item.id))).all())
         _check_capa_closure(capa_statuses)
         if not item.effectiveness_check:
