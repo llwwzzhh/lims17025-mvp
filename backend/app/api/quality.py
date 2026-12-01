@@ -24,6 +24,19 @@ from app.schemas_quality import (
 router = APIRouter(prefix="/api", tags=["records and quality"])
 
 
+def _validate_nonconformity_risk(*, risk_level: str, risk_assessment: str | None, due_at: datetime | None) -> None:
+    """Require a documented assessment and controlled response deadline for high risks."""
+    if risk_level not in {"low", "medium", "high", "critical"}:
+        raise HTTPException(422, "Risk level must be low, medium, high, or critical")
+    if risk_level in {"high", "critical"}:
+        if due_at is None:
+            raise HTTPException(422, "High and critical nonconformities require a due date")
+        if risk_assessment is None or len(risk_assessment.strip()) < 10:
+            raise HTTPException(422, "High and critical nonconformities require a risk assessment of at least 10 characters")
+    elif risk_assessment is not None and not risk_assessment.strip():
+        raise HTTPException(422, "Risk assessment cannot be blank")
+
+
 def _validate_optocoupler_nc_transition(
     *,
     target_status: str,
@@ -223,6 +236,7 @@ async def revise_report(report_id: int, payload: ReportRevisionCreate, actor: An
 
 @router.post("/nonconformities", response_model=NonconformityView, status_code=201)
 async def create_nonconformity(payload: NonconformityCreate, actor: Annotated[User, Depends(require_permission("nonconformities.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    _validate_nonconformity_risk(risk_level=payload.risk_level, risk_assessment=payload.risk_assessment, due_at=payload.due_at)
     item = Nonconformity(**payload.model_dump(), created_by=actor.id)
     db.add(item)
     await db.flush()
@@ -295,6 +309,11 @@ async def update_nonconformity(nc_id: int, payload: NonconformityUpdate, actor: 
     if item.status == "closed":
         raise HTTPException(409, "Closed records cannot be edited")
     changes = payload.model_dump(exclude_unset=True)
+    _validate_nonconformity_risk(
+        risk_level=changes.get("risk_level", item.risk_level),
+        risk_assessment=changes.get("risk_assessment", item.risk_assessment),
+        due_at=changes.get("due_at", item.due_at),
+    )
     if item.optocoupler_test_record_id is not None or item.laboratory_optocoupler_test_record_id is not None:
         _validate_optocoupler_nc_transition(
             target_status=changes.get("status", item.status),
