@@ -235,8 +235,9 @@ async def create_laboratory_reliability_study(
         raise HTTPException(404, "客户样品或实验室产品目录不存在")
     if sample.receipt_status != "accepted" or sample.status not in {"accepted_for_testing", "in_testing"}:
         raise HTTPException(409, "只有已独立验收的客户样品可以建立可靠性试验")
-    if sample.customer_id != (await db.get(Contract, sample.contract_id)).customer_id:
-        raise HTTPException(409, "客户样品与合同客户不一致")
+    contract = await db.get(Contract, sample.contract_id)
+    if contract is None or contract.customer_id != sample.customer_id or contract.review_status != "accepted":
+        raise HTTPException(409, "客户样品必须关联有效且已接受的客户合同")
     if "opto" not in product.device_family.casefold() or sample.model.strip().casefold() not in {product.product_code.strip().casefold(), product.product_name.strip().casefold()}:
         raise HTTPException(422, "产品目录与客户送检光电耦合器型号不匹配")
     if payload.sample_quantity > sample.quantity:
@@ -426,7 +427,10 @@ async def preview_laboratory_reliability_export(
     headers, source_rows = _read_export_file(filename, data)
     parsed = _parse_reliability_rows(headers, source_rows, mapping)
     seen = set()
-    existing_units = set((await db.scalars(select(LaboratoryReliabilityObservation.unit_identifier).where(LaboratoryReliabilityObservation.study_id == study.id))).all())
+    existing_observations = list((await db.scalars(select(LaboratoryReliabilityObservation).where(LaboratoryReliabilityObservation.study_id == study.id))).all())
+    existing_units = {item.unit_identifier for item in existing_observations}
+    existing_keys = {(item.unit_identifier, item.observation_time_hours) for item in existing_observations}
+    started_at = _as_utc(study.started_at)
     for row in parsed:
         if row["errors"]:
             continue
@@ -436,10 +440,12 @@ async def preview_laboratory_reliability_export(
         seen.add(key)
         if any(not math.isclose(row["observation_time_hours"], point, abs_tol=1e-6) for point in study.planned_observation_hours):
             row["errors"].append("观察时间点不在批准的试验计划中")
-        if key in {(item.unit_identifier, item.observation_time_hours) for item in []}:
-            row["errors"].append("重复观察点")
-        if await db.scalar(select(LaboratoryReliabilityObservation.id).where(LaboratoryReliabilityObservation.study_id == study.id, LaboratoryReliabilityObservation.unit_identifier == row["unit_identifier"], LaboratoryReliabilityObservation.observation_time_hours == row["observation_time_hours"])):
+        if key in existing_keys:
             row["errors"].append("数据库中已存在该单颗样品的该时间点记录")
+        if row.get("observed_at") and started_at is not None:
+            source_time = _as_utc(datetime.fromisoformat(row["observed_at"]))
+            if source_time < started_at:
+                row["errors"].append("源文件观察时间不能早于可靠性试验启动时间")
     new_units = existing_units | {row["unit_identifier"] for row in parsed if not row["errors"]}
     if len(new_units) > study.sample_quantity:
         for row in parsed:
@@ -487,9 +493,17 @@ async def commit_laboratory_reliability_import(
     new_units = existing_units | {row["unit_identifier"] for row in batch.parsed_rows}
     if len(new_units) > study.sample_quantity:
         raise HTTPException(409, "提交后单颗样品数量将超过试验计划数量")
+    existing_keys = set((await db.execute(select(
+        LaboratoryReliabilityObservation.unit_identifier,
+        LaboratoryReliabilityObservation.observation_time_hours,
+    ).where(LaboratoryReliabilityObservation.study_id == study.id))).all())
     for row in batch.parsed_rows:
-        if await db.scalar(select(LaboratoryReliabilityObservation.id).where(LaboratoryReliabilityObservation.study_id == study.id, LaboratoryReliabilityObservation.unit_identifier == row["unit_identifier"], LaboratoryReliabilityObservation.observation_time_hours == row["observation_time_hours"])):
+        key = (row["unit_identifier"], row["observation_time_hours"])
+        if key in existing_keys:
             raise HTTPException(409, "预览后该单颗样品时间点已被其他记录占用，请重新预览")
+        existing_keys.add(key)
+        if not any(math.isclose(row["observation_time_hours"], point, abs_tol=1e-6) for point in study.planned_observation_hours):
+            raise HTTPException(409, "批次中的观察时间点已不符合当前试验计划")
     now = datetime.now(timezone.utc)
     for row in batch.parsed_rows:
         observed_at = datetime.fromisoformat(row["observed_at"]) if row.get("observed_at") else now
