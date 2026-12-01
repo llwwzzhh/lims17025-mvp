@@ -14,6 +14,8 @@ from app.api.laboratory_reliability import (
     ReliabilityReportRevisionRequest,
     _build_reliability_report_pdf,
     _build_reliability_revision_content,
+    _apply_approved_reliability_corrections,
+    ReliabilityObservationCorrectionCreate,
     ReliabilityReportDeliveryCreate,
 )
 
@@ -101,6 +103,67 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
         self.assertFalse(revised["revision"]["observation_data_changed"])
         self.assertEqual(revised["revision"]["revision_scope"], "report_metadata_only")
         self.assertNotIn("revision", source)
+
+
+
+    def test_correction_request_requires_reason_and_evidence(self):
+        payload = ReliabilityObservationCorrectionCreate(
+            observation_id=12, field_name="measurements.CTR",
+            proposed_value=85.5, reason="复核原始仪器导出文件后确认录入值错误",
+            evidence_reference="原始测试文件 SHA256:abc123",
+        )
+        self.assertEqual(payload.field_name, "measurements.CTR")
+        with self.assertRaises(ValueError):
+            ReliabilityObservationCorrectionCreate(
+                observation_id=12, field_name="result", proposed_value="pass",
+                reason="太短", evidence_reference="EV-001",
+            )
+        with self.assertRaises(ValueError):
+            ReliabilityObservationCorrectionCreate(
+                observation_id=12, field_name="result", proposed_value="pass",
+                reason="原始记录复核确认该结果需要更正", evidence_reference=" ",
+            )
+
+    def test_only_approved_correction_changes_new_snapshot_not_original(self):
+        original = SimpleNamespace(id=20, report_code="REL-020-RPT", version=1)
+        source = {"pass_count": 1, "fail_count": 0, "observations": [
+            {"id": 12, "unit_identifier": "U001", "result": "pass", "measurements": {"CTR": 80.0}, "notes": None}
+        ]}
+        correction = SimpleNamespace(
+            id=31, observation_id=12, field_name="measurements.CTR",
+            original_value=80.0, proposed_value=85.5,
+            reason="复核原始测试文件确认该测量值录入错误",
+            evidence_reference="RAW-EXPORT-SHA256-001",
+            requested_by=1, reviewed_by=2, approved_by=3,
+        )
+        revised = _apply_approved_reliability_corrections(
+            source, [correction], original, "依据原始测试文件更正 CTR 数值",
+            datetime(2026, 12, 1, tzinfo=timezone.utc),
+        )
+        self.assertEqual(source["observations"][0]["measurements"]["CTR"], 80.0)
+        self.assertEqual(revised["observations"][0]["measurements"]["CTR"], 85.5)
+        self.assertEqual(revised["applied_data_corrections"][0]["correction_id"], 31)
+        self.assertTrue(revised["revision"]["observation_data_changed"])
+        self.assertEqual(revised["revision"]["revision_scope"], "controlled_data_correction")
+        self.assertEqual(revised["pass_count"], 1)
+        self.assertEqual(revised["fail_count"], 0)
+
+    def test_correction_rejects_snapshot_original_value_mismatch(self):
+        original = SimpleNamespace(id=20, report_code="REL-020-RPT", version=1)
+        source = {"observations": [{"id": 12, "result": "pass", "measurements": {}}]}
+        correction = SimpleNamespace(
+            id=32, observation_id=12, field_name="result",
+            original_value="fail", proposed_value="pass",
+            reason="复核原始记录确认判定录入错误",
+            evidence_reference="RAW-002", requested_by=1, reviewed_by=2, approved_by=3,
+        )
+        with self.assertRaises(HTTPException) as context:
+            _apply_approved_reliability_corrections(
+                source, [correction], original, "修订判定值",
+                datetime(2026, 12, 1, tzinfo=timezone.utc),
+            )
+        self.assertEqual(context.exception.status_code, 409)
+
 
     def test_tampered_reliability_report_snapshot_is_rejected(self):
         report = SimpleNamespace(status="approved", content={"observations": []}, snapshot_sha256="0" * 64)
