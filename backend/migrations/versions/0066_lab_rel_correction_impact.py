@@ -76,6 +76,17 @@ def upgrade() -> None:
         "laboratory_reliability_observation_corrections",
         ["impact_assessment_status"],
     )
+    # Existing approved corrections predate this impact-review workflow.
+    op.execute(sa.text(
+        "UPDATE laboratory_reliability_observation_corrections "
+        "SET impact_assessment_status = 'not_required' "
+        "WHERE status = 'approved' AND field_name = 'notes'"
+    ))
+    op.execute(sa.text(
+        "UPDATE laboratory_reliability_observation_corrections "
+        "SET impact_assessment_status = 'pending_assessment' "
+        "WHERE status = 'approved' AND field_name <> 'notes'"
+    ))
 
 
 def downgrade() -> None:
