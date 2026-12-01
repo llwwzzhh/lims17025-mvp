@@ -46,7 +46,7 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
                 "observation_count": 1, "pass_count": 1, "fail_count": 0,
                 "observations": [{
                     "unit_identifier": "U001", "parameter_code": "CTR",
-                    "measured_value": 125.0, "raw_readings": [124.8, 125.1, 125.0], "import_batch_id": 7, "source_filename": "CTR-2026-001.xlsx", "source_file_sha256": "a" * 64, "source_file_row": 12, "unit": "%",
+                    "measured_value": 125.0, "raw_readings": [124.8, 125.1, 125.0], "import_batch_id": 7, "source_filename": "CTR-2026-001.xlsx", "source_file_sha256": "a" * 64, "source_file_row": 12, "measurement_time_basis": "source_export", "source_verdict": "pass", "unit": "%",
                     "lower_limit": 100.0, "upper_limit": 200.0,
                     "verdict": "pass", "method_version": "A",
                     "equipment_code": "EQ-01",
