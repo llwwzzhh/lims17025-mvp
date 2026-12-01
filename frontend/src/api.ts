@@ -51,3 +51,5 @@ export type SampleCustodyTransfer = {
   dispatch_condition: string; received_condition?: string | null;
   decision_notes?: string | null; confirmed_at?: string | null; created_at: string;
 };
+
+export type SampleCustodian = { id: number; username: string; full_name: string };
