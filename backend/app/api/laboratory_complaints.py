@@ -14,7 +14,7 @@ from app.models.core import Customer, Sample, TestTask
 from app.models.identity import User
 from app.models.quality import Report
 from app.models.laboratory_complaints import LaboratoryComplaint, LaboratoryComplaintEvent
-from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerReportDelivery
+from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportNotice
 
 router = APIRouter(prefix="/api/laboratory", tags=["independent laboratory complaints"])
 
@@ -171,6 +171,24 @@ def _check_complaint_closure(*, status: str, created_by: int, assigned_to: int |
         raise HTTPException(409, "Customer response must be sent before complaint closure")
     if actor_id in {created_by, assigned_to, reviewed_by, sent_by}:
         raise HTTPException(403, "Complaint closure requires an independent person")
+
+
+def _check_superseded_report_closure(*, report_status: str, deliveries: list, notices: list) -> None:
+    """A superseded report complaint cannot close until every old recipient is notified."""
+    if report_status != "superseded":
+        return
+    if not deliveries:
+        raise HTTPException(409, "Superseded report has no delivery history; closure is blocked pending traceability review")
+    delivery_ids = {item.id for item in deliveries}
+    notified_ids = {item.original_delivery_id for item in notices}
+    missing = delivery_ids - notified_ids
+    if missing:
+        raise HTTPException(409, f"Customer supersession notice is missing for {len(missing)} original delivery record(s)")
+    for delivery in deliveries:
+        if delivery.replaces_delivery_id is None:
+            raise HTTPException(409, "Every original delivery must be linked to a replacement report delivery before complaint closure")
+        if not any(item.original_delivery_id == delivery.id and item.replacement_delivery_id == delivery.replaces_delivery_id for item in notices):
+            raise HTTPException(409, "Supersession notice must reference the exact replacement delivery for every original recipient")
 
 
 async def _event(db: AsyncSession, item: LaboratoryComplaint, actor_id: int, action: str, from_status: str, notes: str) -> None:
@@ -357,6 +375,22 @@ async def close_complaint(
     if item is None:
         raise HTTPException(404, "Complaint not found")
     _check_complaint_closure(status=item.status, created_by=item.created_by, assigned_to=item.assigned_to, reviewed_by=item.response_reviewed_by, sent_by=item.response_sent_by, actor_id=actor.id)
+    if item.laboratory_report_id is not None:
+        linked_report = await db.get(LaboratoryOptocouplerReport, item.laboratory_report_id)
+        if linked_report is None:
+            raise HTTPException(409, "Linked optocoupler report is missing; complaint closure is blocked")
+        if linked_report.status == "superseded":
+            deliveries = list((await db.scalars(select(LaboratoryOptocouplerReportDelivery).where(
+                LaboratoryOptocouplerReportDelivery.report_id == linked_report.id
+            ))).all())
+            delivery_ids = [delivery.id for delivery in deliveries]
+            notices = []
+            if delivery_ids:
+                notices = list((await db.scalars(select(LaboratoryOptocouplerReportNotice).where(
+                    LaboratoryOptocouplerReportNotice.original_report_id == linked_report.id,
+                    LaboratoryOptocouplerReportNotice.original_delivery_id.in_(delivery_ids),
+                ))).all())
+            _check_superseded_report_closure(report_status=linked_report.status, deliveries=deliveries, notices=notices)
     old = item.status
     item.status = "closed"
     item.closure_notes = payload.closure_notes
