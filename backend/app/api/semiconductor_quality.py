@@ -264,6 +264,18 @@ async def _active_method(db: AsyncSession, document_id: int, version: str) -> Co
     return method
 
 
+async def _validate_package_profile_criteria_sources(db: AsyncSession, profile: ICPackageInspectionProfile) -> None:
+    """Re-check every controlled acceptance source at approval and use time."""
+    if not profile.inspection_items:
+        raise HTTPException(409, "Package inspection profile must contain inspection items")
+    for entry in profile.inspection_items:
+        document_id = entry.get("criteria_document_id")
+        document_version = entry.get("criteria_document_version")
+        if not isinstance(document_id, int) or not document_version:
+            raise HTTPException(409, "Every package profile item must retain its controlled criteria source")
+        await _active_method(db, document_id, document_version)
+
+
 async def _check_equipment(db: AsyncSession, equipment_id: int | None) -> Equipment | None:
     if equipment_id is None:
         return None
@@ -738,6 +750,7 @@ async def approve_package_inspection_profile(profile_id: int, actor: Annotated[U
         raise HTTPException(403, "The profile author cannot approve their own profile")
     if not item.inspection_items or any(not row.get("acceptance_criteria") for row in item.inspection_items):
         raise HTTPException(409, "Every profile inspection item must have acceptance criteria")
+    await _validate_package_profile_criteria_sources(db, item)
     previous = list((await db.scalars(select(ICPackageInspectionProfile).where(ICPackageInspectionProfile.profile_code == item.profile_code, ICPackageInspectionProfile.package_type == item.package_type, ICPackageInspectionProfile.status == "active"))).all())
     for old in previous:
         old.status = "superseded"
@@ -760,8 +773,10 @@ async def add_package_inspection(payload: PackageInspectionCreate, actor: Annota
     profile = await db.get(ICPackageInspectionProfile, payload.profile_id)
     if profile is None or profile.status != "active" or profile.package_type != payload.package_type:
         raise HTTPException(409, "An active approved inspection profile for this package type is required")
-    if not any(row.get("name") == payload.inspection_item or row.get("code") == payload.inspection_item for row in profile.inspection_items):
+    profile_item = next((row for row in profile.inspection_items if row.get("name") == payload.inspection_item or row.get("code") == payload.inspection_item), None)
+    if profile_item is None:
         raise HTTPException(422, "Inspection item must belong to the selected approved package profile")
+    await _active_method(db, profile_item["criteria_document_id"], profile_item["criteria_document_version"])
     method = await _active_method(db, payload.method_document_id, payload.method_version)
     await require_current_authorization(db, user_id=actor.id, test_type="package", method_code=method.document_code)
     equipment = await _check_equipment(db, payload.equipment_id)
