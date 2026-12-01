@@ -20,6 +20,7 @@ class EnvironmentalConditionLimit(Base):
  created_by:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="RESTRICT"))
  reviewed_by:Mapped[int|None]=mapped_column(ForeignKey("users.id",ondelete="RESTRICT"))
  reviewed_at:Mapped[datetime|None]=mapped_column(DateTime(timezone=True))
+ review_conclusion:Mapped[str|None]=mapped_column(Text)
  created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=utcnow)
 class EnvironmentalConditionReading(Base):
  __tablename__="environmental_condition_readings"
