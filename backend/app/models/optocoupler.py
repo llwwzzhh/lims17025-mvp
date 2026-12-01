@@ -122,7 +122,7 @@ class LaboratoryOptocouplerTestRecord(Base):
     unit_identifier: Mapped[str] = mapped_column(String(120), index=True)
     parameter_code: Mapped[str] = mapped_column(String(60), index=True)
     measured_value: Mapped[float] = mapped_column(Float)
-    # Manually transcribed instrument readings; no ATE or automatic instrument ingestion is assumed.
+    # Optional repeated readings from exported test-system data or controlled manual transcription.
     raw_readings: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     import_batch_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_optocoupler_import_batches.id"), index=True)
     source_file_row: Mapped[int | None] = mapped_column(Integer)
