@@ -1,0 +1,191 @@
+"""Customer-sample optocoupler testing for an independent laboratory."""
+from datetime import datetime, timezone
+import math
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.personnel import require_current_authorization
+from app.core.audit import write_audit
+from app.core.security import require_permission
+from app.db import get_db
+from app.models.core import Contract, ControlledDocument, Equipment, Sample
+from app.models.identity import User
+from app.models.optocoupler import ICOptocouplerSpecification, LaboratoryOptocouplerTestRecord
+from app.models.quality import Nonconformity
+from app.models.semiconductor import ICProduct
+
+router = APIRouter(prefix="/api/laboratory/optocoupler-tests", tags=["independent laboratory optocoupler testing"])
+
+
+class LaboratoryOptocouplerTestCreate(BaseModel):
+    sample_id: int = Field(gt=0)
+    product_id: int = Field(gt=0)
+    unit_identifier: str = Field(min_length=1, max_length=120)
+    parameter_code: str = Field(min_length=1, max_length=60)
+    measured_value: float = Field(allow_inf_nan=False)
+    unit: str = Field(min_length=1, max_length=30)
+    test_conditions: dict[str, Any] = Field(default_factory=dict)
+    equipment_id: int = Field(gt=0)
+    method_document_id: int = Field(gt=0)
+    method_version: str = Field(min_length=1, max_length=40)
+    specification_revision: str = Field(min_length=1, max_length=40)
+
+    @field_validator("unit_identifier", "parameter_code", "unit", "method_version", "specification_revision", mode="before")
+    @classmethod
+    def trim_text(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def validate_conditions(self):
+        for name in ("unit_identifier", "parameter_code", "unit", "method_version", "specification_revision"):
+            if not getattr(self, name):
+                raise ValueError(f"{name} cannot be blank")
+        self.parameter_code = self.parameter_code.upper()
+        if self.parameter_code == "CTR":
+            required = ("led_forward_current_ma", "collector_emitter_voltage_v", "ambient_temperature_c")
+            missing = [key for key in required if key not in self.test_conditions]
+            if missing:
+                raise ValueError("CTR requires explicit test conditions: " + ", ".join(missing))
+            for key in required:
+                value = self.test_conditions[key]
+                if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+                    raise ValueError(f"CTR condition {key} must be a finite numeric value")
+                if key != "ambient_temperature_c" and value <= 0:
+                    raise ValueError(f"CTR condition {key} must be greater than zero")
+        return self
+
+
+class LaboratoryOptocouplerTestView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    sample_id: int
+    product_id: int
+    unit_identifier: str
+    parameter_code: str
+    measured_value: float
+    unit: str
+    lower_limit: float | None
+    upper_limit: float | None
+    verdict: str
+    test_conditions: dict[str, Any]
+    equipment_id: int
+    method_document_id: int
+    method_version: str
+    specification_revision: str
+    recorded_by: int
+    measured_at: datetime
+
+
+async def _active_method(db: AsyncSession, document_id: int, version: str) -> ControlledDocument:
+    method = await db.get(ControlledDocument, document_id)
+    if method is None or method.status != "active" or method.current_version != version:
+        raise HTTPException(409, "An active controlled method with the exact current version is required")
+    return method
+
+
+@router.post("", response_model=LaboratoryOptocouplerTestView, status_code=201)
+async def create_laboratory_optocoupler_test(
+    payload: LaboratoryOptocouplerTestCreate,
+    actor: Annotated[User, Depends(require_permission("laboratory.opto_tests.execute"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    sample = await db.get(Sample, payload.sample_id)
+    product = await db.get(ICProduct, payload.product_id)
+    if sample is None or product is None:
+        raise HTTPException(404, "Customer sample or laboratory product catalogue entry not found")
+    if sample.receipt_status != "accepted" or sample.status not in {"accepted_for_testing", "in_testing"}:
+        raise HTTPException(409, "Only samples independently accepted for testing may be tested")
+    contract = await db.get(Contract, sample.contract_id)
+    if contract is None or contract.customer_id != sample.customer_id or contract.review_status != "accepted":
+        raise HTTPException(409, "The customer contract must remain accepted for this sample")
+    if sample.model.strip().casefold() not in {product.product_code.strip().casefold(), product.product_name.strip().casefold()}:
+        raise HTTPException(422, "The selected laboratory product does not match the model declared on the customer sample")
+    existing_unit = await db.scalar(select(LaboratoryOptocouplerTestRecord.id).where(
+        LaboratoryOptocouplerTestRecord.sample_id == sample.id,
+        LaboratoryOptocouplerTestRecord.unit_identifier == payload.unit_identifier,
+        LaboratoryOptocouplerTestRecord.parameter_code == payload.parameter_code,
+    ))
+    if existing_unit is not None:
+        raise HTTPException(409, "This sample unit and parameter already have an original result; use a controlled retest workflow")
+    unit_count = await db.scalar(select(func.count(func.distinct(LaboratoryOptocouplerTestRecord.unit_identifier))).where(
+        LaboratoryOptocouplerTestRecord.sample_id == sample.id,
+    )) or 0
+    unit_exists = await db.scalar(select(LaboratoryOptocouplerTestRecord.id).where(
+        LaboratoryOptocouplerTestRecord.sample_id == sample.id,
+        LaboratoryOptocouplerTestRecord.unit_identifier == payload.unit_identifier,
+    ))
+    if unit_exists is None and unit_count >= sample.quantity:
+        raise HTTPException(409, "Recorded unit count cannot exceed the quantity received from the customer")
+    method = await _active_method(db, payload.method_document_id, payload.method_version)
+    await require_current_authorization(db, user_id=actor.id, test_type="electrical", method_code=method.document_code)
+    equipment = await db.get(Equipment, payload.equipment_id)
+    now = datetime.now(timezone.utc)
+    due = equipment.calibration_due_at if equipment else None
+    maintenance = equipment.maintenance_due_at if equipment else None
+    if due is not None and due.tzinfo is None:
+        due = due.replace(tzinfo=timezone.utc)
+    if maintenance is not None and maintenance.tzinfo is None:
+        maintenance = maintenance.replace(tzinfo=timezone.utc)
+    if equipment is None or equipment.status != "available" or due is None or due < now or (maintenance and maintenance < now):
+        raise HTTPException(409, "Equipment must be available, calibrated and within its maintenance interval")
+    spec = await db.scalar(select(ICOptocouplerSpecification).where(
+        ICOptocouplerSpecification.product_id == product.id,
+        ICOptocouplerSpecification.specification_revision == payload.specification_revision,
+    ))
+    if spec is None or spec.status != "approved":
+        raise HTTPException(409, "An approved product specification revision is required")
+    limit = spec.acceptance_limits.get(payload.parameter_code)
+    if limit is None:
+        raise HTTPException(422, "No approved acceptance limit exists for this parameter")
+    if payload.unit != limit["unit"]:
+        raise HTTPException(422, "Measurement unit does not match the approved product specification")
+    lower, upper = limit.get("lower"), limit.get("upper")
+    verdict = "pass"
+    if lower is not None and payload.measured_value < lower:
+        verdict = "fail"
+    if upper is not None and payload.measured_value > upper:
+        verdict = "fail"
+    item = LaboratoryOptocouplerTestRecord(
+        sample_id=sample.id, product_id=product.id, unit_identifier=payload.unit_identifier,
+        parameter_code=payload.parameter_code, measured_value=payload.measured_value, unit=payload.unit,
+        lower_limit=lower, upper_limit=upper, verdict=verdict, test_conditions=payload.test_conditions,
+        equipment_id=equipment.id, method_document_id=method.id, method_version=payload.method_version,
+        specification_revision=spec.specification_revision, recorded_by=actor.id,
+    )
+    db.add(item)
+    await db.flush()
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.optocoupler_test.record", entity_type="laboratory_optocoupler_test_record", entity_id=str(item.id), details={"sample_id": sample.id, "sample_code": sample.sample_code, "unit": item.unit_identifier, "parameter": item.parameter_code, "verdict": verdict})
+    if verdict == "fail":
+        nc = Nonconformity(
+            nc_code=f"LAB-OPTO-NC-{item.id:08d}",
+            title=f"客户送检光耦检测不符合：{sample.sample_code} / {item.unit_identifier} / {item.parameter_code}",
+            description=f"由独立实验室光耦检测记录 #{item.id} 触发。客户样品={sample.sample_code}，型号={sample.model}，单颗={item.unit_identifier}，参数={item.parameter_code}，实测值={item.measured_value} {item.unit}，批准限值={lower}～{upper} {item.unit}。该结果不自动代表客户整批报废或自动执行制造端隔离。",
+            source="laboratory_optocoupler_test",
+            sample_id=sample.id,
+            laboratory_optocoupler_test_record_id=item.id,
+            created_by=actor.id,
+        )
+        db.add(nc)
+        await db.flush()
+        await write_audit(db, actor_user_id=actor.id, action="laboratory.optocoupler_test.nonconformity.create", entity_type="nonconformity", entity_id=str(nc.id), details={"record_id": item.id, "sample_id": sample.id, "nc_code": nc.nc_code})
+    if sample.status == "accepted_for_testing":
+        sample.status = "in_testing"
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.get("", response_model=list[LaboratoryOptocouplerTestView])
+async def list_laboratory_optocoupler_tests(
+    _: Annotated[User, Depends(require_permission("laboratory.opto_tests.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    sample_id: int | None = None,
+):
+    query = select(LaboratoryOptocouplerTestRecord).order_by(LaboratoryOptocouplerTestRecord.measured_at.desc(), LaboratoryOptocouplerTestRecord.id.desc()).limit(2000)
+    if sample_id is not None:
+        query = query.where(LaboratoryOptocouplerTestRecord.sample_id == sample_id)
+    return list((await db.scalars(query)).all())
