@@ -118,13 +118,6 @@ function App() {
       .catch(() => { if (!cancelled) setLinkedCapaEvidence([]); });
     return () => { cancelled = true; };
   }, [token, selectedCapaActionId, refresh]);
-    let cancelled = false;
-    api<NonconformityEventRow[]>(`/api/nonconformities/${selectedNcId}/events`, token)
-      .then(rows => { if (!cancelled) setNcEvents(rows); })
-      .catch(() => { if (!cancelled) setNcEvents([]); });
-    return () => { cancelled = true; };
-  }, [token, selectedNcId, refresh]);
-
   useEffect(() => {
     if (!token) { setOverdueCapa([]); setPendingCapaExtensions([]); return; }
     let cancelled = false;
