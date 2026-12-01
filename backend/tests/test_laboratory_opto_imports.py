@@ -8,6 +8,7 @@ from app.api.laboratory_opto_imports import (
     _parse_conditions,
     _parse_raw_readings,
     _parse_source_timestamp,
+    _normalize_source_verdict,
     _read_export_file,
 )
 
@@ -60,6 +61,13 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
     def test_non_finite_test_conditions_are_rejected(self):
         with self.assertRaises(ValueError):
             _parse_conditions({"ambient_temperature_c": float("nan")}, {})
+
+    def test_source_verdict_normalization(self):
+        self.assertEqual(_normalize_source_verdict("PASS"), "pass")
+        self.assertEqual(_normalize_source_verdict("NG"), "fail")
+        self.assertEqual(_normalize_source_verdict("不合格"), "fail")
+        with self.assertRaises(ValueError):
+            _normalize_source_verdict("UNKNOWN")
 
     def test_source_timestamp_requires_explicit_timezone(self):
         self.assertEqual(_parse_source_timestamp("2026-12-01T14:30:00+08:00"), "2026-12-01T14:30:00+08:00")
