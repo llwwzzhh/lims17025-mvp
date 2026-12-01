@@ -123,6 +123,7 @@ class CAPAAction(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     nonconformity_id: Mapped[int] = mapped_column(ForeignKey("nonconformities.id", ondelete="RESTRICT"), index=True)
+    supersedes_action_id: Mapped[int | None] = mapped_column(ForeignKey("capa_actions.id"), index=True)
     action_type: Mapped[str] = mapped_column(String(20), index=True)
     description: Mapped[str] = mapped_column(Text)
     owner_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
