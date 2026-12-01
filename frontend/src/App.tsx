@@ -1186,6 +1186,14 @@ function SampleReceiptWorkspace({ token, canManage, samples, userId, onReviewed 
   const [transfers, setTransfers] = useState<SampleCustodyTransfer[]>([]);
   const [custodians, setCustodians] = useState<SampleCustodian[]>([]);
   const [aliquots, setAliquots] = useState<SampleAliquot[]>([]);
+  const [retentionPlans, setRetentionPlans] = useState<SampleRetentionPlan[]>([]);
+  const [retentionDue, setRetentionDue] = useState<SampleRetentionPlan[]>([]);
+  const [retentionUntil, setRetentionUntil] = useState('');
+  const [retentionAliquotId, setRetentionAliquotId] = useState('');
+  const [retentionLocation, setRetentionLocation] = useState('');
+  const [retentionConditions, setRetentionConditions] = useState('');
+  const [retentionOwnerId, setRetentionOwnerId] = useState('');
+  const [retentionReason, setRetentionReason] = useState('');
   const [prepMethods, setPrepMethods] = useState<SamplePreparationMethod[]>([]);
   const [aliquotCode, setAliquotCode] = useState('');
   const [aliquotQuantity, setAliquotQuantity] = useState('1');
@@ -1206,13 +1214,16 @@ function SampleReceiptWorkspace({ token, canManage, samples, userId, onReviewed 
   useEffect(() => {
     if (canManage) api<SampleCustodian[]>('/api/sample-custodians',token).then(setCustodians).catch(()=>setCustodians([]));
     api<SamplePreparationMethod[]>('/api/sample-preparation-methods',token).then(setPrepMethods).catch(()=>setPrepMethods([]));
+    api<SampleRetentionPlan[]>('/api/sample-retention-due?within_days=30',token).then(setRetentionDue).catch(()=>setRetentionDue([]));
   }, [token, canManage]);
   useEffect(() => {
-    if (!sampleId) { setTransfers([]); setAliquots([]); return; }
+    if (!sampleId) { setTransfers([]); setAliquots([]); setRetentionPlans([]); return; }
     api<SampleCustodyTransfer[]>('/api/samples/'+sampleId+'/custody-transfers',token)
       .then(setTransfers).catch(e=>setError(e instanceof Error ? e.message : '加载样品交接记录失败'));
     api<SampleAliquot[]>('/api/samples/'+sampleId+'/aliquots',token)
       .then(setAliquots).catch(e=>setError(e instanceof Error ? e.message : '加载样品分样记录失败'));
+    api<SampleRetentionPlan[]>('/api/samples/'+sampleId+'/retention-plans',token)
+      .then(setRetentionPlans).catch(e=>setError(e instanceof Error ? e.message : '加载样品留存计划失败'));
   }, [sampleId, token]);
   async function refreshTransfers() {
     if (!sampleId) return;
@@ -1299,6 +1310,38 @@ function SampleReceiptWorkspace({ token, canManage, samples, userId, onReviewed 
       setAliquots(await api<SampleAliquot[]>('/api/samples/'+selected.id+'/aliquots',token));
       onReviewed();
     } catch(e) { setError(e instanceof Error ? e.message : '样品分样复核失败'); }
+    finally { setBusy(false); }
+  }
+
+  async function createRetentionPlan(event: React.FormEvent) {
+    event.preventDefault();
+    if (!selected || !retentionUntil) return;
+    setBusy(true); setError('');
+    try {
+      await api('/api/samples/'+selected.id+'/retention-plans',token,{
+        method:'POST', body:JSON.stringify({
+          aliquot_id:retentionAliquotId ? Number(retentionAliquotId) : null,
+          retention_until:new Date(retentionUntil).toISOString(),
+          storage_location:retentionLocation, storage_conditions:retentionConditions,
+          responsible_user_id:Number(retentionOwnerId), change_reason:retentionReason,
+        }),
+      });
+      setRetentionUntil(''); setRetentionLocation(''); setRetentionConditions(''); setRetentionReason('');
+      setRetentionPlans(await api<SampleRetentionPlan[]>('/api/samples/'+selected.id+'/retention-plans',token));
+      setRetentionDue(await api<SampleRetentionPlan[]>('/api/sample-retention-due?within_days=30',token));
+      onReviewed();
+    } catch(e) { setError(e instanceof Error ? e.message : '样品留存计划创建失败'); }
+    finally { setBusy(false); }
+  }
+  async function approveRetentionPlan(planId: number) {
+    if (!selected) return;
+    setBusy(true); setError('');
+    try {
+      await api('/api/samples/'+selected.id+'/retention-plans/'+planId+'/approve',token,{method:'POST'});
+      setRetentionPlans(await api<SampleRetentionPlan[]>('/api/samples/'+selected.id+'/retention-plans',token));
+      setRetentionDue(await api<SampleRetentionPlan[]>('/api/sample-retention-due?within_days=30',token));
+      onReviewed();
+    } catch(e) { setError(e instanceof Error ? e.message : '样品留存计划批准失败'); }
     finally { setBusy(false); }
   }
   const incomingPending = transfers.filter(x=>x.status==='pending' && x.recipient_user_id===userId);
@@ -1423,6 +1466,25 @@ function LaboratoryTechnicalScopeWorkspace({token,canManage,canApprove}:{token:s
     <article className="panel"><div className="panel-head"><div><h2>能力范围版本台账</h2><p>批准人须与建立人分离；新修订批准后旧版自动转为 superseded</p></div><button className="secondary" onClick={()=>void load()}>刷新</button></div>
       <DataTable columns={['范围编号','版本','产品族','阶段','参数','量程','方法','地点','状态']} rows={items.map(x=>[x.scope_code,'R'+x.revision,x.product_family,x.test_stage,x.parameter_code,(x.range_min??'未声明')+' ～ '+(x.range_max??'未声明')+' '+x.unit,x.method_version,x.facility,label(x.status)])} empty="暂无能力范围记录"/>
       {items.filter(x=>x.status==='draft').map(x=><div className="form-actions" key={x.id}><b>{x.scope_code} R{x.revision} · {x.parameter_code}</b>{canApprove&&<button className="secondary" disabled={busy} onClick={()=>void approve(x)}>独立批准</button>}</div>)}
+    </article>
+
+    <article className="panel opto-form wide">
+      <h2>样品留存期限与到期预警</h2>
+      <p className="muted">留存计划按母样或已批准分样单元管理。每次调整生成新修订版，原有效版本保留；制订人与批准人必须分离。到期预警显示已过期及未来 30 天内到期的有效计划。</p>
+      {selected && <form className="form-grid" onSubmit={createRetentionPlan}>
+        <label>留存对象<select value={retentionAliquotId} onChange={e=>setRetentionAliquotId(e.target.value)}><option value="">母样整体</option>{aliquots.filter(x=>x.status==='available').map(x=><option key={x.id} value={x.id}>{x.aliquot_code} · {x.quantity} pcs</option>)}</select></label>
+        <label>留存截止时间<input type="datetime-local" required value={retentionUntil} onChange={e=>setRetentionUntil(e.target.value)}/></label>
+        <label>保管责任人<select required value={retentionOwnerId} onChange={e=>setRetentionOwnerId(e.target.value)}><option value="">选择责任人</option>{custodians.map(x=><option key={x.id} value={x.id}>{x.full_name}（{x.username}）</option>)}</select></label>
+        <label>存放位置<input required maxLength={200} value={retentionLocation} onChange={e=>setRetentionLocation(e.target.value)} placeholder="样品柜 / ESD 区 / 冷藏柜"/></label>
+        <label className="wide">保管条件<textarea required rows={2} maxLength={2000} value={retentionConditions} onChange={e=>setRetentionConditions(e.target.value)} placeholder="按合同/方法要求记录温湿度、ESD、防潮、防尘、避光等"/></label>
+        <label className="wide">设定 / 变更原因<textarea required rows={2} maxLength={2000} value={retentionReason} onChange={e=>setRetentionReason(e.target.value)} placeholder="记录合同约定、客户要求或变更依据"/></label>
+        <button className="primary" type="submit" disabled={!canManage || busy || !retentionUntil || !retentionOwnerId || !retentionLocation.trim() || !retentionConditions.trim() || !retentionReason.trim()}>提交留存计划草稿</button>
+      </form>}
+      <DataTable columns={['修订','对象','留存截止','位置','保管责任人','状态','制订人','批准人']} rows={retentionPlans.map(x=>[String(x.revision),x.aliquot_id?('分样 #'+x.aliquot_id):'母样',new Date(x.retention_until).toLocaleString(),x.storage_location,String(x.responsible_user_id),label(x.status),String(x.created_by),x.approved_by?String(x.approved_by):'待独立批准'])} empty="尚未建立留存计划"/>
+      {retentionPlans.filter(x=>x.status==='draft' && x.created_by!==userId).map(x=><button key={x.id} className="secondary" disabled={!canManage || busy} onClick={()=>approveRetentionPlan(x.id)}>独立批准留存计划 R{x.revision}</button>)}
+      <h3>未来 30 天到期 / 已逾期计划</h3>
+      <DataTable columns={['样品 ID','计划修订','留存截止','存放位置','责任人','状态']} rows={retentionDue.map(x=>[String(x.sample_id),'R'+x.revision,new Date(x.retention_until).toLocaleString(),x.storage_location,String(x.responsible_user_id),new Date(x.retention_until).getTime()<Date.now()?'已逾期':'即将到期'])} empty="暂无即将到期或逾期的有效留存计划"/>
+      {!selected && <p className="muted">请选择样品以制定或查看其留存计划。</p>}
     </article>
   </div>;
 }
