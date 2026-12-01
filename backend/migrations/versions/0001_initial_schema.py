@@ -25,6 +25,7 @@ POST_BASELINE_TABLES = {
     "sample_custody_transfers",
     "sample_aliquots",
     "sample_retention_plans",
+    "sample_dispositions",
     "personnel_authorizations",
     "equipment_calibrations",
     "equipment_checks",
