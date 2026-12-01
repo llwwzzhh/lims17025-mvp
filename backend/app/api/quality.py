@@ -22,7 +22,7 @@ from app.models.identity import AuditLog, Role, User
 from app.models.quality import CAPAAction, DataCorrection, Nonconformity, NonconformityEvent, NonconformityEvidence, CAPADueDateExtension, CAPAEvidenceLink, CAPAReminder, RawDataRecord, Report, SystemValidationRecord, WorkflowReview
 from app.models.laboratory_reliability import LaboratoryReliabilityObservationCorrection
 from app.schemas_quality import (
-    AuditView, CAPAActionApproval, CAPAActionCreate, CAPAActionImplementation, CAPAActionVerification, CAPAActionView, CAPADueDateExtensionCreate, CAPADueDateExtensionReview, CAPADueDateExtensionView, CAPAEvidenceLinkCreate, CAPAEvidenceLinkView, CAPAReminderView, DataCorrectionCreate, DataCorrectionView, NonconformityCreate,
+    AuditView, CAPAActionApproval, CAPAActionCreate, CAPAActionImplementation, CAPAActionVerification, CAPAActionView, CAPADueDateExtensionCreate, CAPADueDateExtensionReview, CAPADueDateExtensionView, CAPAEvidenceLinkCreate, CAPAEvidenceLinkView, CAPAReminderView, CAPAEscalationReviewCreate, DataCorrectionCreate, DataCorrectionView, NonconformityCreate,
     NonconformityEffectivenessVerification, NonconformityReopen, NonconformityUpdate, NonconformityView, RawDataCreate, RawDataView,
     ReportCreate, ReportRevisionCreate, ReportView, ReviewCreate, ReviewView, NonconformityEventView,
     ValidationCreate, ValidationView,
@@ -440,6 +440,7 @@ async def update_nonconformity(nc_id: int, payload: NonconformityUpdate, actor: 
             _validate_reliability_correction_nc_closure(correction_impact_statuses)
         capa_statuses = list((await db.scalars(select(CAPAAction.status).where(CAPAAction.nonconformity_id == item.id))).all())
         _check_capa_closure(capa_statuses)
+        await _check_capa_escalation_reviews(db, nonconformity_id=item.id)
         if not item.effectiveness_check:
             raise HTTPException(422, "Effectiveness check is required before closure")
         item.closed_by = actor.id
@@ -913,6 +914,64 @@ async def mark_capa_reminder_read(
         await db.commit()
         await db.refresh(reminder)
     return reminder
+
+
+@router.get("/capa-actions/escalation-queue")
+async def list_capa_escalation_queue(
+    actor: Annotated[User, Depends(require_permission("nonconformities.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    _require_quality_manager(actor)
+    cutoff = datetime.now(timezone.utc) - timedelta(days=3)
+    actions = list((await db.scalars(select(CAPAAction).where(
+        CAPAAction.status.in_(("approved", "implemented")), CAPAAction.due_at <= cutoff
+    ).order_by(CAPAAction.due_at, CAPAAction.id))).all())
+    result = []
+    for action in actions:
+        reviewed = await db.scalar(select(NonconformityEvent.id).where(
+            NonconformityEvent.nonconformity_id == action.nonconformity_id,
+            NonconformityEvent.event_type == "capa_escalation_reviewed",
+        ).limit(1))
+        if reviewed is None:
+            result.append({"action_id": action.id, "nonconformity_id": action.nonconformity_id,
+                "description": action.description, "owner_id": action.owner_id,
+                "due_at": action.due_at, "days_overdue": (datetime.now(timezone.utc) - _normalize_capa_datetime(action.due_at)).days,
+                "status": action.status})
+    return result
+
+
+@router.post("/capa-actions/{action_id}/escalation-review", status_code=201)
+async def review_capa_escalation(
+    action_id: int,
+    payload: CAPAEscalationReviewCreate,
+    actor: Annotated[User, Depends(require_permission("nonconformities.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    _require_quality_manager(actor)
+    action = await db.get(CAPAAction, action_id)
+    if action is None:
+        raise HTTPException(404, "CAPA action not found")
+    if action.status not in {"approved", "implemented"}:
+        raise HTTPException(409, "Only active CAPA actions can receive escalation review")
+    cutoff = datetime.now(timezone.utc) - timedelta(days=3)
+    if _normalize_capa_datetime(action.due_at) > cutoff:
+        raise HTTPException(409, "CAPA has not yet reached the 3-day escalation threshold")
+    existing = await db.scalar(select(NonconformityEvent.id).where(
+        NonconformityEvent.nonconformity_id == action.nonconformity_id,
+        NonconformityEvent.event_type == "capa_escalation_reviewed",
+    ).limit(1))
+    if existing is not None:
+        raise HTTPException(409, "This CAPA escalation has already been reviewed; submit a follow-up through the NC timeline")
+    details = {"action_id": action.id, "review_status": "reviewed", "risk_level": payload.risk_level,
+        "assessment": payload.assessment, "action_plan": payload.action_plan,
+        "target_resolution_at": payload.target_resolution_at.isoformat() if payload.target_resolution_at else None}
+    _append_nonconformity_event(db, nonconformity_id=action.nonconformity_id,
+        event_type="capa_escalation_reviewed", actor_id=actor.id, details=details)
+    await write_audit(db, actor_user_id=actor.id, action="capa.escalation_review",
+        entity_type="capa_action", entity_id=str(action.id), details=details)
+    await db.commit()
+    return {"action_id": action.id, "nonconformity_id": action.nonconformity_id,
+        "reviewed_by": actor.id, "reviewed_at": datetime.now(timezone.utc), **details}
 
 
 @router.get("/capa-actions/overdue", response_model=list[CAPAActionView])
