@@ -35,6 +35,7 @@ POST_BASELINE_TABLES = {
     "personnel_authorizations",
     "equipment_calibration_impact_assessments",
     "equipment_calibration_impact_nonconformities",
+    "equipment_calibration_impact_report_actions",
     "equipment_calibrations",
     "equipment_checks",
     "equipment_maintenance",
