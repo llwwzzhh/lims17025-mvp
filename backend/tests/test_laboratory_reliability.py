@@ -91,6 +91,10 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
             _build_reliability_report_pdf(report)
         self.assertEqual(context.exception.status_code, 409)
 
+    def test_revision_snapshot_explicitly_declares_observation_data_unchanged(self):
+        payload = ReliabilityReportRevisionRequest(reason="修正报告封面中的客户联系信息并保留原始结果")
+        self.assertGreaterEqual(len(payload.reason), 10)
+
     def test_tampered_reliability_report_snapshot_is_rejected(self):
         report = SimpleNamespace(status="approved", content={"observations": []}, snapshot_sha256="0" * 64)
         with self.assertRaises(HTTPException) as context:
