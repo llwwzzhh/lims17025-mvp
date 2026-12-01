@@ -18,6 +18,7 @@ def upgrade() -> None:
         sa.Column("previous_values", sa.JSON(), nullable=False),
         sa.Column("corrected_values", sa.JSON(), nullable=False),
         sa.Column("reason", sa.Text(), nullable=False),
+        sa.Column("evidence_reference", sa.String(length=1000), nullable=False),
         sa.Column("status", sa.String(20), nullable=False, server_default="pending"),
         sa.Column("requested_by", sa.Integer(), sa.ForeignKey("users.id"), nullable=False),
         sa.Column("requested_at", sa.DateTime(timezone=True), nullable=False),
