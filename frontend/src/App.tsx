@@ -125,7 +125,7 @@ function App() {
         {section === 'confidentiality' && <ConfidentialityWorkspace token={token} canManage={can('laboratory.confidentiality.manage')} canReview={can('laboratory.confidentiality.review')} />}
         {section === 'sampleOptoTests' && <LaboratoryOptocouplerTestWorkspace token={token} canExecute={can('laboratory.opto_tests.execute')} userId={user.id} canReadReport={can('reports.read')} canCreateReport={can('reports.create')} canReviewReport={can('reports.review')} canApproveReport={can('reports.approve')} canDeliverReport={can('reports.deliver')} canReadComplaints={can('laboratory.complaints.read')} canReviewCorrection={can('laboratory.complaints.review')} />}
         {section === 'scope' && <LaboratoryTechnicalScopeWorkspace token={token} canManage={can('laboratory.scope.manage')} canApprove={can('laboratory.scope.approve')} />}
-        {section === 'complaints' && <LaboratoryComplaintWorkspace token={token} customers={customers} samples={samples} userId={user.id} canManage={can('laboratory.complaints.manage')} canInvestigate={can('laboratory.complaints.investigate')} canReview={can('laboratory.complaints.review')} canClose={can('laboratory.complaints.close')} />}
+        {section === 'complaints' && <LaboratoryComplaintWorkspace token={token} customers={customers} samples={samples} userId={user.id} canManage={can('laboratory.complaints.manage')} canInvestigate={can('laboratory.complaints.investigate')} canReview={can('laboratory.complaints.review')} canClose={can('laboratory.complaints.close')} canReopen={can('laboratory.complaints.reopen')} />}
         {section === 'optocouplers' && <OptocouplerWorkspace token={token} canManage={can('ic.manage')} canExecute={can('ic.execute')} canApproveSpec={can('ic.specifications.approve')} canManageQuality={can('nonconformities.manage')} canCreateReport={can('reports.create')} canReviewReport={can('reports.review')} canApproveReport={can('reports.approve')} />}
         {section === 'quality' && <div className="dashboard-grid">
           <article className="panel">
@@ -1576,7 +1576,7 @@ function LaboratoryTechnicalScopeWorkspace({token,canManage,canApprove}:{token:s
 }
 
 
-function LaboratoryComplaintWorkspace({token,customers,samples,userId,canManage,canInvestigate,canReview,canClose}:{token:string;customers:Customer[];samples:Sample[];userId:number;canManage:boolean;canInvestigate:boolean;canReview:boolean;canClose:boolean}){
+function LaboratoryComplaintWorkspace({token,customers,samples,userId,canManage,canInvestigate,canReview,canClose}:{token:string;customers:Customer[];samples:Sample[];userId:number;canManage:boolean;canInvestigate:boolean;canReview:boolean;canClose:boolean;canReopen:boolean}){
   const now=new Date().toISOString().slice(0,16);
   const [items,setItems]=useState<LaboratoryComplaint[]>([]);
   const [code,setCode]=useState('');const [customerId,setCustomerId]=useState('');const [sampleId,setSampleId]=useState('');
@@ -1585,7 +1585,7 @@ function LaboratoryComplaintWorkspace({token,customers,samples,userId,canManage,
   const [selectedId,setSelectedId]=useState('');const [assignee,setAssignee]=useState('');const [assignmentNotes,setAssignmentNotes]=useState('');const [events,setEvents]=useState<LaboratoryComplaintEvent[]>([]);
   const [investigation,setInvestigation]=useState({investigation_summary:'',root_cause:'',corrective_action:'',proposed_response:''});
   const [reviewNotes,setReviewNotes]=useState('');const [delivery,setDelivery]=useState('email');const [evidence,setEvidence]=useState('');
-  const [dispatchNotes,setDispatchNotes]=useState('');const [closureNotes,setClosureNotes]=useState('');
+  const [dispatchNotes,setDispatchNotes]=useState('');const [closureNotes,setClosureNotes]=useState('');const [reopenReason,setReopenReason]=useState('');
   const [busy,setBusy]=useState(false);const [error,setError]=useState('');
   const selected=items.find(x=>String(x.id)===selectedId);
   async function load(){setItems(await api<LaboratoryComplaint[]>('/api/laboratory/complaints',token));}
@@ -1646,6 +1646,12 @@ function LaboratoryComplaintWorkspace({token,customers,samples,userId,canManage,
           <label>发送证据编号<input value={evidence} onChange={e=>setEvidence(e.target.value)}/></label>
           <label className="wide">发送记录<textarea rows={2} value={dispatchNotes} onChange={e=>setDispatchNotes(e.target.value)}/></label>
           <button className="primary" disabled={busy||!evidence.trim()||!dispatchNotes.trim()} onClick={()=>void action('send-response',{delivery_method:delivery,evidence_reference:evidence,dispatch_notes:dispatchNotes})}>登记已回复客户</button>
+        </div>}
+        {selected.status==='closed'&&<div className="form-grid">
+          <p className="muted wide">该投诉已关闭。重新开启将保留原关闭周期的事件和审计记录，并清空当前处理字段，重新进入分派调查流程。</p>
+          <label className="wide">重新开启原因（至少 10 个字符）<textarea rows={2} value={reopenReason} onChange={e=>setReopenReason(e.target.value)} placeholder="例如：收到客户补充证据，需要重新评估原根因和纠正措施"/></label>
+          <button className="secondary" disabled={!canReopen||busy||reopenReason.trim().length<10||selected.closed_by===userId||selected.created_by===userId||selected.assigned_to===userId||selected.response_reviewed_by===userId||selected.response_sent_by===userId} onClick={()=>void action('reopen',{reason:reopenReason})}>独立质量负责人重新开启</button>
+          {!canReopen&&<p className="muted wide">当前账号没有投诉重新开启权限。</p>}
         </div>}
         {selected.status==='response_sent'&&canClose&&<div className="form-grid">
           <label className="wide">独立关闭确认<textarea rows={2} value={closureNotes} onChange={e=>setClosureNotes(e.target.value)} placeholder="确认回复证据、后续措施及关闭依据"/></label>
