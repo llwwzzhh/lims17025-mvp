@@ -67,7 +67,7 @@ def _read_export_file(filename: str, data: bytes) -> tuple[list[str], list[list[
             except UnicodeDecodeError:
                 decoded = data.decode("gb18030")
             try:
-                dialect = csv.Sniffer().sniff(decoded[:4096], delimiters=",;\\t")
+                dialect = csv.Sniffer().sniff(decoded[:4096], delimiters=",;\t")
             except csv.Error:
                 dialect = csv.excel
             rows = list(csv.reader(io.StringIO(decoded, newline=""), dialect=dialect))
