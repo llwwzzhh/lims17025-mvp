@@ -1,7 +1,7 @@
 """Optocoupler-specific product specifications and test observations."""
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint
+from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, JSON, LargeBinary, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -225,3 +225,32 @@ class LaboratoryOptocouplerReportNotice(Base):
     notes: Mapped[str | None] = mapped_column(String(2000))
     notified_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class LaboratoryOptocouplerImportBatch(Base):
+    """Immutable source-file evidence and validated staging area for exported test-system data."""
+    __tablename__ = "laboratory_optocoupler_import_batches"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    original_filename: Mapped[str] = mapped_column(String(255))
+    file_format: Mapped[str] = mapped_column(String(10))
+    content_type: Mapped[str | None] = mapped_column(String(200))
+    file_size: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64), index=True)
+    raw_file_data: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    column_mapping: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    sample_id: Mapped[int] = mapped_column(ForeignKey("samples.id"), index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("ic_products.id"), index=True)
+    equipment_id: Mapped[int] = mapped_column(ForeignKey("equipment.id"))
+    method_document_id: Mapped[int] = mapped_column(ForeignKey("controlled_documents.id"))
+    method_version: Mapped[str] = mapped_column(String(40))
+    specification_revision: Mapped[str] = mapped_column(String(40))
+    parsed_rows: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    row_count: Mapped[int] = mapped_column(Integer, default=0)
+    valid_count: Mapped[int] = mapped_column(Integer, default=0)
+    invalid_count: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(20), default="previewed", index=True)
+    imported_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    committed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    committed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
