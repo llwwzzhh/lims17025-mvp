@@ -47,6 +47,8 @@ class LaboratoryOptocouplerTestCreate(BaseModel):
     unit_identifier: str = Field(min_length=1, max_length=120)
     parameter_code: str = Field(min_length=1, max_length=60)
     measured_value: float = Field(allow_inf_nan=False)
+    # Optional individually transcribed readings from a manually operated instrument.
+    raw_readings: list[float] = Field(default_factory=list, max_length=100)
     unit: str = Field(min_length=1, max_length=30)
     test_conditions: dict[str, Any] = Field(default_factory=dict)
     equipment_id: int = Field(gt=0)
@@ -58,6 +60,20 @@ class LaboratoryOptocouplerTestCreate(BaseModel):
     @classmethod
     def trim_text(cls, value):
         return value.strip() if isinstance(value, str) else value
+
+    @field_validator("raw_readings", mode="before")
+    @classmethod
+    def validate_raw_readings(cls, value):
+        if value is None:
+            return []
+        if not isinstance(value, list) or len(value) > 100:
+            raise ValueError("Raw readings must be a list containing at most 100 values")
+        normalized = []
+        for reading in value:
+            if isinstance(reading, bool) or not isinstance(reading, (int, float)) or not math.isfinite(reading):
+                raise ValueError("Every raw reading must be a finite numeric value")
+            normalized.append(float(reading))
+        return normalized
 
     @model_validator(mode="after")
     def validate_conditions(self):
@@ -87,6 +103,7 @@ class LaboratoryOptocouplerTestView(BaseModel):
     unit_identifier: str
     parameter_code: str
     measured_value: float
+    raw_readings: list[float]
     unit: str
     lower_limit: float | None
     upper_limit: float | None
@@ -183,7 +200,7 @@ async def create_laboratory_optocoupler_test(
         verdict = "fail"
     item = LaboratoryOptocouplerTestRecord(
         sample_id=sample.id, product_id=product.id, unit_identifier=payload.unit_identifier,
-        parameter_code=payload.parameter_code, measured_value=payload.measured_value, unit=payload.unit,
+        parameter_code=payload.parameter_code, measured_value=payload.measured_value, raw_readings=payload.raw_readings, unit=payload.unit,
         lower_limit=lower, upper_limit=upper, verdict=verdict, failure_category=_classify_opto_failure(payload.parameter_code) if verdict == "fail" else "none", test_conditions=payload.test_conditions,
         equipment_id=equipment.id, method_document_id=method.id, method_version=payload.method_version,
         specification_revision=spec.specification_revision, recorded_by=actor.id,
