@@ -195,7 +195,7 @@ type ReliabilityReportRow = { id: number; report_code: string; version: number; 
 type PackageInspectionProfileRow = { id:number; profile_code:string; revision:string; package_type:string; inspection_items:{code:string;name:string;unit:string;acceptance_criteria:Record<string,unknown>;criteria_document_id:number;criteria_document_version:string;required:boolean}[]; change_reason:string; status:string; created_by:number; approved_by?:number|null };
 type ControlledMethodOption = { id: number; document_code: string; title: string; document_type: string; current_version: string; status: string };
 type PackageInspectionRow = { id: number; product_id: number; lot_id: number; unit_identifier: string; package_type: string; inspection_item: string; result: string; defect_code?: string | null; method_document_id?: number | null; method_version?: string | null; equipment_id?: number | null; nonconformity_id?: number | null; inspected_at: string; disposition: string };
-type PackageInspectionReportRow = { id:number; report_code:string; version:number; lot_id:number; status:string; created_by:number; technical_reviewed_by?:number|null; approved_by?:number|null };
+type PackageInspectionReportRow = { id:number; report_code:string; version:number; lot_id:number; status:string; created_by:number; technical_reviewed_by?:number|null; approved_by?:number|null; revision_reason?:string|null; supersedes_report_id?:number|null };
 type FailureCaseRow = { id: number; case_number: string; product_id: number; lot_id?: number | null; unit_identifier: string; failure_symptom: string; failure_mode?: string | null; root_cause?: string | null; corrective_action?: string | null; status: string };
 type FAEventRow = { id: number; event_type: string; event_data: Record<string, unknown>; actor_user_id: number; created_at: string };
 type FAAttachmentRow = { id: number; case_id: number; original_filename: string; media_type: string; size_bytes: number; sha256: string; uploaded_by: number; uploaded_at: string };
@@ -647,6 +647,20 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
     finally { setBusy(false); }
   }
 
+  async function createPackageReportRevision(row:PackageInspectionReportRow) {
+    const reason = window.prompt('请填写本次报告修订原因（至少 10 个字符）');
+    if (!reason?.trim() || reason.trim().length < 10) return;
+    setBusy(true); setError('');
+    try {
+      await api<PackageInspectionReportRow>('/api/ic/quality/package-inspection-reports/'+row.id+'/revision',token,{
+        method:'POST',body:JSON.stringify({revision_reason:reason.trim()}),
+      });
+      await load();
+      setError('已建立新的报告修订草稿；原已批准版本保持不变，新版本须重新完成技术审核和最终批准。');
+    } catch(e) { setError(e instanceof Error ? e.message : '创建报告修订版失败'); }
+    finally { setBusy(false); }
+  }
+
   async function downloadPackageReportPdf(row:PackageInspectionReportRow) {
     setBusy(true); setError('');
     try {
@@ -862,6 +876,7 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
           {x.status==='draft' && canReviewReport && <button disabled={busy} onClick={()=>actOnPackageReport(x.id,'technical-review')}>技术审核</button>}
           {x.status==='technical_reviewed' && canApproveReport && <button disabled={busy} onClick={()=>actOnPackageReport(x.id,'approve')}>最终批准</button>}
           {x.status==='approved' && <button disabled={busy} onClick={()=>downloadPackageReportPdf(x)}>下载 PDF</button>}
+          {x.status==='approved' && packageReports.every(y=>y.report_code!==x.report_code || y.version<=x.version) && canCreateReport && <button className="secondary" disabled={busy} onClick={()=>createPackageReportRevision(x)}>创建修订版</button>}
         </div>)}
       </article>
     {tab === 'fa' && <>
