@@ -11,7 +11,7 @@ from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
 from app.models.core import Equipment, EquipmentCalibration, EquipmentCalibrationImpactAssessment, EquipmentCalibrationImpactNonconformity, EquipmentCalibrationImpactReportAction, EquipmentCheck, EquipmentMaintenance, Sample
-from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord
+from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportNotice
 from app.models.identity import User
 from app.models.quality import Nonconformity
 
@@ -228,6 +228,28 @@ def _validate_replacement_report(*, action_type: str, original_report: Laborator
             raise HTTPException(409, "Replacement report must be approved before the revision action can be completed")
     elif replacement_report is not None:
         raise HTTPException(422, "Replacement report is only accepted for a revision action")
+
+def _validate_report_action_customer_closure(
+    *, action_type: str, original_delivery_count: int,
+    replacement_delivery_count: int, customer_notice_count: int,
+) -> None:
+    """Prevent an action from being marked complete before customer-facing controls exist."""
+    if action_type != "revise":
+        raise HTTPException(
+            409,
+            "This action type needs its own controlled execution workflow; it cannot be closed by attaching a generic evidence reference",
+        )
+    if replacement_delivery_count != original_delivery_count:
+        raise HTTPException(
+            409,
+            "Deliver the approved replacement report to every original recipient before completing the calibration-impact action",
+        )
+    if customer_notice_count != original_delivery_count:
+        raise HTTPException(
+            409,
+            "Record a supersession notice with evidence for every original customer delivery before completing the action",
+        )
+
 
 def _as_utc(value: datetime | None) -> datetime | None:
     if value is None:
@@ -819,21 +841,6 @@ async def create_calibration_impact_report_action(
     return item
 
 
-@router.get("/calibration-impact-assessments/{assessment_id}/report-actions")
-async def list_calibration_impact_report_actions(
-    assessment_id: int,
-    _: Annotated[User, Depends(require_permission("equipment.read"))],
-    db: Annotated[AsyncSession, Depends(get_db)],
-):
-    if await db.get(EquipmentCalibrationImpactAssessment, assessment_id) is None:
-        raise HTTPException(404, "Calibration impact assessment not found")
-    return list((await db.scalars(
-        select(EquipmentCalibrationImpactReportAction)
-        .where(EquipmentCalibrationImpactReportAction.assessment_id == assessment_id)
-        .order_by(EquipmentCalibrationImpactReportAction.created_at, EquipmentCalibrationImpactReportAction.id)
-    )).all())
-
-
 @router.post("/calibration-impact-report-actions/{action_id}/complete")
 async def complete_calibration_impact_report_action(
     action_id: int,
@@ -855,6 +862,42 @@ async def complete_calibration_impact_report_action(
     _validate_replacement_report(action_type=item.action_type, original_report=report, replacement_report=replacement)
     if item.action_type == "revise" and replacement is None:
         raise HTTPException(422, "Revision completion requires an approved replacement report")
+    if item.action_type == "revise":
+        original_deliveries = list((await db.scalars(
+            select(LaboratoryOptocouplerReportDelivery).where(
+                LaboratoryOptocouplerReportDelivery.report_id == report.id
+            )
+        )).all())
+        original_delivery_ids = [delivery.id for delivery in original_deliveries]
+        replacement_delivery_count = 0
+        notice_count = 0
+        if original_delivery_ids:
+            replacement_delivery_count = len((await db.scalars(
+                select(LaboratoryOptocouplerReportDelivery.id).where(
+                    LaboratoryOptocouplerReportDelivery.report_id == replacement.id,
+                    LaboratoryOptocouplerReportDelivery.replaces_delivery_id.in_(original_delivery_ids),
+                )
+            )).all())
+            notice_count = len((await db.scalars(
+                select(LaboratoryOptocouplerReportNotice.id).where(
+                    LaboratoryOptocouplerReportNotice.original_delivery_id.in_(original_delivery_ids),
+                    LaboratoryOptocouplerReportNotice.replacement_report_id == replacement.id,
+                    LaboratoryOptocouplerReportNotice.notice_type == "superseded",
+                )
+            )).all())
+        _validate_report_action_customer_closure(
+            action_type=item.action_type,
+            original_delivery_count=len(original_delivery_ids),
+            replacement_delivery_count=replacement_delivery_count,
+            customer_notice_count=notice_count,
+        )
+    else:
+        _validate_report_action_customer_closure(
+            action_type=item.action_type,
+            original_delivery_count=0,
+            replacement_delivery_count=0,
+            customer_notice_count=0,
+        )
     item.evidence_reference = payload.evidence_reference
     item.replacement_report_id = replacement.id if replacement else None
     item.status = "completed"
