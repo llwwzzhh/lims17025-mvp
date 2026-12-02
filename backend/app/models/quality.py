@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, event, inspect
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -146,6 +146,20 @@ class CAPAAction(Base):
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+def _block_append_only_update(mapper, connection, target) -> None:
+    state = inspect(target)
+    changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
+    if isinstance(target, NonconformityEvidence) and changed == {"event_id"}:
+        history = state.attrs.event_id.history
+        if history.deleted == [None] and len(history.added) == 1 and history.added[0] is not None:
+            return
+    raise ValueError(f"{type(target).__name__} is append-only; create a correction or a new event instead")
+
+
+def _block_append_only_delete(mapper, connection, target) -> None:
+    raise ValueError(f"{type(target).__name__} is append-only and cannot be deleted")
+
+
 class NonconformityEvent(Base):
     """Append-only timeline of nonconformity investigation and CAPA workflow events."""
     __tablename__ = "nonconformity_events"
@@ -225,3 +239,9 @@ class CAPAEvidenceLink(Base):
     note: Mapped[str | None] = mapped_column(Text)
     linked_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
     linked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+# Enforce append-only semantics for critical laboratory and quality evidence at ORM flush time.
+for _append_only_model in (RawDataRecord, DataCorrection, NonconformityEvent, NonconformityEvidence):
+    event.listen(_append_only_model, "before_update", _block_append_only_update)
+    event.listen(_append_only_model, "before_delete", _block_append_only_delete)
