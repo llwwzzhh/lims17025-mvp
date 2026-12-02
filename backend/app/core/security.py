@@ -56,4 +56,5 @@ def require_permission(permission: str):
         if "*" not in permissions and permission not in permissions:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permission")
         return user
+    setattr(dependency, "_required_permission", permission)
     return dependency
