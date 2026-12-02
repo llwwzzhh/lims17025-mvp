@@ -323,3 +323,18 @@ class CAPAEscalationReviewCreate(BaseModel):
     assessment: str = Field(min_length=20, max_length=4000)
     action_plan: str = Field(min_length=10, max_length=4000)
     target_resolution_at: datetime | None = None
+
+
+class FailureAnalysisRecordCreate(BaseModel):
+    analysis_method: str = Field(pattern="^(visual_inspection|electrical_characterization|curve_tracing|thermal_analysis|xray|decapsulation|microscopy|cross_section|material_analysis|other)$")
+    failure_mode: str = Field(min_length=5, max_length=1000)
+    observed_evidence: str = Field(min_length=20, max_length=6000)
+    root_cause_hypothesis: str = Field(min_length=20, max_length=4000)
+    hypothesis_verification: str = Field(min_length=20, max_length=4000)
+    conclusion: str = Field(min_length=20, max_length=4000)
+    evidence_ids: list[int] = Field(default_factory=list, max_length=50)
+
+
+class FailureAnalysisReviewCreate(BaseModel):
+    decision: str = Field(pattern="^(accepted|rejected|needs_more_evidence)$")
+    notes: str = Field(min_length=10, max_length=3000)
