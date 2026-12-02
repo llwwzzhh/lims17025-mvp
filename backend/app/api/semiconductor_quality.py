@@ -48,6 +48,24 @@ def _locked_quality_report_query(report_model: Any, report_id: int):
     return select(report_model).where(report_model.id == report_id).with_for_update()
 
 
+def _locked_controlled_method_query(document_id: int):
+    return select(ControlledDocument).where(
+        ControlledDocument.id == document_id
+    ).with_for_update()
+
+
+def _locked_package_report_lot_query(lot_id: int):
+    return select(ICLot).where(ICLot.id == lot_id).with_for_update()
+
+
+def _locked_package_report_inspections_query(lot_id: int):
+    return select(ICPackageInspection).where(
+        ICPackageInspection.lot_id == lot_id
+    ).order_by(
+        ICPackageInspection.inspected_at, ICPackageInspection.id
+    ).with_for_update()
+
+
 def _locked_reliability_study_query(study_id: int):
     """Serialize observation writes against study completion."""
     return select(ICReliabilityStudy).where(ICReliabilityStudy.id == study_id).with_for_update()
@@ -294,7 +312,7 @@ def _validate_failure_case_closure(case: Any, actor_user_id: int, evidence_count
 
 
 async def _active_method(db: AsyncSession, document_id: int, version: str) -> ControlledDocument:
-    method = await db.scalar(select(ControlledDocument).where(ControlledDocument.id == document_id).with_for_update())
+    method = await db.scalar(_locked_controlled_method_query(document_id))
     if method is None or method.status != "active" or method.current_version != version:
         raise HTTPException(409, "An active controlled method with the exact current version is required")
     return method
@@ -1388,13 +1406,11 @@ async def create_package_inspection_report(
     duplicate = await db.scalar(select(ICPackageInspectionReport.id).where(ICPackageInspectionReport.report_code == payload.report_code))
     if duplicate is not None:
         raise HTTPException(409, "Package inspection report code already exists")
-    lot = await db.scalar(select(ICLot).where(ICLot.id == payload.lot_id).with_for_update())
+    lot = await db.scalar(_locked_package_report_lot_query(payload.lot_id))
     if lot is None:
         raise HTTPException(404, "Lot not found")
     inspections = list((await db.scalars(
-        select(ICPackageInspection).where(ICPackageInspection.lot_id == lot.id)
-        .order_by(ICPackageInspection.inspected_at, ICPackageInspection.id)
-        .with_for_update()
+        _locked_package_report_inspections_query(lot.id)
     )).all())
     if not inspections:
         raise HTTPException(409, "No package inspection records exist for this lot")
