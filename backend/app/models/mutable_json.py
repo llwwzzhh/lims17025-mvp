@@ -60,6 +60,10 @@ class NestedMutableDict(MutableDict):
             dict.clear(self)
             self.changed()
 
+    def __ior__(self, other):
+        self.update(other)
+        return self
+
     def changed(self):
         super().changed()
         if self._nested_parent is not None:
@@ -135,6 +139,13 @@ class NestedMutableList(MutableList):
 
     def __iadd__(self, values):
         self.extend(values)
+        return self
+
+    def __imul__(self, count):
+        list.__imul__(self, count)
+        for value in self:
+            self._attach(value)
+        self.changed()
         return self
 
     def changed(self):
