@@ -63,7 +63,7 @@ class LaboratoryComplaintNonconformity(Base):
     __table_args__ = (UniqueConstraint("complaint_id", "nonconformity_id", name="uq_lab_complaint_nonconformity"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    complaint_id: Mapped[int] = mapped_column(ForeignKey("laboratory_complaints.id", ondelete="CASCADE"), index=True)
+    complaint_id: Mapped[int] = mapped_column(ForeignKey("laboratory_complaints.id", ondelete="RESTRICT"), index=True)
     nonconformity_id: Mapped[int] = mapped_column(ForeignKey("nonconformities.id", ondelete="RESTRICT"), index=True)
     linkage_reason: Mapped[str] = mapped_column(Text)
     linked_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
