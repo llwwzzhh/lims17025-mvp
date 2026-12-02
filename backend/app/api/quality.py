@@ -257,6 +257,14 @@ def _locked_capa_action_query(action_id: int):
     return select(CAPAAction).where(CAPAAction.id == action_id).with_for_update()
 
 
+def _locked_capa_actions_for_nonconformity_query(nonconformity_id: int):
+    return select(
+        CAPAAction.id, CAPAAction.status, CAPAAction.supersedes_action_id
+    ).where(
+        CAPAAction.nonconformity_id == nonconformity_id
+    ).order_by(CAPAAction.id).with_for_update()
+
+
 def _locked_nonconformity_evidence_query(evidence_id: int):
     return select(NonconformityEvidence).where(
         NonconformityEvidence.id == evidence_id
@@ -964,8 +972,12 @@ async def update_nonconformity(nc_id: int, payload: NonconformityUpdate, actor: 
                 )
             )).all())
             _validate_reliability_correction_nc_closure(correction_impact_statuses)
-        capa_statuses = list((await db.scalars(select(CAPAAction.status).where(CAPAAction.nonconformity_id == item.id))).all())
-        _check_capa_closure(capa_statuses)
+        capa_actions = list((await db.execute(
+            _locked_capa_actions_for_nonconformity_query(item.id)
+        )).all())
+        _check_capa_closure([
+            (row.id, row.status, row.supersedes_action_id) for row in capa_actions
+        ])
         await _check_capa_escalation_reviews(db, nonconformity_id=item.id)
         if not item.effectiveness_check:
             raise HTTPException(422, "Effectiveness check is required before closure")
@@ -1017,11 +1029,12 @@ async def create_capa_action(nc_id: int, payload: CAPAActionCreate, actor: Annot
     if payload.owner_id == actor.id:
         raise HTTPException(422, "CAPA proposer cannot assign the action to themselves")
     if payload.supersedes_action_id is not None:
-        previous = await db.get(CAPAAction, payload.supersedes_action_id)
+        previous = await db.scalar(_locked_capa_action_query(payload.supersedes_action_id))
         if previous is None or previous.nonconformity_id != nc.id or previous.status != "ineffective":
             raise HTTPException(422, "A follow-up action must reference an ineffective action from the same nonconformity")
-    if await db.get(User, payload.owner_id) is None:
-        raise HTTPException(422, "CAPA action owner does not exist")
+    owner = await db.get(User, payload.owner_id, with_for_update=True)
+    if owner is None or not owner.is_active:
+        raise HTTPException(422, "CAPA action owner must be an active laboratory user")
     item = CAPAAction(nonconformity_id=nc.id, **payload.model_dump(), proposed_by=actor.id)
     db.add(item)
     await db.flush()
@@ -1041,9 +1054,15 @@ async def list_capa_actions(nc_id: int, _: Annotated[User, Depends(require_permi
 
 @router.post("/capa-actions/{action_id}/review", response_model=CAPAActionView)
 async def review_capa_action(action_id: int, payload: CAPAActionApproval, actor: Annotated[User, Depends(require_permission("nonconformities.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    item = await db.get(CAPAAction, action_id, with_for_update=True)
-    if item is None:
+    candidate = await db.get(CAPAAction, action_id)
+    if candidate is None:
         raise HTTPException(404, "CAPA action not found")
+    nc = await db.scalar(_locked_nonconformity_query(candidate.nonconformity_id))
+    if nc is None or nc.status == "closed":
+        raise HTTPException(409, "CAPA actions cannot be reviewed after their nonconformity is closed")
+    item = await db.scalar(_locked_capa_action_query(action_id))
+    if item is None or item.nonconformity_id != nc.id:
+        raise HTTPException(409, "CAPA action relationship changed during review")
     _check_capa_approval(status_value=item.status, proposed_by=item.proposed_by, owner_id=item.owner_id, actor_id=actor.id)
     item.status = payload.decision
     item.approved_by = actor.id
@@ -1058,9 +1077,15 @@ async def review_capa_action(action_id: int, payload: CAPAActionApproval, actor:
 
 @router.post("/capa-actions/{action_id}/implementation", response_model=CAPAActionView)
 async def implement_capa_action(action_id: int, payload: CAPAActionImplementation, actor: Annotated[User, Depends(require_permission("nonconformities.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    item = await db.get(CAPAAction, action_id, with_for_update=True)
-    if item is None:
+    candidate = await db.get(CAPAAction, action_id)
+    if candidate is None:
         raise HTTPException(404, "CAPA action not found")
+    nc = await db.scalar(_locked_nonconformity_query(candidate.nonconformity_id))
+    if nc is None or nc.status == "closed":
+        raise HTTPException(409, "CAPA actions cannot be implemented after their nonconformity is closed")
+    item = await db.scalar(_locked_capa_action_query(action_id))
+    if item is None or item.nonconformity_id != nc.id:
+        raise HTTPException(409, "CAPA action relationship changed during implementation")
     _check_capa_implementation(status_value=item.status, owner_id=item.owner_id, actor_id=actor.id)
     item.status = "implemented"
     item.implementation_summary = payload.summary
@@ -1076,9 +1101,15 @@ async def implement_capa_action(action_id: int, payload: CAPAActionImplementatio
 
 @router.post("/capa-actions/{action_id}/verification", response_model=CAPAActionView)
 async def verify_capa_action(action_id: int, payload: CAPAActionVerification, actor: Annotated[User, Depends(require_permission("nonconformities.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    item = await db.get(CAPAAction, action_id, with_for_update=True)
-    if item is None:
+    candidate = await db.get(CAPAAction, action_id)
+    if candidate is None:
         raise HTTPException(404, "CAPA action not found")
+    nc = await db.scalar(_locked_nonconformity_query(candidate.nonconformity_id))
+    if nc is None or nc.status == "closed":
+        raise HTTPException(409, "CAPA actions cannot be verified after their nonconformity is closed")
+    item = await db.scalar(_locked_capa_action_query(action_id))
+    if item is None or item.nonconformity_id != nc.id:
+        raise HTTPException(409, "CAPA action relationship changed during verification")
     _check_capa_verification(status_value=item.status, proposed_by=item.proposed_by, owner_id=item.owner_id, implemented_by=item.implemented_by or -1, actor_id=actor.id)
     item.status = "verified" if payload.outcome == "effective" else "ineffective"
     item.verification_outcome = payload.outcome
