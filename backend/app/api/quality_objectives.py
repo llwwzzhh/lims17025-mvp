@@ -14,6 +14,10 @@ from app.schemas_quality_objectives import QualityObjectiveCreate, QualityObject
 router = APIRouter(prefix="/api/quality-objectives", tags=["quality objectives and KPIs"])
 
 
+def _locked_quality_objective_query(objective_id: int):
+    return select(QualityObjective).where(QualityObjective.id == objective_id).with_for_update()
+
+
 def _as_utc(value: datetime) -> datetime:
     if value.tzinfo is None:
         return value.replace(tzinfo=timezone.utc)
@@ -47,7 +51,7 @@ async def list_objectives(_: Annotated[User, Depends(require_permission("laborat
 
 @router.post("/{objective_id}/measurements", response_model=QualityObjectiveMeasurementView, status_code=201)
 async def record_measurement(objective_id: int, payload: QualityObjectiveMeasurementCreate, actor: Annotated[User, Depends(require_permission("laboratory.quality_objectives.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    objective = await db.get(QualityObjective, objective_id)
+    objective = await db.scalar(_locked_quality_objective_query(objective_id))
     if objective is None:
         raise HTTPException(404, "Quality objective not found")
     if objective.status != "active":
