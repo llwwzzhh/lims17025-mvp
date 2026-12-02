@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, column, func, text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, column, event, func, inspect, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -72,6 +72,14 @@ class SampleEvent(Base):
     notes: Mapped[str | None] = mapped_column(Text)
     actor_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+def _block_sample_event_update(mapper, connection, target) -> None:
+    raise ValueError("SampleEvent is append-only; create a new sample timeline event instead")
+
+
+def _block_sample_event_delete(mapper, connection, target) -> None:
+    raise ValueError("SampleEvent is append-only and cannot be deleted")
 
 
 class ControlledDocument(Base):
@@ -455,3 +463,8 @@ class EquipmentCalibrationImpactReportAction(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     completed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+# Sample custody and lifecycle history is evidence and must remain append-only.
+event.listen(SampleEvent, "before_update", _block_sample_event_update)
+event.listen(SampleEvent, "before_delete", _block_sample_event_delete)
