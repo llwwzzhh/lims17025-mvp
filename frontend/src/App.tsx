@@ -414,6 +414,7 @@ function App() {
             </div>
           </>}
           </article>
+          <FailureAnalysisWorkspace token={token} nonconformities={ncs} canManage={can('nonconformities.manage')} initialNcId={selectedNcId} />
           <article className="panel"><div className="panel-head"><div><h2>原始数据</h2><p>检测记录数量 {rawData.length}</p></div></div><DataTable columns={['记录 ID','任务 ID','类型','记录时间']} rows={rawData.slice(0,8).map(x=>[String(x.id),String(x.task_id),x.record_type,new Date(x.recorded_at).toLocaleString()])} empty="暂无原始数据" /></article>
         </div>}
       </section>
@@ -2262,3 +2263,89 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
 }
 
 export default App;
+
+
+type FailureAnalysisEvent = {id:number;nonconformity_id:number;event_type:string;actor_id:number;created_at:string;details:Record<string,unknown>};
+type FailureEvidenceOption = {id:number;original_filename:string;sha256:string;evidence_type:string};
+function FailureAnalysisWorkspace({token,nonconformities,canManage,initialNcId}:{token:string;nonconformities:Nonconformity[];canManage:boolean;initialNcId:string}){
+  const [ncId,setNcId]=useState(initialNcId);
+  const [events,setEvents]=useState<FailureAnalysisEvent[]>([]);
+  const [evidence,setEvidence]=useState<FailureEvidenceOption[]>([]);
+  const [error,setError]=useState('');
+  const [busy,setBusy]=useState(false);
+  const [form,setForm]=useState({analysis_method:'electrical_characterization',failure_mode:'',observed_evidence:'',root_cause_hypothesis:'',hypothesis_verification:'',conclusion:'',evidence_ids:[] as number[]});
+  const [reviewNotes,setReviewNotes]=useState<Record<number,string>>({});
+  const [reviewDecision,setReviewDecision]=useState<Record<number,string>>({});
+  const selected=nonconformities.find(x=>String(x.id)===ncId);
+  const eligible=nonconformities.filter(x=>x.optocoupler_test_record_id||x.laboratory_optocoupler_test_record_id||x.laboratory_reliability_observation_id);
+  async function load(){
+    if(!ncId){setEvents([]);setEvidence([]);return;}
+    const [ev,files]=await Promise.all([
+      api<FailureAnalysisEvent[]>('/api/nonconformities/'+ncId+'/events',token),
+      api<FailureEvidenceOption[]>('/api/nonconformities/'+ncId+'/evidence',token),
+    ]);
+    setEvents(ev);setEvidence(files);
+  }
+  useEffect(()=>{if(initialNcId)setNcId(initialNcId)},[initialNcId]);
+  useEffect(()=>{let live=true;if(!ncId){setEvents([]);setEvidence([]);return()=>{live=false}}Promise.all([
+    api<FailureAnalysisEvent[]>('/api/nonconformities/'+ncId+'/events',token),
+    api<FailureEvidenceOption[]>('/api/nonconformities/'+ncId+'/evidence',token),
+  ]).then(([ev,files])=>{if(live){setEvents(ev);setEvidence(files)}}).catch(e=>{if(live)setError(e instanceof Error?e.message:'FA 记录加载失败')});return()=>{live=false}},[token,ncId]);
+  const submissions=events.filter(x=>x.event_type==='structured_failure_analysis_submitted');
+  const reviews=events.filter(x=>x.event_type==='structured_failure_analysis_reviewed');
+  async function submit(e:React.FormEvent){
+    e.preventDefault();if(!ncId)return;setBusy(true);setError('');
+    try{
+      await api('/api/nonconformities/'+ncId+'/failure-analysis',token,{method:'POST',body:JSON.stringify({...form,evidence_ids:form.evidence_ids})});
+      setForm({analysis_method:'electrical_characterization',failure_mode:'',observed_evidence:'',root_cause_hypothesis:'',hypothesis_verification:'',conclusion:'',evidence_ids:[]});
+      await load();setError('结构化 FA 分析记录已追加，历史记录未覆盖。');
+    }catch(e){setError(e instanceof Error?e.message:'提交 FA 分析失败')}finally{setBusy(false)}
+  }
+  async function review(eventId:number){
+    const notes=reviewNotes[eventId]??'';const decision=reviewDecision[eventId]??'accepted';
+    if(notes.trim().length<10){setError('审核意见至少填写 10 个字符');return}
+    setBusy(true);setError('');
+    try{await api('/api/nonconformities/'+ncId+'/failure-analysis/'+eventId+'/review',token,{method:'POST',body:JSON.stringify({decision,notes})});await load();setError('独立审核结果已追加到时间线。')}
+    catch(e){setError(e instanceof Error?e.message:'FA 审核失败')}finally{setBusy(false)}
+  }
+  return <article className="panel wide">
+    <div className="panel-head"><div><h2>光电耦合器失效分析（FA）工作台</h2><p>记录失效模式、客观物理/电气证据、根因假设与验证结论；分析提交后由非作者独立审核。</p></div><button className="secondary" disabled={busy||!ncId} onClick={()=>void load()}>刷新</button></div>
+    {error&&<p className="error" role="status">{error}</p>}
+    <label>选择关联不符合项<select value={ncId} onChange={e=>setNcId(e.target.value)}><option value="">选择光耦检测或可靠性异常</option>{eligible.map(x=><option key={x.id} value={x.id}>{x.nc_code} · {x.title} · {x.status}</option>)}</select></label>
+    {selected&&<p className="muted">当前异常：{selected.nc_code} · {selected.title} · {selected.status}</p>}
+    {selected&&selected.status!=='closed'&&canManage&&<form className="form-grid" onSubmit={submit}>
+      <label>分析方法<select value={form.analysis_method} onChange={e=>setForm({...form,analysis_method:e.target.value})}>
+        <option value="visual_inspection">外观检查</option><option value="electrical_characterization">电气特性分析</option><option value="curve_tracing">曲线追踪</option><option value="thermal_analysis">热分析</option><option value="xray">X-ray</option><option value="decapsulation">开封分析</option><option value="microscopy">显微分析</option><option value="cross_section">切片分析</option><option value="material_analysis">材料分析</option><option value="other">其他</option>
+      </select></label>
+      <label>失效模式<input required minLength={5} maxLength={1000} value={form.failure_mode} onChange={e=>setForm({...form,failure_mode:e.target.value})} placeholder="例如：CTR 低于规格下限、暗电流超限、绝缘失效"/></label>
+      <label className="wide">观察到的客观证据<textarea required minLength={20} rows={3} value={form.observed_evidence} onChange={e=>setForm({...form,observed_evidence:e.target.value})} placeholder="记录测量值、样品编号、测试条件、照片/X-ray/曲线等可复核事实"/></label>
+      <label className="wide">根因假设<textarea required minLength={20} rows={3} value={form.root_cause_hypothesis} onChange={e=>setForm({...form,root_cause_hypothesis:e.target.value})} placeholder="写明具体物理机制及其与失效现象的因果关系，不要只写“材料异常”等结论"/></label>
+      <label className="wide">假设验证过程<textarea required minLength={20} rows={3} value={form.hypothesis_verification} onChange={e=>setForm({...form,hypothesis_verification:e.target.value})} placeholder="说明采用何种对比、复测、切片或分析方法排除/支持假设"/></label>
+      <label className="wide">分析结论<textarea required minLength={20} rows={3} value={form.conclusion} onChange={e=>setForm({...form,conclusion:e.target.value})} placeholder="说明证据支持程度、局限性及尚未排除的可能原因"/></label>
+      <label className="wide">关联原始调查证据（可多选）
+        <select multiple value={form.evidence_ids.map(String)} onChange={e=>setForm({...form,evidence_ids:Array.from(e.target.selectedOptions).map(o=>Number(o.value))})}>
+          {evidence.map(x=><option key={x.id} value={x.id}>#{x.id} · {x.original_filename} · {x.evidence_type} · {x.sha256.slice(0,12)}</option>)}
+        </select>
+      </label>
+      <button className="primary" disabled={busy}>提交结构化 FA 分析</button>
+    </form>}
+    {!canManage&&<p className="muted">当前账号没有 FA 记录管理权限。</p>}
+    <h3>分析记录与独立审核</h3>
+    {submissions.map(x=>{
+      const d=x.details??{};const reviewed=reviews.some(r=>Number(r.details?.source_event_id)===x.id);
+      return <section className="panel" key={x.id}>
+        <p><strong>分析记录 #{x.id}</strong> · {new Date(x.created_at).toLocaleString()} · 分析人 ID {x.actor_id}</p>
+        <p>方法：{String(d.analysis_method??'')}；失效模式：{String(d.failure_mode??'')}</p>
+        <p>客观证据：{String(d.observed_evidence??'')}</p><p>根因假设：{String(d.root_cause_hypothesis??'')}</p>
+        <p>假设验证：{String(d.hypothesis_verification??'')}</p><p>分析结论：{String(d.conclusion??'')}</p>
+        <p>证据附件 ID：{Array.isArray(d.evidence_ids)?d.evidence_ids.join(', '):'无'}</p>
+        {reviewed?<p className="status-chip">已完成审核</p>:canManage&&selected&&x.actor_id!==Number((window as any).__currentUserId??-1)&&<div className="form-grid">
+          <label>审核结论<select value={reviewDecision[x.id]??'accepted'} onChange={e=>setReviewDecision({...reviewDecision,[x.id]:e.target.value})}><option value="accepted">接受分析结论</option><option value="rejected">拒绝分析结论</option><option value="needs_more_evidence">要求补充证据</option></select></label>
+          <label className="wide">审核依据<textarea rows={2} minLength={10} value={reviewNotes[x.id]??''} onChange={e=>setReviewNotes({...reviewNotes,[x.id]:e.target.value})} placeholder="核对原始证据、方法适用性、根因逻辑及验证充分性"/></label>
+          <button className="secondary" disabled={busy} onClick={()=>void review(x.id)}>提交独立审核</button>
+        </div>}
+      </section>
+    })}
+    {!submissions.length&&<p className="muted">该不符合项尚无结构化失效分析记录。</p>}
+  </article>;
+}
