@@ -4,11 +4,22 @@ from pydantic import ValidationError
 
 from app.api.laboratory_opto_reports import (
     ReportDeliveryCreate, ReportSupersessionNoticeCreate,
-    check_notice_contact, check_replacement_delivery, check_supersession_notice,
+    check_notice_contact, check_replacement_delivery, check_supersession_notice, check_revision,
 )
 
 
 class OptocouplerReportReplacementTests(unittest.TestCase):
+    def test_revision_requires_approved_predecessor_and_reason(self):
+        check_revision(status="approved", reason="Corrected source measurement")
+        for status in ("draft", "technically_reviewed", "superseded", "recalled"):
+            with self.subTest(status=status):
+                with self.assertRaises(HTTPException) as ctx:
+                    check_revision(status=status, reason="Corrected source measurement")
+                self.assertEqual(ctx.exception.status_code, 409)
+        with self.assertRaises(HTTPException) as ctx:
+            check_revision(status="approved", reason="   ")
+        self.assertEqual(ctx.exception.status_code, 422)
+
     def test_revised_report_delivery_must_link_to_predecessor_delivery(self):
         with self.assertRaises(HTTPException) as ctx:
             check_replacement_delivery(
