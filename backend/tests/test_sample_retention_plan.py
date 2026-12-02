@@ -33,9 +33,6 @@ class SampleRetentionPlanSchemaTests(unittest.TestCase):
         self.assertEqual(payload.change_reason, "Contractual retention period")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 
 class SampleRetentionDatabaseConstraintTests(unittest.TestCase):
@@ -68,3 +65,7 @@ class SampleRetentionDatabaseConstraintTests(unittest.TestCase):
                 str(index.dialect_options["postgresql"]["where"]),
                 f"status = '{status}'",
             )
+
+
+if __name__ == "__main__":
+    unittest.main()
