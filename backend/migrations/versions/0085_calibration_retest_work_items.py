@@ -31,19 +31,19 @@ def upgrade() -> None:
         sa.UniqueConstraint("report_action_id", name="uq_calibration_retest_action"),
         sa.UniqueConstraint("retest_test_record_id", name="uq_calibration_retest_result"),
     )
-    op.create_index("ix_equipment_calibration_retest_work_items_report_action_id", "equipment_calibration_retest_work_items", ["report_action_id"])
-    op.create_index("ix_equipment_calibration_retest_work_items_assessment_id", "equipment_calibration_retest_work_items", ["assessment_id"])
-    op.create_index("ix_equipment_calibration_retest_work_items_report_id", "equipment_calibration_retest_work_items", ["report_id"])
-    op.create_index("ix_equipment_calibration_retest_work_items_original_test_record_id", "equipment_calibration_retest_work_items", ["original_test_record_id"])
-    op.create_index("ix_equipment_calibration_retest_work_items_assigned_to", "equipment_calibration_retest_work_items", ["assigned_to"])
-    op.create_index("ix_equipment_calibration_retest_work_items_status", "equipment_calibration_retest_work_items", ["status"])
+    op.create_index("ix_cal_retest_report_action", "equipment_calibration_retest_work_items", ["report_action_id"])
+    op.create_index("ix_cal_retest_assessment", "equipment_calibration_retest_work_items", ["assessment_id"])
+    op.create_index("ix_cal_retest_report", "equipment_calibration_retest_work_items", ["report_id"])
+    op.create_index("ix_cal_retest_original_record", "equipment_calibration_retest_work_items", ["original_test_record_id"])
+    op.create_index("ix_cal_retest_assigned_to", "equipment_calibration_retest_work_items", ["assigned_to"])
+    op.create_index("ix_cal_retest_status", "equipment_calibration_retest_work_items", ["status"])
 
 
 def downgrade() -> None:
-    op.drop_index("ix_equipment_calibration_retest_work_items_status", table_name="equipment_calibration_retest_work_items")
-    op.drop_index("ix_equipment_calibration_retest_work_items_assigned_to", table_name="equipment_calibration_retest_work_items")
-    op.drop_index("ix_equipment_calibration_retest_work_items_original_test_record_id", table_name="equipment_calibration_retest_work_items")
-    op.drop_index("ix_equipment_calibration_retest_work_items_report_id", table_name="equipment_calibration_retest_work_items")
-    op.drop_index("ix_equipment_calibration_retest_work_items_assessment_id", table_name="equipment_calibration_retest_work_items")
-    op.drop_index("ix_equipment_calibration_retest_work_items_report_action_id", table_name="equipment_calibration_retest_work_items")
+    op.drop_index("ix_cal_retest_status", table_name="equipment_calibration_retest_work_items")
+    op.drop_index("ix_cal_retest_assigned_to", table_name="equipment_calibration_retest_work_items")
+    op.drop_index("ix_cal_retest_original_record", table_name="equipment_calibration_retest_work_items")
+    op.drop_index("ix_cal_retest_report", table_name="equipment_calibration_retest_work_items")
+    op.drop_index("ix_cal_retest_assessment", table_name="equipment_calibration_retest_work_items")
+    op.drop_index("ix_cal_retest_report_action", table_name="equipment_calibration_retest_work_items")
     op.drop_table("equipment_calibration_retest_work_items")
