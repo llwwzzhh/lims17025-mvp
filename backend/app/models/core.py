@@ -465,29 +465,35 @@ class EquipmentCalibrationImpactReportAction(Base):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-def _guard_sample_workflow_transition(target, *, allowed_fields, transitions, label):
+def _guard_sample_workflow_transition(target, *, transition_fields, label):
     state = inspect(target)
     changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
-    forbidden = changed - allowed_fields
+    status_history = state.attrs.status.history
+    if not status_history.has_changes():
+        raise ValueError(f"{label} fields can only change as part of a valid status transition")
+    old_status = status_history.deleted[0] if status_history.deleted else None
+    transition = (old_status, target.status)
+    permitted = transition_fields.get(transition)
+    if permitted is None:
+        raise ValueError(
+            f"{label} has an invalid status transition: {old_status!r} -> {target.status!r}"
+        )
+    forbidden = changed - permitted
     if forbidden:
         raise ValueError(
-            f"{label} is controlled history; only approved workflow fields may change: "
+            f"{label} is controlled history; this transition cannot change: "
             + ", ".join(sorted(forbidden))
         )
-    status_history = state.attrs.status.history
-    if status_history.has_changes():
-        old_status = status_history.deleted[0] if status_history.deleted else None
-        if (old_status, target.status) not in transitions:
-            raise ValueError(
-                f"{label} has an invalid status transition: {old_status!r} -> {target.status!r}"
-            )
 
 
 def _guard_sample_aliquot_update(mapper, connection, target):
     _guard_sample_workflow_transition(
         target,
-        allowed_fields={"status", "approved_by", "approved_at"},
-        transitions={("draft", "available"), ("available", "returned"), ("available", "disposed")},
+        transition_fields={
+            ("draft", "available"): {"status", "approved_by", "approved_at"},
+            ("available", "returned"): {"status"},
+            ("available", "disposed"): {"status"},
+        },
         label="SampleAliquot",
     )
 
@@ -495,8 +501,10 @@ def _guard_sample_aliquot_update(mapper, connection, target):
 def _guard_sample_retention_plan_update(mapper, connection, target):
     _guard_sample_workflow_transition(
         target,
-        allowed_fields={"status", "approved_by", "approved_at"},
-        transitions={("draft", "active"), ("active", "superseded")},
+        transition_fields={
+            ("draft", "active"): {"status", "approved_by", "approved_at"},
+            ("active", "superseded"): {"status"},
+        },
         label="SampleRetentionPlan",
     )
 
@@ -504,11 +512,12 @@ def _guard_sample_retention_plan_update(mapper, connection, target):
 def _guard_sample_disposition_update(mapper, connection, target):
     _guard_sample_workflow_transition(
         target,
-        allowed_fields={
-            "status", "approved_by", "approved_at", "completed_by",
-            "completed_at", "completion_evidence",
+        transition_fields={
+            ("requested", "approved"): {"status", "approved_by", "approved_at"},
+            ("approved", "completed"): {
+                "status", "completed_by", "completed_at", "completion_evidence",
+            },
         },
-        transitions={("requested", "approved"), ("approved", "completed")},
         label="SampleDisposition",
     )
 
@@ -516,8 +525,11 @@ def _guard_sample_disposition_update(mapper, connection, target):
 def _guard_calibration_impact_assessment_update(mapper, connection, target):
     _guard_sample_workflow_transition(
         target,
-        allowed_fields={"status", "disposition", "review_notes", "reviewed_by", "reviewed_at"},
-        transitions={("pending", "reviewed")},
+        transition_fields={
+            ("pending", "reviewed"): {
+                "status", "disposition", "review_notes", "reviewed_by", "reviewed_at",
+            },
+        },
         label="EquipmentCalibrationImpactAssessment",
     )
 
@@ -525,11 +537,12 @@ def _guard_calibration_impact_assessment_update(mapper, connection, target):
 def _guard_calibration_impact_report_action_update(mapper, connection, target):
     _guard_sample_workflow_transition(
         target,
-        allowed_fields={
-            "status", "evidence_reference", "replacement_report_id",
-            "completed_by", "completed_at",
+        transition_fields={
+            ("planned", "completed"): {
+                "status", "evidence_reference", "replacement_report_id",
+                "completed_by", "completed_at",
+            },
         },
-        transitions={("planned", "completed")},
         label="EquipmentCalibrationImpactReportAction",
     )
 
