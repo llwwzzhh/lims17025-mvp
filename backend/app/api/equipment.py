@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
-from app.models.core import Equipment, EquipmentCalibration, EquipmentCalibrationImpactAssessment, EquipmentCalibrationImpactNonconformity, EquipmentCalibrationImpactReportAction, EquipmentCheck, EquipmentMaintenance, Sample
+from app.models.core import Equipment, EquipmentCalibration, EquipmentCalibrationImpactAssessment, EquipmentCalibrationImpactNonconformity, EquipmentCalibrationImpactReportAction, EquipmentCalibrationReportRestriction, EquipmentCheck, EquipmentMaintenance, Sample
 from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportNotice
 from app.models.identity import User
 from app.models.quality import Nonconformity
@@ -182,6 +182,70 @@ class CalibrationImpactReportActionCreate(BaseModel):
         if not value:
             raise ValueError("Report action rationale is required")
         return value
+
+
+class CalibrationReportRestrictionCreate(BaseModel):
+    restriction_scope: str = Field(min_length=10, max_length=4000)
+    reason: str = Field(min_length=10, max_length=4000)
+    effective_at: datetime
+    expires_at: datetime | None = None
+
+    @field_validator("restriction_scope", "reason")
+    @classmethod
+    def trim_restriction_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Restriction scope and reason are required")
+        return value
+
+    @field_validator("expires_at")
+    @classmethod
+    def expiry_after_effective(cls, value: datetime | None, info: ValidationInfo) -> datetime | None:
+        effective = info.data.get("effective_at")
+        if value is not None and effective is not None and _as_utc(value) <= _as_utc(effective):
+            raise ValueError("Restriction expiry must be later than its effective time")
+        return value
+
+
+class CalibrationReportRestrictionApproval(BaseModel):
+    approval_notes: str = Field(min_length=10, max_length=4000)
+
+    @field_validator("approval_notes")
+    @classmethod
+    def trim_approval_notes(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Independent approval notes are required")
+        return value
+
+
+class CalibrationReportRestrictionRelease(BaseModel):
+    release_reason: str = Field(min_length=10, max_length=4000)
+    release_evidence: str = Field(min_length=3, max_length=1000)
+
+    @field_validator("release_reason", "release_evidence")
+    @classmethod
+    def trim_release_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Release reason and evidence are required")
+        return value
+
+
+def _validate_report_restriction_approval(*, status: str, created_by: int, actor_id: int) -> None:
+    if status != "pending":
+        raise HTTPException(409, "Only pending report restrictions can be approved")
+    if created_by == actor_id:
+        raise HTTPException(403, "The restriction author cannot approve the same restriction")
+
+
+def _validate_report_restriction_release(
+    *, status: str, created_by: int, approved_by: int | None, actor_id: int,
+) -> None:
+    if status != "active":
+        raise HTTPException(409, "Only active report restrictions can be released")
+    if actor_id in {created_by, approved_by}:
+        raise HTTPException(403, "Restriction release must be independent of its author and approver")
 
 
 class CalibrationImpactReportActionComplete(BaseModel):
@@ -925,6 +989,19 @@ async def complete_calibration_impact_report_action(
             replacement_delivery_count=replacement_delivery_count,
             customer_notice_count=notice_count,
         )
+    elif item.action_type == "restrict":
+        restriction = await db.scalar(select(EquipmentCalibrationReportRestriction).where(
+            EquipmentCalibrationReportRestriction.report_action_id == item.id
+        ))
+        now = datetime.now(timezone.utc)
+        if restriction is None or restriction.status != "active":
+            raise HTTPException(409, "A separately approved active report restriction is required before closing this action")
+        if _as_utc(restriction.effective_at) > now or (
+            restriction.expires_at is not None and _as_utc(restriction.expires_at) <= now
+        ):
+            raise HTTPException(409, "The approved report restriction is not currently effective")
+        if restriction.report_id != report.id:
+            raise HTTPException(409, "Restriction does not apply to this report")
     else:
         _validate_report_action_customer_closure(
             action_type=item.action_type,
@@ -945,4 +1022,116 @@ async def complete_calibration_impact_report_action(
     )
     await db.commit()
     await db.refresh(item)
+    return item
+
+
+
+@router.post("/calibration-impact-report-actions/{action_id}/restriction", status_code=201)
+async def create_calibration_report_restriction(
+    action_id: int,
+    payload: CalibrationReportRestrictionCreate,
+    actor: Annotated[User, Depends(require_permission("equipment.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    action = await db.get(EquipmentCalibrationImpactReportAction, action_id)
+    if action is None:
+        raise HTTPException(404, "Report disposition action not found")
+    if action.action_type != "restrict" or action.status != "planned":
+        raise HTTPException(409, "A restriction can only be prepared for a planned restrict action")
+    existing = await db.scalar(select(EquipmentCalibrationReportRestriction.id).where(
+        EquipmentCalibrationReportRestriction.report_action_id == action.id
+    ))
+    if existing is not None:
+        raise HTTPException(409, "A restriction proposal already exists for this action")
+    report = await db.get(LaboratoryOptocouplerReport, action.report_id)
+    if report is None or report.status not in {"approved", "superseded"}:
+        raise HTTPException(409, "Only an issued report can receive a use restriction")
+    now = datetime.now(timezone.utc)
+    effective_at = _as_utc(payload.effective_at)
+    if effective_at < now:
+        raise HTTPException(422, "Restriction effective time cannot be in the past")
+    item = EquipmentCalibrationReportRestriction(
+        report_action_id=action.id, report_id=report.id,
+        restriction_scope=payload.restriction_scope, reason=payload.reason,
+        effective_at=payload.effective_at, expires_at=payload.expires_at,
+        status="pending", created_by=actor.id,
+    )
+    db.add(item)
+    await db.flush()
+    await write_audit(
+        db, actor_user_id=actor.id, action="equipment.calibration_impact.report_restriction.create",
+        entity_type="equipment_calibration_report_restriction", entity_id=str(item.id),
+        details={"action_id": action.id, "report_id": report.id, "scope": item.restriction_scope},
+    )
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.post("/calibration-report-restrictions/{restriction_id}/approve")
+async def approve_calibration_report_restriction(
+    restriction_id: int,
+    payload: CalibrationReportRestrictionApproval,
+    actor: Annotated[User, Depends(require_permission("reports.approve"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    item = await db.get(EquipmentCalibrationReportRestriction, restriction_id)
+    if item is None:
+        raise HTTPException(404, "Report restriction not found")
+    _validate_report_restriction_approval(status=item.status, created_by=item.created_by, actor_id=actor.id)
+    if item.expires_at is not None and _as_utc(item.expires_at) <= datetime.now(timezone.utc):
+        raise HTTPException(409, "An expired restriction proposal cannot be approved")
+    item.status = "active"
+    item.approved_by = actor.id
+    item.approved_at = datetime.now(timezone.utc)
+    item.approval_notes = payload.approval_notes
+    await write_audit(
+        db, actor_user_id=actor.id, action="equipment.calibration_impact.report_restriction.approve",
+        entity_type="equipment_calibration_report_restriction", entity_id=str(item.id),
+        details={"report_id": item.report_id, "approval_notes": item.approval_notes},
+    )
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.post("/calibration-report-restrictions/{restriction_id}/release")
+async def release_calibration_report_restriction(
+    restriction_id: int,
+    payload: CalibrationReportRestrictionRelease,
+    actor: Annotated[User, Depends(require_permission("reports.approve"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    item = await db.get(EquipmentCalibrationReportRestriction, restriction_id)
+    if item is None:
+        raise HTTPException(404, "Report restriction not found")
+    _validate_report_restriction_release(
+        status=item.status, created_by=item.created_by,
+        approved_by=item.approved_by, actor_id=actor.id,
+    )
+    item.status = "released"
+    item.released_by = actor.id
+    item.released_at = datetime.now(timezone.utc)
+    item.release_reason = payload.release_reason
+    item.release_evidence = payload.release_evidence
+    await write_audit(
+        db, actor_user_id=actor.id, action="equipment.calibration_impact.report_restriction.release",
+        entity_type="equipment_calibration_report_restriction", entity_id=str(item.id),
+        details={"report_id": item.report_id, "release_reason": item.release_reason,
+                 "release_evidence": item.release_evidence},
+    )
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.get("/calibration-report-restrictions/{restriction_id}")
+async def get_calibration_report_restriction(
+    restriction_id: int,
+    _: Annotated[User, Depends(require_permission("equipment.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    item = await db.get(EquipmentCalibrationReportRestriction, restriction_id)
+    if item is None:
+        raise HTTPException(404, "Report restriction not found")
     return item
