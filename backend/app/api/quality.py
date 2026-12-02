@@ -582,6 +582,8 @@ async def create_report(payload: ReportCreate, actor: Annotated[User, Depends(re
     if method_version_record is None or method_version_record.status not in {"approved", "superseded"}:
         raise HTTPException(409, "The exact approved controlled method version used by the task is missing")
     equipment = await db.scalar(_locked_report_source_query(Equipment, task.equipment_id)) if task.equipment_id else None
+    if task.equipment_id is not None and equipment is None:
+        raise HTTPException(409, "The task's referenced equipment record is missing")
     calibrations: list[Any] = []
     checks: list[Any] = []
     maintenances: list[Any] = []
