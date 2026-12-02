@@ -48,7 +48,7 @@ async def list_assignments(_:Annotated[User,Depends(require_permission("document
  return list((await db.scalars(q)).all())
 @router.post("/{assignment_id}/acknowledge",response_model=DocumentReadAssignmentView)
 async def acknowledge(assignment_id:int,payload:DocumentReadAcknowledge,actor:Annotated[User,Depends(require_permission("documents.read"))],db:Annotated[AsyncSession,Depends(get_db)]):
- item=await db.get(DocumentReadAssignment,assignment_id)
+ item=await db.scalar(_locked_document_read_assignment_query(assignment_id))
  if item is None:raise HTTPException(404,"Reading assignment not found")
  if item.user_id!=actor.id:raise HTTPException(403,"Only the assigned user may acknowledge this document")
  if item.status!="assigned":raise HTTPException(409,"Document reading has already been acknowledged")
