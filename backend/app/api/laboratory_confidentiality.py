@@ -17,6 +17,10 @@ from app.models.laboratory_governance import LaboratoryConfidentialityRecord
 router = APIRouter(prefix="/api/laboratory", tags=["independent laboratory governance"])
 
 
+def _locked_confidentiality_record_query(record_id: int):
+    return select(LaboratoryConfidentialityRecord).where(LaboratoryConfidentialityRecord.id == record_id).with_for_update()
+
+
 class ConfidentialityRecordCreate(BaseModel):
     record_code: str = Field(min_length=1, max_length=80)
     record_type: str = Field(pattern="^(personnel_undertaking|customer_confidentiality_agreement|authorized_disclosure)$")
@@ -120,7 +124,7 @@ async def review_confidentiality_record(
     actor: Annotated[User, Depends(require_permission("laboratory.confidentiality.review"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    item = await db.get(LaboratoryConfidentialityRecord, record_id)
+    item = await db.scalar(_locked_confidentiality_record_query(record_id))
     if item is None:
         raise HTTPException(404, "Confidentiality record not found")
     if not payload.review_notes:
