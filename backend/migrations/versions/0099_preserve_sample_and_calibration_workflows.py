@@ -25,6 +25,16 @@ FOREIGN_KEYS = (
     ("equipment_calibration_report_restriction_notices", "original_delivery_id", "laboratory_optocoupler_report_deliveries"),
     ("equipment_calibration_impact_nonconformities", "assessment_id", "equipment_calibration_impact_assessments"),
     ("equipment_calibration_impact_nonconformities", "nonconformity_id", "nonconformities"),
+    ("equipment_calibration_retest_work_items", "report_action_id", "equipment_calibration_impact_report_actions"),
+    ("equipment_calibration_retest_work_items", "assessment_id", "equipment_calibration_impact_assessments"),
+    ("equipment_calibration_retest_work_items", "report_id", "laboratory_optocoupler_reports"),
+    ("equipment_calibration_retest_work_items", "original_test_record_id", "laboratory_optocoupler_test_records"),
+    ("equipment_calibration_retest_work_items", "retest_test_record_id", "laboratory_optocoupler_test_records"),
+    ("equipment_calibration_retest_work_items", "import_batch_id", "laboratory_optocoupler_import_batches"),
+    ("equipment_calibration_retest_work_items", "assigned_to", "users"),
+    ("equipment_calibration_retest_work_items", "created_by", "users"),
+    ("equipment_calibration_retest_work_items", "reviewed_by", "users"),
+    ("equipment_calibration_retest_work_items", "completed_by", "users"),
 )
 
 
