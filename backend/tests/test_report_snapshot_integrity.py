@@ -66,7 +66,8 @@ class GenericReportSnapshotTests(unittest.TestCase):
         )
         snapshot = _build_report_source_snapshot(
             generated_at=now, task=task, sample=sample, contract=contract,
-            customer=customer, template=template, method=method, method_version_record=method_version_record, equipment=equipment,
+            customer=customer, sample_events=[], receipt_inspections=[], custody_transfers=[],
+            template=template, method=method, method_version_record=method_version_record, equipment=equipment,
             calibrations=[], checks=[], maintenances=[], raw_records=[raw],
             corrections=[correction], reviews=[review],
         )
