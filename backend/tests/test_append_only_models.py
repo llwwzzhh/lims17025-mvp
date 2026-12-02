@@ -680,3 +680,36 @@ class AdditionalQualityHistoryProtectionTests(unittest.TestCase):
                     if fk.parent.name == column_name
                 )
                 self.assertEqual(foreign_key.ondelete, "RESTRICT")
+
+class DocumentReadHistoryProtectionTests(unittest.TestCase):
+    def test_document_read_events_are_append_only(self):
+        from app.models.document_read_assignments import (
+            DocumentReadAssignmentEvent,
+            _block_document_read_event_mutation,
+            _block_document_read_event_delete,
+        )
+        item = DocumentReadAssignmentEvent()
+        with self.assertRaisesRegex(ValueError, "append-only"):
+            _block_document_read_event_mutation(None, None, item)
+        with self.assertRaisesRegex(ValueError, "append-only"):
+            _block_document_read_event_delete(None, None, item)
+
+    def test_document_read_event_parent_and_actor_are_restricted(self):
+        from app.models.document_read_assignments import DocumentReadAssignmentEvent
+        checks = (
+            (DocumentReadAssignmentEvent, "assignment_id"),
+            (DocumentReadAssignmentEvent, "actor_id"),
+        )
+        for model, column_name in checks:
+            foreign_key = next(fk for fk in model.__table__.foreign_keys if fk.parent.name == column_name)
+            self.assertEqual(foreign_key.ondelete, "RESTRICT")
+
+
+class ComplaintLinkHistoryProtectionTests(unittest.TestCase):
+    def test_complaint_nonconformity_link_restricts_parent_deletion(self):
+        from app.models.laboratory_complaints import LaboratoryComplaintNonconformity
+        foreign_key = next(
+            fk for fk in LaboratoryComplaintNonconformity.__table__.foreign_keys
+            if fk.parent.name == "complaint_id"
+        )
+        self.assertEqual(foreign_key.ondelete, "RESTRICT")
