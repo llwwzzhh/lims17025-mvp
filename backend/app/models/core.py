@@ -396,14 +396,16 @@ class EquipmentCalibrationReportRestrictionNotice(Base):
             name="uq_cal_restriction_notice_delivery",
         ),
         Index("ix_cal_report_restriction_notice_restriction", "restriction_id", "sent_at"),
+        Index("ix_cal_report_restriction_notice_restriction_id", "restriction_id"),
+        Index("ix_cal_report_restriction_notice_delivery_id", "original_delivery_id"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     restriction_id: Mapped[int] = mapped_column(
-        ForeignKey("equipment_calibration_report_restrictions.id", ondelete="RESTRICT"), index=True
+        ForeignKey("equipment_calibration_report_restrictions.id", ondelete="RESTRICT")
     )
     original_delivery_id: Mapped[int] = mapped_column(
-        ForeignKey("laboratory_optocoupler_report_deliveries.id", ondelete="RESTRICT"), index=True
+        ForeignKey("laboratory_optocoupler_report_deliveries.id", ondelete="RESTRICT")
     )
     channel: Mapped[str] = mapped_column(String(20))
     recipient_name: Mapped[str] = mapped_column(String(200))
