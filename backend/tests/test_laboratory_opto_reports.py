@@ -1,11 +1,62 @@
 import unittest
+import hashlib
 from fastapi import HTTPException
 from types import SimpleNamespace
 
-from app.api.laboratory_opto_reports import build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate
+from app.api.laboratory_opto_reports import (build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance)
 
 
 class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
+    def test_manual_report_record_requires_method_equipment_and_consistent_source_basis(self):
+        record = SimpleNamespace(
+            id=31, sample_id=4, product_id=8, equipment_id=12,
+            method_document_id=15, method_version="B", specification_revision="C",
+            measurement_time_basis="manual_entry", source_file_row=None, import_batch_id=None,
+        )
+        _validate_report_record_provenance(
+            record=record, sample_id=4, product_id=8,
+            method=SimpleNamespace(id=15), equipment=SimpleNamespace(id=12), import_batch=None,
+        )
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_report_record_provenance(
+                record=record, sample_id=4, product_id=8,
+                method=None, equipment=SimpleNamespace(id=12), import_batch=None,
+            )
+        self.assertEqual(ctx.exception.status_code, 409)
+
+    def test_imported_report_record_requires_matching_committed_batch_and_file_digest(self):
+        raw_file = b"original test-system export"
+        digest = hashlib.sha256(raw_file).hexdigest()
+        record = SimpleNamespace(
+            id=32, sample_id=4, product_id=8, equipment_id=12,
+            method_document_id=15, method_version="B", specification_revision="C",
+            measurement_time_basis="source_export", source_file_row=7, import_batch_id=21,
+        )
+        batch = SimpleNamespace(
+            id=21, status="committed", sample_id=4, product_id=8,
+            equipment_id=12, method_document_id=15, method_version="B",
+            specification_revision="C", raw_file_data=raw_file, sha256=digest,
+        )
+        _validate_report_record_provenance(
+            record=record, sample_id=4, product_id=8,
+            method=SimpleNamespace(id=15), equipment=SimpleNamespace(id=12), import_batch=batch,
+        )
+        batch.product_id = 9
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_report_record_provenance(
+                record=record, sample_id=4, product_id=8,
+                method=SimpleNamespace(id=15), equipment=SimpleNamespace(id=12), import_batch=batch,
+            )
+        self.assertEqual(ctx.exception.status_code, 409)
+        batch.product_id = 8
+        batch.raw_file_data = b"tampered export"
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_report_record_provenance(
+                record=record, sample_id=4, product_id=8,
+                method=SimpleNamespace(id=15), equipment=SimpleNamespace(id=12), import_batch=batch,
+            )
+        self.assertEqual(ctx.exception.status_code, 409)
+
     def test_author_cannot_technically_review(self):
         with self.assertRaises(HTTPException) as ctx:
             check_technical_review(status="technical_review", created_by=10, actor_id=10)
