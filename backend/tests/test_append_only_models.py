@@ -113,6 +113,27 @@ class AppendOnlyModelGuardTests(unittest.TestCase):
             _block_append_only_delete(None, None, CAPADueDateExtension())
 
 
+    def test_laboratory_complaint_events_are_append_only(self):
+        from app.models.laboratory_complaints import (
+            LaboratoryComplaintEvent,
+            _block_complaint_event_mutation,
+            _block_complaint_event_delete,
+        )
+        item = LaboratoryComplaintEvent()
+        with self.assertRaisesRegex(ValueError, "append-only"):
+            _block_complaint_event_mutation(None, None, item)
+        with self.assertRaisesRegex(ValueError, "append-only"):
+            _block_complaint_event_delete(None, None, item)
+
+    def test_complaint_event_foreign_key_restricts_complaint_deletion(self):
+        from app.models.laboratory_complaints import LaboratoryComplaintEvent
+        foreign_key = next(
+            fk for fk in LaboratoryComplaintEvent.__table__.foreign_keys
+            if fk.parent.name == "complaint_id"
+        )
+        self.assertEqual(foreign_key.ondelete, "RESTRICT")
+
+
 
 class OptocouplerHistoryProtectionTests(unittest.TestCase):
     def test_issued_report_delivery_notice_and_retest_are_append_only(self):
