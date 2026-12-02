@@ -652,6 +652,41 @@ async def record_report_delivery(
     return item
 
 
+class ReportRecallCreate(BaseModel):
+    reason: str = Field(min_length=10, max_length=2000)
+
+    @field_validator("reason")
+    @classmethod
+    def meaningful_recall_reason(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 10:
+            raise ValueError("A specific report recall reason is required")
+        return value
+
+
+class ReportRecallNoticeCreate(BaseModel):
+    original_delivery_id: int = Field(gt=0)
+    channel: str
+    evidence_reference: str = Field(min_length=3, max_length=1000)
+    notes: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("channel")
+    @classmethod
+    def valid_recall_channel(cls, value: str) -> str:
+        value = value.strip().lower()
+        if value not in {"email", "portal", "physical"}:
+            raise ValueError("Recall notice channel must be email, portal or physical")
+        return value
+
+    @field_validator("evidence_reference")
+    @classmethod
+    def meaningful_recall_evidence(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Traceable recall notice evidence is required")
+        return value
+
+
 class ReportSupersessionNoticeCreate(BaseModel):
     replacement_report_id: int = Field(gt=0)
     original_delivery_id: int = Field(gt=0)
@@ -683,6 +718,71 @@ class ReportSupersessionNoticeCreate(BaseModel):
         if not value:
             raise ValueError("A traceable customer notice evidence reference is required")
         return value
+
+
+@router.post("/{report_id}/recall", status_code=200)
+async def recall_report(
+    report_id: int,
+    payload: ReportRecallCreate,
+    actor: Annotated[User, Depends(require_permission("reports.approve"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    report = await _report_or_404(db, report_id)
+    if report.status not in {"approved", "superseded"}:
+        raise HTTPException(409, "Only an issued report can be recalled")
+    if actor.id in {report.created_by, report.technical_reviewed_by, report.approved_by}:
+        raise HTTPException(403, "The report author, technical reviewer and approver cannot recall this report")
+    report.status = "recalled"
+    report.recall_reason = payload.reason
+    await write_audit(
+        db, actor_user_id=actor.id, action="laboratory.optocoupler_report.recall",
+        entity_type="laboratory_optocoupler_report", entity_id=str(report.id),
+        details={"report_code": report.report_code, "version": report.version, "reason": payload.reason},
+    )
+    await db.commit()
+    await db.refresh(report)
+    return report
+
+
+@router.post("/{report_id}/recall-notices", status_code=201)
+async def record_report_recall_notice(
+    report_id: int,
+    payload: ReportRecallNoticeCreate,
+    actor: Annotated[User, Depends(require_permission("reports.deliver"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    report = await _report_or_404(db, report_id)
+    if report.status != "recalled":
+        raise HTTPException(409, "Recall the report through the controlled recall workflow before notifying recipients")
+    delivery = await db.get(LaboratoryOptocouplerReportDelivery, payload.original_delivery_id)
+    if delivery is None or delivery.report_id != report.id:
+        raise HTTPException(422, "The original delivery must belong to this recalled report")
+    existing = await db.scalar(select(LaboratoryOptocouplerReportNotice.id).where(
+        LaboratoryOptocouplerReportNotice.original_delivery_id == delivery.id
+    ).limit(1))
+    if existing is not None:
+        raise HTTPException(409, "A customer notice is already recorded for this original delivery")
+    check_notice_contact(channel=payload.channel, recipient_email=delivery.recipient_email)
+    item = LaboratoryOptocouplerReportNotice(
+        original_report_id=report.id, replacement_report_id=None,
+        original_delivery_id=delivery.id, replacement_delivery_id=None,
+        notice_type="recalled", channel=payload.channel,
+        recipient_name=delivery.recipient_name, recipient_email=delivery.recipient_email,
+        notified_at=datetime.now(timezone.utc), evidence_reference=payload.evidence_reference,
+        notes=payload.notes, notified_by=actor.id,
+    )
+    db.add(item)
+    await db.flush()
+    await write_audit(
+        db, actor_user_id=actor.id, action="laboratory.optocoupler_report.recall_notice",
+        entity_type="laboratory_optocoupler_report", entity_id=str(report.id),
+        details={"original_delivery_id": delivery.id, "notice_id": item.id,
+                 "recipient_name": delivery.recipient_name, "channel": item.channel,
+                 "evidence_reference": item.evidence_reference},
+    )
+    await db.commit()
+    await db.refresh(item)
+    return item
 
 
 @router.post("/{report_id}/supersession-notices", status_code=201)
