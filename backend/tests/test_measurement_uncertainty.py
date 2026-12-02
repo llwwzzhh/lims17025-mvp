@@ -120,3 +120,36 @@ def test_normal_distribution_can_use_documented_coverage_divisor():
     })
     assessment = UncertaintyCreate(**payload)
     assert assessment.combined_standard_uncertainty == pytest.approx(3.0)
+
+
+def test_correlated_components_include_covariance_terms():
+    payload = valid_payload()
+    payload["budget_components"][0]["correlations"] = {"repeatability": 0.5}
+    payload["budget_components"][1]["correlations"] = {"calibration": 0.5}
+    expected_variance = 2.0 ** 2 + (2.23606797749979) ** 2 + 2 * 0.5 * 2.0 * 2.23606797749979
+    payload["combined_standard_uncertainty"] = expected_variance ** 0.5
+    payload["expanded_uncertainty"] = payload["combined_standard_uncertainty"] * payload["coverage_factor"]
+    assessment = UncertaintyCreate(**payload)
+    assert assessment.combined_standard_uncertainty == pytest.approx(expected_variance ** 0.5)
+    assert assessment.effective_degrees_of_freedom is None
+
+
+def test_asymmetric_component_correlations_are_rejected():
+    payload = valid_payload()
+    payload["budget_components"][0]["correlations"] = {"repeatability": 0.5}
+    with pytest.raises(ValidationError, match="symmetrically"):
+        UncertaintyCreate(**payload)
+
+
+def test_unknown_correlation_component_is_rejected():
+    payload = valid_payload()
+    payload["budget_components"][0]["correlations"] = {"missing-component": 0.2}
+    with pytest.raises(ValidationError, match="unknown budget component"):
+        UncertaintyCreate(**payload)
+
+
+def test_correlation_coefficient_outside_range_is_rejected():
+    payload = valid_payload()
+    payload["budget_components"][0]["correlations"] = {"repeatability": 1.2}
+    with pytest.raises(ValidationError, match="between -1 and 1"):
+        UncertaintyCreate(**payload)
