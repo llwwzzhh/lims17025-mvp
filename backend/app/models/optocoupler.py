@@ -1,7 +1,7 @@
 """Optocoupler-specific product specifications and test observations."""
 from datetime import datetime, timezone
 
-from sqlalchemy import event, inspect
+from sqlalchemy import event
 from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, JSON, LargeBinary, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
