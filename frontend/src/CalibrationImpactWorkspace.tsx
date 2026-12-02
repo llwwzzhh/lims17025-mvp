@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, type Equipment, label } from './api';
 
+type Calibration = { id:number; certificate_number:string; calibrated_at:string; valid_until:string; result:string; certificate_reference:string|null };
 type Assessment = { id:number; equipment_id:number; calibration_id:number; candidate_test_record_ids:number[]; affected_report_ids:number[]; assessment_rationale:string; evidence_reference:string; status:string; disposition:string|null; review_notes:string|null; created_at:string };
 type ReportAction = { id:number; assessment_id:number; report_id:number; report_code:string; report_version:number; report_status:string; action_type:string; status:string; rationale:string; evidence_reference:string|null; replacement_report_id:number|null };
 type RetestWork = { id:number; report_action_id:number; report_id:number; original_test_record_id:number; assigned_to:number; reason:string; status:string; retest_test_record_id:number|null; import_batch_id:number|null; review_notes:string|null };
@@ -11,6 +12,7 @@ const actionTypes = ['no_action','revise','withdraw','restrict','retest'];
 
 export default function CalibrationImpactWorkspace({token,equipment,canManage,canApprove,canExecute}:Props) {
   const [equipmentId,setEquipmentId]=useState('');
+  const [calibrations,setCalibrations]=useState<Calibration[]>([]); const [calibrationId,setCalibrationId]=useState('');
   const [assessments,setAssessments]=useState<Assessment[]>([]);
   const [assessmentId,setAssessmentId]=useState('');
   const [actions,setActions]=useState<ReportAction[]>([]);
@@ -18,6 +20,7 @@ export default function CalibrationImpactWorkspace({token,equipment,canManage,ca
   const [restrictions,setRestrictions]=useState<Restriction[]>([]);
   const [busy,setBusy]=useState(false); const [error,setError]=useState('');
   const [restrictionFilter,setRestrictionFilter]=useState('pending');
+  async function loadCalibrations(id=equipmentId) { if(!id){setCalibrations([]);setCalibrationId('');return;} const rows=await api<Calibration[]>(`/api/equipment/${id}/calibrations`,token);setCalibrations(rows);if(!rows.some(x=>String(x.id)===calibrationId))setCalibrationId(rows.find(x=>x.result!=='pass')?String(rows.find(x=>x.result!=='pass')!.id):''); }
   async function loadAssessments(id=equipmentId) {
     if(!id){setAssessments([]);return;}
     const rows=await api<Assessment[]>(`/api/equipment/${id}/calibration-impact-assessments`,token);
@@ -42,10 +45,17 @@ export default function CalibrationImpactWorkspace({token,equipment,canManage,ca
     catch(e){setError(e instanceof Error?e.message:'操作失败');}
     finally{setBusy(false);}
   }
-  useEffect(()=>{if(!equipmentId){setAssessments([]);setAssessmentId('');return;}loadAssessments(equipmentId).catch(e=>setError(e.message));},[equipmentId,token]);
+  useEffect(()=>{if(!equipmentId){setAssessments([]);setAssessmentId('');setCalibrations([]);setCalibrationId('');return;}Promise.all([loadAssessments(equipmentId),loadCalibrations(equipmentId)]).catch(e=>setError(e.message));},[equipmentId,token]);
   useEffect(()=>{loadDetails().catch(e=>setError(e.message));},[assessmentId,token]);
   useEffect(()=>{loadRestrictions().catch(e=>setError(e.message));},[restrictionFilter,token]);
   const selected=assessments.find(x=>String(x.id)===assessmentId);
+  async function createAssessment(){
+    if(!equipmentId||!calibrationId)return;
+    const rationale=window.prompt('校准异常影响评估依据（至少10字）');
+    const evidence=window.prompt('校准证书/原始记录证据引用');
+    if(!rationale||rationale.trim().length<10||!evidence||evidence.trim().length<3)return;
+    await run(()=>api(`/api/equipment/${equipmentId}/calibrations/${calibrationId}/impact-assessments`,token,{method:'POST',body:JSON.stringify({assessment_rationale:rationale.trim(),evidence_reference:evidence.trim()})}),'校准影响评估已建立，等待独立技术评审。');
+  }
   async function reviewAssessment(a:Assessment){
     const disposition=window.prompt('评估结论：'+dispositions.join(' / '),'no_action');
     if(!disposition||!dispositions.includes(disposition))return;
@@ -107,6 +117,8 @@ export default function CalibrationImpactWorkspace({token,equipment,canManage,ca
     <section className="panel opto-form">
       <div className="panel-head"><div><h2>设备校准影响评估</h2><p>追溯校准异常时间窗内的测试记录、客户报告与后续处置</p></div></div>
       <label>选择设备<select value={equipmentId} onChange={e=>setEquipmentId(e.target.value)}><option value="">请选择设备</option>{equipment.map(x=><option key={x.id} value={x.id}>{x.equipment_code} · {x.name}</option>)}</select></label>
+      <label>异常校准记录<select value={calibrationId} onChange={e=>setCalibrationId(e.target.value)}><option value="">请选择 fail / limited 校准</option>{calibrations.filter(x=>x.result!=='pass').map(x=><option key={x.id} value={x.id}>证书 {x.certificate_number} · {label(x.result)} · {new Date(x.calibrated_at).toLocaleDateString()}</option>)}</select></label>
+      {canManage&&calibrationId&&<button className="secondary" disabled={busy} onClick={createAssessment}>＋ 建立影响评估</button>}
       <label>影响评估<select value={assessmentId} onChange={e=>setAssessmentId(e.target.value)}><option value="">请选择评估</option>{assessments.map(x=><option key={x.id} value={x.id}>评估 #{x.id} · {label(x.status)} · 校准 #{x.calibration_id}</option>)}</select></label>
       {selected&&<div className="stats-grid opto-stats"><article className="stat-card"><p>候选测试记录</p><strong>{selected.candidate_test_record_ids.length}</strong></article><article className="stat-card"><p>受影响报告</p><strong>{selected.affected_report_ids.length}</strong></article><article className="stat-card"><p>评估状态</p><strong>{label(selected.status)}</strong></article><article className="stat-card"><p>处置结论</p><strong>{selected.disposition?label(selected.disposition):'待评审'}</strong></article></div>}
       {selected&&<p className="muted">评估依据：{selected.assessment_rationale}；证据：{selected.evidence_reference}</p>}
