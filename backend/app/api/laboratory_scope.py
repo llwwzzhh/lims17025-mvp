@@ -14,9 +14,6 @@ from app.models.laboratory_scope import LaboratoryTechnicalScope
 
 router = APIRouter(prefix="/api/laboratory", tags=["independent laboratory technical scope"])
 
-def _locked_technical_scope_query(scope_id: int):
-    return select(LaboratoryTechnicalScope).where(LaboratoryTechnicalScope.id == scope_id).with_for_update()
-
 def _locked_technical_scope_revisions_query(scope_code: str):
     return select(LaboratoryTechnicalScope).where(LaboratoryTechnicalScope.scope_code == scope_code).order_by(LaboratoryTechnicalScope.id).with_for_update()
 
