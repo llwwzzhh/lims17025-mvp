@@ -1280,6 +1280,15 @@ async def record_calibration_report_restriction_notice(
     if restriction is None:
         raise HTTPException(404, "Report restriction not found")
     delivery = await db.get(LaboratoryOptocouplerReportDelivery, payload.original_delivery_id)
+    if delivery is not None and delivery.report_id == restriction.report_id:
+        existing_notice = await db.scalar(
+            select(EquipmentCalibrationReportRestrictionNotice.id).where(
+                EquipmentCalibrationReportRestrictionNotice.restriction_id == restriction.id,
+                EquipmentCalibrationReportRestrictionNotice.original_delivery_id == delivery.id,
+            )
+        )
+        if existing_notice is not None:
+            raise HTTPException(409, "A customer notice is already recorded for this original delivery under this restriction")
     _validate_restriction_notice_recording(
         status=restriction.status, report_matches=delivery is not None and delivery.report_id == restriction.report_id,
         channel=payload.channel, recipient_email=delivery.recipient_email if delivery else None,
