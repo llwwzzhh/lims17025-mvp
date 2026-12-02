@@ -3,7 +3,7 @@ import hashlib
 from fastapi import HTTPException
 from types import SimpleNamespace
 
-from app.api.laboratory_opto_reports import (build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance)
+from app.api.laboratory_opto_reports import (build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance, _report_content_digest, _verify_report_snapshot)
 
 
 class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
@@ -78,6 +78,15 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
             )
         self.assertEqual(ctx.exception.status_code, 409)
 
+    def test_report_snapshot_digest_detects_nested_content_tampering(self):
+        report = SimpleNamespace(content={"observations": [{"measured_value": 125.0}], "metadata": {"method": "A"}})
+        report.content["snapshot_sha256"] = _report_content_digest(report.content)
+        self.assertEqual(_verify_report_snapshot(report), report.content["snapshot_sha256"])
+        report.content["observations"][0]["measured_value"] = 126.0
+        with self.assertRaises(HTTPException) as ctx:
+            _verify_report_snapshot(report)
+        self.assertEqual(ctx.exception.status_code, 409)
+
     def test_author_cannot_technically_review(self):
         with self.assertRaises(HTTPException) as ctx:
             check_technical_review(status="technical_review", created_by=10, actor_id=10)
@@ -127,6 +136,7 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
                 "disclaimer": "结果仅适用于本次客户送检样品。",
             },
         )
+        approved.content["snapshot_sha256"] = _report_content_digest(approved.content)
         pdf = build_report_pdf(approved)
         self.assertTrue(pdf.startswith(b"%PDF"))
         self.assertGreater(len(pdf), 1000)
