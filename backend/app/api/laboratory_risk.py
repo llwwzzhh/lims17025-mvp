@@ -13,6 +13,10 @@ from app.schemas_laboratory_risk import RiskOpportunityCreate, RiskOpportunityRe
 
 router = APIRouter(prefix="/api/laboratory-risk-opportunities", tags=["laboratory risk and opportunities"])
 
+
+def _locked_risk_opportunity_query(record_id: int):
+    return select(LaboratoryRiskOpportunity).where(LaboratoryRiskOpportunity.id == record_id).with_for_update()
+
 @router.post("", response_model=RiskOpportunityView, status_code=201)
 async def create_record(payload: RiskOpportunityCreate, actor: Annotated[User, Depends(require_permission("laboratory.risk.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
     owner = await db.get(User, payload.owner_id)
@@ -41,7 +45,7 @@ async def list_records(_: Annotated[User, Depends(require_permission("laboratory
 
 @router.post("/{record_id}/review", response_model=RiskOpportunityView)
 async def review_record(record_id: int, payload: RiskOpportunityReview, actor: Annotated[User, Depends(require_permission("laboratory.risk.review"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    item = await db.get(LaboratoryRiskOpportunity, record_id)
+    item = await db.scalar(_locked_risk_opportunity_query(record_id))
     if item is None: raise HTTPException(404, "记录不存在")
     if item.created_by == actor.id: raise HTTPException(403, "创建人不能独立审核本人记录")
     if item.status in {"effective", "accepted"}: raise HTTPException(409, "已完成的记录不可覆盖，请新建复评记录")
