@@ -1005,7 +1005,7 @@ async def create_calibration_impact_report_action(
     assessment = await db.get(EquipmentCalibrationImpactAssessment, assessment_id, with_for_update=True)
     if assessment is None:
         raise HTTPException(404, "Calibration impact assessment not found")
-    report = await db.get(LaboratoryOptocouplerReport, payload.report_id)
+    report = await db.get(LaboratoryOptocouplerReport, payload.report_id, with_for_update=True)
     if report is None:
         raise HTTPException(404, "Affected report not found")
     existing = await db.scalar(select(EquipmentCalibrationImpactReportAction.id).where(
@@ -1048,10 +1048,10 @@ async def complete_calibration_impact_report_action(
         raise HTTPException(404, "Report disposition action not found")
     if item.status != "planned":
         raise HTTPException(409, "Only planned report actions can be completed")
-    report = await db.get(LaboratoryOptocouplerReport, item.report_id)
+    report = await db.get(LaboratoryOptocouplerReport, item.report_id, with_for_update=True)
     replacement = None
     if payload.replacement_report_id is not None:
-        replacement = await db.get(LaboratoryOptocouplerReport, payload.replacement_report_id)
+        replacement = await db.get(LaboratoryOptocouplerReport, payload.replacement_report_id, with_for_update=True)
         if replacement is None:
             raise HTTPException(404, "Replacement report not found")
     _validate_replacement_report(action_type=item.action_type, original_report=report, replacement_report=replacement)
@@ -1061,7 +1061,7 @@ async def complete_calibration_impact_report_action(
         original_deliveries = list((await db.scalars(
             select(LaboratoryOptocouplerReportDelivery).where(
                 LaboratoryOptocouplerReportDelivery.report_id == report.id
-            )
+            ).order_by(LaboratoryOptocouplerReportDelivery.id).with_for_update()
         )).all())
         original_delivery_ids = [delivery.id for delivery in original_deliveries]
         replacement_delivery_count = 0
@@ -1075,7 +1075,7 @@ async def complete_calibration_impact_report_action(
                         LaboratoryOptocouplerReportNotice.notice_type == "recalled",
                         LaboratoryOptocouplerReportNotice.replacement_report_id.is_(None),
                         LaboratoryOptocouplerReportNotice.replacement_delivery_id.is_(None),
-                    )
+                    ).order_by(LaboratoryOptocouplerReportNotice.id).with_for_update()
                 )).all())
             _validate_calibration_report_recall_closure(
                 report_status=report.status,
@@ -1087,14 +1087,14 @@ async def complete_calibration_impact_report_action(
                 select(LaboratoryOptocouplerReportDelivery.id).where(
                     LaboratoryOptocouplerReportDelivery.report_id == replacement.id,
                     LaboratoryOptocouplerReportDelivery.replaces_delivery_id.in_(original_delivery_ids),
-                )
+                ).order_by(LaboratoryOptocouplerReportDelivery.id).with_for_update()
             )).all())
             notice_count = len((await db.scalars(
                 select(LaboratoryOptocouplerReportNotice.id).where(
                     LaboratoryOptocouplerReportNotice.original_delivery_id.in_(original_delivery_ids),
                     LaboratoryOptocouplerReportNotice.replacement_report_id == replacement.id,
                     LaboratoryOptocouplerReportNotice.notice_type == "superseded",
-                )
+                ).order_by(LaboratoryOptocouplerReportNotice.id).with_for_update()
             )).all())
         _validate_report_action_customer_closure(
             action_type=item.action_type,
@@ -1108,7 +1108,7 @@ async def complete_calibration_impact_report_action(
         ).with_for_update())
         if work_item is None or work_item.retest_test_record_id is None:
             raise HTTPException(409, "A completed retest import and independent technical review are required")
-        retest_result = await db.get(LaboratoryOptocouplerTestRecord, work_item.retest_test_record_id)
+        retest_result = await db.get(LaboratoryOptocouplerTestRecord, work_item.retest_test_record_id, with_for_update=True)
         _validate_calibration_retest_closure(
             status=work_item.status, verdict=retest_result.verdict if retest_result else None,
         )
@@ -1120,7 +1120,7 @@ async def complete_calibration_impact_report_action(
     elif item.action_type == "restrict":
         restriction = await db.scalar(select(EquipmentCalibrationReportRestriction).where(
             EquipmentCalibrationReportRestriction.report_action_id == item.id
-        ))
+        ).with_for_update())
         now = datetime.now(timezone.utc)
         if restriction is None or restriction.status != "active":
             raise HTTPException(409, "A separately approved active report restriction is required before closing this action")
