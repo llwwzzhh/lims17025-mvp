@@ -1,6 +1,7 @@
 import unittest
+from sqlalchemy.dialects import postgresql
 from fastapi import HTTPException
-from app.api.laboratory_scope import TechnicalScopeCreate, _validate_scope_approval
+from app.api.laboratory_scope import TechnicalScopeCreate, _validate_scope_approval, _locked_scope_method_version_query
 
 
 def valid_payload(**overrides):
@@ -35,3 +36,13 @@ class TechnicalScopeTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as caught:
             _validate_scope_approval(status="active", created_by=7, actor_id=8)
         self.assertEqual(caught.exception.status_code, 409)
+
+
+def test_scope_method_version_query_locks_exact_document_revision():
+    sql = str(_locked_scope_method_version_query(9, "A").compile(
+        dialect=postgresql.dialect()
+    )).upper()
+    assert "FOR UPDATE" in sql
+    assert "DOCUMENT_VERSIONS" in sql
+    assert "DOCUMENT_ID" in sql
+    assert "VERSION" in sql
