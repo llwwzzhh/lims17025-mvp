@@ -105,6 +105,17 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
         self.assertFalse(checked[0]["valid"])
         self.assertTrue(any("判定不一致" in error for error in checked[0]["errors"]))
 
+    def test_csv_rejects_excessive_columns_and_cell_text(self):
+        from fastapi import HTTPException
+
+        too_many_columns = (",".join(f"c{i}" for i in range(201)) + "\\n" + ",".join("x" for _ in range(201))).encode()
+        with self.assertRaises(HTTPException):
+            _read_export_file("wide.csv", too_many_columns)
+
+        oversized_cell = ("unit_identifier,parameter_code,measured_value,unit\\n" + "U001,VCE," + ("9" * 10001) + ",V\\n").encode()
+        with self.assertRaises(HTTPException):
+            _read_export_file("large-cell.csv", oversized_cell)
+
     def test_xlsx_export_is_parsed(self):
         workbook = Workbook()
         sheet = workbook.active
