@@ -16,7 +16,7 @@ from app.api.equipment import (
 
 class EquipmentReturnToServiceTests(unittest.TestCase):
     def setUp(self):
-        self.now = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        self.now = datetime.now(timezone.utc)
         self.valid = dict(
             status="out_of_service",
             calibration_result="pass",
