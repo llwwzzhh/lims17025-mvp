@@ -23,6 +23,26 @@ from app.schemas_core import (
 
 router = APIRouter(prefix="/api", tags=["core workflow"])
 
+def _locked_contract_query(contract_id: int):
+    return _locked_contract_query(contract_id)
+
+
+def _locked_sample_query(sample_id: int):
+    return _locked_sample_query(sample_id)
+
+
+def _locked_task_query(task_id: int):
+    return _locked_task_query(task_id)
+
+
+def _locked_document_query(document_id: int):
+    return _locked_document_query(document_id)
+
+
+def _locked_equipment_query(equipment_id: int):
+    return _locked_equipment_query(equipment_id)
+
+
 
 @router.post("/customers", response_model=CustomerView, status_code=201)
 async def create_customer(payload: CustomerCreate, actor: Annotated[User, Depends(require_permission("contracts.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
@@ -78,7 +98,7 @@ async def review_contract(contract_id: int, payload: ContractReview, actor: Anno
 
 @router.post("/samples", response_model=SampleView, status_code=201)
 async def create_sample(payload: SampleCreate, actor: Annotated[User, Depends(require_permission("samples.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    contract = await db.scalar(select(Contract).where(Contract.id == payload.contract_id).with_for_update())
+    contract = await db.scalar(_locked_contract_query(payload.contract_id))
     if contract is None or contract.customer_id != payload.customer_id:
         raise HTTPException(422, "Contract must exist and belong to the selected customer")
     if contract.review_status != "accepted":
@@ -857,14 +877,14 @@ async def list_templates(_: Annotated[User, Depends(require_permission("template
 
 @router.post("/tasks", response_model=TaskView, status_code=201)
 async def create_task(payload: TaskCreate, actor: Annotated[User, Depends(require_permission("tasks.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    sample = await db.scalar(select(Sample).where(Sample.id == payload.sample_id).with_for_update())
+    sample = await db.scalar(_locked_sample_query(payload.sample_id))
     template = await db.scalar(select(TestTemplate).where(TestTemplate.id == payload.template_id).with_for_update())
     if sample is None or template is None or not template.is_active:
         raise HTTPException(422, "Sample and active test template are required")
     if sample.receipt_status != "accepted" or sample.status not in {"accepted_for_testing", "in_testing"}:
         raise HTTPException(409, "Sample must remain accepted and in laboratory custody before a test task can be created")
     if payload.equipment_id is not None:
-        equipment = await db.scalar(select(Equipment).where(Equipment.id == payload.equipment_id).with_for_update())
+        equipment = await db.scalar(_locked_equipment_query(payload.equipment_id))
         if equipment is None or equipment.status != "available":
             raise HTTPException(409, "Equipment is unavailable")
         now = datetime.now(timezone.utc)
@@ -893,7 +913,7 @@ async def start_task(task_id: int, actor: Annotated[User, Depends(require_permis
         raise HTTPException(404, "Task not found")
     if item.status != "planned":
         raise HTTPException(409, "Only planned tasks can be started")
-    sample = await db.scalar(select(Sample).where(Sample.id == item.sample_id).with_for_update())
+    sample = await db.scalar(_locked_sample_query(item.sample_id))
     if sample is None or sample.receipt_status != "accepted" or sample.status not in {"accepted_for_testing", "in_testing"}:
         raise HTTPException(409, "Sample must remain accepted and in laboratory custody before testing")
     template = await db.scalar(select(TestTemplate).where(TestTemplate.id == item.template_id).with_for_update())
@@ -911,7 +931,7 @@ async def start_task(task_id: int, actor: Annotated[User, Depends(require_permis
         method_code=method_document.document_code,
     )
     if item.equipment_id:
-        equipment = await db.scalar(select(Equipment).where(Equipment.id == item.equipment_id).with_for_update())
+        equipment = await db.scalar(_locked_equipment_query(item.equipment_id))
         now = datetime.now(timezone.utc)
         if equipment is None or equipment.status != "available" or (equipment.calibration_due_at is None or equipment.calibration_due_at < now) or (equipment.maintenance_due_at and equipment.maintenance_due_at < now):
             raise HTTPException(409, "Equipment is unavailable, uncalibrated or overdue")
