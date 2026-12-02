@@ -338,3 +338,13 @@ class FailureAnalysisRecordCreate(BaseModel):
 class FailureAnalysisReviewCreate(BaseModel):
     decision: str = Field(pattern="^(accepted|rejected|needs_more_evidence)$")
     notes: str = Field(min_length=10, max_length=3000)
+
+
+class FailureAnalysisCapaLinkCreate(BaseModel):
+    source_event_id: int = Field(gt=0)
+    note: str = Field(min_length=10, max_length=2000)
+
+    @field_validator("note", mode="before")
+    @classmethod
+    def trim_note(cls, value):
+        return value.strip() if isinstance(value, str) else value
