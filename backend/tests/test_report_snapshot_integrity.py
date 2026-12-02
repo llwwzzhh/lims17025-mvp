@@ -55,6 +55,11 @@ class GenericReportSnapshotTests(unittest.TestCase):
             source_filename="export.csv", source_sha256="a" * 64, recorded_by=4,
             recorded_at=now,
         )
+        correction = SimpleNamespace(
+            id=13, raw_data_id=11, previous_values={"VF": 1.1},
+            corrected_values={"VF": 1.2}, reason="Verified transcription correction",
+            corrected_by=6, corrected_at=now,
+        )
         review = SimpleNamespace(
             id=12, stage="technical", decision="accepted", comments="checked",
             reviewer_id=7, reviewed_at=now,
@@ -62,13 +67,15 @@ class GenericReportSnapshotTests(unittest.TestCase):
         snapshot = _build_report_source_snapshot(
             generated_at=now, task=task, sample=sample, contract=contract,
             customer=customer, template=template, method=method, method_version_record=method_version_record, equipment=equipment,
-            calibrations=[], checks=[], maintenances=[], raw_records=[raw], reviews=[review],
+            calibrations=[], checks=[], maintenances=[], raw_records=[raw],
+            corrections=[correction], reviews=[review],
         )
         self.assertEqual(snapshot["sample"]["sample_code"], "S-001")
         self.assertEqual(snapshot["method"]["current_version"], "M2")
         self.assertEqual(snapshot["equipment"]["equipment_code"], "EQ-1")
         self.assertEqual(snapshot["raw_data"][0]["source_sha256"], "a" * 64)
         self.assertEqual(snapshot["technical_reviews"][0]["decision"], "accepted")
+        self.assertEqual(snapshot["data_corrections"][0]["corrected_by"], 6)
 
     def test_snapshot_digest_detects_tampering(self):
         snapshot = {"task": {"id": 1}, "raw_data": [{"id": 2, "values": {"VF": 1.2}}]}
