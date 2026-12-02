@@ -392,6 +392,39 @@ def _block_import_batch_delete(mapper, connection, target):
 event.listen(LaboratoryOptocouplerImportBatch, "before_update", _guard_import_batch_update)
 event.listen(LaboratoryOptocouplerImportBatch, "before_delete", _block_import_batch_delete)
 
+def _guard_calibration_retest_work_item_update(mapper, connection, target):
+    state = inspect(target)
+    changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
+    status_history = state.attrs.status.history
+    if not status_history.has_changes():
+        raise ValueError("Calibration retest work item history can only change with a valid status transition")
+    old_status = status_history.deleted[0] if status_history.deleted else None
+    transition_fields = {
+        ("assigned", "result_imported"): {"status", "retest_test_record_id", "import_batch_id"},
+        ("result_imported", "reviewed"): {"status", "reviewed_by", "reviewed_at", "review_notes"},
+        ("reviewed", "completed"): {"status", "completed_by", "completed_at"},
+    }
+    permitted = transition_fields.get((old_status, target.status))
+    if permitted is None:
+        raise ValueError(
+            f"Calibration retest work item has an invalid status transition: {old_status!r} -> {target.status!r}"
+        )
+    forbidden = changed - permitted
+    if forbidden:
+        raise ValueError(
+            "Calibration retest work item source and assignment fields are immutable; cannot change: "
+            + ", ".join(sorted(forbidden))
+        )
+
+
+def _block_calibration_retest_work_item_delete(mapper, connection, target):
+    raise ValueError("Calibration retest work item history cannot be deleted")
+
+
+event.listen(EquipmentCalibrationRetestWorkItem, "before_update", _guard_calibration_retest_work_item_update)
+event.listen(EquipmentCalibrationRetestWorkItem, "before_delete", _block_calibration_retest_work_item_delete)
+
+
 def _guard_ic_opto_report_update(mapper, connection, target):
     allowed = {"status", "technical_reviewed_by", "technical_reviewed_at", "approved_by", "approved_at"}
     changed = {attribute.key for attribute in inspect(target).attrs if attribute.history.has_changes()}
