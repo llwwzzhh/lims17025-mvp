@@ -343,7 +343,7 @@ async def list_reports(_: Annotated[User, Depends(require_permission("reports.re
 
 @router.post("/reports/{report_id}/approve", response_model=ReportView)
 async def approve_report(report_id: int, actor: Annotated[User, Depends(require_permission("reports.approve"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    item = await db.get(Report, report_id)
+    item = await db.get(Report, report_id, with_for_update=True)
     if item is None:
         raise HTTPException(404, "Report not found")
     if item.status != "draft":
@@ -391,7 +391,7 @@ async def create_nonconformity(payload: NonconformityCreate, actor: Annotated[Us
 
 @router.post("/nonconformities/{nc_id}/effectiveness-verification", response_model=NonconformityView)
 async def verify_nonconformity_effectiveness(nc_id: int, payload: NonconformityEffectivenessVerification, actor: Annotated[User, Depends(require_permission("nonconformities.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    item = await db.get(Nonconformity, nc_id)
+    item = await db.get(Nonconformity, nc_id, with_for_update=True)
     if item is None:
         raise HTTPException(404, "Nonconformity not found")
     if item.status not in {"action_pending", "effectiveness_check"}:
@@ -413,7 +413,7 @@ async def verify_nonconformity_effectiveness(nc_id: int, payload: NonconformityE
 
 @router.post("/nonconformities/{nc_id}/reopen", response_model=NonconformityView)
 async def reopen_nonconformity(nc_id: int, payload: NonconformityReopen, actor: Annotated[User, Depends(require_permission("nonconformities.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    item = await db.get(Nonconformity, nc_id)
+    item = await db.get(Nonconformity, nc_id, with_for_update=True)
     if item is None:
         raise HTTPException(404, "Nonconformity not found")
     if item.status != "closed":
@@ -672,7 +672,7 @@ async def list_capa_actions(nc_id: int, _: Annotated[User, Depends(require_permi
 
 @router.post("/capa-actions/{action_id}/review", response_model=CAPAActionView)
 async def review_capa_action(action_id: int, payload: CAPAActionApproval, actor: Annotated[User, Depends(require_permission("nonconformities.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    item = await db.get(CAPAAction, action_id)
+    item = await db.get(CAPAAction, action_id, with_for_update=True)
     if item is None:
         raise HTTPException(404, "CAPA action not found")
     _check_capa_approval(status_value=item.status, proposed_by=item.proposed_by, owner_id=item.owner_id, actor_id=actor.id)
@@ -689,7 +689,7 @@ async def review_capa_action(action_id: int, payload: CAPAActionApproval, actor:
 
 @router.post("/capa-actions/{action_id}/implementation", response_model=CAPAActionView)
 async def implement_capa_action(action_id: int, payload: CAPAActionImplementation, actor: Annotated[User, Depends(require_permission("nonconformities.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    item = await db.get(CAPAAction, action_id)
+    item = await db.get(CAPAAction, action_id, with_for_update=True)
     if item is None:
         raise HTTPException(404, "CAPA action not found")
     _check_capa_implementation(status_value=item.status, owner_id=item.owner_id, actor_id=actor.id)
@@ -707,7 +707,7 @@ async def implement_capa_action(action_id: int, payload: CAPAActionImplementatio
 
 @router.post("/capa-actions/{action_id}/verification", response_model=CAPAActionView)
 async def verify_capa_action(action_id: int, payload: CAPAActionVerification, actor: Annotated[User, Depends(require_permission("nonconformities.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    item = await db.get(CAPAAction, action_id)
+    item = await db.get(CAPAAction, action_id, with_for_update=True)
     if item is None:
         raise HTTPException(404, "CAPA action not found")
     _check_capa_verification(status_value=item.status, proposed_by=item.proposed_by, owner_id=item.owner_id, implemented_by=item.implemented_by or -1, actor_id=actor.id)
@@ -742,7 +742,7 @@ async def list_validations(_: Annotated[User, Depends(require_permission("system
 
 @router.post("/system-validations/{record_id}/approve", response_model=ValidationView)
 async def approve_validation(record_id: int, actor: Annotated[User, Depends(require_permission("system_validation.approve"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    item = await db.get(SystemValidationRecord, record_id)
+    item = await db.get(SystemValidationRecord, record_id, with_for_update=True)
     if item is None:
         raise HTTPException(404, "Validation record not found")
     if item.performed_by == actor.id:
