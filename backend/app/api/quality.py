@@ -677,6 +677,8 @@ async def approve_report(report_id: int, actor: Annotated[User, Depends(require_
     if technical_review.reviewer_id == actor.id:
         raise HTTPException(403, "The technical reviewer cannot approve the report they reviewed")
     snapshot_verified = _verify_report_source_snapshot(item.content or {})
+    if not snapshot_verified:
+        raise HTTPException(409, "A report without a verifiable source snapshot cannot be approved; regenerate it through the controlled report workflow")
     item.status = "approved"
     item.approved_by = actor.id
     item.approved_at = datetime.now(timezone.utc)
