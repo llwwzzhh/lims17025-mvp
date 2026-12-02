@@ -682,12 +682,15 @@ async def approve_report(report_id: int, actor: Annotated[User, Depends(require_
 
 @router.post("/reports/{report_id}/revisions", response_model=ReportView, status_code=201)
 async def revise_report(report_id: int, payload: ReportRevisionCreate, actor: Annotated[User, Depends(require_permission("reports.create"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    original = await db.scalar(_locked_report_query(report_id))
+    candidate = await db.get(Report, report_id)
+    if candidate is None:
+        raise HTTPException(404, "Report not found")
+    series = list((await db.scalars(_locked_report_series_query(candidate.report_code))).all())
+    original = next((row for row in series if row.id == report_id), None)
     if original is None:
         raise HTTPException(404, "Report not found")
     if original.status != "approved":
         raise HTTPException(409, "Only approved reports can be revised")
-    series = list((await db.scalars(_locked_report_series_query(original.report_code))).all())
     latest = series[-1] if series else original
     if original.status != "approved" or latest.id != original.id:
         raise HTTPException(409, "Only the latest approved report revision can be revised")
