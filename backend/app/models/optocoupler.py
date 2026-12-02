@@ -83,7 +83,7 @@ class ICOptocouplerRetest(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     original_test_record_id: Mapped[int] = mapped_column(ForeignKey("ic_optocoupler_test_records.id", ondelete="RESTRICT"), index=True)
-    retest_test_record_id: Mapped[int] = mapped_column(ForeignKey("ic_optocoupler_test_records.id"), index=True)
+    retest_test_record_id: Mapped[int] = mapped_column(ForeignKey("ic_optocoupler_test_records.id", ondelete="RESTRICT"), index=True)
     reason: Mapped[str] = mapped_column(String(1000))
     initiated_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
