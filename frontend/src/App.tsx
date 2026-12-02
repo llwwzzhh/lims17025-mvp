@@ -2181,7 +2181,9 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
             if(!priorDeliveries.length){setError('旧报告没有交付记录，无法建立更正版交付关系');return;}
             const choices=priorDeliveries.map(x=>'#'+x.id+' '+x.recipient_name+' '+(x.recipient_email??'')+' ['+x.channel+']').join('\n');
             const chosen=window.prompt('输入本次要替代的旧版交付记录 ID：\n'+choices,String(priorDeliveries[0].id));
-            if(!priorDeliveries.some(x=>x.id===replacesDeliveryId)){setError('所选旧版交付记录不属于该报告');return;}
+            if(chosen===null)return;
+            replacesDeliveryId=Number(chosen);
+            if(!Number.isInteger(replacesDeliveryId)||!priorDeliveries.some(x=>x.id===replacesDeliveryId)){setError('所选旧版交付记录不属于该报告');return;}
           }
           const prior=priorDeliveries.find(x=>x.id===replacesDeliveryId);
           const recipient=prior?.recipient_name??window.prompt('填写客户接收人/部门');
