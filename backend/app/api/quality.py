@@ -1326,9 +1326,15 @@ async def link_capa_evidence(
     actor: Annotated[User, Depends(require_permission("nonconformities.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    action = await db.scalar(_locked_capa_action_query(action_id))
-    if action is None:
+    candidate = await db.get(CAPAAction, action_id)
+    if candidate is None:
         raise HTTPException(404, "CAPA action not found")
+    nc = await db.scalar(_locked_nonconformity_query(candidate.nonconformity_id))
+    if nc is None or nc.status == "closed":
+        raise HTTPException(409, "Closed nonconformities cannot receive CAPA escalation reviews")
+    action = await db.scalar(_locked_capa_action_query(action_id))
+    if action is None or action.nonconformity_id != nc.id:
+        raise HTTPException(409, "CAPA action relationship changed during escalation review")
     if action.status not in {"approved", "implemented"}:
         raise HTTPException(409, "Evidence can only be linked to an approved or implemented CAPA action")
     evidence = await db.scalar(_locked_nonconformity_evidence_query(payload.evidence_id))
@@ -1618,9 +1624,15 @@ async def request_capa_due_date_extension(
     actor: Annotated[User, Depends(require_permission("nonconformities.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    item = await db.scalar(select(CAPAAction).where(CAPAAction.id == action_id).with_for_update())
-    if item is None:
+    candidate = await db.get(CAPAAction, action_id)
+    if candidate is None:
         raise HTTPException(404, "CAPA action not found")
+    nc = await db.scalar(_locked_nonconformity_query(candidate.nonconformity_id))
+    if nc is None or nc.status == "closed":
+        raise HTTPException(409, "Closed nonconformities cannot receive CAPA due-date extensions")
+    item = await db.scalar(_locked_capa_action_query(action_id))
+    if item is None or item.nonconformity_id != nc.id:
+        raise HTTPException(409, "CAPA action relationship changed during extension request")
     now = datetime.now(timezone.utc)
     current_due, requested_due = _validate_capa_due_date_extension(
         status_value=item.status, current_due_at=item.due_at,
@@ -1672,15 +1684,23 @@ async def review_capa_due_date_extension(
     actor: Annotated[User, Depends(require_permission("nonconformities.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
+    candidate = await db.get(CAPADueDateExtension, extension_id)
+    if candidate is None:
+        raise HTTPException(404, "CAPA due-date extension not found")
+    action_candidate = await db.get(CAPAAction, candidate.action_id)
+    if action_candidate is None:
+        raise HTTPException(409, "The extension's CAPA action no longer exists")
+    nc = await db.scalar(_locked_nonconformity_query(action_candidate.nonconformity_id))
+    if nc is None or nc.status == "closed":
+        raise HTTPException(409, "Closed nonconformities cannot receive CAPA due-date extension reviews")
     extension = await db.scalar(select(CAPADueDateExtension)
         .where(CAPADueDateExtension.id == extension_id).with_for_update())
-    if extension is None:
-        raise HTTPException(404, "CAPA due-date extension not found")
+    if extension is None or extension.action_id != action_candidate.id:
+        raise HTTPException(409, "CAPA extension relationship changed during review")
     if extension.status != "pending":
         raise HTTPException(409, "Only pending extension requests may be reviewed")
-    action = await db.scalar(select(CAPAAction)
-        .where(CAPAAction.id == extension.action_id).with_for_update())
-    if action is None or action.status not in {"approved", "implemented"}:
+    action = await db.scalar(_locked_capa_action_query(extension.action_id))
+    if action is None or action.nonconformity_id != nc.id or action.status not in {"approved", "implemented"}:
         raise HTTPException(409, "CAPA action is no longer active")
     _check_capa_extension_reviewer(
         requested_by=extension.requested_by, action_owner_id=action.owner_id,
