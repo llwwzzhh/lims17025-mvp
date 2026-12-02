@@ -154,6 +154,25 @@ def _validate_optocoupler_nc_transition(
             raise HTTPException(403, "The person who opened the optocoupler nonconformity cannot close it")
 
 
+def _validate_failure_analysis_acceptance_gate(events: list[NonconformityEvent]) -> None:
+    """Require independent acceptance of the latest structured FA before progression."""
+    submissions = [event for event in events if event.event_type == "structured_failure_analysis_submitted"]
+    if not submissions:
+        return  # Preserve the established narrative-only workflow for legacy NCs.
+    latest = max(submissions, key=lambda event: (event.created_at, event.id))
+    accepted = any(
+        review.event_type == "structured_failure_analysis_reviewed"
+        and (review.details or {}).get("source_event_id") == latest.id
+        and (review.details or {}).get("decision") == "accepted"
+        for review in events
+    )
+    if not accepted:
+        raise HTTPException(
+            409,
+            "最新结构化失效分析尚未获得独立审核接受；补充证据或重新提交并接受审核后，方可进入有效性验证或关闭",
+        )
+
+
 def _validate_reliability_correction_nc_closure(impact_statuses: list[str]) -> None:
     """Do not close a reliability NC while an approved data correction awaits impact review."""
     blocking = {"awaiting_approval", "pending_assessment"}
@@ -529,8 +548,18 @@ async def update_nonconformity(nc_id: int, payload: NonconformityUpdate, actor: 
         or item.laboratory_optocoupler_test_record_id is not None
         or item.laboratory_reliability_observation_id is not None
     ):
+        target_status = changes.get("status", item.status)
+        if target_status in {"effectiveness_check", "closed"}:
+            fa_events = list((await db.scalars(select(NonconformityEvent).where(
+                NonconformityEvent.nonconformity_id == item.id,
+                NonconformityEvent.event_type.in_((
+                    "structured_failure_analysis_submitted",
+                    "structured_failure_analysis_reviewed",
+                )),
+            ).order_by(NonconformityEvent.created_at, NonconformityEvent.id))).all())
+            _validate_failure_analysis_acceptance_gate(fa_events)
         _validate_optocoupler_nc_transition(
-            target_status=changes.get("status", item.status),
+            target_status=target_status,
             immediate_action=changes.get("immediate_action", item.immediate_action),
             root_cause=changes.get("root_cause", item.root_cause),
             corrective_action=changes.get("corrective_action", item.corrective_action),
