@@ -40,6 +40,11 @@ def _locked_quality_report_query(report_model: Any, report_id: int):
     return select(report_model).where(report_model.id == report_id).with_for_update()
 
 
+def _locked_reliability_study_query(study_id: int):
+    """Serialize observation writes against study completion."""
+    return select(ICReliabilityStudy).where(ICReliabilityStudy.id == study_id).with_for_update()
+
+
 class ReliabilityStudyCreate(BaseModel):
     study_number: str = Field(min_length=1, max_length=100)
     product_id: int
@@ -304,7 +309,8 @@ async def _check_equipment(db: AsyncSession, equipment_id: int | None) -> Equipm
 
 @router.post("/reliability-studies", status_code=201)
 async def create_reliability_study(payload: ReliabilityStudyCreate, actor: Annotated[User, Depends(require_permission("ic.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    product, lot = await db.get(ICProduct, payload.product_id), await db.get(ICLot, payload.lot_id)
+    product = await db.get(ICProduct, payload.product_id)
+    lot = await db.scalar(select(ICLot).where(ICLot.id == payload.lot_id).with_for_update())
     if product is None or lot is None or lot.product_id != product.id:
         raise HTTPException(422, "Reliability study product and lot must match")
     if payload.sample_quantity > lot.quantity:
@@ -580,10 +586,10 @@ async def approve_reliability_report(
 
 @router.post("/reliability-studies/{study_id}/complete")
 async def complete_reliability_study(study_id: int, actor: Annotated[User, Depends(require_permission("ic.execute"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    item = await db.get(ICReliabilityStudy, study_id)
+    item = await db.scalar(_locked_reliability_study_query(study_id))
     if item is None or item.status != "in_progress":
         raise HTTPException(409, "An in-progress reliability study is required")
-    lot = await db.get(ICLot, item.lot_id)
+    lot = await db.scalar(select(ICLot).where(ICLot.id == item.lot_id).with_for_update())
     if lot is None or lot.status in {"hold", "released", "scrapped"}:
         raise HTTPException(409, "Cannot complete a reliability study for a missing, held, released or scrapped lot")
     method = await _active_method(db, item.method_document_id, item.method_version)
@@ -616,7 +622,7 @@ async def complete_reliability_study(study_id: int, actor: Annotated[User, Depen
 @router.post("/electrical-measurements", status_code=201)
 async def add_electrical_measurement(payload: ElectricalMeasurementCreate, actor: Annotated[User, Depends(require_permission("ic.execute"))], db: Annotated[AsyncSession, Depends(get_db)]):
     product = await db.get(ICProduct, payload.product_id)
-    lot = await db.get(ICLot, payload.lot_id) if payload.lot_id else None
+    lot = await db.scalar(select(ICLot).where(ICLot.id == payload.lot_id).with_for_update()) if payload.lot_id else None
     if product is None or (payload.lot_id and (lot is None or lot.product_id != product.id)):
         raise HTTPException(422, "Product and lot do not match")
     if not payload.method_document_id or not payload.method_version:
