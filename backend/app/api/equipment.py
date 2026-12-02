@@ -481,7 +481,7 @@ async def add_calibration(
     actor: Annotated[User, Depends(require_permission("equipment.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    equipment = await db.get(Equipment, equipment_id)
+    equipment = await db.get(Equipment, equipment_id, with_for_update=True)
     if equipment is None:
         raise HTTPException(404, "Equipment not found")
     if payload.valid_until <= payload.calibrated_at:
@@ -507,7 +507,7 @@ async def return_equipment_to_service(
     actor: Annotated[User, Depends(require_permission("equipment.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    equipment = await db.get(Equipment, equipment_id)
+    equipment = await db.get(Equipment, equipment_id, with_for_update=True)
     if equipment is None:
         raise HTTPException(404, "Equipment not found")
     calibration = await db.scalar(
@@ -616,7 +616,7 @@ async def calibration_impact_assessment_candidates(
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     """List candidate customer results for documented technical impact assessment."""
-    equipment = await db.get(Equipment, equipment_id)
+    equipment = await db.get(Equipment, equipment_id, with_for_update=True)
     if equipment is None:
         raise HTTPException(404, "Equipment not found")
     calibration = await db.get(EquipmentCalibration, calibration_id)
@@ -710,7 +710,7 @@ async def add_check(
     actor: Annotated[User, Depends(require_permission("equipment.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    equipment = await db.get(Equipment, equipment_id)
+    equipment = await db.get(Equipment, equipment_id, with_for_update=True)
     if equipment is None:
         raise HTTPException(404, "Equipment not found")
     item = EquipmentCheck(equipment_id=equipment.id, performed_by=actor.id, checked_at=payload.checked_at or datetime.now(timezone.utc), **payload.model_dump(exclude={"checked_at"}))
@@ -743,7 +743,7 @@ async def add_maintenance(
     actor: Annotated[User, Depends(require_permission("equipment.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    equipment = await db.get(Equipment, equipment_id)
+    equipment = await db.get(Equipment, equipment_id, with_for_update=True)
     if equipment is None:
         raise HTTPException(404, "Equipment not found")
     item = EquipmentMaintenance(equipment_id=equipment.id, performed_by=actor.id, **payload.model_dump())
@@ -776,7 +776,7 @@ async def create_calibration_impact_assessment(
     actor: Annotated[User, Depends(require_permission("equipment.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    equipment = await db.get(Equipment, equipment_id)
+    equipment = await db.get(Equipment, equipment_id, with_for_update=True)
     calibration = await db.get(EquipmentCalibration, calibration_id)
     if equipment is None:
         raise HTTPException(404, "Equipment not found")
@@ -849,7 +849,7 @@ async def review_calibration_impact_assessment(
     actor: Annotated[User, Depends(require_permission("equipment.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    item = await db.get(EquipmentCalibrationImpactAssessment, assessment_id)
+    item = await db.get(EquipmentCalibrationImpactAssessment, assessment_id, with_for_update=True)
     if item is None:
         raise HTTPException(404, "Calibration impact assessment not found")
     _validate_impact_assessment_review(status=item.status, created_by=item.created_by, actor_id=actor.id)
@@ -1160,7 +1160,7 @@ async def create_calibration_report_restriction(
     actor: Annotated[User, Depends(require_permission("equipment.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    action = await db.get(EquipmentCalibrationImpactReportAction, action_id)
+    action = await db.get(EquipmentCalibrationImpactReportAction, action_id, with_for_update=True)
     if action is None:
         raise HTTPException(404, "Report disposition action not found")
     if action.action_type != "restrict" or action.status != "planned":
@@ -1202,7 +1202,7 @@ async def approve_calibration_report_restriction(
     actor: Annotated[User, Depends(require_permission("reports.approve"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    item = await db.get(EquipmentCalibrationReportRestriction, restriction_id)
+    item = await db.get(EquipmentCalibrationReportRestriction, restriction_id, with_for_update=True)
     if item is None:
         raise HTTPException(404, "Report restriction not found")
     _validate_report_restriction_approval(status=item.status, created_by=item.created_by, actor_id=actor.id)
@@ -1229,7 +1229,7 @@ async def release_calibration_report_restriction(
     actor: Annotated[User, Depends(require_permission("reports.approve"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    item = await db.get(EquipmentCalibrationReportRestriction, restriction_id)
+    item = await db.get(EquipmentCalibrationReportRestriction, restriction_id, with_for_update=True)
     if item is None:
         raise HTTPException(404, "Report restriction not found")
     _validate_report_restriction_release(
@@ -1355,7 +1355,7 @@ async def get_calibration_report_restriction(
     _: Annotated[User, Depends(require_permission("equipment.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    item = await db.get(EquipmentCalibrationReportRestriction, restriction_id)
+    item = await db.get(EquipmentCalibrationReportRestriction, restriction_id, with_for_update=True)
     if item is None:
         raise HTTPException(404, "Report restriction not found")
     return item
@@ -1368,7 +1368,7 @@ async def create_calibration_retest_work_item(
     actor: Annotated[User, Depends(require_permission("equipment.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    action = await db.get(EquipmentCalibrationImpactReportAction, action_id)
+    action = await db.get(EquipmentCalibrationImpactReportAction, action_id, with_for_update=True)
     if action is None:
         raise HTTPException(404, "Report disposition action not found")
     if action.action_type != "retest" or action.status != "planned":
