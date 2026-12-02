@@ -267,6 +267,33 @@ class LaboratoryOptocouplerRetest(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class EquipmentCalibrationRetestWorkItem(Base):
+    """Controlled retest execution and independent review for a calibration impact action."""
+    __tablename__ = "equipment_calibration_retest_work_items"
+    __table_args__ = (
+        UniqueConstraint("report_action_id", name="uq_calibration_retest_action"),
+        Index("ix_cal_retest_status", "status"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    report_action_id: Mapped[int] = mapped_column(ForeignKey("equipment_calibration_impact_report_actions.id", ondelete="RESTRICT"), index=True)
+    assessment_id: Mapped[int] = mapped_column(ForeignKey("equipment_calibration_impact_assessments.id", ondelete="RESTRICT"), index=True)
+    report_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_reports.id", ondelete="RESTRICT"), index=True)
+    original_test_record_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_test_records.id", ondelete="RESTRICT"), index=True)
+    assigned_to: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    reason: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(20), default="assigned", index=True)
+    retest_test_record_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_optocoupler_test_records.id", ondelete="RESTRICT"), nullable=True, unique=True)
+    import_batch_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_optocoupler_import_batches.id", ondelete="RESTRICT"), nullable=True)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    review_notes: Mapped[str | None] = mapped_column(Text)
+    completed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class LaboratoryOptocouplerImportBatch(Base):
     """Immutable source-file evidence and validated staging area for exported test-system data."""
     __tablename__ = "laboratory_optocoupler_import_batches"
