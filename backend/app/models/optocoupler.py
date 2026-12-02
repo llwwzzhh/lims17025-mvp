@@ -1,5 +1,7 @@
 """Optocoupler-specific product specifications and test observations."""
 from datetime import datetime, timezone
+import hashlib
+import json
 
 from sqlalchemy import event, inspect
 from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, JSON, LargeBinary, String, Text, UniqueConstraint
@@ -374,8 +376,21 @@ def _guard_laboratory_opto_report_update(mapper, connection, target):
         "status", "technical_reviewed_by", "technical_reviewed_at",
         "approved_by", "approved_at", "revision_reason", "recall_reason",
     }
-    changed = {attribute.key for attribute in inspect(target).attrs if attribute.history.has_changes()}
+    state = inspect(target)
+    changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
     forbidden = changed - allowed
+    if forbidden == {"content"}:
+        history = state.attrs.content.history
+        previous = history.deleted[0] if history.deleted else None
+        current = target.content or {}
+        previous_content = dict(previous or {})
+        current_content = dict(current)
+        digest = current_content.pop("snapshot_sha256", None)
+        previous_digest = previous_content.pop("snapshot_sha256", None)
+        canonical = json.dumps(current_content, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        expected = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        if previous_digest is None and previous_content == current_content and digest == expected:
+            return
     if forbidden:
         raise ValueError(
             "LaboratoryOptocouplerReport snapshot is immutable; cannot change: "
