@@ -825,6 +825,14 @@ def check_notice_recipient(*, original_recipient_name: str, original_recipient_e
         raise HTTPException(422, "The replacement delivery email must match the original customer delivery")
 
 
+def check_report_business_identity(*, original_content: dict, replacement_content: dict) -> None:
+    for section, field in (("customer", "id"), ("sample", "id"), ("product", "id")):
+        original_value = (original_content.get(section) or {}).get(field)
+        replacement_value = (replacement_content.get(section) or {}).get(field)
+        if original_value is None or replacement_value is None or original_value != replacement_value:
+            raise HTTPException(422, f"Replacement report {section} identity does not match the original report")
+
+
 def check_supersession_notice(*, original_status: str, replacement_status: str,
                               original_report_id: int, replacement_predecessor_id: int | None,
                               original_report_code: str, replacement_report_code: str,
@@ -1105,6 +1113,7 @@ async def record_report_supersession_notice(
         raise HTTPException(409, "Both original and replacement delivery records are required")
     original_artifact = await _verified_delivery_artifact(db, original_delivery, original)
     replacement_artifact = await _verified_delivery_artifact(db, replacement_delivery, replacement)
+    check_report_business_identity(original_content=original.content, replacement_content=replacement.content)
     check_notice_contact(channel=payload.channel, recipient_email=original_delivery.recipient_email)
     check_notice_recipient(
         original_recipient_name=original_delivery.recipient_name,
