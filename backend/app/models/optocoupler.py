@@ -156,7 +156,7 @@ class LaboratoryOptocouplerReport(Base):
     product_id: Mapped[int] = mapped_column(ForeignKey("ic_products.id", ondelete="RESTRICT"), index=True)
     specification_revision: Mapped[str] = mapped_column(String(40))
     status: Mapped[str] = mapped_column(String(30), default="draft", index=True)
-    content: Mapped[dict] = mapped_column(MutableDict.as_mutable(JSON), nullable=False)
+    content: Mapped[dict] = mapped_column(NestedMutableDict.as_mutable(JSON), nullable=False)
     revision_reason: Mapped[str | None] = mapped_column(Text)
     recall_reason: Mapped[str | None] = mapped_column(Text)
     supersedes_report_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_optocoupler_reports.id", ondelete="RESTRICT"))
