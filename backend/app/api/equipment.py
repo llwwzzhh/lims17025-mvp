@@ -777,7 +777,7 @@ async def create_calibration_impact_assessment(
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     equipment = await db.get(Equipment, equipment_id, with_for_update=True)
-    calibration = await db.get(EquipmentCalibration, calibration_id)
+    calibration = await db.get(EquipmentCalibration, calibration_id, with_for_update=True)
     if equipment is None:
         raise HTTPException(404, "Equipment not found")
     if calibration is None or calibration.equipment_id != equipment_id:
