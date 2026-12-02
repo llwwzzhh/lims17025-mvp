@@ -14,3 +14,13 @@ def test_environmental_reading_requires_timezone_and_instrument_reference():
  EnvironmentalReadingCreate(limit_id=1,measured_value=23,measured_at="2026-12-01T10:00:00Z",instrument_reference="ENV-METER-01")
  with pytest.raises(ValidationError):
   EnvironmentalReadingCreate(limit_id=1,measured_value=23,measured_at="2026-12-01T10:00:00",instrument_reference="ENV-METER-01")
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_environmental_limits_reject_non_finite_values(value):
+ with pytest.raises(ValidationError,match="finite"):
+  EnvironmentalLimitCreate(limit_code="ENV-TEMP-002",location="Reliability lab",parameter="temperature",unit="C",minimum_value=value,maximum_value=28,effective_from="2026-12-01T00:00:00Z",method_reference="Controlled laboratory environmental monitoring procedure rev 2")
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_environmental_readings_reject_non_finite_values(value):
+ with pytest.raises(ValidationError,match="finite"):
+  EnvironmentalReadingCreate(limit_id=1,measured_value=value,measured_at="2026-12-01T10:00:00Z",instrument_reference="ENV-METER-01")
