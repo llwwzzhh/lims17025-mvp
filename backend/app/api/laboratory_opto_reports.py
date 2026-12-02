@@ -527,7 +527,7 @@ async def create_report(
     contract = await db.scalar(select(Contract).where(
         Contract.id == sample.contract_id
     ).with_for_update())
-    customer = await db.get(Customer, sample.customer_id)
+    customer = await db.scalar(select(Customer).where(Customer.id == sample.customer_id).with_for_update())
     if contract is None or customer is None or contract.customer_id != customer.id or contract.review_status != "accepted":
         raise HTTPException(409, "An accepted customer contract is required before report preparation")
 
@@ -543,7 +543,7 @@ async def create_report(
     revisions = {row.specification_revision for row in records}
     if len(product_ids) != 1 or len(revisions) != 1:
         raise HTTPException(409, "A report can only contain records for one product and one specification revision")
-    product = await db.get(ICProduct, records[0].product_id)
+    product = await db.scalar(select(ICProduct).where(ICProduct.id == records[0].product_id).with_for_update())
     if product is None:
         raise HTTPException(409, "The product referenced by test records no longer exists")
     if await db.scalar(select(LaboratoryOptocouplerReport.id).where(
@@ -553,10 +553,10 @@ async def create_report(
 
     observations = []
     for row in records:
-        method = await db.get(ControlledDocument, row.method_document_id)
-        equipment = await db.get(Equipment, row.equipment_id)
-        import_batch = await db.get(LaboratoryOptocouplerImportBatch, row.import_batch_id) if row.import_batch_id else None
-        retest_link = await db.scalar(select(LaboratoryOptocouplerRetest).where(LaboratoryOptocouplerRetest.retest_test_record_id == row.id))
+        method = await db.scalar(select(ControlledDocument).where(ControlledDocument.id == row.method_document_id).with_for_update())
+        equipment = await db.scalar(select(Equipment).where(Equipment.id == row.equipment_id).with_for_update())
+        import_batch = await db.scalar(select(LaboratoryOptocouplerImportBatch).where(LaboratoryOptocouplerImportBatch.id == row.import_batch_id).with_for_update()) if row.import_batch_id else None
+        retest_link = await db.scalar(select(LaboratoryOptocouplerRetest).where(LaboratoryOptocouplerRetest.retest_test_record_id == row.id).with_for_update())
         _validate_report_record_provenance(
             record=row, sample_id=sample.id, product_id=product.id,
             method=method, equipment=equipment, import_batch=import_batch,
