@@ -616,7 +616,7 @@ async def calibration_impact_assessment_candidates(
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     """List candidate customer results for documented technical impact assessment."""
-    equipment = await db.get(Equipment, equipment_id, with_for_update=True)
+    equipment = await db.get(Equipment, equipment_id)
     if equipment is None:
         raise HTTPException(404, "Equipment not found")
     calibration = await db.get(EquipmentCalibration, calibration_id)
