@@ -217,9 +217,9 @@ class LaboratoryOptocouplerReportNotice(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     original_report_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_reports.id"), index=True)
-    replacement_report_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_reports.id"), index=True)
+    replacement_report_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_optocoupler_reports.id"), index=True, nullable=True)
     original_delivery_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_report_deliveries.id"))
-    replacement_delivery_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_report_deliveries.id"), index=True)
+    replacement_delivery_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_optocoupler_report_deliveries.id"), index=True, nullable=True)
     notice_type: Mapped[str] = mapped_column(String(20), default="superseded")
     channel: Mapped[str] = mapped_column(String(20))
     recipient_name: Mapped[str] = mapped_column(String(200))
