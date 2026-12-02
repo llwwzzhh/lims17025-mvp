@@ -184,3 +184,44 @@ def test_positive_semidefinite_singular_correlation_matrix_is_accepted():
     payload["expanded_uncertainty"] = 4.0
     assessment = UncertaintyCreate(**payload)
     assert assessment.combined_standard_uncertainty == pytest.approx(2.0)
+
+
+def test_effective_degrees_of_freedom_uses_sensitivity_weighted_contributions():
+    payload = valid_payload()
+    payload["budget_components"] = [
+        {"source": "calibration", "distribution": "normal", "sensitivity_coefficient": 2,
+         "standard_uncertainty": 1, "degrees_of_freedom": 10},
+        {"source": "repeatability", "distribution": "normal", "sensitivity_coefficient": 0.5,
+         "standard_uncertainty": 2, "degrees_of_freedom": 20},
+    ]
+    payload["combined_standard_uncertainty"] = (4.0 + 1.0) ** 0.5
+    payload["expanded_uncertainty"] = payload["combined_standard_uncertainty"] * payload["coverage_factor"]
+    assessment = UncertaintyCreate(**payload)
+    expected = 5.0 ** 2 / (4.0 ** 2 / 10.0 + 1.0 ** 2 / 20.0)
+    assert assessment.effective_degrees_of_freedom == pytest.approx(expected)
+
+
+def test_effective_degrees_of_freedom_ignores_components_with_infinite_df():
+    payload = valid_payload()
+    payload["budget_components"] = [
+        {"source": "calibration", "distribution": "normal", "sensitivity_coefficient": 1,
+         "standard_uncertainty": 2, "degrees_of_freedom": 12},
+        {"source": "resolution", "distribution": "rectangular", "sensitivity_coefficient": 1,
+         "standard_uncertainty": 3},
+    ]
+    payload["combined_standard_uncertainty"] = (13.0) ** 0.5
+    payload["expanded_uncertainty"] = payload["combined_standard_uncertainty"] * payload["coverage_factor"]
+    assessment = UncertaintyCreate(**payload)
+    expected = 13.0 ** 2 / (2.0 ** 4 / 12.0)
+    assert assessment.effective_degrees_of_freedom == pytest.approx(expected)
+
+
+def test_negative_correlation_reduces_combined_variance():
+    payload = valid_payload()
+    payload["budget_components"][0]["correlations"] = {"repeatability": -0.5}
+    payload["budget_components"][1]["correlations"] = {"calibration": -0.5}
+    expected_variance = 2.0 ** 2 + (2.23606797749979) ** 2 - 2 * 0.5 * 2.0 * 2.23606797749979
+    payload["combined_standard_uncertainty"] = expected_variance ** 0.5
+    payload["expanded_uncertainty"] = payload["combined_standard_uncertainty"] * payload["coverage_factor"]
+    assessment = UncertaintyCreate(**payload)
+    assert assessment.combined_standard_uncertainty == pytest.approx(expected_variance ** 0.5)
