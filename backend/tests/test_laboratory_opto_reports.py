@@ -10,7 +10,7 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
     def test_report_snapshot_provenance_sources_use_row_locks(self):
         from sqlalchemy.dialects import postgresql
         from app.models.core import ControlledDocument
-        from app.models.laboratory_opto_imports import LaboratoryOptocouplerImportBatch
+        from app.models.optocoupler import LaboratoryOptocouplerImportBatch
 
         method_sql = str(_locked_report_snapshot_source_query(
             ControlledDocument, 7
