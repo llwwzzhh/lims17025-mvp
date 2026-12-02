@@ -57,3 +57,19 @@ def test_latest_competence_query_locks_the_assessment_row():
     assert "personnel_competence_assessments.user_id" in compiled
     assert "personnel_competence_assessments.test_type" in compiled
     assert "personnel_competence_assessments.method_code" in compiled
+
+
+def test_active_authorization_overlap_query_locks_existing_authorizations():
+    from sqlalchemy.dialects import postgresql
+    from app.api.personnel import _overlapping_active_authorization_query
+
+    statement = _overlapping_active_authorization_query(
+        user_id=12, test_type="final", method_code="OPTO-FINAL-01",
+        valid_from=datetime.now(timezone.utc), valid_until=None,
+    )
+    compiled = str(statement.compile(dialect=postgresql.dialect())).lower()
+    assert "for update" in compiled
+    assert "personnel_authorizations.user_id" in compiled
+    assert "personnel_authorizations.test_type" in compiled
+    assert "personnel_authorizations.method_code" in compiled
+    assert "personnel_authorizations.valid_until is null" in compiled
