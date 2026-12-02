@@ -71,6 +71,16 @@ def _snapshot_time(value: datetime | None) -> str | None:
     return value.isoformat() if value is not None else None
 
 
+def _data_correction_snapshot(row: Any) -> dict[str, Any]:
+    return {
+        "id": row.id, "raw_data_id": row.raw_data_id,
+        "previous_values": dict(row.previous_values or {}),
+        "corrected_values": dict(row.corrected_values or {}),
+        "reason": row.reason, "corrected_by": row.corrected_by,
+        "corrected_at": _snapshot_time(row.corrected_at),
+    }
+
+
 def _build_report_source_snapshot(
     *,
     generated_at: datetime,
@@ -86,6 +96,7 @@ def _build_report_source_snapshot(
     checks: list[Any],
     maintenances: list[Any],
     raw_records: list[Any],
+    corrections: list[Any],
     reviews: list[Any],
 ) -> dict[str, Any]:
     def calibration_view(row: Any) -> dict[str, Any]:
@@ -174,6 +185,7 @@ def _build_report_source_snapshot(
             "source_filename": row.source_filename, "source_sha256": row.source_sha256,
             "recorded_by": row.recorded_by, "recorded_at": _snapshot_time(row.recorded_at),
         } for row in raw_records],
+        "data_corrections": [_data_correction_snapshot(row) for row in corrections],
         "technical_reviews": [{
             "id": row.id, "stage": row.stage, "decision": row.decision,
             "comments": row.comments, "reviewer_id": row.reviewer_id,
@@ -555,6 +567,11 @@ async def create_report(payload: ReportCreate, actor: Annotated[User, Depends(re
         select(RawDataRecord).where(RawDataRecord.task_id == task.id)
         .order_by(RawDataRecord.recorded_at, RawDataRecord.id).with_for_update()
     )).all())
+    raw_record_ids = [row.id for row in raw_records]
+    corrections = list((await db.scalars(
+        select(DataCorrection).where(DataCorrection.raw_data_id.in_(raw_record_ids))
+        .order_by(DataCorrection.corrected_at, DataCorrection.id).with_for_update()
+    )).all()) if raw_record_ids else []
     reviews = list((await db.scalars(
         select(WorkflowReview).where(WorkflowReview.task_id == task.id)
         .order_by(WorkflowReview.reviewed_at, WorkflowReview.id).with_for_update()
@@ -571,7 +588,7 @@ async def create_report(payload: ReportCreate, actor: Annotated[User, Depends(re
         generated_at=generated_at, task=task, sample=sample, contract=contract,
         customer=customer, template=template, method=method, method_version_record=method_version_record, equipment=equipment,
         calibrations=calibrations, checks=checks, maintenances=maintenances,
-        raw_records=raw_records, reviews=reviews,
+        raw_records=raw_records, corrections=corrections, reviews=reviews,
     )
     snapshot_digest = hashlib.sha256(json.dumps(
         snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str
@@ -582,7 +599,7 @@ async def create_report(payload: ReportCreate, actor: Annotated[User, Depends(re
     item = Report(report_code=payload.report_code, task_id=task.id, content=content, created_by=actor.id)
     db.add(item)
     await db.flush()
-    await write_audit(db, actor_user_id=actor.id, action="report.create", entity_type="report", entity_id=str(item.id), details={"source_snapshot_sha256": snapshot_digest, "raw_data_count": len(raw_records)})
+    await write_audit(db, actor_user_id=actor.id, action="report.create", entity_type="report", entity_id=str(item.id), details={"source_snapshot_sha256": snapshot_digest, "raw_data_count": len(raw_records), "correction_count": len(corrections)})
     await db.commit()
     await db.refresh(item)
     return item
