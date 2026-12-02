@@ -13,9 +13,12 @@ from app.models.quality import Nonconformity,NonconformityEvent
 from app.models.audit_finding_links import AuditFindingNonconformityLink
 from app.schemas_audit_finding_links import AuditFindingConvert,AuditFindingLinkView
 router=APIRouter(prefix="/api/quality-management/internal-audits",tags=["audit finding CAPA traceability"])
+
+def _locked_internal_audit_query(audit_id:int):
+ return select(InternalAudit).where(InternalAudit.id==audit_id).with_for_update()
 @router.post("/{audit_id}/findings/{finding_code}/convert",response_model=AuditFindingLinkView,status_code=201)
 async def convert_finding(audit_id:int,finding_code:str,payload:AuditFindingConvert,actor:Annotated[User,Depends(require_permission("nonconformities.manage"))],db:Annotated[AsyncSession,Depends(get_db)]):
- audit=await db.get(InternalAudit,audit_id)
+ audit=await db.scalar(_locked_internal_audit_query(audit_id))
  if audit is None:raise HTTPException(404,"Internal audit not found")
  if audit.status not in {"completed","approved"}:raise HTTPException(409,"Audit must be completed before a finding can become an NC")
  finding=next((f for f in (audit.findings or []) if str(f.get("finding_code",""))==finding_code),None)
