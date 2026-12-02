@@ -23,16 +23,17 @@ def _replace_document_fk(*, ondelete: str) -> None:
         if fk.get("constrained_columns") == ["document_id"]
         and fk.get("referred_table") == "controlled_documents"
     ]
-    with op.batch_alter_table(
-        "document_versions",
-        recreate="always",
-        naming_convention=NAMING_CONVENTION,
-    ) as batch:
-        for fk in existing:
-            batch.drop_constraint(fk.get("name") or FK_NAME, type_="foreignkey")
-        batch.create_foreign_key(
-            FK_NAME, "controlled_documents", ["document_id"], ["id"], ondelete=ondelete
-        )
+    if len(existing) == 1 and (existing[0].get("options") or {}).get("ondelete", "").upper() == ondelete:
+        return
+    for fk in existing:
+        name = fk.get("name")
+        if not name:
+            raise RuntimeError("document_versions.document_id foreign key has no discoverable name")
+        op.drop_constraint(name, "document_versions", type_="foreignkey")
+    op.create_foreign_key(
+        FK_NAME, "document_versions", "controlled_documents",
+        ["document_id"], ["id"], ondelete=ondelete,
+    )
 
 
 def upgrade() -> None:
