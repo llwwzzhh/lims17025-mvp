@@ -248,6 +248,22 @@ def _validate_report_restriction_release(
         raise HTTPException(403, "Restriction release must be independent of its author and approver")
 
 
+def _validate_calibration_retest_review(
+    *, status: str, creator_id: int, assignee_id: int, result_recorder_id: int, actor_id: int, verdict: str,
+) -> None:
+    if status != "result_imported":
+        raise HTTPException(409, "Only an imported retest result can be technically reviewed")
+    if actor_id in {creator_id, assignee_id, result_recorder_id}:
+        raise HTTPException(403, "Retest technical review must be independent of creator, tester, and result recorder")
+    if verdict != "pass":
+        raise HTTPException(409, "A failed retest cannot be accepted as closure; investigate the linked nonconformity")
+
+
+def _validate_calibration_retest_closure(*, status: str, verdict: str | None) -> None:
+    if status != "reviewed" or verdict != "pass":
+        raise HTTPException(409, "A passing retest result and independent technical review are required before closing the retest action")
+
+
 class CalibrationRetestWorkItemCreate(BaseModel):
     original_test_record_id: int = Field(gt=0)
     assigned_to: int = Field(gt=0)
@@ -1019,11 +1035,12 @@ async def complete_calibration_impact_report_action(
         work_item = await db.scalar(select(EquipmentCalibrationRetestWorkItem).where(
             EquipmentCalibrationRetestWorkItem.report_action_id == item.id
         ).with_for_update())
-        if work_item is None or work_item.status != "reviewed" or work_item.retest_test_record_id is None:
+        if work_item is None or work_item.retest_test_record_id is None:
             raise HTTPException(409, "A completed retest import and independent technical review are required")
         retest_result = await db.get(LaboratoryOptocouplerTestRecord, work_item.retest_test_record_id)
-        if retest_result is None or retest_result.verdict != "pass":
-            raise HTTPException(409, "A passing retest result is required; failed retests remain open for nonconformity investigation")
+        _validate_calibration_retest_closure(
+            status=work_item.status, verdict=retest_result.verdict if retest_result else None,
+        )
         if work_item.report_id != report.id:
             raise HTTPException(409, "Retest work item does not apply to this report")
         work_item.status = "completed"
@@ -1278,15 +1295,15 @@ async def review_calibration_retest_result(
     work = await db.get(EquipmentCalibrationRetestWorkItem, work_item_id, with_for_update=True)
     if work is None:
         raise HTTPException(404, "Retest work item not found")
-    if work.status != "result_imported" or work.retest_test_record_id is None:
-        raise HTTPException(409, "Only an imported retest result can be technically reviewed")
+    if work.retest_test_record_id is None:
+        raise HTTPException(409, "Retest result is missing")
     result = await db.get(LaboratoryOptocouplerTestRecord, work.retest_test_record_id)
     if result is None:
         raise HTTPException(409, "Retest result is missing")
-    if actor.id in {work.created_by, work.assigned_to, result.recorded_by}:
-        raise HTTPException(403, "Retest technical review must be independent of creator, tester, and result recorder")
-    if result.verdict != "pass":
-        raise HTTPException(409, "A failed retest cannot be accepted as closure; investigate the linked nonconformity")
+    _validate_calibration_retest_review(
+        status=work.status, creator_id=work.created_by, assignee_id=work.assigned_to,
+        result_recorder_id=result.recorded_by, actor_id=actor.id, verdict=result.verdict,
+    )
     work.status = "reviewed"
     work.reviewed_by = actor.id
     work.reviewed_at = datetime.now(timezone.utc)
