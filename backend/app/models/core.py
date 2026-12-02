@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, column, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -255,7 +255,7 @@ class SampleRetentionPlan(Base):
         Index(
             "uq_sample_retention_plan_target_revision",
             "sample_id",
-            func.coalesce(aliquot_id, 0),
+            func.coalesce(column("aliquot_id"), 0),
             "revision",
             unique=True,
         ),
@@ -285,10 +285,10 @@ class SampleDisposition(Base):
         Index(
             "uq_sample_disposition_open_target",
             "sample_id",
-            func.coalesce(aliquot_id, 0),
+            func.coalesce(column("aliquot_id"), 0),
             unique=True,
-            sqlite_where=__import__("sqlalchemy").text("status IN ('requested', 'approved')"),
-            postgresql_where=__import__("sqlalchemy").text("status IN ('requested', 'approved')"),
+            sqlite_where=text("status IN ('requested', 'approved')"),
+            postgresql_where=text("status IN ('requested', 'approved')"),
         ),
     )
 
