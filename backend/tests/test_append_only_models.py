@@ -1,4 +1,5 @@
 import unittest
+from sqlalchemy.orm.attributes import set_committed_value
 
 from app.models.core import DocumentVersion, SampleEvent, EquipmentCalibration, EquipmentCheck, EquipmentMaintenance, _block_sample_event_delete, _block_sample_event_update, _block_equipment_evidence_update, _block_equipment_evidence_delete
 from app.models.identity import AuditLog
@@ -27,6 +28,10 @@ class AppendOnlyModelGuardTests(unittest.TestCase):
         from datetime import datetime, timezone
 
         report = Report(status="draft", approved_by=None, approved_at=None, content={"source_snapshot": {"task": {"id": 1}}})
+        set_committed_value(report, "status", "draft")
+        set_committed_value(report, "approved_by", None)
+        set_committed_value(report, "approved_at", None)
+        set_committed_value(report, "content", report.content)
         report.status = "approved"
         report.approved_by = 99
         report.approved_at = datetime.now(timezone.utc)
@@ -59,7 +64,7 @@ class AppendOnlyModelGuardTests(unittest.TestCase):
 
     def test_evidence_event_link_can_be_set_once(self):
         item = NonconformityEvidence()
-        item.event_id = None
+        set_committed_value(item, "event_id", None)
         item.event_id = 12
         _block_append_only_update(None, None, item)
 
@@ -127,7 +132,11 @@ class AppendOnlyModelGuardTests(unittest.TestCase):
                     _block_append_only_delete(None, None, item)
 
     def test_capa_extension_allows_only_one_pending_to_final_review(self):
-        item = CAPADueDateExtension(status="pending")
+        item = CAPADueDateExtension(status="pending", reviewed_by=None, reviewed_at=None, review_notes=None)
+        set_committed_value(item, "status", "pending")
+        set_committed_value(item, "reviewed_by", None)
+        set_committed_value(item, "reviewed_at", None)
+        set_committed_value(item, "review_notes", None)
         item.status = "approved"
         item.reviewed_by = 9
         item.review_notes = "Reviewed independently"
