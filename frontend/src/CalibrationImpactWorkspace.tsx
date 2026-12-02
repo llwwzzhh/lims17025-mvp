@@ -6,7 +6,7 @@ type ReportAction = { id:number; assessment_id:number; report_id:number; report_
 type RetestWork = { id:number; report_action_id:number; report_id:number; original_test_record_id:number; assigned_to:number; reason:string; status:string; retest_test_record_id:number|null; import_batch_id:number|null; review_notes:string|null };
 type Restriction = { id:number; report_action_id:number; report_id:number; restriction_scope:string; reason:string; effective_at:string; expires_at:string|null; status:string; created_by:number; approved_by:number|null; approval_notes:string|null; release_reason:string|null };
 type Props = { token:string; equipment:Equipment[]; canManage:boolean; canApprove:boolean; canExecute:boolean };
-const dispositions = ['no_action','revise','withdraw','restrict','retest'];
+const dispositions = ['no_impact','retest_required','report_restriction','report_revision','report_withdrawal'];
 const actionTypes = ['no_action','revise','withdraw','restrict','retest'];
 
 export default function CalibrationImpactWorkspace({token,equipment,canManage,canApprove,canExecute}:Props) {
@@ -72,7 +72,7 @@ export default function CalibrationImpactWorkspace({token,equipment,canManage,ca
     const scope=window.prompt('限制范围（明确禁止/允许的用途）');
     const reason=window.prompt('限制原因（至少10字）');
     const effective=window.prompt('生效时间（ISO格式，例如 2026-12-03T09:00:00+08:00）');
-    if(!scope||!reason||reason.trim().length<10||!effective)return;
+    if(!scope||scope.trim().length<10||!reason||reason.trim().length<10||!effective)return;
     await run(()=>api(`/api/equipment/calibration-impact-report-actions/${a.id}/restriction`,token,{method:'POST',body:JSON.stringify({restriction_scope:scope,reason,effective_at:effective})}),'报告限制提案已建立，等待独立批准。');
   }
   async function approveRestriction(r:Restriction){
@@ -90,7 +90,7 @@ export default function CalibrationImpactWorkspace({token,equipment,canManage,ca
     const record=window.prompt('原始失败测试记录 ID（需属于该评估）');
     const assignee=window.prompt('复测执行人用户 ID');
     const reason=window.prompt('复测要求与条件');
-    if(!record||!assignee||!reason)return;
+    if(!record||!assignee||!reason||reason.trim().length<10)return;
     await run(()=>api(`/api/equipment/calibration-impact-report-actions/${a.id}/retest-work-items`,token,{method:'POST',body:JSON.stringify({original_test_record_id:Number(record),assigned_to:Number(assignee),reason})}),'复测工作项已分配。');
   }
   async function attachRetest(w:RetestWork){
