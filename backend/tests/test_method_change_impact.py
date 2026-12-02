@@ -26,3 +26,26 @@ def test_method_change_impact_event_is_append_only():
         _block_method_change_event_update(None, None, event)
     with pytest.raises(ValueError, match="cannot be deleted"):
         _block_method_change_event_delete(None, None, event)
+
+
+def test_method_change_impact_locks_all_historical_task_and_report_sources():
+    from sqlalchemy.dialects import postgresql
+    from app.api.method_change_impacts import (
+        _locked_method_change_templates_query,
+        _locked_method_change_tasks_query,
+        _locked_method_change_reports_query,
+    )
+
+    statements = [
+        (_locked_method_change_templates_query(7, "1.0"), "test_templates"),
+        (_locked_method_change_tasks_query([3, 4]), "test_tasks"),
+        (_locked_method_change_reports_query([8, 9]), "reports"),
+    ]
+    for statement, table_name in statements:
+        compiled = str(statement.compile(dialect=postgresql.dialect())).lower()
+        assert "for update" in compiled
+        assert table_name in compiled
+    task_sql = str(_locked_method_change_tasks_query([3, 4]).compile(
+        dialect=postgresql.dialect()
+    )).lower()
+    assert "status" not in task_sql
