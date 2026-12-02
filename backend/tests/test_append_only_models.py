@@ -216,3 +216,62 @@ class OptocouplerImportBatchProtectionTests(unittest.TestCase):
             if fk.parent.name == "import_batch_id"
         )
         self.assertEqual(foreign_key.ondelete, "RESTRICT")
+
+class SemiconductorEvidenceProtectionTests(unittest.TestCase):
+    def test_reliability_observations_and_fa_evidence_are_append_only(self):
+        from app.models.semiconductor_quality import (
+            ICReliabilityObservation,
+            ICFailureAnalysisEvent,
+            ICFailureAnalysisEvidence,
+            ICFailureAnalysisAttachment,
+            _block_semiconductor_evidence_mutation,
+            _block_semiconductor_evidence_delete,
+        )
+        for model in (ICReliabilityObservation, ICFailureAnalysisEvent, ICFailureAnalysisEvidence, ICFailureAnalysisAttachment):
+            with self.subTest(model=model.__name__):
+                item = model()
+                with self.assertRaisesRegex(ValueError, "append-only"):
+                    _block_semiconductor_evidence_mutation(None, None, item)
+                with self.assertRaisesRegex(ValueError, "cannot be deleted"):
+                    _block_semiconductor_evidence_delete(None, None, item)
+
+    def test_reliability_report_snapshot_allows_review_but_not_content_changes(self):
+        from app.models.semiconductor_quality import (
+            ICReliabilityReport,
+            _guard_reliability_report_update,
+            _block_semiconductor_evidence_delete,
+        )
+        report = ICReliabilityReport()
+        report.status = "approved"
+        report.approved_by = 8
+        _guard_reliability_report_update(None, None, report)
+        report.content = {"result": "altered"}
+        with self.assertRaisesRegex(ValueError, "snapshot is immutable"):
+            _guard_reliability_report_update(None, None, report)
+        with self.assertRaisesRegex(ValueError, "cannot be deleted"):
+            _block_semiconductor_evidence_delete(None, None, report)
+
+    def test_package_inspection_report_is_append_only(self):
+        from app.models.semiconductor_quality import (
+            ICPackageInspectionReport,
+            _block_semiconductor_evidence_mutation,
+            _block_semiconductor_evidence_delete,
+        )
+        item = ICPackageInspectionReport()
+        with self.assertRaisesRegex(ValueError, "append-only"):
+            _block_semiconductor_evidence_mutation(None, None, item)
+        with self.assertRaisesRegex(ValueError, "cannot be deleted"):
+            _block_semiconductor_evidence_delete(None, None, item)
+
+    def test_nested_json_changes_are_tracked_for_immutable_reports(self):
+        from sqlalchemy.orm.attributes import set_committed_value
+        from sqlalchemy import inspect
+        from app.models.optocoupler import ICOptocouplerReport, LaboratoryOptocouplerReport
+        from app.models.semiconductor_quality import ICReliabilityReport
+
+        for model in (ICOptocouplerReport, LaboratoryOptocouplerReport, ICReliabilityReport):
+            with self.subTest(model=model.__name__):
+                item = model()
+                set_committed_value(item, "content", {"results": {"value": 1}})
+                item.content["results"]["value"] = 2
+                self.assertTrue(inspect(item).attrs.content.history.has_changes())
