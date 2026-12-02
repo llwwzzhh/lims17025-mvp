@@ -470,7 +470,7 @@ def _guard_sample_workflow_transition(target, *, transition_fields, label):
     changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
     status_history = state.attrs.status.history
     if not status_history.has_changes():
-        raise ValueError(f"{label} fields can only change as part of a valid status transition")
+        raise ValueError(f"{label} controlled history fields can only change as part of a valid status transition")
     old_status = status_history.deleted[0] if status_history.deleted else None
     transition = (old_status, target.status)
     permitted = transition_fields.get(transition)
