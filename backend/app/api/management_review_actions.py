@@ -14,9 +14,15 @@ from app.schemas_management_review_actions import ManagementReviewActionCreate, 
 
 router=APIRouter(prefix="/api/quality-management/actions",tags=["management review action tracking"])
 
+def _locked_management_review_query(review_id: int):
+    return select(ManagementReview).where(ManagementReview.id == review_id).with_for_update()
+
+def _locked_management_review_action_query(action_id: int):
+    return select(ManagementReviewAction).where(ManagementReviewAction.id == action_id).with_for_update()
+
 @router.post("",response_model=ManagementReviewActionView,status_code=201)
 async def create_action(payload:ManagementReviewActionCreate,actor:Annotated[User,Depends(require_permission("laboratory.management_review.manage"))],db:Annotated[AsyncSession,Depends(get_db)]):
-    review=await db.get(ManagementReview,payload.review_id)
+    review=await db.scalar(_locked_management_review_query(payload.review_id))
     if review is None or review.status!="approved":
         raise HTTPException(409,"Action must belong to an approved management review")
     owner=await db.get(User,payload.owner_id)
