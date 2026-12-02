@@ -21,7 +21,7 @@ type NonconformityEvidenceRow = { id: number; nonconformity_id: number; event_id
 type CAPAEvidenceLinkRow = { id:number; action_id:number; evidence_id:number; link_type:string; note:string|null; linked_by:number; linked_at:string; original_filename:string; media_type:string; size_bytes:number; sha256:string; evidence_type:string };
 type CAPAEscalationRow = { action_id:number; nonconformity_id:number; description:string; owner_id:number; due_at:string; days_overdue:number; status:string };
 type CAPAReminderRow = { id:number; action_id:number; recipient_id:number; reminder_type:string; due_at_snapshot:string; message:string; created_at:string; read_at:string|null };
-type CAPAEvidenceLinkRow = { id:number; action_id:number; evidence_id:number; link_type:string; note:string|null; linked_by:number; linked_at:string; original_filename:string; media_type:string; size_bytes:number; sha256:string; evidence_type:string };
+
 
 const sections: { key: Section; title: string; permission?: string }[] = [
   { key: 'overview', title: '工作台' },
