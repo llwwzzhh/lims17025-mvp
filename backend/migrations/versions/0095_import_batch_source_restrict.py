@@ -8,33 +8,23 @@ branch_labels = None
 depends_on = None
 
 
-def _replace_fk(ondelete):
-    inspector = sa.inspect(op.get_bind())
+def _replace_fk(ondelete: str | None) -> None:
     table = "laboratory_optocoupler_test_records"
-    if table not in inspector.get_table_names():
-        raise RuntimeError("laboratory_optocoupler_test_records table is missing")
+    parent = "laboratory_optocoupler_import_batches"
+    inspector = sa.inspect(op.get_bind())
+    if table not in inspector.get_table_names() or parent not in inspector.get_table_names():
+        raise RuntimeError(f"{table} or referenced table {parent} is missing")
     existing = [
         fk for fk in inspector.get_foreign_keys(table)
-        if fk.get("constrained_columns") == ["import_batch_id"]
-        and fk.get("referred_table") == "laboratory_optocoupler_import_batches"
+        if fk.get("constrained_columns") == ["import_batch_id"] and fk.get("referred_table") == parent
     ]
-    with op.batch_alter_table(
-        table,
-        recreate="always",
-        naming_convention={"fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s"},
-    ) as batch:
-        for fk in existing:
-            batch.drop_constraint(
-                fk.get("name") or "fk_laboratory_optocoupler_test_records_import_batch_id_laboratory_optocoupler_import_batches",
-                type_="foreignkey",
-            )
-        batch.create_foreign_key(
-            "fk_laboratory_optocoupler_test_records_import_batch_id_laboratory_optocoupler_import_batches",
-            "laboratory_optocoupler_import_batches",
-            ["import_batch_id"],
-            ["id"],
-            ondelete=ondelete,
-        )
+    if len(existing) == 1 and (existing[0].get("options") or {}).get("ondelete") == ondelete:
+        return
+    for fk in existing:
+        if not fk.get("name"):
+            raise RuntimeError("Import batch foreign key has no discoverable name")
+        op.drop_constraint(fk["name"], table, type_="foreignkey")
+    op.create_foreign_key(None, table, parent, ["import_batch_id"], ["id"], ondelete=ondelete)
 
 
 def upgrade():
