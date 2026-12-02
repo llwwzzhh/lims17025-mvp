@@ -3,7 +3,7 @@ import { api } from './api';
 
 type Product = { id:number; product_code:string; product_name:string };
 type Lot = { id:number; product_id:number; lot_number:string; status:string; quantity:number };
-type Equipment = { id:number; equipment_code:string; name:string; status:string; calibration_due_at?:string|null };
+type Equipment = { id:number; equipment_code:string; name:string; status:string; calibration_due_at?:string|null; maintenance_due_at?:string|null };
 type Method = { id:number; document_code:string; title:string; status:string; current_version:string };
 type Specification = { id:number; specification_revision:string; status:string; acceptance_limits:Record<string,{unit?:string;lower?:number|null;upper?:number|null}> };
 type Measurement = { id:number; product_id:number; lot_id:number|null; unit_identifier:string; parameter_code:string; parameter_name:string; measured_value:number; unit:string; lower_limit:number|null; upper_limit:number|null; specification_revision:string; verdict:string; test_conditions:Record<string,unknown>; equipment_id:number|null; method_document_id:number|null; method_version:string|null; recorded_by:number; measured_at:string };
@@ -52,7 +52,9 @@ export default function ElectricalMeasurementWorkspace({token,canExecute}:{token
   },[token,form.productId]);
   const productLots=useMemo(()=>lots.filter(x=>x.product_id===Number(form.productId)),[lots,form.productId]);
   const activeMethods=methods.filter(x=>x.status==='active');
-  const availableEquipment=equipment.filter(x=>x.status==='available');
+  const availableEquipment=equipment.filter(x=>x.status==='available'&&!!x.calibration_due_at&&Date.parse(x.calibration_due_at)>=Date.now()&&(!x.maintenance_due_at||Date.parse(x.maintenance_due_at)>=Date.now()));
+  const selectedSpecification=specifications.find(x=>x.specification_revision===form.revision);
+  const allowedParameters=Object.entries(selectedSpecification?.acceptance_limits??{});
   function set<K extends keyof typeof empty>(key:K,value:string){setForm(old=>({...old,[key]:value}));}
   async function submit(event:React.FormEvent){
     event.preventDefault();
@@ -81,7 +83,7 @@ export default function ElectricalMeasurementWorkspace({token,canExecute}:{token
       <label>批次（可选）<select value={form.lotId} onChange={e=>set('lotId',e.target.value)}><option value="">不关联批次</option>{productLots.map(l=><option key={l.id} value={l.id}>{l.lot_number} · {l.status} · 数量 {l.quantity}</option>)}</select></label>
       <label>单颗编号<input required maxLength={120} value={form.unitIdentifier} onChange={e=>set('unitIdentifier',e.target.value)} placeholder="例如 U001"/></label>
       <label>批准规格版本<select required value={form.revision} onChange={e=>set('revision',e.target.value)}><option value="">选择已批准规格</option>{specifications.map(s=><option key={s.id} value={s.specification_revision}>{s.specification_revision}</option>)}</select></label>
-      <label>参数代码<input required maxLength={100} value={form.parameterCode} onChange={e=>set('parameterCode',e.target.value)} placeholder="例如 CTR、VF、ICEO"/></label>
+      <label>规格参数代码<select required value={form.parameterCode} onChange={e=>{const entry=allowedParameters.find(([key])=>key===e.target.value);setForm(old=>({...old,parameterCode:e.target.value,unit:entry?.[1]?.unit??old.unit}))}}><option value="">选择规格中定义的参数</option>{allowedParameters.map(([code,limit])=><option key={code} value={code}>{code} · {limit.lower??'—'} 至 {limit.upper??'—'} {limit.unit??''}</option>)}</select></label>
       <label>参数名称<input required maxLength={200} value={form.parameterName} onChange={e=>set('parameterName',e.target.value)} placeholder="例如 电流传输比"/></label>
       <label>实测值<input required type="number" step="any" value={form.value} onChange={e=>set('value',e.target.value)}/></label>
       <label>单位<input required maxLength={40} value={form.unit} onChange={e=>set('unit',e.target.value)} placeholder="%、V、µA"/></label>
