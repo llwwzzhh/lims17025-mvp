@@ -1,0 +1,36 @@
+"""Database row-lock coverage for core quality workflow transitions."""
+import unittest
+
+from sqlalchemy.dialects import postgresql
+
+from app.api.quality import (
+    _locked_task_query,
+    _locked_raw_data_query,
+    _locked_report_query,
+    _locked_report_series_query,
+    _locked_quality_method_query,
+)
+
+
+class QualityWorkflowConcurrencyTests(unittest.TestCase):
+    def test_task_and_raw_data_queries_use_row_locks(self):
+        task_sql = str(_locked_task_query(11).compile(dialect=postgresql.dialect())).upper()
+        raw_sql = str(_locked_raw_data_query(12).compile(dialect=postgresql.dialect())).upper()
+        self.assertIn("FOR UPDATE", task_sql)
+        self.assertIn("TEST_TASKS", task_sql)
+        self.assertIn("FOR UPDATE", raw_sql)
+        self.assertIn("RAW_DATA", raw_sql)
+
+    def test_report_and_report_series_queries_use_row_locks(self):
+        report_sql = str(_locked_report_query(21).compile(dialect=postgresql.dialect())).upper()
+        series_sql = str(_locked_report_series_query("RPT-001").compile(dialect=postgresql.dialect())).upper()
+        self.assertIn("FOR UPDATE", report_sql)
+        self.assertIn("REPORTS", report_sql)
+        self.assertIn("FOR UPDATE", series_sql)
+        self.assertIn("REPORT_CODE", series_sql)
+        self.assertIn("ORDER BY", series_sql)
+
+    def test_controlled_method_query_uses_row_lock(self):
+        sql = str(_locked_quality_method_query(31).compile(dialect=postgresql.dialect())).upper()
+        self.assertIn("FOR UPDATE", sql)
+        self.assertIn("CONTROLLED_DOCUMENTS", sql)
