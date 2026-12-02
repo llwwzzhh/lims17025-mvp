@@ -542,5 +542,52 @@ class SampleAndCalibrationWorkflowProtectionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "cannot be deleted"):
             _block_calibration_retest_work_item_delete(None, None, item)
 
+
+    def test_calibration_restriction_and_notice_history_are_controlled(self):
+        from sqlalchemy.orm.attributes import set_committed_value
+        from app.models.core import (
+            EquipmentCalibrationReportRestriction,
+            EquipmentCalibrationReportRestrictionNotice,
+            EquipmentCalibrationImpactNonconformity,
+            _guard_calibration_report_restriction_update,
+            _guard_calibration_restriction_notice_acknowledgement,
+            _block_calibration_impact_link_mutation,
+            _block_sample_workflow_delete,
+        )
+        restriction = EquipmentCalibrationReportRestriction()
+        set_committed_value(restriction, "status", "pending")
+        restriction.status = "active"
+        restriction.approved_by = 8
+        restriction.approval_notes = "Independent approval"
+        _guard_calibration_report_restriction_update(None, None, restriction)
+
+        released = EquipmentCalibrationReportRestriction()
+        set_committed_value(released, "status", "active")
+        released.status = "released"
+        released.released_by = 9
+        released.release_reason = "Risk resolved"
+        released.release_evidence = "Evidence reference"
+        _guard_calibration_report_restriction_update(None, None, released)
+
+        notice = EquipmentCalibrationReportRestrictionNotice()
+        for field in ("acknowledged_at", "acknowledged_by_name", "acknowledgement_reference", "acknowledgement_recorded_by"):
+            set_committed_value(notice, field, None)
+        from datetime import datetime, timezone
+        notice.acknowledged_at = datetime.now(timezone.utc)
+        notice.acknowledged_by_name = "Customer QA"
+        notice.acknowledgement_reference = "Email reply"
+        notice.acknowledgement_recorded_by = 10
+        _guard_calibration_restriction_notice_acknowledgement(None, None, notice)
+
+        notice.acknowledgement_reference = "overwritten"
+        with self.assertRaisesRegex(ValueError, "cannot be overwritten"):
+            _guard_calibration_restriction_notice_acknowledgement(None, None, notice)
+
+        link = EquipmentCalibrationImpactNonconformity()
+        with self.assertRaisesRegex(ValueError, "append-only"):
+            _block_calibration_impact_link_mutation(None, None, link)
+        with self.assertRaisesRegex(ValueError, "cannot be deleted"):
+            _block_sample_workflow_delete(None, None, link)
+
 if __name__ == "__main__":
     unittest.main()
