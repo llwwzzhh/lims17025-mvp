@@ -22,7 +22,7 @@ from app.models.identity import AuditLog, Role, User
 from app.models.quality import CAPAAction, DataCorrection, Nonconformity, NonconformityEvent, NonconformityEvidence, CAPADueDateExtension, CAPAEvidenceLink, CAPAReminder, RawDataRecord, Report, SystemValidationRecord, WorkflowReview
 from app.models.laboratory_reliability import LaboratoryReliabilityObservationCorrection
 from app.schemas_quality import (
-    AuditView, CAPAActionApproval, CAPAActionCreate, CAPAActionImplementation, CAPAActionVerification, CAPAActionView, CAPADueDateExtensionCreate, CAPADueDateExtensionReview, CAPADueDateExtensionView, CAPAEvidenceLinkCreate, CAPAEvidenceLinkView, CAPAReminderView, CAPAEscalationReviewCreate, FailureAnalysisRecordCreate, FailureAnalysisReviewCreate, DataCorrectionCreate, DataCorrectionView, NonconformityCreate,
+    AuditView, CAPAActionApproval, CAPAActionCreate, CAPAActionImplementation, CAPAActionVerification, CAPAActionView, CAPADueDateExtensionCreate, CAPADueDateExtensionReview, CAPADueDateExtensionView, CAPAEvidenceLinkCreate, CAPAEvidenceLinkView, CAPAReminderView, CAPAEscalationReviewCreate, FailureAnalysisRecordCreate, FailureAnalysisReviewCreate, FailureAnalysisCapaLinkCreate, DataCorrectionCreate, DataCorrectionView, NonconformityCreate,
     NonconformityEffectivenessVerification, NonconformityReopen, NonconformityUpdate, NonconformityView, RawDataCreate, RawDataView,
     ReportCreate, ReportRevisionCreate, ReportView, ReviewCreate, ReviewView, NonconformityEventView,
     ValidationCreate, ValidationView,
@@ -172,6 +172,17 @@ def _validate_failure_analysis_acceptance_gate(events: list[NonconformityEvent])
             "最新结构化失效分析尚未获得独立审核接受；补充证据或重新提交并接受审核后，方可进入有效性验证或关闭",
         )
 
+
+
+def _validate_failure_analysis_capa_link(*, action_nonconformity_id: int, analysis_nonconformity_id: int, action_status: str, latest_analysis: bool, review_decision: str | None) -> None:
+    if action_nonconformity_id != analysis_nonconformity_id:
+        raise HTTPException(422, "CAPA action and failure analysis must belong to the same nonconformity")
+    if action_status not in {"proposed", "approved", "implemented"}:
+        raise HTTPException(409, "Failure analysis can only be linked to an active CAPA action")
+    if not latest_analysis:
+        raise HTTPException(409, "Only the latest structured failure analysis may be linked to CAPA")
+    if review_decision != "accepted":
+        raise HTTPException(409, "Only an independently accepted failure analysis may support CAPA root-cause work")
 
 def _validate_reliability_correction_nc_closure(impact_statuses: list[str]) -> None:
     """Do not close a reliability NC while an approved data correction awaits impact review."""
@@ -971,6 +982,58 @@ async def list_capa_evidence(
          "size_bytes": evidence.size_bytes, "sha256": evidence.sha256, "evidence_type": evidence.evidence_type}
         for link, evidence in rows
     ]
+
+
+
+
+@router.post("/capa-actions/{action_id}/failure-analysis-links", status_code=201)
+async def link_accepted_failure_analysis_to_capa(
+    action_id: int,
+    payload: FailureAnalysisCapaLinkCreate,
+    actor: Annotated[User, Depends(require_permission("nonconformities.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    action = await db.get(CAPAAction, action_id)
+    if action is None:
+        raise HTTPException(404, "CAPA action not found")
+    analysis = await db.get(NonconformityEvent, payload.source_event_id)
+    if analysis is None or analysis.nonconformity_id != action.nonconformity_id or analysis.event_type != "structured_failure_analysis_submitted":
+        raise HTTPException(404, "Structured failure analysis record not found for this CAPA nonconformity")
+    latest = await db.scalar(select(NonconformityEvent).where(
+        NonconformityEvent.nonconformity_id == action.nonconformity_id,
+        NonconformityEvent.event_type == "structured_failure_analysis_submitted",
+    ).order_by(NonconformityEvent.created_at.desc(), NonconformityEvent.id.desc()).limit(1))
+    reviews = list((await db.scalars(select(NonconformityEvent).where(
+        NonconformityEvent.nonconformity_id == action.nonconformity_id,
+        NonconformityEvent.event_type == "structured_failure_analysis_reviewed",
+    ).order_by(NonconformityEvent.created_at, NonconformityEvent.id))).all())
+    review_decision = next(((row.details or {}).get("decision") for row in reviews
+        if (row.details or {}).get("source_event_id") == analysis.id), None)
+    _validate_failure_analysis_capa_link(
+        action_nonconformity_id=action.nonconformity_id,
+        analysis_nonconformity_id=analysis.nonconformity_id,
+        action_status=action.status,
+        latest_analysis=latest is not None and latest.id == analysis.id,
+        review_decision=review_decision,
+    )
+    duplicate = any((row.details or {}).get("action_id") == action.id
+        and (row.details or {}).get("source_event_id") == analysis.id
+        for row in (await db.scalars(select(NonconformityEvent).where(
+            NonconformityEvent.nonconformity_id == action.nonconformity_id,
+            NonconformityEvent.event_type == "capa_failure_analysis_linked",
+        ))).all())
+    if duplicate:
+        raise HTTPException(409, "This failure analysis is already linked to the CAPA action")
+    details = {"action_id": action.id, "source_event_id": analysis.id,
+        "analysis_method": (analysis.details or {}).get("analysis_method"),
+        "failure_mode": (analysis.details or {}).get("failure_mode"),
+        "conclusion": (analysis.details or {}).get("conclusion"), "note": payload.note}
+    _append_nonconformity_event(db, nonconformity_id=action.nonconformity_id,
+        event_type="capa_failure_analysis_linked", actor_id=actor.id, details=details)
+    await write_audit(db, actor_user_id=actor.id, action="capa_action.failure_analysis_link",
+        entity_type="capa_action", entity_id=str(action.id), details=details)
+    await db.commit()
+    return {"nonconformity_id": action.nonconformity_id, "event_type": "capa_failure_analysis_linked", "actor_id": actor.id, **details}
 
 
 @router.post("/capa-reminders/sweep", response_model=dict)
