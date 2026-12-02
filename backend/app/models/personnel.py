@@ -16,14 +16,14 @@ class PersonnelAuthorization(Base):
     __tablename__ = "personnel_authorizations"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), index=True)
     test_type: Mapped[str] = mapped_column(String(120), index=True)
     method_code: Mapped[str] = mapped_column(String(120), index=True)
     scope_description: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(20), default="active", index=True)
     valid_from: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     valid_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    authorized_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    authorized_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     evidence_reference: Mapped[str | None] = mapped_column(String(500))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
