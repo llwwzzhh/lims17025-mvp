@@ -99,7 +99,7 @@ class DocumentVersion(Base):
     __tablename__ = "document_versions"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    document_id: Mapped[int] = mapped_column(ForeignKey("controlled_documents.id", ondelete="CASCADE"), index=True)
+    document_id: Mapped[int] = mapped_column(ForeignKey("controlled_documents.id", ondelete="RESTRICT"), index=True)
     version: Mapped[str] = mapped_column(String(40))
     change_summary: Mapped[str] = mapped_column(Text)
     file_reference: Mapped[str | None] = mapped_column(String(500))
