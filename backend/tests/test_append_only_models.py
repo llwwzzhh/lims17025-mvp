@@ -221,13 +221,15 @@ class SemiconductorEvidenceProtectionTests(unittest.TestCase):
     def test_reliability_observations_and_fa_evidence_are_append_only(self):
         from app.models.semiconductor_quality import (
             ICReliabilityObservation,
+            ICElectricalMeasurement,
+            ICPackageInspection,
             ICFailureAnalysisEvent,
             ICFailureAnalysisEvidence,
             ICFailureAnalysisAttachment,
             _block_semiconductor_evidence_mutation,
             _block_semiconductor_evidence_delete,
         )
-        for model in (ICReliabilityObservation, ICFailureAnalysisEvent, ICFailureAnalysisEvidence, ICFailureAnalysisAttachment):
+        for model in (ICReliabilityObservation, ICElectricalMeasurement, ICPackageInspection, ICFailureAnalysisEvent, ICFailureAnalysisEvidence, ICFailureAnalysisAttachment):
             with self.subTest(model=model.__name__):
                 item = model()
                 with self.assertRaisesRegex(ValueError, "append-only"):
