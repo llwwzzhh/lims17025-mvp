@@ -35,6 +35,11 @@ def _locked_failure_case_query(case_id: int):
     return select(ICFailureAnalysisCase).where(ICFailureAnalysisCase.id == case_id).with_for_update()
 
 
+def _locked_quality_report_query(report_model: Any, report_id: int):
+    """Serialize review, approval and revision decisions for a report."""
+    return select(report_model).where(report_model.id == report_id).with_for_update()
+
+
 class ReliabilityStudyCreate(BaseModel):
     study_number: str = Field(min_length=1, max_length=100)
     product_id: int
@@ -538,7 +543,7 @@ async def technical_review_reliability_report(
     actor: Annotated[User, Depends(require_permission("reports.review"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    item = await db.get(ICReliabilityReport, report_id)
+    item = await db.scalar(_locked_quality_report_query(ICReliabilityReport, report_id))
     if item is None:
         raise HTTPException(404, "Reliability report not found")
     _validate_reliability_report_technical_review(status=item.status, created_by=item.created_by, actor_id=actor.id)
@@ -557,7 +562,7 @@ async def approve_reliability_report(
     actor: Annotated[User, Depends(require_permission("reports.approve"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    item = await db.get(ICReliabilityReport, report_id)
+    item = await db.scalar(_locked_quality_report_query(ICReliabilityReport, report_id))
     if item is None:
         raise HTTPException(404, "Reliability report not found")
     _validate_reliability_report_approval(
@@ -1171,7 +1176,7 @@ async def create_reliability_report_revision(
     actor: Annotated[User, Depends(require_permission("reports.create"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    source = await db.get(ICReliabilityReport, report_id)
+    source = await db.scalar(_locked_quality_report_query(ICReliabilityReport, report_id))
     if source is None:
         raise HTTPException(404, "Reliability report not found")
     latest = await db.scalar(
@@ -1218,7 +1223,7 @@ async def download_reliability_report_pdf(
     from reportlab.pdfbase import pdfmetrics
     from reportlab.pdfbase.cidfonts import UnicodeCIDFont
     from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
-    item = await db.get(ICReliabilityReport, report_id)
+    item = await db.scalar(_locked_quality_report_query(ICReliabilityReport, report_id))
     if item is None:
         raise HTTPException(404, "Reliability report not found")
     if item.status != "approved":
@@ -1425,7 +1430,7 @@ async def create_package_inspection_report_revision(
     actor: Annotated[User, Depends(require_permission("reports.create"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    source = await db.get(ICPackageInspectionReport, report_id)
+    source = await db.scalar(_locked_quality_report_query(ICPackageInspectionReport, report_id))
     if source is None:
         raise HTTPException(404, "Package inspection report not found")
     latest_version = await db.scalar(select(func.max(ICPackageInspectionReport.version)).where(
@@ -1466,7 +1471,7 @@ async def technical_review_package_inspection_report(
     actor: Annotated[User, Depends(require_permission("reports.review"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    item = await db.get(ICPackageInspectionReport, report_id)
+    item = await db.scalar(_locked_quality_report_query(ICPackageInspectionReport, report_id))
     if item is None:
         raise HTTPException(404, "Package inspection report not found")
     _validate_package_report_technical_review(status=item.status, created_by=item.created_by, actor_id=actor.id)
@@ -1484,7 +1489,7 @@ async def approve_package_inspection_report(
     actor: Annotated[User, Depends(require_permission("reports.approve"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    item = await db.get(ICPackageInspectionReport, report_id)
+    item = await db.scalar(_locked_quality_report_query(ICPackageInspectionReport, report_id))
     if item is None:
         raise HTTPException(404, "Package inspection report not found")
     _validate_package_report_approval(status=item.status, created_by=item.created_by,
@@ -1512,7 +1517,7 @@ async def download_package_inspection_report_pdf(
     from reportlab.pdfbase.cidfonts import UnicodeCIDFont
     from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-    item = await db.get(ICPackageInspectionReport, report_id)
+    item = await db.scalar(_locked_quality_report_query(ICPackageInspectionReport, report_id))
     if item is None:
         raise HTTPException(404, "Package inspection report not found")
     if item.status != "approved":
