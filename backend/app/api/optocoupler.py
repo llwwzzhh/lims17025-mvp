@@ -25,6 +25,21 @@ from app.models.semiconductor_quality import ICReliabilityStudy, ICReliabilityOb
 
 router = APIRouter(prefix="/api/ic/optocouplers", tags=["optocouplers"])
 
+def _locked_opto_report_query(report_id: int):
+    """Serialize optocoupler report review and approval decisions."""
+    return select(ICOptocouplerReport).where(ICOptocouplerReport.id == report_id).with_for_update()
+
+
+def _locked_opto_specifications_query(product_id: int):
+    """Serialize approval of all revisions belonging to one product."""
+    return (
+        select(ICOptocouplerSpecification)
+        .where(ICOptocouplerSpecification.product_id == product_id)
+        .order_by(ICOptocouplerSpecification.id)
+        .with_for_update()
+    )
+
+
 
 def _apply_automatic_lot_hold(*, lot: ICLot, nonconformity: Nonconformity, actor_id: int, held_at: datetime) -> bool:
     """Place the entire lot on its first controlled hold after an optocoupler FAIL.
@@ -211,7 +226,7 @@ async def approve_specification_revision(product_id: int, revision: str, actor: 
     item = await db.scalar(select(ICOptocouplerSpecification).where(
         ICOptocouplerSpecification.product_id == product_id,
         ICOptocouplerSpecification.specification_revision == revision,
-    ))
+    ).with_for_update())
     if item is None:
         raise HTTPException(404, "Specification revision not found")
     if item.status != "draft":
@@ -225,10 +240,9 @@ async def approve_specification_revision(product_id: int, revision: str, actor: 
     limit_codes = {code.strip().upper() for code in item.acceptance_limits}
     if any(code not in limit_codes for code in item.required_test_parameters):
         raise HTTPException(409, "Every required test parameter must have an acceptance limit")
-    previous = await db.scalars(select(ICOptocouplerSpecification).where(
-        ICOptocouplerSpecification.product_id == product_id,
-        ICOptocouplerSpecification.status == "approved",
-    ))
+    locked_revisions = list((await db.scalars(_locked_opto_specifications_query(product_id))).all())
+    item = next((row for row in locked_revisions if row.id == item.id), item)
+    previous = [row for row in locked_revisions if row.status == "approved"]
     for old in previous:
         old.status = "superseded"
     item.status = "approved"
@@ -272,7 +286,7 @@ async def record_optocoupler_test(payload: OptocouplerTestCreate, actor: Annotat
 
     equipment = None
     if payload.equipment_id is not None:
-        equipment = await db.get(Equipment, payload.equipment_id)
+        equipment = await db.scalar(select(Equipment).where(Equipment.id == payload.equipment_id).with_for_update())
         now = datetime.now(timezone.utc)
         due = equipment.calibration_due_at if equipment else None
         if due is not None and due.tzinfo is None:
@@ -976,7 +990,7 @@ async def technical_review_optocoupler_report(
     actor: Annotated[User, Depends(require_permission("reports.review"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    item = await db.get(ICOptocouplerReport, report_id)
+    item = await db.scalar(_locked_opto_report_query(report_id))
     if item is None:
         raise HTTPException(404, "Optocoupler report not found")
     _validate_opto_report_technical_review(status=item.status, created_by=item.created_by, actor_id=actor.id)
@@ -999,7 +1013,7 @@ async def approve_optocoupler_report(
     actor: Annotated[User, Depends(require_permission("reports.approve"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    item = await db.get(ICOptocouplerReport, report_id)
+    item = await db.scalar(_locked_opto_report_query(report_id))
     if item is None:
         raise HTTPException(404, "Optocoupler report not found")
     _validate_opto_report_approval(
