@@ -81,3 +81,42 @@ def test_nonpositive_degrees_of_freedom_is_rejected():
     payload["budget_components"][0]["degrees_of_freedom"] = 0
     with pytest.raises(ValidationError, match="Degrees of freedom"):
         UncertaintyCreate(**payload)
+
+
+def test_rectangular_distribution_conversion_uses_square_root_three():
+    payload = valid_payload()
+    payload["budget_components"][0].update({
+        "distribution": "rectangular",
+        "input_value": 2 * (3 ** 0.5),
+        "divisor": 3 ** 0.5,
+    })
+    assessment = UncertaintyCreate(**payload)
+    assert assessment.combined_standard_uncertainty == pytest.approx(3.0)
+
+
+def test_triangular_distribution_requires_correct_divisor():
+    payload = valid_payload()
+    payload["budget_components"][0].update({
+        "distribution": "triangular",
+        "input_value": 2 * (6 ** 0.5),
+        "divisor": 3 ** 0.5,
+    })
+    with pytest.raises(ValidationError, match="Divisor does not match"):
+        UncertaintyCreate(**payload)
+
+
+def test_distribution_conversion_requires_both_input_and_divisor():
+    payload = valid_payload()
+    payload["budget_components"][0]["input_value"] = 2
+    with pytest.raises(ValidationError, match="both input_value and divisor"):
+        UncertaintyCreate(**payload)
+
+
+def test_normal_distribution_can_use_documented_coverage_divisor():
+    payload = valid_payload()
+    payload["budget_components"][0].update({
+        "input_value": 4,
+        "divisor": 2,
+    })
+    assessment = UncertaintyCreate(**payload)
+    assert assessment.combined_standard_uncertainty == pytest.approx(3.0)
