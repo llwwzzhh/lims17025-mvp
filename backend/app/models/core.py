@@ -391,6 +391,10 @@ class EquipmentCalibrationReportRestrictionNotice(Base):
     """Evidence of customer notification and acknowledgement for a report restriction."""
     __tablename__ = "equipment_calibration_report_restriction_notices"
     __table_args__ = (
+        UniqueConstraint(
+            "restriction_id", "original_delivery_id",
+            name="uq_cal_restriction_notice_delivery",
+        ),
         Index("ix_cal_report_restriction_notice_restriction", "restriction_id", "sent_at"),
     )
 
