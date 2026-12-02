@@ -817,6 +817,14 @@ def check_notice_contact(*, channel: str, recipient_email: str | None) -> None:
         raise HTTPException(422, "An email address must be present on the original delivery before an email recall notice can be recorded")
 
 
+def check_notice_recipient(*, original_recipient_name: str, original_recipient_email: str | None,
+                           replacement_recipient_name: str, replacement_recipient_email: str | None) -> None:
+    if (original_recipient_name or "").strip().casefold() != (replacement_recipient_name or "").strip().casefold():
+        raise HTTPException(422, "The replacement delivery must target the same customer recipient as the original delivery")
+    if (original_recipient_email or "").strip().casefold() != (replacement_recipient_email or "").strip().casefold():
+        raise HTTPException(422, "The replacement delivery email must match the original customer delivery")
+
+
 def check_supersession_notice(*, original_status: str, replacement_status: str,
                               original_report_id: int, replacement_predecessor_id: int | None,
                               original_report_code: str, replacement_report_code: str,
@@ -1098,6 +1106,12 @@ async def record_report_supersession_notice(
     original_artifact = await _verified_delivery_artifact(db, original_delivery, original)
     replacement_artifact = await _verified_delivery_artifact(db, replacement_delivery, replacement)
     check_notice_contact(channel=payload.channel, recipient_email=original_delivery.recipient_email)
+    check_notice_recipient(
+        original_recipient_name=original_delivery.recipient_name,
+        original_recipient_email=original_delivery.recipient_email,
+        replacement_recipient_name=replacement_delivery.recipient_name,
+        replacement_recipient_email=replacement_delivery.recipient_email,
+    )
     check_supersession_notice(
         original_status=original.status, replacement_status=replacement.status,
         original_report_id=original.id, replacement_predecessor_id=replacement.supersedes_report_id,
