@@ -5,6 +5,27 @@ from math import isfinite, sqrt
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
+
+def _correlation_matrix_is_positive_semidefinite(matrix: list[list[float]], tolerance: float = 1e-10) -> bool:
+    """Check a symmetric correlation matrix using a tolerant semidefinite Cholesky factorization."""
+    size = len(matrix)
+    lower = [[0.0 for _ in range(size)] for _ in range(size)]
+    for row in range(size):
+        for column in range(row + 1):
+            residual = matrix[row][column] - sum(
+                lower[row][k] * lower[column][k] for k in range(column)
+            )
+            if row == column:
+                if residual < -tolerance:
+                    return False
+                lower[row][column] = sqrt(max(0.0, residual))
+            elif lower[column][column] > tolerance:
+                lower[row][column] = residual / lower[column][column]
+            elif abs(residual) > tolerance:
+                return False
+    return True
+
+
 class UncertaintyCreate(BaseModel):
     assessment_code: str = Field(min_length=3, max_length=80)
     method_validation_id: int
@@ -96,6 +117,9 @@ class UncertaintyCreate(BaseModel):
                 welch_satterthwaite_denominator += contribution ** 4 / degrees_of_freedom
 
         source_names = set(components_by_source)
+        ordered_sources = sorted(source_names)
+        correlation_matrix = [[1.0 if i == j else 0.0 for j in range(len(ordered_sources))] for i in range(len(ordered_sources))]
+        source_positions = {source: index for index, source in enumerate(ordered_sources)}
         for source, component in components_by_source.items():
             for other_source, rho in component["correlations"].items():
                 other_source = str(other_source).strip()
@@ -105,8 +129,13 @@ class UncertaintyCreate(BaseModel):
                 reverse = other_correlations.get(source)
                 if reverse is None or abs(float(reverse) - float(rho)) > 1e-9:
                     raise ValueError("Component correlations must be declared symmetrically with matching coefficients")
+                i, j = source_positions[source], source_positions[other_source]
+                correlation_matrix[i][j] = float(rho)
+                correlation_matrix[j][i] = float(rho)
                 if source < other_source:
                     variance_sum += 2 * float(rho) * component["contribution"] * components_by_source[other_source]["contribution"]
+        if correlated_components and not _correlation_matrix_is_positive_semidefinite(correlation_matrix):
+            raise ValueError("Correlation matrix must be positive semidefinite")
         if variance_sum < -1e-12:
             raise ValueError("Correlation matrix produces a negative combined variance")
         variance_sum = max(0.0, variance_sum)
