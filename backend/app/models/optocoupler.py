@@ -185,6 +185,19 @@ class LaboratoryOptocouplerReportDelivery(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class LaboratoryOptocouplerReportArtifact(Base):
+    """Exact immutable PDF bytes issued with a customer report delivery."""
+    __tablename__ = "laboratory_optocoupler_report_artifacts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    delivery_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_report_deliveries.id", ondelete="RESTRICT"), unique=True, index=True)
+    report_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_reports.id", ondelete="RESTRICT"), index=True)
+    snapshot_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    pdf_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    pdf_content: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class LaboratoryOptocouplerDataCorrection(Base):
     """Immutable proposed correction to a published customer-sample measurement."""
     __tablename__ = "laboratory_optocoupler_data_corrections"
@@ -443,6 +456,10 @@ for _test_evidence_model in (ICOptocouplerTestRecord, LaboratoryOptocouplerTestR
     event.listen(_test_evidence_model, "before_delete", _block_test_record_mutation)
 
 event.listen(ICOptocouplerReport, "before_delete", _block_opto_history_delete)
+
+
+event.listen(LaboratoryOptocouplerReportArtifact, "before_update", _block_opto_history_mutation)
+event.listen(LaboratoryOptocouplerReportArtifact, "before_delete", _block_opto_history_delete)
 
 
 for _immutable_opto_model in (
