@@ -44,7 +44,7 @@ async def list_actions(_:Annotated[User,Depends(require_permission("laboratory.m
 
 @router.post("/{action_id}/update",response_model=ManagementReviewActionView)
 async def update_action(action_id:int,payload:ManagementReviewActionUpdate,actor:Annotated[User,Depends(require_permission("laboratory.management_review.manage"))],db:Annotated[AsyncSession,Depends(get_db)]):
-    item=await db.get(ManagementReviewAction,action_id)
+    item=await db.scalar(_locked_management_review_action_query(action_id))
     if item is None: raise HTTPException(404,"Action not found")
     if item.status in {"completed","cancelled"}: raise HTTPException(409,"Closed actions cannot be overwritten")
     if actor.id!=item.owner_id and not any("*" in (r.permissions or []) for r in actor.roles): raise HTTPException(403,"Only the assigned owner or system administrator may update this action")
