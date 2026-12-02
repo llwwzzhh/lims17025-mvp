@@ -327,7 +327,9 @@ async def assign_complaint(
     actor: Annotated[User, Depends(require_permission("laboratory.complaints.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    item = await db.get(LaboratoryComplaint, complaint_id)
+    item = await db.scalar(select(LaboratoryComplaint).where(
+        LaboratoryComplaint.id == complaint_id
+    ).with_for_update())
     if item is None:
         raise HTTPException(404, "Complaint not found")
     if item.status != "received":
@@ -353,7 +355,9 @@ async def submit_complaint_investigation(
     actor: Annotated[User, Depends(require_permission("laboratory.complaints.investigate"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    item = await db.get(LaboratoryComplaint, complaint_id)
+    item = await db.scalar(select(LaboratoryComplaint).where(
+        LaboratoryComplaint.id == complaint_id
+    ).with_for_update())
     if item is None:
         raise HTTPException(404, "Complaint not found")
     _check_investigation_assignment(status=item.status, created_by=item.created_by, assigned_to=item.assigned_to, actor_id=actor.id)
@@ -374,7 +378,9 @@ async def review_complaint_response(
     actor: Annotated[User, Depends(require_permission("laboratory.complaints.review"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    item = await db.get(LaboratoryComplaint, complaint_id)
+    item = await db.scalar(select(LaboratoryComplaint).where(
+        LaboratoryComplaint.id == complaint_id
+    ).with_for_update())
     if item is None:
         raise HTTPException(404, "Complaint not found")
     _check_response_review(status=item.status, created_by=item.created_by, assigned_to=item.assigned_to, actor_id=actor.id)
@@ -396,7 +402,9 @@ async def send_complaint_response(
     actor: Annotated[User, Depends(require_permission("laboratory.complaints.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    item = await db.get(LaboratoryComplaint, complaint_id)
+    item = await db.scalar(select(LaboratoryComplaint).where(
+        LaboratoryComplaint.id == complaint_id
+    ).with_for_update())
     if item is None:
         raise HTTPException(404, "Complaint not found")
     _check_response_dispatch(status=item.status)
@@ -419,7 +427,9 @@ async def close_complaint(
     actor: Annotated[User, Depends(require_permission("laboratory.complaints.close"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    item = await db.get(LaboratoryComplaint, complaint_id)
+    item = await db.scalar(select(LaboratoryComplaint).where(
+        LaboratoryComplaint.id == complaint_id
+    ).with_for_update())
     if item is None:
         raise HTTPException(404, "Complaint not found")
     _check_complaint_closure(status=item.status, created_by=item.created_by, assigned_to=item.assigned_to, reviewed_by=item.response_reviewed_by, sent_by=item.response_sent_by, actor_id=actor.id)
@@ -462,7 +472,9 @@ async def reopen_complaint(
     actor: Annotated[User, Depends(require_permission("laboratory.complaints.reopen"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    item = await db.get(LaboratoryComplaint, complaint_id)
+    item = await db.scalar(select(LaboratoryComplaint).where(
+        LaboratoryComplaint.id == complaint_id
+    ).with_for_update())
     if item is None:
         raise HTTPException(404, "Complaint not found")
     _check_complaint_reopen(
@@ -519,7 +531,9 @@ async def link_complaint_nonconformity(
     actor: Annotated[User, Depends(require_permission("laboratory.complaints.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    complaint = await db.get(LaboratoryComplaint, complaint_id)
+    complaint = await db.scalar(select(LaboratoryComplaint).where(
+        LaboratoryComplaint.id == complaint_id
+    ).with_for_update())
     if complaint is None:
         raise HTTPException(404, "Complaint not found")
     if complaint.status == "closed":
