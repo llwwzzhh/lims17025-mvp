@@ -35,6 +35,14 @@ def _locked_failure_case_query(case_id: int):
     return select(ICFailureAnalysisCase).where(ICFailureAnalysisCase.id == case_id).with_for_update()
 
 
+def _locked_failure_lot_query(lot_id: int):
+    return select(ICLot).where(ICLot.id == lot_id).with_for_update()
+
+
+def _locked_failure_test_run_query(run_id: int):
+    return select(ICTestRun).where(ICTestRun.id == run_id).with_for_update()
+
+
 def _locked_quality_report_query(report_model: Any, report_id: int):
     """Serialize review, approval and revision decisions for a report."""
     return select(report_model).where(report_model.id == report_id).with_for_update()
@@ -877,11 +885,11 @@ async def create_failure_case(payload: FailureCaseCreate, actor: Annotated[User,
     if product is None:
         raise HTTPException(404, "IC product not found")
     if payload.lot_id is not None:
-        lot = await db.get(ICLot, payload.lot_id)
+        lot = await db.scalar(_locked_failure_lot_query(payload.lot_id))
         if lot is None or lot.product_id != product.id:
             raise HTTPException(422, "Failure case lot does not belong to product")
     if payload.source_test_run_id is not None:
-        run = await db.get(ICTestRun, payload.source_test_run_id)
+        run = await db.scalar(_locked_failure_test_run_query(payload.source_test_run_id))
         if run is None or (payload.lot_id is not None and run.lot_id != payload.lot_id):
             raise HTTPException(422, "Source test run does not match failure case lot")
     item = ICFailureAnalysisCase(**payload.model_dump(), created_by=actor.id, status="open")
