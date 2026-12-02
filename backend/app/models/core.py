@@ -335,6 +335,34 @@ class EquipmentCalibrationReportRestriction(Base):
     release_evidence: Mapped[str | None] = mapped_column(String(1000))
 
 
+class EquipmentCalibrationReportRestrictionNotice(Base):
+    """Evidence of customer notification and acknowledgement for a report restriction."""
+    __tablename__ = "equipment_calibration_report_restriction_notices"
+    __table_args__ = (
+        Index("ix_cal_report_restriction_notice_restriction", "restriction_id", "sent_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    restriction_id: Mapped[int] = mapped_column(
+        ForeignKey("equipment_calibration_report_restrictions.id", ondelete="RESTRICT"), index=True
+    )
+    original_delivery_id: Mapped[int] = mapped_column(
+        ForeignKey("laboratory_opto_report_deliveries.id", ondelete="RESTRICT"), index=True
+    )
+    channel: Mapped[str] = mapped_column(String(20))
+    recipient_name: Mapped[str] = mapped_column(String(200))
+    recipient_email: Mapped[str | None] = mapped_column(String(320))
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    evidence_reference: Mapped[str] = mapped_column(String(1000))
+    notes: Mapped[str | None] = mapped_column(String(2000))
+    recorded_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    acknowledged_by_name: Mapped[str | None] = mapped_column(String(200))
+    acknowledgement_reference: Mapped[str | None] = mapped_column(String(1000))
+    acknowledgement_recorded_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+
+
 class EquipmentCalibrationImpactNonconformity(Base):
     """Traceable link between a calibration impact assessment and an NCR."""
     __tablename__ = "equipment_calibration_impact_nonconformities"
