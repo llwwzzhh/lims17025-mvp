@@ -7,34 +7,29 @@ down_revision = "0105_complaint_link_restrict_delete"
 branch_labels = None
 depends_on = None
 
-NAMING_CONVENTION = {"fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s"}
 
-
-def _replace_user_foreign_keys(*, ondelete: str) -> None:
+def _replace_user_foreign_keys(*, ondelete: str | None) -> None:
+    table = "personnel_authorizations"
     inspector = sa.inspect(op.get_bind())
-    if "personnel_authorizations" not in inspector.get_table_names():
+    if table not in inspector.get_table_names():
         raise RuntimeError("personnel_authorizations table is missing")
     existing = [
-        fk for fk in inspector.get_foreign_keys("personnel_authorizations")
+        fk for fk in inspector.get_foreign_keys(table)
         if fk.get("referred_table") == "users"
         and fk.get("constrained_columns") in (["user_id"], ["authorized_by"])
     ]
-    with op.batch_alter_table(
-        "personnel_authorizations",
-        recreate="always",
-        naming_convention=NAMING_CONVENTION,
-    ) as batch:
-        for fk in existing:
-            if fk.get("name"):
-                batch.drop_constraint(fk["name"], type_="foreignkey")
-        batch.create_foreign_key(
-            "fk_personnel_authorizations_user_id_users",
-            "users", ["user_id"], ["id"], ondelete=ondelete,
-        )
-        batch.create_foreign_key(
-            "fk_personnel_authorizations_authorized_by_users",
-            "users", ["authorized_by"], ["id"], ondelete=ondelete,
-        )
+    expected_columns = {"user_id", "authorized_by"}
+    existing_columns = {fk["constrained_columns"][0] for fk in existing}
+    if existing_columns == expected_columns and all(
+        (fk.get("options") or {}).get("ondelete") == ondelete for fk in existing
+    ):
+        return
+    for fk in existing:
+        if not fk.get("name"):
+            raise RuntimeError("personnel authorization foreign key has no discoverable name")
+        op.drop_constraint(fk["name"], table, type_="foreignkey")
+    op.create_foreign_key(None, table, "users", ["user_id"], ["id"], ondelete=ondelete)
+    op.create_foreign_key(None, table, "users", ["authorized_by"], ["id"], ondelete=ondelete)
 
 
 def upgrade() -> None:
