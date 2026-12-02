@@ -62,3 +62,55 @@ def test_failure_analysis_review_rejects_author_creator_and_owner(actor_id):
     with pytest.raises(HTTPException) as exc:
         _validate_failure_analysis_reviewer(actor_id=actor_id, author_id=10, nc_creator_id=11, nc_owner_id=12)
     assert exc.value.status_code == 403
+
+
+from types import SimpleNamespace
+from app.api.quality import _validate_failure_analysis_acceptance_gate
+
+
+def _fa_event(event_id, event_type, *, source_event_id=None, decision=None, created_at=None):
+    return SimpleNamespace(
+        id=event_id,
+        event_type=event_type,
+        created_at=created_at or datetime(2026, 1, event_id, tzinfo=timezone.utc),
+        details={"source_event_id": source_event_id, "decision": decision},
+    )
+
+
+from datetime import datetime, timezone
+
+
+def test_failure_analysis_gate_preserves_legacy_nc_without_structured_analysis():
+    _validate_failure_analysis_acceptance_gate([])
+
+
+def test_failure_analysis_gate_rejects_unreviewed_submission():
+    submitted = _fa_event(1, "structured_failure_analysis_submitted")
+    with pytest.raises(HTTPException) as exc:
+        _validate_failure_analysis_acceptance_gate([submitted])
+    assert exc.value.status_code == 409
+
+
+@pytest.mark.parametrize("decision", ["rejected", "needs_more_evidence"])
+def test_failure_analysis_gate_rejects_nonaccepted_decision(decision):
+    submitted = _fa_event(1, "structured_failure_analysis_submitted")
+    review = _fa_event(2, "structured_failure_analysis_reviewed", source_event_id=1, decision=decision)
+    with pytest.raises(HTTPException) as exc:
+        _validate_failure_analysis_acceptance_gate([submitted, review])
+    assert exc.value.status_code == 409
+
+
+def test_failure_analysis_gate_accepts_latest_submission_only_when_linked_review_accepted():
+    old = _fa_event(1, "structured_failure_analysis_submitted")
+    latest = _fa_event(2, "structured_failure_analysis_submitted")
+    old_review = _fa_event(3, "structured_failure_analysis_reviewed", source_event_id=1, decision="accepted")
+    latest_review = _fa_event(4, "structured_failure_analysis_reviewed", source_event_id=2, decision="accepted")
+    _validate_failure_analysis_acceptance_gate([old, latest, old_review, latest_review])
+
+
+def test_failure_analysis_gate_does_not_accept_review_linked_to_different_submission():
+    submitted = _fa_event(1, "structured_failure_analysis_submitted")
+    unrelated_review = _fa_event(2, "structured_failure_analysis_reviewed", source_event_id=99, decision="accepted")
+    with pytest.raises(HTTPException) as exc:
+        _validate_failure_analysis_acceptance_gate([submitted, unrelated_review])
+    assert exc.value.status_code == 409
