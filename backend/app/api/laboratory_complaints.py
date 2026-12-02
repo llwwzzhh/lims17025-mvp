@@ -436,10 +436,12 @@ async def close_complaint(
     linked_ncs = list((await db.scalars(select(Nonconformity).join(
         LaboratoryComplaintNonconformity,
         LaboratoryComplaintNonconformity.nonconformity_id == Nonconformity.id,
-    ).where(LaboratoryComplaintNonconformity.complaint_id == item.id))).all())
+    ).where(LaboratoryComplaintNonconformity.complaint_id == item.id).with_for_update())).all())
     _check_linked_nonconformities_closed([nc.status for nc in linked_ncs])
     if item.laboratory_report_id is not None:
-        linked_report = await db.get(LaboratoryOptocouplerReport, item.laboratory_report_id)
+        linked_report = await db.scalar(select(LaboratoryOptocouplerReport).where(
+            LaboratoryOptocouplerReport.id == item.laboratory_report_id
+        ).with_for_update())
         if linked_report is None:
             raise HTTPException(409, "Linked optocoupler report is missing; complaint closure is blocked")
         if linked_report.status == "superseded":
