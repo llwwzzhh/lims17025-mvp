@@ -1,4 +1,5 @@
 from datetime import datetime
+from math import isfinite
 from pydantic import BaseModel,ConfigDict,Field,model_validator
 class EnvironmentalLimitCreate(BaseModel):
  limit_code:str=Field(min_length=3,max_length=80)
@@ -13,6 +14,7 @@ class EnvironmentalLimitCreate(BaseModel):
  @model_validator(mode="after")
  def validate_bounds(self):
   if self.minimum_value is None and self.maximum_value is None:raise ValueError("At least one environmental limit bound is required")
+  if any(value is not None and not isfinite(value) for value in (self.minimum_value,self.maximum_value)):raise ValueError("Environmental limit values must be finite numbers")
   if self.minimum_value is not None and self.maximum_value is not None and self.minimum_value>=self.maximum_value:raise ValueError("Minimum must be below maximum")
   if self.effective_from.tzinfo is None or (self.effective_until and self.effective_until.tzinfo is None):raise ValueError("Effective dates must include timezone")
   if self.effective_until and self.effective_until<=self.effective_from:raise ValueError("Effective end must be after start")
@@ -26,6 +28,7 @@ class EnvironmentalReadingCreate(BaseModel):
  @model_validator(mode="after")
  def aware(self):
   if self.measured_at.tzinfo is None:raise ValueError("Measurement timestamp must include timezone")
+  if not isfinite(self.measured_value):raise ValueError("Measured value must be a finite number")
   return self
 class EnvironmentalLimitReview(BaseModel):
  status:str=Field(pattern="^(approved|rejected)$")
