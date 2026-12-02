@@ -18,7 +18,7 @@ class ICOptocouplerSpecification(Base):
     __table_args__ = (UniqueConstraint("product_id", "specification_revision", name="uq_ic_opto_product_spec_revision"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    product_id: Mapped[int] = mapped_column(ForeignKey("ic_products.id", ondelete="RESTRICT"), index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("ic_products.id"), index=True)
     channel_count: Mapped[int | None] = mapped_column(Integer)
     output_topology: Mapped[str | None] = mapped_column(String(40))
     isolation_voltage_vrms: Mapped[float | None] = mapped_column(Float)
@@ -57,8 +57,8 @@ class ICOptocouplerSpecification(Base):
 class ICOptocouplerTestRecord(Base):
     __tablename__ = "ic_optocoupler_test_records"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    product_id: Mapped[int] = mapped_column(ForeignKey("ic_products.id", ondelete="RESTRICT"), index=True)
-    lot_id: Mapped[int] = mapped_column(ForeignKey("ic_lots.id", ondelete="RESTRICT"), index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("ic_products.id"), index=True)
+    lot_id: Mapped[int] = mapped_column(ForeignKey("ic_lots.id"), index=True)
     unit_identifier: Mapped[str] = mapped_column(String(120), index=True)
     parameter_code: Mapped[str] = mapped_column(String(60), index=True)
     measured_value: Mapped[float] = mapped_column(Float)
@@ -119,8 +119,8 @@ class LaboratoryOptocouplerTestRecord(Base):
     __tablename__ = "laboratory_optocoupler_test_records"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    sample_id: Mapped[int] = mapped_column(ForeignKey("samples.id", ondelete="RESTRICT"), index=True)
-    product_id: Mapped[int] = mapped_column(ForeignKey("ic_products.id", ondelete="RESTRICT"), index=True)
+    sample_id: Mapped[int] = mapped_column(ForeignKey("samples.id"), index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("ic_products.id"), index=True)
     unit_identifier: Mapped[str] = mapped_column(String(120), index=True)
     parameter_code: Mapped[str] = mapped_column(String(60), index=True)
     measured_value: Mapped[float] = mapped_column(Float)
@@ -313,8 +313,8 @@ class LaboratoryOptocouplerImportBatch(Base):
     template_snapshot: Mapped[dict] = mapped_column(MutableDict.as_mutable(JSON), default=dict, nullable=False)
     retest_of_record_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_optocoupler_test_records.id", ondelete="RESTRICT"), nullable=True, index=True)
     retest_reason: Mapped[str | None] = mapped_column(String(1000))
-    sample_id: Mapped[int] = mapped_column(ForeignKey("samples.id", ondelete="RESTRICT"), index=True)
-    product_id: Mapped[int] = mapped_column(ForeignKey("ic_products.id", ondelete="RESTRICT"), index=True)
+    sample_id: Mapped[int] = mapped_column(ForeignKey("samples.id"), index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("ic_products.id"), index=True)
     equipment_id: Mapped[int] = mapped_column(ForeignKey("equipment.id"))
     method_document_id: Mapped[int] = mapped_column(ForeignKey("controlled_documents.id"))
     method_version: Mapped[str] = mapped_column(String(40))
