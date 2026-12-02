@@ -55,6 +55,20 @@ def _locked_quality_method_query(document_id: int):
     ).with_for_update()
 
 
+def _locked_nonconformity_query(nc_id: int):
+    return select(Nonconformity).where(Nonconformity.id == nc_id).with_for_update()
+
+
+def _locked_capa_action_query(action_id: int):
+    return select(CAPAAction).where(CAPAAction.id == action_id).with_for_update()
+
+
+def _locked_nonconformity_evidence_query(evidence_id: int):
+    return select(NonconformityEvidence).where(
+        NonconformityEvidence.id == evidence_id
+    ).with_for_update()
+
+
 def _normalize_capa_datetime(value: datetime) -> datetime:
     """Normalize database and request timestamps to aware UTC for safe comparisons."""
     if value.tzinfo is None:
@@ -667,7 +681,7 @@ def _check_capa_verification(*, status_value: str, proposed_by: int, owner_id: i
 
 @router.post("/nonconformities/{nc_id}/capa-actions", response_model=CAPAActionView, status_code=201)
 async def create_capa_action(nc_id: int, payload: CAPAActionCreate, actor: Annotated[User, Depends(require_permission("nonconformities.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    nc = await db.get(Nonconformity, nc_id)
+    nc = await db.scalar(_locked_nonconformity_query(nc_id))
     if nc is None:
         raise HTTPException(404, "Nonconformity not found")
     if nc.status == "closed":
@@ -953,12 +967,12 @@ async def link_capa_evidence(
     actor: Annotated[User, Depends(require_permission("nonconformities.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    action = await db.get(CAPAAction, action_id)
+    action = await db.scalar(_locked_capa_action_query(action_id))
     if action is None:
         raise HTTPException(404, "CAPA action not found")
     if action.status not in {"approved", "implemented"}:
         raise HTTPException(409, "Evidence can only be linked to an approved or implemented CAPA action")
-    evidence = await db.get(NonconformityEvidence, payload.evidence_id)
+    evidence = await db.scalar(_locked_nonconformity_evidence_query(payload.evidence_id))
     if evidence is None:
         raise HTTPException(404, "Nonconformity evidence not found")
     _validate_capa_evidence_scope(action_nonconformity_id=action.nonconformity_id, evidence_nonconformity_id=evidence.nonconformity_id)
