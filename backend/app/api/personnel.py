@@ -25,7 +25,7 @@ async def require_current_authorization(db: AsyncSession, *, user_id: int, test_
             PersonnelAuthorization.method_code == method_code,
             PersonnelAuthorization.status == "active",
             PersonnelAuthorization.valid_from <= now,
-        ).order_by(PersonnelAuthorization.valid_from.desc())
+        ).order_by(PersonnelAuthorization.valid_from.desc()).with_for_update()
     )
     for authorization in rows:
         valid_until = authorization.valid_until
@@ -38,7 +38,7 @@ async def require_current_authorization(db: AsyncSession, *, user_id: int, test_
             PersonnelCompetenceAssessment.user_id == user_id,
             PersonnelCompetenceAssessment.test_type == test_type,
             PersonnelCompetenceAssessment.method_code == method_code,
-        ).order_by(PersonnelCompetenceAssessment.assessed_at.desc(), PersonnelCompetenceAssessment.id.desc()).limit(1))
+        ).order_by(PersonnelCompetenceAssessment.assessed_at.desc(), PersonnelCompetenceAssessment.id.desc()).limit(1).with_for_update())
         if latest_assessment is None or latest_assessment.outcome != "competent":
             continue
         assessed_at = latest_assessment.assessed_at
@@ -60,7 +60,7 @@ async def create_authorization(
     actor: Annotated[User, Depends(require_permission("personnel.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    target = await db.get(User, payload.user_id)
+    target = await db.get(User, payload.user_id, with_for_update=True)
     if target is None:
         raise HTTPException(404, "User not found")
     if not target.is_active:
@@ -111,7 +111,7 @@ async def revoke_authorization(
     actor: Annotated[User, Depends(require_permission("personnel.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    item = await db.get(PersonnelAuthorization, authorization_id)
+    item = await db.get(PersonnelAuthorization, authorization_id, with_for_update=True)
     if item is None:
         raise HTTPException(404, "Authorization not found")
     if item.status != "active":
