@@ -153,3 +153,34 @@ def test_correlation_coefficient_outside_range_is_rejected():
     payload["budget_components"][0]["correlations"] = {"repeatability": 1.2}
     with pytest.raises(ValidationError, match="between -1 and 1"):
         UncertaintyCreate(**payload)
+
+
+
+def test_non_positive_semidefinite_correlation_matrix_is_rejected():
+    payload = valid_payload()
+    payload["budget_components"] = [
+        {"source": "a", "distribution": "normal", "sensitivity_coefficient": 1, "standard_uncertainty": 1,
+         "correlations": {"b": 0.9, "c": 0.9}},
+        {"source": "b", "distribution": "normal", "sensitivity_coefficient": 1, "standard_uncertainty": 1,
+         "correlations": {"a": 0.9, "c": -0.9}},
+        {"source": "c", "distribution": "normal", "sensitivity_coefficient": 1, "standard_uncertainty": 1,
+         "correlations": {"a": 0.9, "b": -0.9}},
+    ]
+    payload["combined_standard_uncertainty"] = (4.8) ** 0.5
+    payload["expanded_uncertainty"] = payload["combined_standard_uncertainty"] * payload["coverage_factor"]
+    with pytest.raises(ValidationError, match="positive semidefinite"):
+        UncertaintyCreate(**payload)
+
+
+def test_positive_semidefinite_singular_correlation_matrix_is_accepted():
+    payload = valid_payload()
+    payload["budget_components"] = [
+        {"source": "a", "distribution": "normal", "sensitivity_coefficient": 1, "standard_uncertainty": 1,
+         "correlations": {"b": 1.0}},
+        {"source": "b", "distribution": "normal", "sensitivity_coefficient": 1, "standard_uncertainty": 1,
+         "correlations": {"a": 1.0}},
+    ]
+    payload["combined_standard_uncertainty"] = 2.0
+    payload["expanded_uncertainty"] = 4.0
+    assessment = UncertaintyCreate(**payload)
+    assert assessment.combined_standard_uncertainty == pytest.approx(2.0)
