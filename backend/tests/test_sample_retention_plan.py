@@ -47,3 +47,24 @@ class SampleRetentionDatabaseConstraintTests(unittest.TestCase):
         self.assertTrue(index.unique)
         self.assertEqual(len(index.expressions), 3)
         self.assertIn("coalesce", str(index.expressions[1]).lower())
+
+
+    def test_only_one_active_and_draft_plan_per_target(self):
+        indexes = {
+            item.name: item
+            for item in SampleRetentionPlan.__table__.indexes
+        }
+        for name, status in (
+            ("uq_sample_retention_plan_active_target", "active"),
+            ("uq_sample_retention_plan_draft_target", "draft"),
+        ):
+            index = indexes[name]
+            self.assertTrue(index.unique)
+            self.assertEqual(
+                str(index.dialect_options["sqlite"]["where"]),
+                f"status = '{status}'",
+            )
+            self.assertEqual(
+                str(index.dialect_options["postgresql"]["where"]),
+                f"status = '{status}'",
+            )
