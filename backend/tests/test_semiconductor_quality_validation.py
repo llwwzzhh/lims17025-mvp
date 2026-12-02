@@ -22,6 +22,9 @@ from app.api.semiconductor_quality import (
     _locked_failure_case_query,
     _locked_failure_lot_query,
     _locked_failure_test_run_query,
+    _locked_controlled_method_query,
+    _locked_package_report_lot_query,
+    _locked_package_report_inspections_query,
     _locked_quality_report_query,
     _locked_reliability_study_query,
     ReliabilityReportCreate,
@@ -33,6 +36,23 @@ from app.api.semiconductor_quality import (
 
 
 class SemiconductorQualityValidationTests(unittest.TestCase):
+    def test_electrical_and_package_report_sources_are_locked(self):
+        method_sql = str(_locked_controlled_method_query(91).compile(
+            dialect=postgresql.dialect()
+        )).upper()
+        lot_sql = str(_locked_package_report_lot_query(92).compile(
+            dialect=postgresql.dialect()
+        )).upper()
+        inspection_sql = str(_locked_package_report_inspections_query(92).compile(
+            dialect=postgresql.dialect()
+        )).upper()
+        self.assertIn("FOR UPDATE", method_sql)
+        self.assertIn("CONTROLLED_DOCUMENTS", method_sql)
+        self.assertIn("FOR UPDATE", lot_sql)
+        self.assertIn("IC_LOTS", lot_sql)
+        self.assertIn("FOR UPDATE", inspection_sql)
+        self.assertIn("IC_PACKAGE_INSPECTIONS", inspection_sql)
+
     def test_fa_case_creation_locks_lot_and_source_test_run(self):
         lot_sql = str(_locked_failure_lot_query(71).compile(
             dialect=postgresql.dialect()
