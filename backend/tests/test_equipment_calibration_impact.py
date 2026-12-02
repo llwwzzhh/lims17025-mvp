@@ -6,6 +6,8 @@ from sqlalchemy.dialects import sqlite
 
 from fastapi import HTTPException
 
+from app.models.core import EquipmentCalibrationImpactAssessment
+
 from app.api.equipment import (
     _calibration_impact_query,
     _reports_referencing_test_records,
@@ -157,3 +159,14 @@ class EquipmentCalibrationImpactQueryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class EquipmentCalibrationImpactDatabaseConstraintTests(unittest.TestCase):
+    def test_one_assessment_per_calibration_is_database_enforced(self):
+        unique_columns = {
+            tuple(column.name for column in constraint.columns)
+            for constraint in EquipmentCalibrationImpactAssessment.__table__.constraints
+            if constraint.__class__.__name__ == "UniqueConstraint"
+        }
+        self.assertIn(("calibration_id",), unique_columns)
