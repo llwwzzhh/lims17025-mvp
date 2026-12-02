@@ -48,8 +48,13 @@ class UncertaintyCreate(BaseModel):
                 "Combined standard uncertainty must equal the root-sum-square of "
                 "sensitivity coefficient × standard uncertainty for all budget components"
             )
-        if self.expanded_uncertainty + 1e-12 < self.combined_standard_uncertainty * self.coverage_factor:
-            raise ValueError("Expanded uncertainty must not be below combined standard uncertainty × coverage factor")
+        expected_expanded = self.combined_standard_uncertainty * self.coverage_factor
+        expanded_tolerance = max(1e-12, expected_expanded * 1e-6)
+        if abs(self.expanded_uncertainty - expected_expanded) > expanded_tolerance:
+            raise ValueError(
+                "Expanded uncertainty must equal combined standard uncertainty × coverage factor "
+                "within the documented numerical tolerance"
+            )
         return self
 
 
