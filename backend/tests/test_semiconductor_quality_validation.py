@@ -20,6 +20,8 @@ from app.api.semiconductor_quality import (
     _ALLOWED_FA_UPLOADS,
     _safe_attachment_name,
     _locked_failure_case_query,
+    _locked_failure_lot_query,
+    _locked_failure_test_run_query,
     _locked_quality_report_query,
     _locked_reliability_study_query,
     ReliabilityReportCreate,
@@ -31,6 +33,18 @@ from app.api.semiconductor_quality import (
 
 
 class SemiconductorQualityValidationTests(unittest.TestCase):
+    def test_fa_case_creation_locks_lot_and_source_test_run(self):
+        lot_sql = str(_locked_failure_lot_query(71).compile(
+            dialect=postgresql.dialect()
+        )).upper()
+        run_sql = str(_locked_failure_test_run_query(82).compile(
+            dialect=postgresql.dialect()
+        )).upper()
+        self.assertIn("FOR UPDATE", lot_sql)
+        self.assertIn("IC_LOTS", lot_sql)
+        self.assertIn("FOR UPDATE", run_sql)
+        self.assertIn("IC_TEST_RUNS", run_sql)
+
     def test_package_inspection_requires_trimmed_method_and_inspection_fields(self):
         payload = PackageInspectionCreate(
             product_id=1, lot_id=2, profile_id=9, unit_identifier="  U001  ",
