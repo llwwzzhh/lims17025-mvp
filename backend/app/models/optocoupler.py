@@ -361,9 +361,20 @@ def _block_import_batch_delete(mapper, connection, target):
 event.listen(LaboratoryOptocouplerImportBatch, "before_update", _guard_import_batch_update)
 event.listen(LaboratoryOptocouplerImportBatch, "before_delete", _block_import_batch_delete)
 
+def _guard_ic_opto_report_update(mapper, connection, target):
+    allowed = {"status", "technical_reviewed_by", "technical_reviewed_at", "approved_by", "approved_at"}
+    changed = {attribute.key for attribute in inspect(target).attrs if attribute.history.has_changes()}
+    forbidden = changed - allowed
+    if forbidden:
+        raise ValueError("ICOptocouplerReport snapshot is immutable; cannot change: " + ", ".join(sorted(forbidden)))
+
+
+event.listen(ICOptocouplerReport, "before_update", _guard_ic_opto_report_update)
+event.listen(ICOptocouplerReport, "before_delete", _block_opto_history_delete)
+
+
 for _immutable_opto_model in (
     ICOptocouplerRetest,
-    ICOptocouplerReport,
     LaboratoryOptocouplerReportDelivery,
     LaboratoryOptocouplerReportNotice,
     LaboratoryOptocouplerRetest,
