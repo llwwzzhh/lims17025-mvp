@@ -19,7 +19,7 @@ class QualityWorkflowConcurrencyTests(unittest.TestCase):
         self.assertIn("FOR UPDATE", task_sql)
         self.assertIn("TEST_TASKS", task_sql)
         self.assertIn("FOR UPDATE", raw_sql)
-        self.assertIn("RAW_DATA", raw_sql)
+        self.assertIn("RAW_DATA_RECORDS", raw_sql)
 
     def test_report_and_report_series_queries_use_row_locks(self):
         report_sql = str(_locked_report_query(21).compile(dialect=postgresql.dialect())).upper()
