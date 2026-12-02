@@ -278,6 +278,33 @@ def _validate_report_restriction_release(
         raise HTTPException(403, "Restriction release must be independent of its author and approver")
 
 
+
+def _validate_restriction_notice_recording(
+    *, status: str, report_matches: bool, channel: str, recipient_email: str | None,
+    sent_at: datetime, now: datetime, expires_at: datetime | None,
+) -> None:
+    if status != "active":
+        raise HTTPException(409, "Customer notices can only be recorded for an approved active restriction")
+    if expires_at is not None and _as_utc(expires_at) <= _as_utc(now):
+        raise HTTPException(409, "An expired report restriction cannot receive a new customer notice")
+    if not report_matches:
+        raise HTTPException(422, "Notice must reference an original delivery of this exact report")
+    if _as_utc(sent_at) > _as_utc(now):
+        raise HTTPException(422, "Notice sent time cannot be in the future")
+    if channel == "email" and not recipient_email:
+        raise HTTPException(422, "The original recipient has no email address; use portal or physical notice evidence")
+
+
+def _validate_restriction_notice_acknowledgement(
+    *, already_acknowledged: bool, sent_at: datetime, acknowledged_at: datetime, now: datetime,
+) -> None:
+    if already_acknowledged:
+        raise HTTPException(409, "Customer acknowledgement has already been recorded")
+    acknowledged = _as_utc(acknowledged_at)
+    if acknowledged > _as_utc(now) or acknowledged < _as_utc(sent_at):
+        raise HTTPException(422, "Acknowledgement time must be between notice delivery and now")
+
+
 def _validate_calibration_retest_review(
     *, status: str, creator_id: int, assignee_id: int, result_recorder_id: int, actor_id: int, verdict: str,
 ) -> None:
@@ -1222,16 +1249,12 @@ async def record_calibration_report_restriction_notice(
     restriction = await db.get(EquipmentCalibrationReportRestriction, restriction_id)
     if restriction is None:
         raise HTTPException(404, "Report restriction not found")
-    if restriction.status != "active":
-        raise HTTPException(409, "Customer notices can only be recorded for an approved active restriction")
     delivery = await db.get(LaboratoryOptocouplerReportDelivery, payload.original_delivery_id)
-    if delivery is None or delivery.report_id != restriction.report_id:
-        raise HTTPException(422, "Notice must reference an original delivery of this exact report")
-    sent_at = _as_utc(payload.sent_at)
-    if sent_at > datetime.now(timezone.utc):
-        raise HTTPException(422, "Notice sent time cannot be in the future")
-    if payload.channel == "email" and not delivery.recipient_email:
-        raise HTTPException(422, "The original recipient has no email address; use portal or physical notice evidence")
+    _validate_restriction_notice_recording(
+        status=restriction.status, report_matches=delivery is not None and delivery.report_id == restriction.report_id,
+        channel=payload.channel, recipient_email=delivery.recipient_email if delivery else None,
+        sent_at=payload.sent_at, now=datetime.now(timezone.utc), expires_at=restriction.expires_at,
+    )
     item = EquipmentCalibrationReportRestrictionNotice(
         restriction_id=restriction.id, original_delivery_id=delivery.id,
         channel=payload.channel, recipient_name=delivery.recipient_name,
@@ -1263,11 +1286,10 @@ async def acknowledge_calibration_report_restriction_notice(
     item = await db.get(EquipmentCalibrationReportRestrictionNotice, notice_id)
     if item is None:
         raise HTTPException(404, "Restriction notice not found")
-    if item.acknowledged_at is not None:
-        raise HTTPException(409, "Customer acknowledgement has already been recorded")
-    acknowledged_at = _as_utc(payload.acknowledged_at)
-    if acknowledged_at > datetime.now(timezone.utc) or acknowledged_at < _as_utc(item.sent_at):
-        raise HTTPException(422, "Acknowledgement time must be between notice delivery and now")
+    _validate_restriction_notice_acknowledgement(
+        already_acknowledged=item.acknowledged_at is not None, sent_at=item.sent_at,
+        acknowledged_at=payload.acknowledged_at, now=datetime.now(timezone.utc),
+    )
     item.acknowledged_at = payload.acknowledged_at
     item.acknowledged_by_name = payload.acknowledged_by_name
     item.acknowledgement_reference = payload.acknowledgement_reference
