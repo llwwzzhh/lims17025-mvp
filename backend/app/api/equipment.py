@@ -608,6 +608,20 @@ def _calibration_impact_query(*, equipment_id: int, start_at: datetime | None, e
     return query.order_by(LaboratoryOptocouplerTestRecord.measured_at, LaboratoryOptocouplerTestRecord.id)
 
 
+def _locked_calibration_impact_query(*, equipment_id: int, start_at: datetime | None, end_at: datetime):
+    """Lock original test observations while freezing the calibration impact candidate set."""
+    return _calibration_impact_query(
+        equipment_id=equipment_id, start_at=start_at, end_at=end_at
+    ).with_for_update()
+
+
+def _locked_calibration_impact_reports_query(sample_ids: set[int]):
+    return select(LaboratoryOptocouplerReport).where(
+        LaboratoryOptocouplerReport.sample_id.in_(sample_ids),
+        LaboratoryOptocouplerReport.status.in_(["approved", "superseded"]),
+    ).order_by(LaboratoryOptocouplerReport.id).with_for_update()
+
+
 @router.get("/{equipment_id}/calibration-impact/{calibration_id}")
 async def calibration_impact_assessment_candidates(
     equipment_id: int,
@@ -801,20 +815,17 @@ async def create_calibration_impact_assessment(
         .limit(1)
         .with_for_update()
     )
-    rows = (await db.execute(_calibration_impact_query(
+    rows = (await db.execute(_locked_calibration_impact_query(
         equipment_id=equipment_id,
         start_at=previous_pass.calibrated_at if previous_pass else None,
         end_at=calibration.calibrated_at,
-    ).with_for_update())).all()
+    ))).all()
     test_record_ids = sorted({row.LaboratoryOptocouplerTestRecord.id for row in rows})
     sample_ids = {row.LaboratoryOptocouplerTestRecord.sample_id for row in rows}
     report_ids = []
     if sample_ids and test_record_ids:
         reports = list((await db.scalars(
-            select(LaboratoryOptocouplerReport).where(
-                LaboratoryOptocouplerReport.sample_id.in_(sample_ids),
-                LaboratoryOptocouplerReport.status.in_(["approved", "superseded"]),
-            ).order_by(LaboratoryOptocouplerReport.id).with_for_update()
+            _locked_calibration_impact_reports_query(sample_ids)
         )).all())
         report_ids = sorted(
             item["report_id"]
