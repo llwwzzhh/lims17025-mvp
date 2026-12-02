@@ -5,6 +5,9 @@ from app.models.identity import AuditLog
 from app.models.quality import CAPADueDateExtension, CAPAEvidenceLink, DataCorrection, NonconformityEvent, NonconformityEvidence, RawDataRecord, WorkflowReview, _block_append_only_delete, _block_append_only_update, _block_capa_extension_mutation
 from app.models.identity import _block_audit_log_delete, _block_audit_log_mutation
 from app.models.semiconductor_quality import ICReliabilityObservation, ICFailureAnalysisEvidence, ICFailureAnalysisAttachment
+from app.models.environmental_conditions import EnvironmentalConditionReading, _block_environment_reading_mutation, _block_environment_reading_delete
+from app.models.management_review_actions import ManagementReviewActionEvent, _block_management_review_action_event_mutation, _block_management_review_action_event_delete
+from app.models.audit_finding_links import AuditFindingNonconformityLink, _block_audit_finding_link_mutation, _block_audit_finding_link_delete
 
 
 class AppendOnlyModelGuardTests(unittest.TestCase):
@@ -640,3 +643,40 @@ class CalibrationRestrictionNoticeUniquenessTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class AdditionalQualityHistoryProtectionTests(unittest.TestCase):
+    def test_environmental_condition_readings_are_append_only(self):
+        item = EnvironmentalConditionReading()
+        with self.assertRaisesRegex(ValueError, "append-only"):
+            _block_environment_reading_mutation(None, None, item)
+        with self.assertRaisesRegex(ValueError, "append-only"):
+            _block_environment_reading_delete(None, None, item)
+
+    def test_management_review_action_events_are_append_only(self):
+        item = ManagementReviewActionEvent()
+        with self.assertRaisesRegex(ValueError, "append-only"):
+            _block_management_review_action_event_mutation(None, None, item)
+        with self.assertRaisesRegex(ValueError, "append-only"):
+            _block_management_review_action_event_delete(None, None, item)
+
+    def test_audit_finding_nonconformity_links_are_append_only(self):
+        item = AuditFindingNonconformityLink()
+        with self.assertRaisesRegex(ValueError, "append-only"):
+            _block_audit_finding_link_mutation(None, None, item)
+        with self.assertRaisesRegex(ValueError, "append-only"):
+            _block_audit_finding_link_delete(None, None, item)
+
+    def test_quality_history_source_foreign_keys_restrict_deletion(self):
+        checks = (
+            (EnvironmentalConditionReading, "limit_id"),
+            (ManagementReviewActionEvent, "action_id"),
+            (AuditFindingNonconformityLink, "audit_id"),
+            (AuditFindingNonconformityLink, "nonconformity_id"),
+        )
+        for model, column_name in checks:
+            with self.subTest(model=model.__name__, column=column_name):
+                foreign_key = next(
+                    fk for fk in model.__table__.foreign_keys
+                    if fk.parent.name == column_name
+                )
+                self.assertEqual(foreign_key.ondelete, "RESTRICT")
