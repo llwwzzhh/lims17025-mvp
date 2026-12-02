@@ -471,5 +471,40 @@ class SampleAndCalibrationWorkflowProtectionTests(unittest.TestCase):
                     _block_sample_workflow_delete(None, None, model())
 
 
+
+    def test_sample_and_calibration_workflow_source_foreign_keys_restrict_delete(self):
+        from app.models.core import (
+            SampleAliquot, SampleRetentionPlan, SampleDisposition,
+            EquipmentCalibrationImpactAssessment, EquipmentCalibrationImpactReportAction,
+            EquipmentCalibrationReportRestriction, EquipmentCalibrationReportRestrictionNotice,
+            EquipmentCalibrationImpactNonconformity,
+        )
+        checks = (
+            (SampleAliquot, "sample_id"),
+            (SampleAliquot, "preparation_method_document_id"),
+            (SampleRetentionPlan, "sample_id"),
+            (SampleRetentionPlan, "aliquot_id"),
+            (SampleDisposition, "sample_id"),
+            (SampleDisposition, "aliquot_id"),
+            (EquipmentCalibrationImpactAssessment, "equipment_id"),
+            (EquipmentCalibrationImpactAssessment, "calibration_id"),
+            (EquipmentCalibrationImpactReportAction, "assessment_id"),
+            (EquipmentCalibrationImpactReportAction, "report_id"),
+            (EquipmentCalibrationImpactReportAction, "replacement_report_id"),
+            (EquipmentCalibrationReportRestriction, "report_action_id"),
+            (EquipmentCalibrationReportRestriction, "report_id"),
+            (EquipmentCalibrationReportRestrictionNotice, "restriction_id"),
+            (EquipmentCalibrationReportRestrictionNotice, "original_delivery_id"),
+            (EquipmentCalibrationImpactNonconformity, "assessment_id"),
+            (EquipmentCalibrationImpactNonconformity, "nonconformity_id"),
+        )
+        for model, column_name in checks:
+            with self.subTest(model=model.__name__, column=column_name):
+                foreign_key = next(
+                    fk for fk in model.__table__.foreign_keys
+                    if fk.parent.name == column_name
+                )
+                self.assertEqual(foreign_key.ondelete, "RESTRICT")
+
 if __name__ == "__main__":
     unittest.main()
