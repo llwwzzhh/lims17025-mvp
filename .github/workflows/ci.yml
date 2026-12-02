@@ -41,7 +41,8 @@ jobs:
         env:
           DATABASE_URL: postgresql+asyncpg://lims:ci-password@localhost:5432/lims
           JWT_SECRET: ci-only-secret-not-for-production
-        run: pytest -q
+          PYTHONPATH: .
+        run: python -m pytest -q
       - name: Apply database migrations
         working-directory: backend
         env:
