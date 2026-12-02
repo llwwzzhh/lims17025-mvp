@@ -272,7 +272,8 @@ class SemiconductorEvidenceProtectionTests(unittest.TestCase):
         for model in (ICOptocouplerReport, LaboratoryOptocouplerReport, ICReliabilityReport):
             with self.subTest(model=model.__name__):
                 item = model()
-                set_committed_value(item, "content", {"results": {"value": 1}})
+                item.content = {"results": {"value": 1}}
+                set_committed_value(item, "content", item.content)
                 item.content["results"]["value"] = 2
                 self.assertTrue(inspect(item).attrs.content.history.has_changes())
 
@@ -283,12 +284,14 @@ class SemiconductorEvidenceProtectionTests(unittest.TestCase):
         from app.models.semiconductor_quality import ICReliabilityObservation
 
         batch = LaboratoryOptocouplerImportBatch()
-        set_committed_value(batch, "template_snapshot", {"columns": [{"mapping": {"value": "V"}}]})
+        batch.template_snapshot = {"columns": [{"mapping": {"value": "V"}}]}
+        set_committed_value(batch, "template_snapshot", batch.template_snapshot)
         batch.template_snapshot["columns"][0]["mapping"]["value"] = "tampered"
         self.assertTrue(inspect(batch).attrs.template_snapshot.history.has_changes())
 
         observation = ICReliabilityObservation()
-        set_committed_value(observation, "measurements", {"electrical": [{"value": 1.0}]})
+        observation.measurements = {"electrical": [{"value": 1.0}]}
+        set_committed_value(observation, "measurements", observation.measurements)
         observation.measurements["electrical"][0]["value"] = 2.0
         self.assertTrue(inspect(observation).attrs.measurements.history.has_changes())
 
@@ -299,7 +302,8 @@ class SemiconductorEvidenceProtectionTests(unittest.TestCase):
             _guard_import_batch_update,
         )
         batch = LaboratoryOptocouplerImportBatch()
-        set_committed_value(batch, "template_snapshot", {"mapping": {"voltage": "V"}})
+        batch.template_snapshot = {"mapping": {"voltage": "V"}}
+        set_committed_value(batch, "template_snapshot", batch.template_snapshot)
         batch.template_snapshot["mapping"]["voltage"] = "changed"
         with self.assertRaisesRegex(ValueError, "source evidence is immutable"):
             _guard_import_batch_update(None, None, batch)
