@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import DateTime, Float, ForeignKey, Integer, JSON, String, Text, UniqueConstraint, event, inspect
 from sqlalchemy.orm import Mapped, mapped_column
-from sqlalchemy.ext.mutable import MutableDict, MutableList
+from app.models.mutable_json import NestedMutableDict, NestedMutableList
 
 from app.models.base import Base
 
@@ -22,9 +22,9 @@ class ICReliabilityStudy(Base):
     test_standard: Mapped[str] = mapped_column(String(120))
     test_type: Mapped[str] = mapped_column(String(60), index=True)
     sample_quantity: Mapped[int] = mapped_column(Integer)
-    stress_conditions: Mapped[dict] = mapped_column(MutableDict.as_mutable(JSON), default=dict, nullable=False)
+    stress_conditions: Mapped[dict] = mapped_column(NestedMutableDict.as_mutable(JSON), default=dict, nullable=False)
     planned_duration_hours: Mapped[float] = mapped_column(Float)
-    planned_observation_hours: Mapped[list] = mapped_column(MutableList.as_mutable(JSON), default=list, nullable=False)
+    planned_observation_hours: Mapped[list] = mapped_column(NestedMutableList.as_mutable(JSON), default=list, nullable=False)
     status: Mapped[str] = mapped_column(String(30), default="planned", index=True)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
