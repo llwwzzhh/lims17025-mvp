@@ -39,6 +39,13 @@ from app.models.semiconductor import ICProduct
 
 router = APIRouter(prefix="/api/laboratory/optocoupler-tests/imports", tags=["independent laboratory test-system file imports"])
 
+
+def _locked_import_batch_query(batch_id: int):
+    """Serialize confirmation of a single immutable source-file import batch."""
+    return select(LaboratoryOptocouplerImportBatch).where(
+        LaboratoryOptocouplerImportBatch.id == batch_id
+    ).with_for_update()
+
 MAX_FILE_SIZE = 20 * 1024 * 1024
 MAX_ROWS = 5000
 ALLOWED_FORMATS = {".csv", ".xlsx", ".xls"}
@@ -694,9 +701,7 @@ async def commit_import_batch(
     actor: Annotated[User, Depends(require_permission("laboratory.opto_tests.execute"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    batch = await db.scalar(select(LaboratoryOptocouplerImportBatch).where(
-        LaboratoryOptocouplerImportBatch.id == batch_id
-    ).with_for_update())
+    batch = await db.scalar(_locked_import_batch_query(batch_id))
     if batch is None:
         raise HTTPException(404, "导入批次不存在")
     if batch.status != "previewed":
