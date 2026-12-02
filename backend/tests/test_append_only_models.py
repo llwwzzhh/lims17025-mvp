@@ -2,7 +2,7 @@ import unittest
 
 from app.models.core import DocumentVersion, SampleEvent, EquipmentCalibration, EquipmentCheck, EquipmentMaintenance, _block_sample_event_delete, _block_sample_event_update, _block_equipment_evidence_update, _block_equipment_evidence_delete
 from app.models.identity import AuditLog
-from app.models.quality import CAPADueDateExtension, CAPAEvidenceLink, DataCorrection, NonconformityEvent, NonconformityEvidence, RawDataRecord, WorkflowReview, _block_append_only_delete, _block_append_only_update, _block_capa_extension_mutation
+from app.models.quality import CAPADueDateExtension, CAPAEvidenceLink, DataCorrection, NonconformityEvent, NonconformityEvidence, RawDataRecord, Report, WorkflowReview, _block_append_only_delete, _block_append_only_update, _block_capa_extension_mutation, _protect_report_snapshot_update
 from app.models.identity import _block_audit_log_delete, _block_audit_log_mutation
 from app.models.semiconductor_quality import ICReliabilityObservation, ICFailureAnalysisEvidence, ICFailureAnalysisAttachment
 from app.models.environmental_conditions import EnvironmentalConditionReading, _block_environment_reading_mutation, _block_environment_reading_delete
@@ -22,6 +22,27 @@ class AppendOnlyModelGuardTests(unittest.TestCase):
         for item in (RawDataRecord(), DataCorrection()):
             with self.assertRaisesRegex(ValueError, "append-only"):
                 _block_append_only_update(None, None, item)
+
+    def test_generic_report_snapshot_is_immutable_after_creation(self):
+        from datetime import datetime, timezone
+
+        report = Report(status="draft", approved_by=None, approved_at=None, content={"source_snapshot": {"task": {"id": 1}}})
+        report.status = "approved"
+        report.approved_by = 99
+        report.approved_at = datetime.now(timezone.utc)
+        _protect_report_snapshot_update(None, None, report)
+
+        report.content = {"source_snapshot": {"task": {"id": 2}}}
+        with self.assertRaisesRegex(ValueError, "immutable"):
+            _protect_report_snapshot_update(None, None, report)
+
+    def test_generic_report_codes_are_unique_per_revision(self):
+        constraints = {
+            tuple(column.name for column in constraint.columns)
+            for constraint in Report.__table__.constraints
+            if constraint.__class__.__name__ == "UniqueConstraint"
+        }
+        self.assertIn(("report_code", "version"), constraints)
 
     def test_nonconformity_event_updates_and_deletes_are_rejected(self):
         item = NonconformityEvent()
