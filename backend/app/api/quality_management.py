@@ -38,7 +38,7 @@ async def list_internal_audits(_: Annotated[User, Depends(require_permission("la
 
 @router.post("/internal-audits/{audit_id}/complete", response_model=AuditView)
 async def complete_internal_audit(audit_id: int, payload: AuditComplete, actor: Annotated[User, Depends(require_permission("laboratory.audit.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    item = await db.get(InternalAudit, audit_id)
+    item = await db.get(InternalAudit, audit_id, with_for_update=True)
     if item is None:
         raise HTTPException(404, "Internal audit not found")
     if item.status != "planned":
@@ -63,7 +63,7 @@ async def complete_internal_audit(audit_id: int, payload: AuditComplete, actor: 
 
 @router.post("/internal-audits/{audit_id}/approve", response_model=AuditView)
 async def approve_internal_audit(audit_id: int, actor: Annotated[User, Depends(require_permission("laboratory.audit.approve"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    item = await db.get(InternalAudit, audit_id)
+    item = await db.get(InternalAudit, audit_id, with_for_update=True)
     if item is None:
         raise HTTPException(404, "Internal audit not found")
     if item.status != "completed":
@@ -103,7 +103,7 @@ async def list_management_reviews(_: Annotated[User, Depends(require_permission(
 
 @router.post("/management-reviews/{review_id}/approve", response_model=ManagementReviewView)
 async def approve_management_review(review_id: int, actor: Annotated[User, Depends(require_permission("laboratory.management_review.approve"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    item = await db.get(ManagementReview, review_id)
+    item = await db.get(ManagementReview, review_id, with_for_update=True)
     if item is None:
         raise HTTPException(404, "Management review not found")
     if item.status != "draft":
