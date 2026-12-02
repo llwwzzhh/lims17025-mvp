@@ -573,6 +573,16 @@ def check_replacement_delivery(*, report_status: str, supersedes_report_id: int 
         raise HTTPException(422, "Only a revised report can replace a predecessor delivery")
 
 
+def check_report_recall(*, status: str, created_by: int, technical_reviewer_id: int | None,
+                       approver_id: int | None, actor_id: int, reason: str) -> None:
+    if status not in {"approved", "superseded"}:
+        raise HTTPException(409, "Only an issued report can be recalled")
+    if actor_id in {created_by, technical_reviewer_id, approver_id}:
+        raise HTTPException(403, "The report author, technical reviewer and approver cannot recall this report")
+    if len(reason.strip()) < 10:
+        raise HTTPException(422, "A specific report recall reason is required")
+
+
 def check_notice_contact(*, channel: str, recipient_email: str | None) -> None:
     if channel == "email" and not (recipient_email or "").strip():
         raise HTTPException(422, "An email address must be present on the original delivery before an email recall notice can be recorded")
@@ -728,10 +738,11 @@ async def recall_report(
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     report = await _report_or_404(db, report_id)
-    if report.status not in {"approved", "superseded"}:
-        raise HTTPException(409, "Only an issued report can be recalled")
-    if actor.id in {report.created_by, report.technical_reviewed_by, report.approved_by}:
-        raise HTTPException(403, "The report author, technical reviewer and approver cannot recall this report")
+    check_report_recall(
+        status=report.status, created_by=report.created_by,
+        technical_reviewer_id=report.technical_reviewed_by,
+        approver_id=report.approved_by, actor_id=actor.id, reason=payload.reason,
+    )
     report.status = "recalled"
     report.recall_reason = payload.reason
     await write_audit(
