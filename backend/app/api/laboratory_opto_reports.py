@@ -626,11 +626,17 @@ async def record_report_delivery(
     actor: Annotated[User, Depends(require_permission("reports.deliver"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    report = await _report_or_404(db, report_id)
+    report = await db.scalar(select(LaboratoryOptocouplerReport).where(
+        LaboratoryOptocouplerReport.id == report_id
+    ).with_for_update())
+    if report is None:
+        raise HTTPException(404, "Optocoupler laboratory report not found")
     await _assert_report_not_restricted(db, report.id)
     if payload.channel == "email" and not payload.recipient_email:
         raise HTTPException(422, "An email address is required for email delivery")
-    old_delivery = await db.get(LaboratoryOptocouplerReportDelivery, payload.replaces_delivery_id) if payload.replaces_delivery_id else None
+    old_delivery = await db.get(
+        LaboratoryOptocouplerReportDelivery, payload.replaces_delivery_id, with_for_update=True
+    ) if payload.replaces_delivery_id else None
     existing_replacement = False
     if old_delivery is not None:
         existing_replacement = await db.scalar(select(LaboratoryOptocouplerReportDelivery.id).where(
@@ -724,8 +730,8 @@ class ReportSupersessionNoticeCreate(BaseModel):
     @classmethod
     def valid_notice_type(cls, value: str) -> str:
         value = value.strip().lower()
-        if value not in {"superseded", "recalled"}:
-            raise ValueError("Notice type must be superseded or recalled")
+        if value != "superseded":
+            raise ValueError("Supersession endpoint only accepts notice_type='superseded'; use the recall-notices endpoint for recalls")
         return value
 
     @field_validator("channel")
@@ -752,7 +758,11 @@ async def recall_report(
     actor: Annotated[User, Depends(require_permission("reports.approve"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    report = await _report_or_404(db, report_id)
+    report = await db.scalar(select(LaboratoryOptocouplerReport).where(
+        LaboratoryOptocouplerReport.id == report_id
+    ).with_for_update())
+    if report is None:
+        raise HTTPException(404, "Optocoupler laboratory report not found")
     check_report_recall(
         status=report.status, created_by=report.created_by,
         technical_reviewer_id=report.technical_reviewed_by,
@@ -777,7 +787,11 @@ async def record_report_recall_notice(
     actor: Annotated[User, Depends(require_permission("reports.deliver"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    report = await _report_or_404(db, report_id)
+    report = await db.scalar(select(LaboratoryOptocouplerReport).where(
+        LaboratoryOptocouplerReport.id == report_id
+    ).with_for_update())
+    if report is None:
+        raise HTTPException(404, "Optocoupler laboratory report not found")
     if report.status != "recalled":
         raise HTTPException(409, "Recall the report through the controlled recall workflow before notifying recipients")
     delivery = await db.get(LaboratoryOptocouplerReportDelivery, payload.original_delivery_id)
@@ -818,9 +832,19 @@ async def record_report_supersession_notice(
     actor: Annotated[User, Depends(require_permission("reports.deliver"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    original = await _report_or_404(db, report_id)
-    replacement = await _report_or_404(db, payload.replacement_report_id)
-    original_delivery = await db.get(LaboratoryOptocouplerReportDelivery, payload.original_delivery_id)
+    original = await db.scalar(select(LaboratoryOptocouplerReport).where(
+        LaboratoryOptocouplerReport.id == report_id
+    ).with_for_update())
+    if original is None:
+        raise HTTPException(404, "Optocoupler laboratory report not found")
+    replacement = await db.scalar(select(LaboratoryOptocouplerReport).where(
+        LaboratoryOptocouplerReport.id == payload.replacement_report_id
+    ).with_for_update())
+    if replacement is None:
+        raise HTTPException(404, "Optocoupler laboratory report not found")
+    original_delivery = await db.get(
+        LaboratoryOptocouplerReportDelivery, payload.original_delivery_id, with_for_update=True
+    )
     replacement_delivery = None
     existing = None
     if original_delivery is not None:
