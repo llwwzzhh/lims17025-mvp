@@ -6,6 +6,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import write_audit
@@ -301,7 +302,13 @@ async def create_complaint(
     db.add(item)
     await db.flush()
     await _event(db, item, actor.id, "received", "", "Complaint registered")
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        # The unique complaint-code constraint is the final arbiter when two
+        # operators register the same code concurrently.
+        raise HTTPException(409, "Complaint code already exists") from exc
     await db.refresh(item)
     return item
 
@@ -540,7 +547,9 @@ async def link_complaint_nonconformity(
         raise HTTPException(404, "Complaint not found")
     if complaint.status == "closed":
         raise HTTPException(409, "Closed complaints cannot be linked to additional nonconformities")
-    nc = await db.get(Nonconformity, payload.nonconformity_id)
+    nc = await db.scalar(select(Nonconformity).where(
+        Nonconformity.id == payload.nonconformity_id
+    ).with_for_update())
     if nc is None:
         raise HTTPException(404, "Nonconformity not found")
     _check_nonconformity_sample_consistency(complaint_sample_id=complaint.sample_id, nonconformity_sample_id=nc.sample_id)
