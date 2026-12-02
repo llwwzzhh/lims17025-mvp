@@ -22,7 +22,7 @@ from app.models.identity import AuditLog, Role, User
 from app.models.quality import CAPAAction, DataCorrection, Nonconformity, NonconformityEvent, NonconformityEvidence, CAPADueDateExtension, CAPAEvidenceLink, CAPAReminder, RawDataRecord, Report, SystemValidationRecord, WorkflowReview
 from app.models.laboratory_reliability import LaboratoryReliabilityObservationCorrection
 from app.schemas_quality import (
-    AuditView, CAPAActionApproval, CAPAActionCreate, CAPAActionImplementation, CAPAActionVerification, CAPAActionView, CAPADueDateExtensionCreate, CAPADueDateExtensionReview, CAPADueDateExtensionView, CAPAEvidenceLinkCreate, CAPAEvidenceLinkView, CAPAReminderView, CAPAEscalationReviewCreate, DataCorrectionCreate, DataCorrectionView, NonconformityCreate,
+    AuditView, CAPAActionApproval, CAPAActionCreate, CAPAActionImplementation, CAPAActionVerification, CAPAActionView, CAPADueDateExtensionCreate, CAPADueDateExtensionReview, CAPADueDateExtensionView, CAPAEvidenceLinkCreate, CAPAEvidenceLinkView, CAPAReminderView, CAPAEscalationReviewCreate, FailureAnalysisRecordCreate, FailureAnalysisReviewCreate, DataCorrectionCreate, DataCorrectionView, NonconformityCreate,
     NonconformityEffectivenessVerification, NonconformityReopen, NonconformityUpdate, NonconformityView, RawDataCreate, RawDataView,
     ReportCreate, ReportRevisionCreate, ReportView, ReviewCreate, ReviewView, NonconformityEventView,
     ValidationCreate, ValidationView,
@@ -412,6 +412,84 @@ async def list_nonconformity_events(nc_id: int, _: Annotated[User, Depends(requi
     return list((await db.scalars(
         select(NonconformityEvent).where(NonconformityEvent.nonconformity_id == nc_id).order_by(NonconformityEvent.created_at, NonconformityEvent.id)
     )).all())
+
+
+
+@router.post("/nonconformities/{nc_id}/failure-analysis", status_code=201)
+async def create_structured_failure_analysis(
+    nc_id: int,
+    payload: FailureAnalysisRecordCreate,
+    actor: Annotated[User, Depends(require_permission("nonconformities.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    """Append a structured, attributable FA record without overwriting prior investigation."""
+    nc = await db.scalar(select(Nonconformity).where(Nonconformity.id == nc_id).with_for_update())
+    if nc is None:
+        raise HTTPException(404, "Nonconformity not found")
+    if nc.status == "closed":
+        raise HTTPException(409, "Closed nonconformities are immutable")
+    if not (nc.optocoupler_test_record_id or nc.laboratory_optocoupler_test_record_id or nc.laboratory_reliability_observation_id):
+        raise HTTPException(422, "Structured failure analysis is only enabled for optocoupler laboratory and reliability nonconformities")
+    evidence_ids = sorted(set(payload.evidence_ids))
+    if len(evidence_ids) != len(payload.evidence_ids):
+        raise HTTPException(422, "Duplicate evidence IDs are not allowed")
+    if evidence_ids:
+        evidence = list((await db.scalars(select(NonconformityEvidence).where(
+            NonconformityEvidence.id.in_(evidence_ids),
+            NonconformityEvidence.nonconformity_id == nc.id,
+        ))).all())
+        if len(evidence) != len(evidence_ids):
+            raise HTTPException(422, "Every FA evidence attachment must belong to this nonconformity")
+    details = {
+        "analysis_method": payload.analysis_method,
+        "failure_mode": payload.failure_mode.strip(),
+        "observed_evidence": payload.observed_evidence.strip(),
+        "root_cause_hypothesis": payload.root_cause_hypothesis.strip(),
+        "hypothesis_verification": payload.hypothesis_verification.strip(),
+        "conclusion": payload.conclusion.strip(),
+        "evidence_ids": evidence_ids,
+    }
+    _append_nonconformity_event(db, nonconformity_id=nc.id, event_type="structured_failure_analysis_submitted",
+        actor_id=actor.id, details=details)
+    await write_audit(db, actor_user_id=actor.id, action="nonconformity.failure_analysis.submit",
+        entity_type="nonconformity", entity_id=str(nc.id), details={"analysis_method": payload.analysis_method, "evidence_ids": evidence_ids})
+    await db.commit()
+    return {"nonconformity_id": nc.id, "event_type": "structured_failure_analysis_submitted", "actor_id": actor.id, **details}
+
+
+@router.post("/nonconformities/{nc_id}/failure-analysis/{event_id}/review", status_code=201)
+async def review_structured_failure_analysis(
+    nc_id: int,
+    event_id: int,
+    payload: FailureAnalysisReviewCreate,
+    actor: Annotated[User, Depends(require_permission("nonconformities.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    nc = await db.get(Nonconformity, nc_id)
+    if nc is None:
+        raise HTTPException(404, "Nonconformity not found")
+    source = await db.scalar(select(NonconformityEvent).where(
+        NonconformityEvent.id == event_id,
+        NonconformityEvent.nonconformity_id == nc.id,
+        NonconformityEvent.event_type == "structured_failure_analysis_submitted",
+    ))
+    if source is None:
+        raise HTTPException(404, "Structured failure analysis record not found")
+    if actor.id == source.actor_id:
+        raise HTTPException(403, "Failure analysis review must be performed by someone other than its author")
+    existing = await db.scalar(select(NonconformityEvent.id).where(
+        NonconformityEvent.nonconformity_id == nc.id,
+        NonconformityEvent.event_type == "structured_failure_analysis_reviewed",
+    ).where(NonconformityEvent.details["source_event_id"].as_integer() == event_id).limit(1))
+    if existing is not None:
+        raise HTTPException(409, "This failure analysis record has already been reviewed; submit a new analysis record")
+    details = {"source_event_id": event_id, "decision": payload.decision, "notes": payload.notes.strip()}
+    _append_nonconformity_event(db, nonconformity_id=nc.id, event_type="structured_failure_analysis_reviewed",
+        actor_id=actor.id, details=details)
+    await write_audit(db, actor_user_id=actor.id, action="nonconformity.failure_analysis.review",
+        entity_type="nonconformity", entity_id=str(nc.id), details=details)
+    await db.commit()
+    return {"nonconformity_id": nc.id, "event_type": "structured_failure_analysis_reviewed", "actor_id": actor.id, **details}
 
 
 @router.get("/nonconformities/overdue", response_model=list[NonconformityView])
