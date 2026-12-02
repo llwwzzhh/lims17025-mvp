@@ -803,9 +803,12 @@ def check_replacement_delivery(*, report_status: str, supersedes_report_id: int 
 
 
 def check_report_recall(*, status: str, created_by: int, technical_reviewer_id: int | None,
-                       approver_id: int | None, actor_id: int, reason: str) -> None:
+                       approver_id: int | None, actor_id: int, reason: str,
+                       has_delivery: bool) -> None:
     if status not in {"approved", "superseded"}:
         raise HTTPException(409, "Only an issued report can be recalled")
+    if not has_delivery:
+        raise HTTPException(409, "A report must have a recorded customer delivery before it can be recalled")
     if actor_id in {created_by, technical_reviewer_id, approver_id}:
         raise HTTPException(403, "The report author, technical reviewer and approver cannot recall this report")
     if len(reason.strip()) < 10:
@@ -1012,10 +1015,14 @@ async def recall_report(
     ).with_for_update())
     if report is None:
         raise HTTPException(404, "Optocoupler laboratory report not found")
+    has_delivery = await db.scalar(select(LaboratoryOptocouplerReportDelivery.id).where(
+        LaboratoryOptocouplerReportDelivery.report_id == report.id
+    ).limit(1)) is not None
     check_report_recall(
         status=report.status, created_by=report.created_by,
         technical_reviewer_id=report.technical_reviewed_by,
         approver_id=report.approved_by, actor_id=actor.id, reason=payload.reason,
+        has_delivery=has_delivery,
     )
     report.status = "recalled"
     report.recall_reason = payload.reason
