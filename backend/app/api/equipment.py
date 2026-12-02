@@ -234,6 +234,8 @@ def _validate_report_action_customer_closure(
     replacement_delivery_count: int, customer_notice_count: int,
 ) -> None:
     """Prevent an action from being marked complete before customer-facing controls exist."""
+    if action_type == "no_action":
+        return
     if action_type != "revise":
         raise HTTPException(
             409,
