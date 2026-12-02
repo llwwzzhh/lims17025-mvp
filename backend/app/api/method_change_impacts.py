@@ -69,9 +69,9 @@ async def review_change_impact(assessment_id:int,payload:MethodChangeImpactRevie
  if item is None:raise HTTPException(404,"Method change impact assessment not found")
  if item.status!="pending":raise HTTPException(409,"Only pending method change assessments can be reviewed")
  if actor.id==item.created_by:raise HTTPException(403,"Assessment author cannot independently approve the change impact")
- doc=await db.get(ControlledDocument,item.method_document_id)
+ doc=await db.get(ControlledDocument,item.method_document_id,with_for_update=True)
  if doc is None or doc.status!="active" or doc.current_version!=item.to_version:raise HTTPException(409,"The proposed new method version is no longer the current active version; reassess the change")
- new_version=await db.scalar(select(DocumentVersion).where(DocumentVersion.document_id==doc.id,DocumentVersion.version==item.to_version))
+ new_version=await db.scalar(select(DocumentVersion).where(DocumentVersion.document_id==doc.id,DocumentVersion.version==item.to_version).with_for_update())
  if new_version is None or new_version.status!="approved":raise HTTPException(409,"New method version is no longer approved")
  if payload.disposition=="revalidation_required":
   validation=await db.scalar(select(MethodValidation.id).where(MethodValidation.method_document_id==doc.id,MethodValidation.method_version==item.to_version,MethodValidation.status=="approved"))
