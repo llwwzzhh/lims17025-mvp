@@ -34,3 +34,13 @@ class PersonnelCompetenceSchemaTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_personnel_authorization_user_references_restrict_deletion():
+    from app.models.personnel import PersonnelAuthorization
+    foreign_keys = [
+        constraint for constraint in PersonnelAuthorization.__table__.foreign_key_constraints
+        if constraint.referred_table.name == "users"
+    ]
+    assert {tuple(constraint.column_keys) for constraint in foreign_keys} == {("user_id",), ("authorized_by",)}
+    assert all(constraint.ondelete == "RESTRICT" for constraint in foreign_keys)
