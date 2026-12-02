@@ -21,6 +21,20 @@ from app.models.semiconductor import ICProduct
 router = APIRouter(prefix="/api/laboratory/optocoupler-tests", tags=["independent laboratory optocoupler testing"])
 
 
+def _normalize_trend_window(since: datetime | None, until: datetime | None) -> tuple[datetime | None, datetime | None]:
+    """Normalize API date filters to UTC and reject reversed windows without naive/aware comparison errors."""
+    normalized = []
+    for value in (since, until):
+        if value is not None:
+            normalized.append(value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc))
+        else:
+            normalized.append(None)
+    start, end = normalized
+    if start is not None and end is not None and start > end:
+        raise HTTPException(422, "The trend start time must not be later than the end time")
+    return start, end
+
+
 def _classify_opto_failure(parameter_code: str) -> str:
     """Classify the failed characteristic for trending; it never changes the measured verdict."""
     code = parameter_code.strip().upper().replace("-", "_")
@@ -261,8 +275,7 @@ async def optocoupler_failure_category_trends(
     until: datetime | None = None,
 ):
     """Aggregate failed customer-sample observations by characteristic family and parameter."""
-    if since is not None and until is not None and since > until:
-        raise HTTPException(422, "The trend start time must not be later than the end time")
+    since, until = _normalize_trend_window(since, until)
     query = (
         select(
             LaboratoryOptocouplerTestRecord.failure_category,
@@ -342,8 +355,7 @@ async def optocoupler_repeated_failure_trends(
     """Flag recurring failed characteristics across distinct customer samples for review."""
     if min_samples < 2 or min_samples > 100:
         raise HTTPException(422, "min_samples must be between 2 and 100")
-    if since is not None and until is not None and since > until:
-        raise HTTPException(422, "The trend start time must not be later than the end time")
+    since, until = _normalize_trend_window(since, until)
     allowed_categories = {"optical", "electrical", "insulation", "thermal", "mechanical", "visual", "other"}
     if failure_category is not None and failure_category not in allowed_categories:
         raise HTTPException(422, "Unsupported optocoupler failure category")
