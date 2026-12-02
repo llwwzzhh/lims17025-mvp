@@ -4,6 +4,7 @@ from app.models.core import DocumentVersion, SampleEvent, _block_sample_event_de
 from app.models.identity import AuditLog
 from app.models.quality import CAPADueDateExtension, CAPAEvidenceLink, DataCorrection, NonconformityEvent, NonconformityEvidence, RawDataRecord, WorkflowReview, _block_append_only_delete, _block_append_only_update, _block_capa_extension_mutation
 from app.models.identity import _block_audit_log_delete, _block_audit_log_mutation
+from app.models.semiconductor_quality import ICReliabilityObservation, ICFailureAnalysisEvidence, ICFailureAnalysisAttachment
 
 
 class AppendOnlyModelGuardTests(unittest.TestCase):
@@ -54,6 +55,20 @@ class AppendOnlyModelGuardTests(unittest.TestCase):
             _block_sample_event_update(None, None, item)
         with self.assertRaisesRegex(ValueError, "cannot be deleted"):
             _block_sample_event_delete(None, None, item)
+
+
+    def test_reliability_and_fa_evidence_foreign_keys_restrict_parent_deletion(self):
+        checks = (
+            (ICReliabilityObservation, "study_id", "RESTRICT"),
+            (ICFailureAnalysisEvidence, "case_id", "RESTRICT"),
+            (ICFailureAnalysisAttachment, "case_id", "RESTRICT"),
+        )
+        for model, column_name, expected in checks:
+            foreign_key = next(
+                fk for fk in model.__table__.foreign_keys
+                if fk.parent.name == column_name
+            )
+            self.assertEqual(foreign_key.ondelete, expected)
 
 
     def test_document_version_foreign_key_restricts_parent_deletion(self):
