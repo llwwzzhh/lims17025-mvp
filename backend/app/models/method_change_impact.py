@@ -1,6 +1,6 @@
 """Impact assessment and immutable event history for controlled method revisions."""
 from datetime import datetime,timezone
-from sqlalchemy import DateTime,ForeignKey,Integer,JSON,String,Text,Index
+from sqlalchemy import DateTime,ForeignKey,Integer,JSON,String,Text,Index,event
 from sqlalchemy.orm import Mapped,mapped_column
 from app.models.base import Base
 def utcnow():return datetime.now(timezone.utc)
@@ -34,3 +34,13 @@ class MethodChangeImpactEvent(Base):
  details:Mapped[dict]=mapped_column(JSON,default=dict)
  actor_id:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="RESTRICT"))
  created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=utcnow)
+
+
+def _block_method_change_event_update(mapper, connection, target):
+ raise ValueError("MethodChangeImpactEvent is append-only and cannot be updated")
+
+def _block_method_change_event_delete(mapper, connection, target):
+ raise ValueError("MethodChangeImpactEvent is append-only and cannot be deleted")
+
+event.listen(MethodChangeImpactEvent,"before_update",_block_method_change_event_update)
+event.listen(MethodChangeImpactEvent,"before_delete",_block_method_change_event_delete)
