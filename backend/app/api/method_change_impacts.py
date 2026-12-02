@@ -15,7 +15,7 @@ from app.schemas_method_change_impact import MethodChangeImpactCreate,MethodChan
 router=APIRouter(prefix="/api/method-change-impacts",tags=["controlled method change control"])
 @router.post("",response_model=MethodChangeImpactView,status_code=201)
 async def create_change_impact(payload:MethodChangeImpactCreate,actor:Annotated[User,Depends(require_permission("laboratory.methods.manage"))],db:Annotated[AsyncSession,Depends(get_db)]):
- doc=await db.get(ControlledDocument,payload.method_document_id)
+ doc=await db.scalar(select(ControlledDocument).where(ControlledDocument.id==payload.method_document_id).with_for_update())
  if doc is None or doc.status!="active" or doc.current_version!=payload.to_version:raise HTTPException(409,"New method version must be the current active controlled document version")
  new_version=await db.scalar(select(DocumentVersion).where(DocumentVersion.document_id==doc.id,DocumentVersion.version==payload.to_version))
  if new_version is None or new_version.status!="approved":raise HTTPException(409,"New method document version must be approved")
