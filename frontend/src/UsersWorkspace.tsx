@@ -42,6 +42,8 @@ export default function UsersWorkspace({token,canManage,currentUserId}:{token:st
       <td>{canManage?<button className="secondary" disabled={busy||item.id===currentUserId&&((draftRoles[item.id]??item.roles).join('|')!==item.roles.join('|'))} onClick={()=>void saveUser(item)}>保存变更</button>:'只读'}</td>
     </tr>)}</tbody></table></div>
     {!canManage&&<p className="muted">当前账号仅有用户查看权限，不能创建用户或调整角色。</p>}
+    <h3>系统角色权限矩阵</h3>
+    <div className="table-wrap"><table><thead><tr><th>角色</th><th>角色代码</th><th>授权权限</th></tr></thead><tbody>{roles.map(role=><tr key={role.key}><td>{role.name}</td><td><code>{role.key}</code></td><td><small>{role.permissions.length?role.permissions.join(' · '):'未配置权限'}</small></td></tr>)}</tbody></table></div>
     <p className="muted small">安全限制：不能停用当前登录账号；最后一个有效管理员不能被停用或移除管理员角色。角色定义由系统维护，页面只允许给用户分配现有角色。</p>
   </article>;
 }
