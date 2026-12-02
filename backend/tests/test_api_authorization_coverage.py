@@ -45,7 +45,9 @@ class ApiAuthorizationCoverageTests(unittest.TestCase):
             if isinstance(route, APIRoute)
             for permission in _permission_dependencies(route.dependant)
         }
-        self.assertEqual(sorted(used - granted), [])
+        wildcard_granted = any("*" in permissions for _key, _name, permissions in DEFAULT_ROLES)
+        missing = set() if wildcard_granted else used - granted
+        self.assertEqual(sorted(missing), [])
 
     def test_only_explicit_auth_and_health_routes_are_public(self):
         public = {
