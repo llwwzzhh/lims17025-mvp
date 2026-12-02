@@ -26,7 +26,7 @@ from app.core.security import require_permission
 from app.db import get_db
 from app.models.core import Contract, Customer, Equipment, Sample, ControlledDocument, EquipmentCalibrationReportRestriction
 from app.models.identity import User
-from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerDataCorrection, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerImportBatch, LaboratoryOptocouplerRetest
+from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportArtifact, LaboratoryOptocouplerDataCorrection, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerImportBatch, LaboratoryOptocouplerRetest
 from app.models.laboratory_complaints import LaboratoryComplaint
 from app.models.semiconductor import ICProduct
 
@@ -138,6 +138,26 @@ def _verify_report_snapshot(report: LaboratoryOptocouplerReport) -> str:
     if not stored or not isinstance(stored, str) or not hmac.compare_digest(stored, actual):
         raise HTTPException(409, "Report snapshot integrity verification failed; approval or PDF export is blocked")
     return actual
+
+
+async def _verified_delivery_artifact(
+    db: AsyncSession,
+    delivery: LaboratoryOptocouplerReportDelivery,
+    report: LaboratoryOptocouplerReport,
+) -> LaboratoryOptocouplerReportArtifact:
+    artifact = await db.scalar(select(LaboratoryOptocouplerReportArtifact).where(
+        LaboratoryOptocouplerReportArtifact.delivery_id == delivery.id
+    ).with_for_update())
+    if artifact is None:
+        raise HTTPException(409, "The historical delivery has no retained original PDF artifact")
+    snapshot_digest = _verify_report_snapshot(report)
+    actual_pdf_digest = hashlib.sha256(artifact.pdf_content).hexdigest()
+    if (
+        not hmac.compare_digest(artifact.snapshot_sha256, snapshot_digest)
+        or not hmac.compare_digest(artifact.pdf_sha256, actual_pdf_digest)
+    ):
+        raise HTTPException(409, "The retained delivery PDF failed snapshot or file-integrity verification")
+    return artifact
 
 
 def check_technical_review(*, status: str, created_by: int, actor_id: int) -> None:
@@ -321,9 +341,14 @@ async def export_approved_report_pdf(
         raise HTTPException(404, "Optocoupler laboratory report not found")
     snapshot_digest = _verify_report_snapshot(item)
     await _assert_report_not_restricted(db, item.id)
-    pdf = build_report_pdf(item)
+    latest_delivery = await db.scalar(select(LaboratoryOptocouplerReportDelivery).where(
+        LaboratoryOptocouplerReportDelivery.report_id == item.id
+    ).order_by(LaboratoryOptocouplerReportDelivery.delivered_at.desc(),
+               LaboratoryOptocouplerReportDelivery.id.desc()).limit(1))
+    artifact = await _verified_delivery_artifact(db, latest_delivery, item) if latest_delivery else None
+    pdf = artifact.pdf_content if artifact is not None else build_report_pdf(item)
     pdf_digest = hashlib.sha256(pdf).hexdigest()
-    await write_audit(db, actor_user_id=_.id, action="laboratory.optocoupler_report.pdf.export", entity_type="laboratory_optocoupler_report", entity_id=str(item.id), details={"report_code": item.report_code, "version": item.version, "snapshot_sha256": snapshot_digest, "pdf_sha256": pdf_digest})
+    await write_audit(db, actor_user_id=_.id, action="laboratory.optocoupler_report.pdf.export", entity_type="laboratory_optocoupler_report", entity_id=str(item.id), details={"report_code": item.report_code, "version": item.version, "snapshot_sha256": snapshot_digest, "pdf_sha256": pdf_digest, "delivery_artifact_id": artifact.id if artifact else None})
     await db.commit()
     return Response(
         content=pdf, media_type="application/pdf",
@@ -735,6 +760,9 @@ async def record_report_delivery(
     if report is None:
         raise HTTPException(404, "Optocoupler laboratory report not found")
     await _assert_report_not_restricted(db, report.id)
+    snapshot_digest = _verify_report_snapshot(report)
+    pdf_content = build_report_pdf(report)
+    pdf_digest = hashlib.sha256(pdf_content).hexdigest()
     if payload.channel == "email" and not payload.recipient_email:
         raise HTTPException(422, "An email address is required for email delivery")
     old_delivery = await db.get(
@@ -742,6 +770,12 @@ async def record_report_delivery(
     ) if payload.replaces_delivery_id else None
     existing_replacement = False
     if old_delivery is not None:
+        predecessor_report = await db.scalar(select(LaboratoryOptocouplerReport).where(
+            LaboratoryOptocouplerReport.id == old_delivery.report_id
+        ).with_for_update())
+        if predecessor_report is None:
+            raise HTTPException(409, "The predecessor report for this delivery is missing")
+        await _verified_delivery_artifact(db, old_delivery, predecessor_report)
         existing_replacement = await db.scalar(select(LaboratoryOptocouplerReportDelivery.id).where(
             LaboratoryOptocouplerReportDelivery.replaces_delivery_id == old_delivery.id
         ).limit(1)) is not None
@@ -767,6 +801,13 @@ async def record_report_delivery(
     )
     db.add(item)
     await db.flush()
+    artifact = LaboratoryOptocouplerReportArtifact(
+        delivery_id=item.id, report_id=report.id,
+        snapshot_sha256=snapshot_digest, pdf_sha256=pdf_digest,
+        pdf_content=pdf_content,
+    )
+    db.add(artifact)
+    await db.flush()
     await write_audit(
         db, actor_user_id=actor.id,
         action="laboratory.optocoupler_report.deliver",
@@ -779,6 +820,8 @@ async def record_report_delivery(
             "recipient_email": item.recipient_email,
             "evidence_reference": item.evidence_reference,
             "replaces_delivery_id": item.replaces_delivery_id,
+            "artifact_id": artifact.id, "snapshot_sha256": snapshot_digest,
+            "pdf_sha256": pdf_digest,
         },
     )
     await db.commit()
@@ -897,9 +940,12 @@ async def record_report_recall_notice(
         raise HTTPException(404, "Optocoupler laboratory report not found")
     if report.status != "recalled":
         raise HTTPException(409, "Recall the report through the controlled recall workflow before notifying recipients")
-    delivery = await db.get(LaboratoryOptocouplerReportDelivery, payload.original_delivery_id)
+    delivery = await db.get(
+        LaboratoryOptocouplerReportDelivery, payload.original_delivery_id, with_for_update=True
+    )
     if delivery is None or delivery.report_id != report.id:
         raise HTTPException(422, "The original delivery must belong to this recalled report")
+    artifact = await _verified_delivery_artifact(db, delivery, report)
     existing = await db.scalar(select(LaboratoryOptocouplerReportNotice.id).where(
         LaboratoryOptocouplerReportNotice.original_delivery_id == delivery.id
     ).limit(1))
@@ -921,7 +967,9 @@ async def record_report_recall_notice(
         entity_type="laboratory_optocoupler_report", entity_id=str(report.id),
         details={"original_delivery_id": delivery.id, "notice_id": item.id,
                  "recipient_name": delivery.recipient_name, "channel": item.channel,
-                 "evidence_reference": item.evidence_reference},
+                 "evidence_reference": item.evidence_reference,
+                 "artifact_id": artifact.id, "snapshot_sha256": artifact.snapshot_sha256,
+                 "pdf_sha256": artifact.pdf_sha256},
     )
     await db.commit()
     await db.refresh(item)
@@ -958,7 +1006,11 @@ async def record_report_supersession_notice(
         existing = await db.scalar(select(LaboratoryOptocouplerReportNotice.id).where(
             LaboratoryOptocouplerReportNotice.original_delivery_id == original_delivery.id
         ).limit(1))
-    check_notice_contact(channel=payload.channel, recipient_email=original_delivery.recipient_email if original_delivery else None)
+    if original_delivery is None or replacement_delivery is None:
+        raise HTTPException(409, "Both original and replacement delivery records are required")
+    original_artifact = await _verified_delivery_artifact(db, original_delivery, original)
+    replacement_artifact = await _verified_delivery_artifact(db, replacement_delivery, replacement)
+    check_notice_contact(channel=payload.channel, recipient_email=original_delivery.recipient_email)
     check_supersession_notice(
         original_status=original.status, replacement_status=replacement.status,
         original_report_id=original.id, replacement_predecessor_id=replacement.supersedes_report_id,
@@ -982,7 +1034,11 @@ async def record_report_supersession_notice(
         details={"replacement_report_id": replacement.id, "original_delivery_id": original_delivery.id,
                  "replacement_delivery_id": replacement_delivery.id, "notice_id": item.id,
                  "notice_type": item.notice_type, "recipient_name": item.recipient_name, "channel": item.channel,
-                 "evidence_reference": item.evidence_reference})
+                 "evidence_reference": item.evidence_reference,
+                 "original_pdf_sha256": original_artifact.pdf_sha256,
+                 "replacement_pdf_sha256": replacement_artifact.pdf_sha256,
+                 "original_snapshot_sha256": original_artifact.snapshot_sha256,
+                 "replacement_snapshot_sha256": replacement_artifact.snapshot_sha256})
     await db.commit()
     await db.refresh(item)
     return item
