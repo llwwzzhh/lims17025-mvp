@@ -275,3 +275,31 @@ class SemiconductorEvidenceProtectionTests(unittest.TestCase):
                 set_committed_value(item, "content", {"results": {"value": 1}})
                 item.content["results"]["value"] = 2
                 self.assertTrue(inspect(item).attrs.content.history.has_changes())
+
+    def test_deeply_nested_dict_and_list_mutations_are_tracked(self):
+        from sqlalchemy.orm.attributes import set_committed_value
+        from sqlalchemy import inspect
+        from app.models.optocoupler import LaboratoryOptocouplerImportBatch
+        from app.models.semiconductor_quality import ICReliabilityObservation
+
+        batch = LaboratoryOptocouplerImportBatch()
+        set_committed_value(batch, "template_snapshot", {"columns": [{"mapping": {"value": "V"}}]})
+        batch.template_snapshot["columns"][0]["mapping"]["value"] = "tampered"
+        self.assertTrue(inspect(batch).attrs.template_snapshot.history.has_changes())
+
+        observation = ICReliabilityObservation()
+        set_committed_value(observation, "measurements", {"electrical": [{"value": 1.0}]})
+        observation.measurements["electrical"][0]["value"] = 2.0
+        self.assertTrue(inspect(observation).attrs.measurements.history.has_changes())
+
+    def test_nested_original_import_mapping_mutation_is_rejected_by_guard(self):
+        from sqlalchemy.orm.attributes import set_committed_value
+        from app.models.optocoupler import (
+            LaboratoryOptocouplerImportBatch,
+            _guard_import_batch_update,
+        )
+        batch = LaboratoryOptocouplerImportBatch()
+        set_committed_value(batch, "template_snapshot", {"mapping": {"voltage": "V"}})
+        batch.template_snapshot["mapping"]["voltage"] = "changed"
+        with self.assertRaisesRegex(ValueError, "source evidence is immutable"):
+            _guard_import_batch_update(None, None, batch)
