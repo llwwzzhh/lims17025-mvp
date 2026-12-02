@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, column, event, func, text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, column, event, func, inspect, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -463,6 +463,90 @@ class EquipmentCalibrationImpactReportAction(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     completed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+def _guard_sample_workflow_transition(target, *, allowed_fields, transitions, label):
+    state = inspect(target)
+    changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
+    forbidden = changed - allowed_fields
+    if forbidden:
+        raise ValueError(
+            f"{label} is controlled history; only approved workflow fields may change: "
+            + ", ".join(sorted(forbidden))
+        )
+    status_history = state.attrs.status.history
+    if status_history.has_changes():
+        old_status = status_history.deleted[0] if status_history.deleted else None
+        if (old_status, target.status) not in transitions:
+            raise ValueError(
+                f"{label} has an invalid status transition: {old_status!r} -> {target.status!r}"
+            )
+
+
+def _guard_sample_aliquot_update(mapper, connection, target):
+    _guard_sample_workflow_transition(
+        target,
+        allowed_fields={"status", "approved_by", "approved_at"},
+        transitions={("draft", "available"), ("available", "returned"), ("available", "disposed")},
+        label="SampleAliquot",
+    )
+
+
+def _guard_sample_retention_plan_update(mapper, connection, target):
+    _guard_sample_workflow_transition(
+        target,
+        allowed_fields={"status", "approved_by", "approved_at"},
+        transitions={("draft", "active"), ("active", "superseded")},
+        label="SampleRetentionPlan",
+    )
+
+
+def _guard_sample_disposition_update(mapper, connection, target):
+    _guard_sample_workflow_transition(
+        target,
+        allowed_fields={
+            "status", "approved_by", "approved_at", "completed_by",
+            "completed_at", "completion_evidence",
+        },
+        transitions={("requested", "approved"), ("approved", "completed")},
+        label="SampleDisposition",
+    )
+
+
+def _guard_calibration_impact_assessment_update(mapper, connection, target):
+    _guard_sample_workflow_transition(
+        target,
+        allowed_fields={"status", "disposition", "review_notes", "reviewed_by", "reviewed_at"},
+        transitions={("pending", "reviewed")},
+        label="EquipmentCalibrationImpactAssessment",
+    )
+
+
+def _guard_calibration_impact_report_action_update(mapper, connection, target):
+    _guard_sample_workflow_transition(
+        target,
+        allowed_fields={
+            "status", "evidence_reference", "replacement_report_id",
+            "completed_by", "completed_at",
+        },
+        transitions={("planned", "completed")},
+        label="EquipmentCalibrationImpactReportAction",
+    )
+
+
+def _block_sample_workflow_delete(mapper, connection, target):
+    raise ValueError(f"{type(target).__name__} is controlled history and cannot be deleted")
+
+
+for _sample_workflow_model, _sample_workflow_guard in (
+    (SampleAliquot, _guard_sample_aliquot_update),
+    (SampleRetentionPlan, _guard_sample_retention_plan_update),
+    (SampleDisposition, _guard_sample_disposition_update),
+    (EquipmentCalibrationImpactAssessment, _guard_calibration_impact_assessment_update),
+    (EquipmentCalibrationImpactReportAction, _guard_calibration_impact_report_action_update),
+):
+    event.listen(_sample_workflow_model, "before_update", _sample_workflow_guard)
+    event.listen(_sample_workflow_model, "before_delete", _block_sample_workflow_delete)
 
 
 # Sample custody and lifecycle history is evidence and must remain append-only.
