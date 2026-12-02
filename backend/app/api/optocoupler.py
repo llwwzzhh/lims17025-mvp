@@ -262,7 +262,7 @@ async def get_specification(product_id: int, _: Annotated[User, Depends(require_
 @router.post("/test-records", status_code=201)
 async def record_optocoupler_test(payload: OptocouplerTestCreate, actor: Annotated[User, Depends(require_permission("ic.execute"))], db: Annotated[AsyncSession, Depends(get_db)]):
     product = await db.get(ICProduct, payload.product_id)
-    lot = await db.get(ICLot, payload.lot_id)
+    lot = await db.scalar(select(ICLot).where(ICLot.id == payload.lot_id).with_for_update())
     if product is None or lot is None or lot.product_id != product.id:
         raise HTTPException(422, "Test product and lot must match")
     if lot.status not in {"received", "in_testing", "tested"}:
