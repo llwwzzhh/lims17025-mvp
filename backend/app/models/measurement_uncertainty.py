@@ -16,6 +16,7 @@ class MeasurementUncertaintyAssessment(Base):
  combined_standard_uncertainty:Mapped[float]=mapped_column(Float)
  coverage_factor:Mapped[float]=mapped_column(Float)
  expanded_uncertainty:Mapped[float]=mapped_column(Float)
+ effective_degrees_of_freedom:Mapped[float|None]=mapped_column(Float,nullable=True)
  confidence_level:Mapped[str]=mapped_column(String(40))
  decision_rule:Mapped[str]=mapped_column(Text)
  status:Mapped[str]=mapped_column(String(24),default="draft",index=True)
