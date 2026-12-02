@@ -216,3 +216,20 @@ class OptocouplerSpecificationValidationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OptocouplerConcurrencyLockTests(unittest.TestCase):
+    def test_specification_approval_locks_all_product_revisions(self):
+        from sqlalchemy.dialects import postgresql
+        from app.api.optocoupler import _locked_opto_specifications_query
+        sql = str(_locked_opto_specifications_query(17).compile(dialect=postgresql.dialect())).upper()
+        self.assertIn("FOR UPDATE", sql)
+        self.assertIn("IC_OPTOCOUPLER_SPECIFICATIONS", sql)
+        self.assertIn("ORDER BY", sql)
+
+    def test_report_review_and_approval_share_a_row_lock(self):
+        from sqlalchemy.dialects import postgresql
+        from app.api.optocoupler import _locked_opto_report_query
+        sql = str(_locked_opto_report_query(23).compile(dialect=postgresql.dialect())).upper()
+        self.assertIn("FOR UPDATE", sql)
+        self.assertIn("IC_OPTOCOUPLER_REPORTS", sql)
