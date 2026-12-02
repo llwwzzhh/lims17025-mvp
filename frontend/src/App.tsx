@@ -414,7 +414,7 @@ function App() {
             </div>
           </>}
           </article>
-          <FailureAnalysisWorkspace token={token} nonconformities={ncs} canManage={can('nonconformities.manage')} initialNcId={selectedNcId} />
+          <FailureAnalysisWorkspace token={token} nonconformities={ncs} canManage={can('nonconformities.manage')} initialNcId={selectedNcId} userId={user.id} />
           <article className="panel"><div className="panel-head"><div><h2>原始数据</h2><p>检测记录数量 {rawData.length}</p></div></div><DataTable columns={['记录 ID','任务 ID','类型','记录时间']} rows={rawData.slice(0,8).map(x=>[String(x.id),String(x.task_id),x.record_type,new Date(x.recorded_at).toLocaleString()])} empty="暂无原始数据" /></article>
         </div>}
       </section>
@@ -2267,7 +2267,7 @@ export default App;
 
 type FailureAnalysisEvent = {id:number;nonconformity_id:number;event_type:string;actor_id:number;created_at:string;details:Record<string,unknown>};
 type FailureEvidenceOption = {id:number;original_filename:string;sha256:string;evidence_type:string};
-function FailureAnalysisWorkspace({token,nonconformities,canManage,initialNcId}:{token:string;nonconformities:Nonconformity[];canManage:boolean;initialNcId:string}){
+function FailureAnalysisWorkspace({token,nonconformities,canManage,initialNcId,userId}:{token:string;nonconformities:Nonconformity[];canManage:boolean;initialNcId:string;userId:number}){
   const [ncId,setNcId]=useState(initialNcId);
   const [events,setEvents]=useState<FailureAnalysisEvent[]>([]);
   const [evidence,setEvidence]=useState<FailureEvidenceOption[]>([]);
@@ -2339,7 +2339,7 @@ function FailureAnalysisWorkspace({token,nonconformities,canManage,initialNcId}:
         <p>客观证据：{String(d.observed_evidence??'')}</p><p>根因假设：{String(d.root_cause_hypothesis??'')}</p>
         <p>假设验证：{String(d.hypothesis_verification??'')}</p><p>分析结论：{String(d.conclusion??'')}</p>
         <p>证据附件 ID：{Array.isArray(d.evidence_ids)?d.evidence_ids.join(', '):'无'}</p>
-        {reviewed?<p className="status-chip">已完成审核</p>:canManage&&selected&&x.actor_id!==Number((window as any).__currentUserId??-1)&&<div className="form-grid">
+        {reviewed?<p className="status-chip">已完成审核</p>:canManage&&selected&&x.actor_id!==userId&&<div className="form-grid">
           <label>审核结论<select value={reviewDecision[x.id]??'accepted'} onChange={e=>setReviewDecision({...reviewDecision,[x.id]:e.target.value})}><option value="accepted">接受分析结论</option><option value="rejected">拒绝分析结论</option><option value="needs_more_evidence">要求补充证据</option></select></label>
           <label className="wide">审核依据<textarea rows={2} minLength={10} value={reviewNotes[x.id]??''} onChange={e=>setReviewNotes({...reviewNotes,[x.id]:e.target.value})} placeholder="核对原始证据、方法适用性、根因逻辑及验证充分性"/></label>
           <button className="secondary" disabled={busy} onClick={()=>void review(x.id)}>提交独立审核</button>
