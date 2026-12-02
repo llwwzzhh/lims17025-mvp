@@ -1,5 +1,6 @@
 """Versioned report workflow for customer-submitted optocoupler samples."""
 from datetime import datetime, timezone
+import hashlib
 from io import BytesIO
 import json
 from typing import Annotated, Any
@@ -301,6 +302,43 @@ async def export_approved_report_pdf(
     )
 
 @router.post("", status_code=201)
+def _validate_report_record_provenance(*, record, sample_id: int, product_id: int, method, equipment, import_batch) -> None:
+    """Reject report observations whose source links are absent or inconsistent."""
+    if record.sample_id != sample_id or record.product_id != product_id:
+        raise HTTPException(409, f"Test record #{record.id} does not belong to the report sample and product")
+    if method is None or equipment is None:
+        raise HTTPException(409, f"Test record #{record.id} is missing its controlled method or equipment reference")
+    if not record.method_version or not record.specification_revision:
+        raise HTTPException(409, f"Test record #{record.id} is missing its method or specification revision")
+
+    if import_batch is None:
+        if record.measurement_time_basis != "manual_entry" or record.source_file_row is not None:
+            raise HTTPException(409, f"Test record #{record.id} has incomplete or inconsistent source-file provenance")
+        return
+
+    if import_batch.status != "committed":
+        raise HTTPException(409, f"Import batch #{import_batch.id} has not been committed")
+    expected = (
+        ("sample", import_batch.sample_id, sample_id),
+        ("product", import_batch.product_id, product_id),
+        ("equipment", import_batch.equipment_id, record.equipment_id),
+        ("method document", import_batch.method_document_id, record.method_document_id),
+        ("method version", import_batch.method_version, record.method_version),
+        ("specification revision", import_batch.specification_revision, record.specification_revision),
+    )
+    for label, batch_value, record_value in expected:
+        if batch_value != record_value:
+            raise HTTPException(409, f"Import batch #{import_batch.id} {label} does not match test record #{record.id}")
+    if record.import_batch_id != import_batch.id or not isinstance(record.source_file_row, int) or record.source_file_row < 2:
+        raise HTTPException(409, f"Test record #{record.id} has no valid source-file row reference")
+    raw_file = import_batch.raw_file_data
+    digest = hashlib.sha256(raw_file or b"").hexdigest()
+    if not import_batch.sha256 or digest != import_batch.sha256:
+        raise HTTPException(409, f"Import batch #{import_batch.id} source-file integrity verification failed")
+    if record.measurement_time_basis not in {"source_export", "import_time_fallback"}:
+        raise HTTPException(409, f"Test record #{record.id} has an invalid imported measurement-time basis")
+
+
 async def create_report(
     payload: ReportCreate,
     actor: Annotated[User, Depends(require_permission("reports.create"))],
@@ -339,6 +377,10 @@ async def create_report(
         equipment = await db.get(Equipment, row.equipment_id)
         import_batch = await db.get(LaboratoryOptocouplerImportBatch, row.import_batch_id) if row.import_batch_id else None
         retest_link = await db.scalar(select(LaboratoryOptocouplerRetest).where(LaboratoryOptocouplerRetest.retest_test_record_id == row.id))
+        _validate_report_record_provenance(
+            record=row, sample_id=sample.id, product_id=product.id,
+            method=method, equipment=equipment, import_batch=import_batch,
+        )
         observations.append({
             "record_id": row.id,
             "unit_identifier": row.unit_identifier,
