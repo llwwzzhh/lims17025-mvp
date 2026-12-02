@@ -31,6 +31,30 @@ from app.schemas_quality import (
 router = APIRouter(prefix="/api", tags=["records and quality"])
 
 
+def _locked_task_query(task_id: int):
+    return select(TestTask).where(TestTask.id == task_id).with_for_update()
+
+
+def _locked_raw_data_query(record_id: int):
+    return select(RawDataRecord).where(RawDataRecord.id == record_id).with_for_update()
+
+
+def _locked_report_query(report_id: int):
+    return select(Report).where(Report.id == report_id).with_for_update()
+
+
+def _locked_report_series_query(report_code: str):
+    return select(Report).where(Report.report_code == report_code).order_by(
+        Report.version, Report.id
+    ).with_for_update()
+
+
+def _locked_quality_method_query(document_id: int):
+    return select(ControlledDocument).where(
+        ControlledDocument.id == document_id
+    ).with_for_update()
+
+
 def _normalize_capa_datetime(value: datetime) -> datetime:
     """Normalize database and request timestamps to aware UTC for safe comparisons."""
     if value.tzinfo is None:
@@ -214,17 +238,17 @@ def _append_nonconformity_event(
 
 @router.post("/raw-data", response_model=RawDataView, status_code=201)
 async def record_raw_data(payload: RawDataCreate, actor: Annotated[User, Depends(require_permission("data.record"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    task = await db.get(TestTask, payload.task_id)
+    task = await db.scalar(_locked_task_query(payload.task_id))
     if task is None:
         raise HTTPException(404, "Task not found")
     if task.assigned_to is not None and task.assigned_to != actor.id:
         raise HTTPException(403, "Only the assigned technician may record raw data for this task")
     if task.status not in {"in_progress", "completed"}:
         raise HTTPException(409, "Raw data can only be recorded for an active or completed task")
-    template = await db.get(TestTemplate, task.template_id)
+    template = await db.scalar(select(TestTemplate).where(TestTemplate.id == task.template_id).with_for_update())
     if template is None or not template.is_active or template.method_document_id is None:
         raise HTTPException(409, "An active test template linked to a controlled method is required")
-    method_document = await db.get(ControlledDocument, template.method_document_id)
+    method_document = await db.scalar(_locked_quality_method_query(template.method_document_id))
     if method_document is None or method_document.status != "active":
         raise HTTPException(409, "The controlled test method is not active")
     await require_current_authorization(
@@ -252,10 +276,10 @@ async def list_raw_data(_: Annotated[User, Depends(require_permission("data.read
 
 @router.post("/raw-data/{record_id}/corrections", response_model=DataCorrectionView, status_code=201)
 async def correct_raw_data(record_id: int, payload: DataCorrectionCreate, actor: Annotated[User, Depends(require_permission("data.correct"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    record = await db.get(RawDataRecord, record_id)
+    record = await db.scalar(_locked_raw_data_query(record_id))
     if record is None:
         raise HTTPException(404, "Raw data record not found")
-    task = await db.get(TestTask, record.task_id)
+    task = await db.scalar(_locked_task_query(record.task_id))
     if task is None:
         raise HTTPException(409, "Parent task no longer exists")
     template = await db.get(TestTemplate, task.template_id)
@@ -288,7 +312,7 @@ async def list_data_corrections(record_id: int, _: Annotated[User, Depends(requi
 
 @router.post("/tasks/{task_id}/complete", response_model=ReviewView, status_code=201)
 async def complete_task(task_id: int, _: Annotated[User, Depends(require_permission("tasks.execute"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    task = await db.get(TestTask, task_id)
+    task = await db.scalar(_locked_task_query(task_id))
     if task is None:
         raise HTTPException(404, "Task not found")
     if task.status != "in_progress":
@@ -324,7 +348,7 @@ async def list_task_reviews(task_id: int, _: Annotated[User, Depends(require_per
 
 @router.post("/reports", response_model=ReportView, status_code=201)
 async def create_report(payload: ReportCreate, actor: Annotated[User, Depends(require_permission("reports.create"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    task = await db.get(TestTask, payload.task_id)
+    task = await db.scalar(_locked_task_query(payload.task_id))
     if task is None or task.status != "reviewed":
         raise HTTPException(409, "Task must pass technical review before report creation")
     item = Report(report_code=payload.report_code, task_id=task.id, content=payload.content, created_by=actor.id)
@@ -343,7 +367,7 @@ async def list_reports(_: Annotated[User, Depends(require_permission("reports.re
 
 @router.post("/reports/{report_id}/approve", response_model=ReportView)
 async def approve_report(report_id: int, actor: Annotated[User, Depends(require_permission("reports.approve"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    item = await db.get(Report, report_id, with_for_update=True)
+    item = await db.scalar(_locked_report_query(report_id))
     if item is None:
         raise HTTPException(404, "Report not found")
     if item.status != "draft":
@@ -361,13 +385,16 @@ async def approve_report(report_id: int, actor: Annotated[User, Depends(require_
 
 @router.post("/reports/{report_id}/revisions", response_model=ReportView, status_code=201)
 async def revise_report(report_id: int, payload: ReportRevisionCreate, actor: Annotated[User, Depends(require_permission("reports.create"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    original = await db.get(Report, report_id)
+    original = await db.scalar(_locked_report_query(report_id))
     if original is None:
         raise HTTPException(404, "Report not found")
     if original.status != "approved":
         raise HTTPException(409, "Only approved reports can be revised")
-    latest = await db.scalar(select(Report).where(Report.report_code == original.report_code).order_by(Report.version.desc()))
-    item = Report(report_code=original.report_code, task_id=original.task_id, version=(latest.version + 1 if latest else original.version + 1), status="draft", content=payload.content, revision_reason=payload.revision_reason, created_by=actor.id)
+    series = list((await db.scalars(_locked_report_series_query(original.report_code))).all())
+    latest = series[-1] if series else original
+    if original.status != "approved" or latest.id != original.id:
+        raise HTTPException(409, "Only the latest approved report revision can be revised")
+    item = Report(report_code=original.report_code, task_id=original.task_id, version=latest.version + 1, status="draft", content=payload.content, revision_reason=payload.revision_reason, created_by=actor.id)
     db.add(item)
     await db.flush()
     await write_audit(db, actor_user_id=actor.id, action="report.revision.create", entity_type="report", entity_id=str(item.id), details={"previous_report_id": original.id, "version": item.version, "reason": payload.revision_reason})
