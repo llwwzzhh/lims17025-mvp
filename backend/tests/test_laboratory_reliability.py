@@ -24,10 +24,26 @@ from app.api.laboratory_reliability import (
     _initial_correction_impact_status,
     _validate_correction_impact_decision,
     ReliabilityCorrectionImpactAssessment,
+    _locked_reliability_study_query,
+    _locked_reliability_report_query,
 )
 
 
 class LaboratoryReliabilityPlanTests(unittest.TestCase):
+    def test_study_and_report_lifecycle_queries_use_database_row_locks(self):
+        from sqlalchemy.dialects import postgresql
+
+        study_sql = str(_locked_reliability_study_query(41).compile(
+            dialect=postgresql.dialect()
+        )).upper()
+        report_sql = str(_locked_reliability_report_query(52).compile(
+            dialect=postgresql.dialect()
+        )).upper()
+        self.assertIn("FOR UPDATE", study_sql)
+        self.assertIn("LABORATORY_RELIABILITY_STUDIES", study_sql)
+        self.assertIn("FOR UPDATE", report_sql)
+        self.assertIn("LABORATORY_RELIABILITY_REPORTS", report_sql)
+
     def test_schedule_must_be_sorted_unique_and_inside_duration(self):
         payload = ReliabilityStudyCreate(
             study_number="REL-2026-001", sample_id=1, product_id=1,
