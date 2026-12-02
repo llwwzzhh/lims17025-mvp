@@ -185,6 +185,21 @@ class LaboratoryOptocouplerReportDelivery(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+
+class LaboratoryOptocouplerLegacySnapshotVerification(Base):
+    """Append-only independent attestation sealing a pre-digest historical report snapshot."""
+    __tablename__ = "laboratory_optocoupler_legacy_snapshot_verifications"
+    __table_args__ = (UniqueConstraint("report_id", name="uq_lab_opto_legacy_snapshot_verification_report"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    report_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_reports.id", ondelete="RESTRICT"), nullable=False)
+    snapshot_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    evidence_reference: Mapped[str] = mapped_column(String(1000), nullable=False)
+    verification_notes: Mapped[str] = mapped_column(Text, nullable=False)
+    verified_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    verified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
 class LaboratoryOptocouplerReportArtifact(Base):
     """Exact immutable PDF bytes issued with a customer report delivery."""
     __tablename__ = "laboratory_optocoupler_report_artifacts"
@@ -471,3 +486,6 @@ for _immutable_opto_model in (
 ):
     event.listen(_immutable_opto_model, "before_update", _block_opto_history_mutation)
     event.listen(_immutable_opto_model, "before_delete", _block_opto_history_delete)
+
+event.listen(LaboratoryOptocouplerLegacySnapshotVerification, "before_update", _block_opto_history_mutation)
+event.listen(LaboratoryOptocouplerLegacySnapshotVerification, "before_delete", _block_opto_history_delete)
