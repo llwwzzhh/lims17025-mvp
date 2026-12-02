@@ -17,6 +17,10 @@ from app.api.quality_objectives import _locked_quality_objective_query
 from app.api.laboratory_governance import _locked_impartiality_risk_query
 from app.api.management_review_actions import _locked_management_review_query, _locked_management_review_action_query
 from app.api.laboratory_risk import _locked_risk_opportunity_query
+from app.api.laboratory_confidentiality import _locked_confidentiality_record_query
+from app.api.document_read_assignments import _locked_document_read_assignment_query, _locked_document_version_query, _locked_controlled_document_query
+from app.api.laboratory_scope import _locked_technical_scope_revisions_query, _locked_scope_method_query
+from app.api.audit_finding_links import _locked_internal_audit_query
 
 
 class QualityWorkflowConcurrencyTests(unittest.TestCase):
@@ -60,6 +64,22 @@ class QualityWorkflowConcurrencyTests(unittest.TestCase):
             (_locked_management_review_query(53), "MANAGEMENT_REVIEWS"),
             (_locked_management_review_action_query(54), "MANAGEMENT_REVIEW_ACTIONS"),
             (_locked_risk_opportunity_query(55), "LABORATORY_RISK_OPPORTUNITIES"),
+        ]
+        for statement, table_name in statements:
+            with self.subTest(table=table_name):
+                sql = str(statement.compile(dialect=postgresql.dialect())).upper()
+                self.assertIn("FOR UPDATE", sql)
+                self.assertIn(table_name, sql)
+
+    def test_confidentiality_document_read_scope_and_audit_workflows_use_row_locks(self):
+        statements = [
+            (_locked_confidentiality_record_query(61), "LABORATORY_CONFIDENTIALITY_RECORDS"),
+            (_locked_document_read_assignment_query(62), "DOCUMENT_READ_ASSIGNMENTS"),
+            (_locked_document_version_query(63), "DOCUMENT_VERSIONS"),
+            (_locked_controlled_document_query(64), "CONTROLLED_DOCUMENTS"),
+            (_locked_technical_scope_revisions_query("SCOPE-01"), "LABORATORY_TECHNICAL_SCOPES"),
+            (_locked_scope_method_query(65), "CONTROLLED_DOCUMENTS"),
+            (_locked_internal_audit_query(66), "INTERNAL_AUDITS"),
         ]
         for statement, table_name in statements:
             with self.subTest(table=table_name):
