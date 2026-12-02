@@ -294,7 +294,7 @@ def _validate_failure_case_closure(case: Any, actor_user_id: int, evidence_count
 
 
 async def _active_method(db: AsyncSession, document_id: int, version: str) -> ControlledDocument:
-    method = await db.get(ControlledDocument, document_id)
+    method = await db.scalar(select(ControlledDocument).where(ControlledDocument.id == document_id).with_for_update())
     if method is None or method.status != "active" or method.current_version != version:
         raise HTTPException(409, "An active controlled method with the exact current version is required")
     return method
@@ -654,7 +654,7 @@ async def add_electrical_measurement(payload: ElectricalMeasurementCreate, actor
         ICOptocouplerSpecification.product_id == product.id,
         ICOptocouplerSpecification.specification_revision == payload.specification_revision,
         ICOptocouplerSpecification.status == "approved",
-    ))
+    ).with_for_update())
     if spec is None:
         raise HTTPException(409, "An approved product specification revision is required")
     limit = spec.acceptance_limits.get(payload.parameter_code)
@@ -1388,12 +1388,13 @@ async def create_package_inspection_report(
     duplicate = await db.scalar(select(ICPackageInspectionReport.id).where(ICPackageInspectionReport.report_code == payload.report_code))
     if duplicate is not None:
         raise HTTPException(409, "Package inspection report code already exists")
-    lot = await db.get(ICLot, payload.lot_id)
+    lot = await db.scalar(select(ICLot).where(ICLot.id == payload.lot_id).with_for_update())
     if lot is None:
         raise HTTPException(404, "Lot not found")
     inspections = list((await db.scalars(
         select(ICPackageInspection).where(ICPackageInspection.lot_id == lot.id)
         .order_by(ICPackageInspection.inspected_at, ICPackageInspection.id)
+        .with_for_update()
     )).all())
     if not inspections:
         raise HTTPException(409, "No package inspection records exist for this lot")
@@ -1401,9 +1402,9 @@ async def create_package_inspection_report(
     profile_ids = {row.profile_id for row in inspections if row.profile_id is not None}
     method_ids = {row.method_document_id for row in inspections}
     equipment_ids = {row.equipment_id for row in inspections if row.equipment_id is not None}
-    profiles = {key: await db.get(ICPackageInspectionProfile, key) for key in profile_ids}
-    methods = {key: await db.get(ControlledDocument, key) for key in method_ids}
-    equipment = {key: await db.get(Equipment, key) for key in equipment_ids}
+    profiles = {key: await db.scalar(select(ICPackageInspectionProfile).where(ICPackageInspectionProfile.id == key).with_for_update()) for key in profile_ids}
+    methods = {key: await db.scalar(select(ControlledDocument).where(ControlledDocument.id == key).with_for_update()) for key in method_ids}
+    equipment = {key: await db.scalar(select(Equipment).where(Equipment.id == key).with_for_update()) for key in equipment_ids}
     snapshot = {
         "captured_at": datetime.now(timezone.utc).isoformat(),
         "product": {
