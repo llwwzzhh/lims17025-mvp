@@ -3,7 +3,7 @@ import hashlib
 from fastapi import HTTPException
 from types import SimpleNamespace
 
-from app.api.laboratory_opto_reports import (build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance, _report_content_digest, _verify_report_snapshot, _verify_delivery_artifact_integrity)
+from app.api.laboratory_opto_reports import (build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance, _report_content_digest, _verify_report_snapshot, _verify_delivery_artifact_integrity, check_legacy_snapshot_verification)
 
 
 class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
@@ -140,6 +140,29 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
         pdf = build_report_pdf(approved)
         self.assertTrue(pdf.startswith(b"%PDF"))
         self.assertGreater(len(pdf), 1000)
+
+    def test_legacy_snapshot_verification_requires_independent_approved_report_review(self):
+        args = dict(
+            status="approved", snapshot_sha256=None, created_by=10,
+            technical_reviewer_id=11, approved_by=12, actor_id=13,
+            evidence_reference="ARCHIVE-PDF-2025-001",
+            verification_notes="Compared archived issued report and controlled source records.",
+        )
+        check_legacy_snapshot_verification(**args)
+        for actor in (10, 11, 12):
+            with self.subTest(actor=actor):
+                with self.assertRaises(HTTPException) as ctx:
+                    check_legacy_snapshot_verification(**{**args, "actor_id": actor})
+                self.assertEqual(ctx.exception.status_code, 403)
+        with self.assertRaises(HTTPException) as ctx:
+            check_legacy_snapshot_verification(**{**args, "snapshot_sha256":"a" * 64})
+        self.assertEqual(ctx.exception.status_code, 409)
+        with self.assertRaises(HTTPException) as ctx:
+            check_legacy_snapshot_verification(**{**args, "status":"draft"})
+        self.assertEqual(ctx.exception.status_code, 409)
+        with self.assertRaises(HTTPException) as ctx:
+            check_legacy_snapshot_verification(**{**args, "verification_notes":"too short"})
+        self.assertEqual(ctx.exception.status_code, 422)
 
     def test_retained_delivery_pdf_must_match_report_snapshot_and_file_digest(self):
         report = SimpleNamespace(id=17, content={"observations": [{"measured_value": 12.5}]})
