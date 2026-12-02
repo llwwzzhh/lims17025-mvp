@@ -16,6 +16,10 @@ from app.models.laboratory_governance import LaboratoryImpartialityRisk
 router = APIRouter(prefix="/api/laboratory", tags=["independent laboratory governance"])
 
 
+def _locked_impartiality_risk_query(risk_id: int):
+    return select(LaboratoryImpartialityRisk).where(LaboratoryImpartialityRisk.id == risk_id).with_for_update()
+
+
 def _validate_impartiality_risk_review(*, status: str, created_by: int, actor_id: int, decision: str, inherent_likelihood: int, inherent_impact: int, residual_likelihood: int, residual_impact: int) -> None:
     if status in {"controlled", "accepted"}:
         raise HTTPException(409, "A reviewed risk cannot be overwritten; create a new assessment or review cycle")
@@ -125,7 +129,7 @@ async def review_impartiality_risk(
     actor: Annotated[User, Depends(require_permission("laboratory.impartiality.review"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    item = await db.get(LaboratoryImpartialityRisk, risk_id)
+    item = await db.scalar(_locked_impartiality_risk_query(risk_id))
     if item is None:
         raise HTTPException(404, "Impartiality risk not found")
     if not payload.review_notes:
