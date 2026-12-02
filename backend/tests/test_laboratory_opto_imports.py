@@ -7,6 +7,7 @@ from openpyxl import Workbook
 from app.api.laboratory_opto_imports import (
     _map_export_rows,
     _locked_import_batch_query,
+    _locked_import_sample_query,
     _parse_conditions,
     _parse_raw_readings,
     _parse_source_timestamp,
@@ -26,6 +27,13 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
         sql = str(statement.compile(dialect=postgresql.dialect())).upper()
         self.assertIn("FOR UPDATE", sql)
         self.assertIn("LABORATORY_OPTOCOUPLER_IMPORT_BATCHES", sql)
+
+    def test_import_context_locks_customer_sample(self):
+        from sqlalchemy.dialects import postgresql
+        statement = _locked_import_sample_query(17)
+        sql = str(statement.compile(dialect=postgresql.dialect())).upper()
+        self.assertIn("FOR UPDATE", sql)
+        self.assertIn("FROM SAMPLES", sql)
 
     def test_csv_utf8_bom_and_custom_column_mapping(self):
         source = "序列号,测试项目,测量值,单位,原始读数,环境温度\nU001,VCE,1.42,V,\"1.40;1.42;1.43\",25\n".encode("utf-8-sig")
