@@ -993,9 +993,12 @@ async def link_accepted_failure_analysis_to_capa(
     actor: Annotated[User, Depends(require_permission("nonconformities.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    action = await db.get(CAPAAction, action_id)
+    action = await db.scalar(select(CAPAAction).where(CAPAAction.id == action_id).with_for_update())
     if action is None:
         raise HTTPException(404, "CAPA action not found")
+    nc = await db.scalar(select(Nonconformity).where(Nonconformity.id == action.nonconformity_id).with_for_update())
+    if nc is None:
+        raise HTTPException(409, "Parent nonconformity no longer exists")
     analysis = await db.get(NonconformityEvent, payload.source_event_id)
     if analysis is None or analysis.nonconformity_id != action.nonconformity_id or analysis.event_type != "structured_failure_analysis_submitted":
         raise HTTPException(404, "Structured failure analysis record not found for this CAPA nonconformity")
