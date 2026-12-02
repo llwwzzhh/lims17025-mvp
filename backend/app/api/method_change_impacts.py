@@ -17,21 +17,21 @@ router=APIRouter(prefix="/api/method-change-impacts",tags=["controlled method ch
 async def create_change_impact(payload:MethodChangeImpactCreate,actor:Annotated[User,Depends(require_permission("laboratory.methods.manage"))],db:Annotated[AsyncSession,Depends(get_db)]):
  doc=await db.scalar(select(ControlledDocument).where(ControlledDocument.id==payload.method_document_id).with_for_update())
  if doc is None or doc.status!="active" or doc.current_version!=payload.to_version:raise HTTPException(409,"New method version must be the current active controlled document version")
- new_version=await db.scalar(select(DocumentVersion).where(DocumentVersion.document_id==doc.id,DocumentVersion.version==payload.to_version))
+ new_version=await db.scalar(select(DocumentVersion).where(DocumentVersion.document_id==doc.id,DocumentVersion.version==payload.to_version).with_for_update())
  if new_version is None or new_version.status!="approved":raise HTTPException(409,"New method document version must be approved")
  old_validation=await db.scalar(select(MethodValidation.id).where(MethodValidation.method_document_id==doc.id,MethodValidation.method_version==payload.from_version,MethodValidation.status=="approved"))
  if old_validation is None:raise HTTPException(409,"A prior approved validation/verification record for the old method version is required")
  if await db.scalar(select(MethodChangeImpactAssessment.id).where(MethodChangeImpactAssessment.change_code==payload.change_code)):raise HTTPException(409,"Change code already exists")
  existing=await db.scalar(select(MethodChangeImpactAssessment.id).where(MethodChangeImpactAssessment.method_document_id==doc.id,MethodChangeImpactAssessment.from_version==payload.from_version,MethodChangeImpactAssessment.to_version==payload.to_version))
  if existing is not None:raise HTTPException(409,"An impact assessment already exists for this method version transition")
- templates=list((await db.scalars(select(TestTemplate).where(TestTemplate.method_document_id==doc.id,TestTemplate.method_version==payload.from_version))).all())
+ templates=list((await db.scalars(select(TestTemplate).where(TestTemplate.method_document_id==doc.id,TestTemplate.method_version==payload.from_version).order_by(TestTemplate.id).with_for_update())).all())
  template_ids=sorted(t.id for t in templates)
  tasks=[]
  if template_ids:
-  tasks=list((await db.scalars(select(TestTask).where(TestTask.template_id.in_(template_ids),TestTask.status.notin_({"completed","cancelled"})))).all())
+  tasks=list((await db.scalars(select(TestTask).where(TestTask.template_id.in_(template_ids)).order_by(TestTask.id).with_for_update())).all())
  task_ids=sorted(t.id for t in tasks)
  reports=[]
- if task_ids:reports=list((await db.scalars(select(Report).where(Report.task_id.in_(task_ids)).order_by(Report.id))).all())
+ if task_ids:reports=list((await db.scalars(select(Report).where(Report.task_id.in_(task_ids)).order_by(Report.id).with_for_update())).all())
  item=MethodChangeImpactAssessment(change_code=payload.change_code,method_document_id=doc.id,from_version=payload.from_version,to_version=payload.to_version,change_summary=payload.change_summary,technical_change_details=payload.technical_change_details,impact_evaluation=payload.impact_evaluation,evidence_references=payload.evidence_references,affected_template_ids=template_ids,affected_task_ids=task_ids,affected_report_ids=sorted(r.id for r in reports),status="pending",created_by=actor.id)
  db.add(item);await db.flush()
  db.add(MethodChangeImpactEvent(assessment_id=item.id,event_type="impact_assessment_created",details={"document_code":doc.document_code,"from_version":payload.from_version,"to_version":payload.to_version,"affected_template_ids":template_ids,"affected_task_ids":task_ids,"affected_report_ids":sorted(r.id for r in reports)},actor_id=actor.id))
