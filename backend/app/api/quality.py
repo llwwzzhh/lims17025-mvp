@@ -465,9 +465,11 @@ async def review_structured_failure_analysis(
     actor: Annotated[User, Depends(require_permission("nonconformities.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    nc = await db.get(Nonconformity, nc_id)
+    nc = await db.scalar(select(Nonconformity).where(Nonconformity.id == nc_id).with_for_update())
     if nc is None:
         raise HTTPException(404, "Nonconformity not found")
+    if nc.status == "closed":
+        raise HTTPException(409, "Closed nonconformities cannot receive new FA reviews")
     source = await db.scalar(select(NonconformityEvent).where(
         NonconformityEvent.id == event_id,
         NonconformityEvent.nonconformity_id == nc.id,
@@ -475,8 +477,8 @@ async def review_structured_failure_analysis(
     ))
     if source is None:
         raise HTTPException(404, "Structured failure analysis record not found")
-    if actor.id == source.actor_id:
-        raise HTTPException(403, "Failure analysis review must be performed by someone other than its author")
+    if actor.id in {source.actor_id, nc.created_by, nc.owner_id}:
+        raise HTTPException(403, "Failure analysis review must be independent of the analysis author, NC creator, and NC owner")
     prior_reviews = list((await db.scalars(select(NonconformityEvent).where(
         NonconformityEvent.nonconformity_id == nc.id,
         NonconformityEvent.event_type == "structured_failure_analysis_reviewed",
