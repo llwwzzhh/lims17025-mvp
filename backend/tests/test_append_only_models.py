@@ -713,3 +713,25 @@ class ComplaintLinkHistoryProtectionTests(unittest.TestCase):
             if fk.parent.name == "complaint_id"
         )
         self.assertEqual(foreign_key.ondelete, "RESTRICT")
+
+class PersonnelCompetenceEvidenceProtectionTests(unittest.TestCase):
+    def test_competence_assessments_are_append_only(self):
+        from app.models.personnel import (
+            PersonnelCompetenceAssessment,
+            _block_competence_assessment_mutation,
+            _block_competence_assessment_delete,
+        )
+        item = PersonnelCompetenceAssessment()
+        with self.assertRaisesRegex(ValueError, "append-only"):
+            _block_competence_assessment_mutation(None, None, item)
+        with self.assertRaisesRegex(ValueError, "append-only"):
+            _block_competence_assessment_delete(None, None, item)
+
+    def test_competence_assessment_person_and_assessor_are_restricted(self):
+        from app.models.personnel import PersonnelCompetenceAssessment
+        for column_name in ("user_id", "assessor_id"):
+            foreign_key = next(
+                fk for fk in PersonnelCompetenceAssessment.__table__.foreign_keys
+                if fk.parent.name == column_name
+            )
+            self.assertEqual(foreign_key.ondelete, "RESTRICT")
