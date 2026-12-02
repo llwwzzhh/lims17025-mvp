@@ -15,6 +15,7 @@ class UncertaintyCreate(BaseModel):
     combined_standard_uncertainty: float = Field(gt=0)
     coverage_factor: float = Field(gt=0, le=5)
     expanded_uncertainty: float = Field(gt=0)
+    effective_degrees_of_freedom: float | None = None
     confidence_level: str = Field(min_length=2, max_length=40)
     decision_rule: str = Field(min_length=10, max_length=3000)
 
@@ -24,6 +25,7 @@ class UncertaintyCreate(BaseModel):
             raise ValueError("Uncertainty values must be finite numbers")
 
         variance_sum = 0.0
+        welch_satterthwaite_denominator = 0.0
         required = {"source", "distribution", "sensitivity_coefficient", "standard_uncertainty"}
         for item in self.budget_components:
             if not required.issubset(item):
@@ -39,7 +41,17 @@ class UncertaintyCreate(BaseModel):
                 raise ValueError("Budget component values must be finite numbers")
             if standard_uncertainty < 0:
                 raise ValueError("Standard uncertainty cannot be negative")
-            variance_sum += (coefficient * standard_uncertainty) ** 2
+            contribution = coefficient * standard_uncertainty
+            variance_sum += contribution ** 2
+            degrees_of_freedom = item.get("degrees_of_freedom")
+            if degrees_of_freedom is not None:
+                try:
+                    degrees_of_freedom = float(degrees_of_freedom)
+                except (TypeError, ValueError):
+                    raise ValueError("Degrees of freedom must be a positive finite number")
+                if not isfinite(degrees_of_freedom) or degrees_of_freedom <= 0:
+                    raise ValueError("Degrees of freedom must be a positive finite number")
+                welch_satterthwaite_denominator += contribution ** 4 / degrees_of_freedom
 
         calculated = sqrt(variance_sum)
         tolerance = max(1e-12, calculated * 1e-6)
@@ -55,6 +67,10 @@ class UncertaintyCreate(BaseModel):
                 "Expanded uncertainty must equal combined standard uncertainty × coverage factor "
                 "within the documented numerical tolerance"
             )
+        self.effective_degrees_of_freedom = (
+            calculated ** 4 / welch_satterthwaite_denominator
+            if welch_satterthwaite_denominator > 0 else None
+        )
         return self
 
 
@@ -75,6 +91,7 @@ class UncertaintyView(BaseModel):
     combined_standard_uncertainty: float
     coverage_factor: float
     expanded_uncertainty: float
+    effective_degrees_of_freedom: float | None
     confidence_level: str
     decision_rule: str
     status: str
