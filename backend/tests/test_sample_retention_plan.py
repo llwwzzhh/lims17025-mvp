@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from pydantic import ValidationError
 
 from app.schemas_core import SampleRetentionPlanCreate
+from app.models.core import SampleRetentionPlan
 
 
 class SampleRetentionPlanSchemaTests(unittest.TestCase):
@@ -34,3 +35,15 @@ class SampleRetentionPlanSchemaTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class SampleRetentionDatabaseConstraintTests(unittest.TestCase):
+    def test_target_revision_pair_is_database_unique_including_whole_sample(self):
+        index = next(
+            item for item in SampleRetentionPlan.__table__.indexes
+            if item.name == "uq_sample_retention_plan_target_revision"
+        )
+        self.assertTrue(index.unique)
+        self.assertEqual(len(index.expressions), 3)
+        self.assertIn("coalesce", str(index.expressions[1]).lower())
