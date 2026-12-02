@@ -17,7 +17,7 @@ from app.core.audit import write_audit
 from app.core.config import settings
 from app.core.security import require_permission
 from app.db import get_db
-from app.models.core import Contract, ControlledDocument, Customer, DocumentVersion, Equipment, EquipmentCalibration, EquipmentCheck, EquipmentMaintenance, Sample, TestTask, TestTemplate
+from app.models.core import Contract, ControlledDocument, Customer, DocumentVersion, Equipment, EquipmentCalibration, EquipmentCheck, EquipmentMaintenance, Sample, SampleCustodyTransfer, SampleEvent, SampleReceiptInspection, TestTask, TestTemplate
 from app.api.personnel import require_current_authorization
 from app.models.identity import AuditLog, Role, User
 from app.models.quality import CAPAAction, DataCorrection, Nonconformity, NonconformityEvent, NonconformityEvidence, CAPADueDateExtension, CAPAEvidenceLink, CAPAReminder, RawDataRecord, Report, SystemValidationRecord, WorkflowReview
@@ -88,6 +88,9 @@ def _build_report_source_snapshot(
     sample: Any,
     contract: Any,
     customer: Any,
+    sample_events: list[Any],
+    receipt_inspections: list[Any],
+    custody_transfers: list[Any],
     template: Any,
     method: Any,
     method_version_record: Any,
@@ -151,6 +154,27 @@ def _build_report_source_snapshot(
             "receipt_status": sample.receipt_status, "condition_on_receipt": sample.condition_on_receipt,
             "current_location": sample.current_location, "status": sample.status,
             "received_at": _snapshot_time(sample.received_at),
+        },
+        "sample_custody": {
+            "events": [{
+                "id": row.id, "event_type": row.event_type, "location": row.location,
+                "notes": row.notes, "actor_user_id": row.actor_user_id,
+                "occurred_at": _snapshot_time(row.occurred_at),
+            } for row in sample_events],
+            "receipt_inspections": [{
+                "id": row.id, "quantity_received": row.quantity_received,
+                "packaging_condition": row.packaging_condition, "seal_condition": row.seal_condition,
+                "identification_match": row.identification_match, "decision": row.decision,
+                "condition_notes": row.condition_notes, "discrepancy_notes": row.discrepancy_notes,
+                "reviewed_by": row.reviewed_by, "reviewed_at": _snapshot_time(row.reviewed_at),
+            } for row in receipt_inspections],
+            "transfers": [{
+                "id": row.id, "from_location": row.from_location, "to_location": row.to_location,
+                "sender_user_id": row.sender_user_id, "recipient_user_id": row.recipient_user_id,
+                "status": row.status, "dispatch_condition": row.dispatch_condition,
+                "received_condition": row.received_condition, "decision_notes": row.decision_notes,
+                "confirmed_at": _snapshot_time(row.confirmed_at), "created_at": _snapshot_time(row.created_at),
+            } for row in custody_transfers],
         },
         "template": {
             "id": template.id, "template_code": template.template_code, "name": template.name,
@@ -533,6 +557,18 @@ async def create_report(payload: ReportCreate, actor: Annotated[User, Depends(re
     template = await db.scalar(_locked_report_source_query(TestTemplate, task.template_id))
     if contract is None or customer is None or template is None:
         raise HTTPException(409, "Report source master data is incomplete")
+    sample_events = list((await db.scalars(
+        select(SampleEvent).where(SampleEvent.sample_id == sample.id)
+        .order_by(SampleEvent.occurred_at, SampleEvent.id).with_for_update()
+    )).all())
+    receipt_inspections = list((await db.scalars(
+        select(SampleReceiptInspection).where(SampleReceiptInspection.sample_id == sample.id)
+        .order_by(SampleReceiptInspection.reviewed_at, SampleReceiptInspection.id).with_for_update()
+    )).all())
+    custody_transfers = list((await db.scalars(
+        select(SampleCustodyTransfer).where(SampleCustodyTransfer.sample_id == sample.id)
+        .order_by(SampleCustodyTransfer.created_at, SampleCustodyTransfer.id).with_for_update()
+    )).all())
 
     if contract.customer_id != sample.customer_id:
         raise HTTPException(409, "Report sample and contract customer references do not match")
@@ -586,7 +622,9 @@ async def create_report(payload: ReportCreate, actor: Annotated[User, Depends(re
     generated_at = datetime.now(timezone.utc)
     snapshot = _build_report_source_snapshot(
         generated_at=generated_at, task=task, sample=sample, contract=contract,
-        customer=customer, template=template, method=method, method_version_record=method_version_record, equipment=equipment,
+        customer=customer, sample_events=sample_events, receipt_inspections=receipt_inspections,
+        custody_transfers=custody_transfers, template=template, method=method,
+        method_version_record=method_version_record, equipment=equipment,
         calibrations=calibrations, checks=checks, maintenances=maintenances,
         raw_records=raw_records, corrections=corrections, reviews=reviews,
     )
