@@ -13,7 +13,7 @@ def upgrade() -> None:
         "equipment_calibration_report_restriction_notices",
         sa.Column("id", sa.Integer(), primary_key=True),
         sa.Column("restriction_id", sa.Integer(), sa.ForeignKey("equipment_calibration_report_restrictions.id", ondelete="RESTRICT"), nullable=False),
-        sa.Column("original_delivery_id", sa.Integer(), sa.ForeignKey("laboratory_opto_report_deliveries.id", ondelete="RESTRICT"), nullable=False),
+        sa.Column("original_delivery_id", sa.Integer(), sa.ForeignKey("laboratory_optocoupler_report_deliveries.id", ondelete="RESTRICT"), nullable=False),
         sa.Column("channel", sa.String(20), nullable=False),
         sa.Column("recipient_name", sa.String(200), nullable=False),
         sa.Column("recipient_email", sa.String(320), nullable=True),
