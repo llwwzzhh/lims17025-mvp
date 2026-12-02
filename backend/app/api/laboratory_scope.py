@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
-from app.models.core import ControlledDocument
+from app.models.core import ControlledDocument, DocumentVersion
 from app.models.identity import User
 from app.models.laboratory_scope import LaboratoryTechnicalScope
 
@@ -19,6 +19,12 @@ def _locked_technical_scope_revisions_query(scope_code: str):
 
 def _locked_scope_method_query(document_id: int):
     return select(ControlledDocument).where(ControlledDocument.id == document_id).with_for_update()
+
+def _locked_scope_method_version_query(document_id: int, version: str):
+    return select(DocumentVersion).where(
+        DocumentVersion.document_id == document_id,
+        DocumentVersion.version == version,
+    ).with_for_update()
 
 class TechnicalScopeCreate(BaseModel):
     scope_code: str = Field(min_length=1, max_length=80)
@@ -88,6 +94,9 @@ async def create_technical_scope(payload: TechnicalScopeCreate, actor: Annotated
     method = await db.scalar(_locked_scope_method_query(payload.method_document_id))
     if method is None or method.status != "active" or method.current_version != payload.method_version:
         raise HTTPException(409, "Technical scope must reference the exact current active controlled method version")
+    method_version = await db.scalar(_locked_scope_method_version_query(method.id, payload.method_version))
+    if method_version is None or method_version.status != "approved":
+        raise HTTPException(409, "Technical scope must reference an approved controlled method version")
     item = LaboratoryTechnicalScope(**payload.model_dump(), created_by=actor.id, status="draft")
     db.add(item)
     await db.flush()
@@ -120,6 +129,9 @@ async def approve_technical_scope(scope_id: int, actor: Annotated[User, Depends(
     method = await db.scalar(_locked_scope_method_query(item.method_document_id))
     if method is None or method.status != "active" or method.current_version != item.method_version:
         raise HTTPException(409, "The referenced controlled method is no longer the current active version")
+    method_version = await db.scalar(_locked_scope_method_version_query(method.id, item.method_version))
+    if method_version is None or method_version.status != "approved":
+        raise HTTPException(409, "The referenced controlled method version is no longer approved")
     active = [row for row in revisions if row.status == "active"]
     now = datetime.now(timezone.utc)
     for previous in active:
