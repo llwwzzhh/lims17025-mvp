@@ -9,6 +9,7 @@ class DefaultRolePermissionTests(unittest.TestCase):
     def test_quality_manager_can_reopen_complaints(self):
         roles = {key: set(permissions) for key, _name, permissions in DEFAULT_ROLES}
         self.assertIn("laboratory.complaints.reopen", roles["quality_manager"])
+        self.assertIn("tasks.manage", roles["quality_manager"])
 
     def test_complaint_reopen_is_not_granted_to_technicians(self):
         roles = {key: set(permissions) for key, _name, permissions in DEFAULT_ROLES}
