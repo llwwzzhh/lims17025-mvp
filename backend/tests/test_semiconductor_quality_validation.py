@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 from fastapi import HTTPException
 from sqlalchemy.dialects import postgresql
+from app.models.semiconductor_quality import ICReliabilityReport, ICPackageInspectionReport
 
 from pydantic import ValidationError
 
@@ -19,6 +20,7 @@ from app.api.semiconductor_quality import (
     _ALLOWED_FA_UPLOADS,
     _safe_attachment_name,
     _locked_failure_case_query,
+    _locked_quality_report_query,
     ReliabilityReportCreate,
     ReliabilityReportRevisionCreate,
     _validate_reliability_report_revision,
@@ -56,6 +58,13 @@ class SemiconductorQualityValidationTests(unittest.TestCase):
             PackageInspectionCreate(**base, result="unknown")
         with self.assertRaises(ValidationError):
             PackageInspectionCreate(**base, result="fail", disposition="approved")
+
+    def test_quality_report_review_approval_and_revision_queries_lock_report_rows(self):
+        for model in (ICReliabilityReport, ICPackageInspectionReport):
+            with self.subTest(model=model.__name__):
+                statement = _locked_quality_report_query(model, 7).compile(dialect=postgresql.dialect())
+                self.assertIn("FOR UPDATE", str(statement).upper())
+                self.assertIn(model.__tablename__, str(statement))
 
     def test_fa_mutations_use_a_row_lock_to_serialize_case_changes(self):
         statement = _locked_failure_case_query(42).compile(dialect=postgresql.dialect())
