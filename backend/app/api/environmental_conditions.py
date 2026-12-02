@@ -26,7 +26,7 @@ async def list_limits(_:Annotated[User,Depends(require_permission("laboratory.en
  return list((await db.scalars(select(EnvironmentalConditionLimit).order_by(EnvironmentalConditionLimit.location,EnvironmentalConditionLimit.parameter).limit(500))).all())
 @router.post("/limits/{limit_id}/review",response_model=EnvironmentalLimitView)
 async def review_limit(limit_id:int,payload:EnvironmentalLimitReview,actor:Annotated[User,Depends(require_permission("laboratory.environment.review"))],db:Annotated[AsyncSession,Depends(get_db)]):
- item=await db.get(EnvironmentalConditionLimit,limit_id)
+ item=await db.get(EnvironmentalConditionLimit,limit_id,with_for_update=True)
  if item is None:raise HTTPException(404,"Environmental limit not found")
  if item.status!="draft":raise HTTPException(409,"Only draft limits can be reviewed")
  if actor.id==item.created_by:raise HTTPException(403,"Limit author cannot independently approve the limit")
@@ -35,7 +35,7 @@ async def review_limit(limit_id:int,payload:EnvironmentalLimitReview,actor:Annot
  await db.commit();await db.refresh(item);return item
 @router.post("/readings",response_model=EnvironmentalReadingView,status_code=201)
 async def record_reading(payload:EnvironmentalReadingCreate,actor:Annotated[User,Depends(require_permission("laboratory.environment.manage"))],db:Annotated[AsyncSession,Depends(get_db)]):
- limit=await db.get(EnvironmentalConditionLimit,payload.limit_id)
+ limit=await db.get(EnvironmentalConditionLimit,payload.limit_id,with_for_update=True)
  if limit is None or limit.status!="approved":raise HTTPException(409,"Reading requires an approved environmental limit")
  measured=as_utc(payload.measured_at);start=as_utc(limit.effective_from)
  if measured<start or (limit.effective_until and measured>as_utc(limit.effective_until)):raise HTTPException(422,"Measurement timestamp is outside the approved limit effective period")
