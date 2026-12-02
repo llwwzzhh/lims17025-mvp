@@ -415,6 +415,11 @@ async def list_nonconformity_events(nc_id: int, _: Annotated[User, Depends(requi
 
 
 
+def _validate_failure_analysis_reviewer(*, actor_id: int, author_id: int, nc_creator_id: int, nc_owner_id: int | None) -> None:
+    if actor_id in {author_id, nc_creator_id, nc_owner_id}:
+        raise HTTPException(403, "Failure analysis review must be independent of the analysis author, NC creator, and NC owner")
+
+
 @router.post("/nonconformities/{nc_id}/failure-analysis", status_code=201)
 async def create_structured_failure_analysis(
     nc_id: int,
@@ -477,8 +482,9 @@ async def review_structured_failure_analysis(
     ))
     if source is None:
         raise HTTPException(404, "Structured failure analysis record not found")
-    if actor.id in {source.actor_id, nc.created_by, nc.owner_id}:
-        raise HTTPException(403, "Failure analysis review must be independent of the analysis author, NC creator, and NC owner")
+    _validate_failure_analysis_reviewer(
+        actor_id=actor.id, author_id=source.actor_id, nc_creator_id=nc.created_by, nc_owner_id=nc.owner_id,
+    )
     prior_reviews = list((await db.scalars(select(NonconformityEvent).where(
         NonconformityEvent.nonconformity_id == nc.id,
         NonconformityEvent.event_type == "structured_failure_analysis_reviewed",
