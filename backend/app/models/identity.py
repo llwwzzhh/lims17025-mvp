@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, JSON, String, Table, Column
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy import event
 
 from app.models.base import Base
 
@@ -50,3 +51,16 @@ class AuditLog(Base):
     entity_id: Mapped[str | None] = mapped_column(String(100))
     details: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+
+def _block_audit_log_mutation(mapper, connection, target) -> None:
+    raise ValueError("AuditLog is append-only and cannot be modified")
+
+
+def _block_audit_log_delete(mapper, connection, target) -> None:
+    raise ValueError("AuditLog is append-only and cannot be deleted")
+
+
+event.listen(AuditLog, "before_update", _block_audit_log_mutation)
+event.listen(AuditLog, "before_delete", _block_audit_log_delete)
