@@ -245,6 +245,8 @@ def _guard_reliability_report_update(mapper, connection, target):
 
 for _immutable_semiconductor_model in (
     ICReliabilityObservation,
+    ICElectricalMeasurement,
+    ICPackageInspection,
     ICFailureAnalysisEvent,
     ICFailureAnalysisEvidence,
     ICFailureAnalysisAttachment,
