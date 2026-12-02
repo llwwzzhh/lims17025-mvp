@@ -30,7 +30,7 @@ export type RawData = { id: number; task_id: number; record_type: string; values
 export type Report = { id: number; report_code: string; task_id: number; version: number; status: string; created_at: string };
 export type Nonconformity = {
   id: number; nc_code: string; title: string; description?: string; source?: string;
-  optocoupler_test_record_id?: number | null; laboratory_reliability_observation_id?: number | null; immediate_action?: string | null;
+  optocoupler_test_record_id?: number | null; laboratory_optocoupler_test_record_id?: number | null; laboratory_reliability_observation_id?: number | null; immediate_action?: string | null;
   root_cause?: string | null; corrective_action?: string | null; effectiveness_check?: string | null;
   status: string; owner_id?: number | null; created_by?: number; closed_by?: number | null;
   created_at: string; closed_at?: string | null;
