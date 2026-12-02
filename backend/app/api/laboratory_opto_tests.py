@@ -237,6 +237,13 @@ async def create_laboratory_optocoupler_test(
     ))
     if spec is None or spec.status != "approved":
         raise HTTPException(409, "An approved product specification revision is required")
+    if spec.required_sample_quantity < 0:
+        raise HTTPException(409, "Approved specification contains an invalid required sample quantity")
+    if spec.required_sample_quantity and sample.quantity < spec.required_sample_quantity:
+        raise HTTPException(
+            409,
+            f"Received sample quantity ({sample.quantity}) is below the approved specification requirement ({spec.required_sample_quantity})",
+        )
     limit = spec.acceptance_limits.get(payload.parameter_code)
     if not isinstance(limit, dict) or not isinstance(limit.get("unit"), str):
         raise HTTPException(422, "No structured approved acceptance limit exists for this parameter")
