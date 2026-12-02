@@ -3,7 +3,7 @@ import hashlib
 from fastapi import HTTPException
 from types import SimpleNamespace
 
-from app.api.laboratory_opto_reports import (build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance, _report_content_digest, _verify_report_snapshot)
+from app.api.laboratory_opto_reports import (build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance, _report_content_digest, _verify_report_snapshot, _verify_delivery_artifact_integrity)
 
 
 class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
@@ -140,6 +140,25 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
         pdf = build_report_pdf(approved)
         self.assertTrue(pdf.startswith(b"%PDF"))
         self.assertGreater(len(pdf), 1000)
+
+    def test_retained_delivery_pdf_must_match_report_snapshot_and_file_digest(self):
+        report = SimpleNamespace(id=17, content={"observations": [{"measured_value": 12.5}]})
+        report.content["snapshot_sha256"] = _report_content_digest(report.content)
+        pdf_bytes = b"%PDF-1.7 exact issued bytes"
+        artifact = SimpleNamespace(
+            id=3, report_id=17, snapshot_sha256=report.content["snapshot_sha256"],
+            pdf_sha256=hashlib.sha256(pdf_bytes).hexdigest(), pdf_content=pdf_bytes,
+        )
+        self.assertIs(_verify_delivery_artifact_integrity(artifact, report), artifact)
+        artifact.pdf_content = b"%PDF-1.7 altered bytes"
+        with self.assertRaises(HTTPException) as ctx:
+            _verify_delivery_artifact_integrity(artifact, report)
+        self.assertEqual(ctx.exception.status_code, 409)
+        artifact.pdf_content = pdf_bytes
+        artifact.report_id = 18
+        with self.assertRaises(HTTPException) as ctx:
+            _verify_delivery_artifact_integrity(artifact, report)
+        self.assertEqual(ctx.exception.status_code, 409)
 
     def test_delivery_requires_recipient_and_evidence(self):
         payload = ReportDeliveryCreate(
