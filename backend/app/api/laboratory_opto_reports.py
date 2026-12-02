@@ -1330,20 +1330,23 @@ async def get_report_delivery_archive_status(
     ))
     if delivery is None:
         raise HTTPException(404, "Report delivery record not found")
+    report = await _report_or_404(db, report_id)
     original = await db.scalar(select(LaboratoryOptocouplerReportArtifact).where(
         LaboratoryOptocouplerReportArtifact.delivery_id == delivery.id
     ))
     if original is not None:
+        verified = await _verified_delivery_artifact(db, delivery, report)
         return {"delivery_id": delivery.id, "archive_status": "system_original_retained",
-                "artifact_id": original.id, "pdf_sha256": original.pdf_sha256,
-                "snapshot_sha256": original.snapshot_sha256}
+                "artifact_id": verified.id, "pdf_sha256": verified.pdf_sha256,
+                "snapshot_sha256": verified.snapshot_sha256}
     legacy = await db.scalar(select(LaboratoryOptocouplerLegacyDeliveryArtifact).where(
         LaboratoryOptocouplerLegacyDeliveryArtifact.delivery_id == delivery.id
     ))
     if legacy is not None:
+        verified = await _verified_delivery_artifact(db, delivery, report)
         return {"delivery_id": delivery.id, "archive_status": "legacy_pdf_independently_verified",
-                "artifact_id": legacy.id, "pdf_sha256": legacy.pdf_sha256,
-                "snapshot_sha256": legacy.snapshot_sha256, "verified_by": legacy.verified_by,
-                "verified_at": legacy.verified_at, "evidence_reference": legacy.evidence_reference}
+                "artifact_id": verified.id, "pdf_sha256": verified.pdf_sha256,
+                "snapshot_sha256": verified.snapshot_sha256, "verified_by": verified.verified_by,
+                "verified_at": verified.verified_at, "evidence_reference": verified.evidence_reference}
     return {"delivery_id": delivery.id, "archive_status": "legacy_pdf_unverified_missing",
             "artifact_id": None, "pdf_sha256": None, "snapshot_sha256": None}
