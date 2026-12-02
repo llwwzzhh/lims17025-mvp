@@ -19,3 +19,13 @@ class DefaultRolePermissionTests(unittest.TestCase):
     def test_admin_retains_wildcard_permission(self):
         roles = {key: set(permissions) for key, _name, permissions in DEFAULT_ROLES}
         self.assertEqual(roles["admin"], {"*"})
+
+    def test_report_review_and_approval_roles_are_separated(self):
+        roles = {key: set(permissions) for key, _name, permissions in DEFAULT_ROLES}
+        self.assertIn("reports.review", roles["technical_reviewer"])
+        self.assertNotIn("reports.approve", roles["technical_reviewer"])
+        self.assertNotIn("reports.create", roles["technical_reviewer"])
+        self.assertIn("reports.approve", roles["report_approver"])
+        self.assertNotIn("reports.review", roles["report_approver"])
+        self.assertNotIn("reports.create", roles["report_approver"])
+        self.assertNotIn("reports.approve", roles["quality_manager"])
