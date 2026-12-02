@@ -35,6 +35,25 @@ def _normalize_trend_window(since: datetime | None, until: datetime | None) -> t
     return start, end
 
 
+def _authorization_test_type(parameter_code: str, requested_test_type: str | None = None) -> str:
+    """Resolve the competence scope for this observation; explicit workflow scope wins."""
+    allowed = {"final", "reliability", "fa", "electrical", "package", "other"}
+    if requested_test_type is not None:
+        if requested_test_type not in allowed:
+            raise HTTPException(422, "Unsupported laboratory test type")
+        return requested_test_type
+    category = _classify_opto_failure(parameter_code)
+    return {
+        "optical": "electrical",
+        "electrical": "electrical",
+        "insulation": "electrical",
+        "thermal": "reliability",
+        "mechanical": "package",
+        "visual": "final",
+        "other": "other",
+    }[category]
+
+
 def _classify_opto_failure(parameter_code: str) -> str:
     """Classify the failed characteristic for trending; it never changes the measured verdict."""
     code = parameter_code.strip().upper().replace("-", "_")
@@ -60,6 +79,7 @@ class LaboratoryOptocouplerTestCreate(BaseModel):
     product_id: int = Field(gt=0)
     unit_identifier: str = Field(min_length=1, max_length=120)
     parameter_code: str = Field(min_length=1, max_length=60)
+    test_type: str | None = Field(default=None, pattern="^(final|reliability|fa|electrical|package|other)$")
     measured_value: float = Field(allow_inf_nan=False)
     # Optional individually transcribed readings from a manually operated instrument.
     raw_readings: list[float] = Field(default_factory=list, max_length=100)
@@ -199,7 +219,8 @@ async def create_laboratory_optocoupler_test(
     if unit_exists is None and unit_count >= sample.quantity:
         raise HTTPException(409, "Recorded unit count cannot exceed the quantity received from the customer")
     method = await _active_method(db, payload.method_document_id, payload.method_version)
-    await require_current_authorization(db, user_id=actor.id, test_type="electrical", method_code=method.document_code)
+    authorization_test_type = _authorization_test_type(payload.parameter_code, payload.test_type)
+    await require_current_authorization(db, user_id=actor.id, test_type=authorization_test_type, method_code=method.document_code)
     equipment = await db.get(Equipment, payload.equipment_id)
     now = datetime.now(timezone.utc)
     due = equipment.calibration_due_at if equipment else None
@@ -245,7 +266,7 @@ async def create_laboratory_optocoupler_test(
     )
     db.add(item)
     await db.flush()
-    await write_audit(db, actor_user_id=actor.id, action="laboratory.optocoupler_test.record", entity_type="laboratory_optocoupler_test_record", entity_id=str(item.id), details={"sample_id": sample.id, "sample_code": sample.sample_code, "unit": item.unit_identifier, "parameter": item.parameter_code, "verdict": verdict, "failure_category": item.failure_category})
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.optocoupler_test.record", entity_type="laboratory_optocoupler_test_record", entity_id=str(item.id), details={"sample_id": sample.id, "sample_code": sample.sample_code, "unit": item.unit_identifier, "parameter": item.parameter_code, "test_type": authorization_test_type, "verdict": verdict, "failure_category": item.failure_category})
     if verdict == "fail":
         nc = Nonconformity(
             nc_code=f"LAB-OPTO-NC-{item.id:08d}",
