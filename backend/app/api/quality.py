@@ -111,6 +111,11 @@ def _validate_nonconformity_risk(*, risk_level: str, risk_assessment: str | None
         raise HTTPException(422, "Risk assessment cannot be blank")
 
 
+def _require_failure_analysis_text(value: str | None, *, field_name: str) -> None:
+    if value is None or len(value.strip()) < 10:
+        raise HTTPException(422, f"{field_name} must contain at least 10 meaningful characters")
+
+
 def _validate_optocoupler_nc_transition(
     *,
     target_status: str,
@@ -135,10 +140,11 @@ def _validate_optocoupler_nc_transition(
         and laboratory_reliability_observation_id is None
     ):
         return
-    if target_status in {"investigating", "action_pending", "effectiveness_check", "closed"} and not immediate_action:
-        raise HTTPException(422, "Record containment / immediate action before advancing this optocoupler nonconformity")
-    if target_status in {"effectiveness_check", "closed"} and (not root_cause or not corrective_action):
-        raise HTTPException(422, "Root cause and corrective action are required before effectiveness review")
+    if target_status in {"investigating", "action_pending", "effectiveness_check", "closed"}:
+        _require_failure_analysis_text(immediate_action, field_name="Containment / immediate action")
+    if target_status in {"effectiveness_check", "closed"}:
+        _require_failure_analysis_text(root_cause, field_name="Root cause analysis")
+        _require_failure_analysis_text(corrective_action, field_name="Corrective action")
     if target_status == "closed":
         if not effectiveness_check or effectiveness_outcome != "passed" or not effectiveness_evidence_reference:
             raise HTTPException(422, "A passed effectiveness verification with evidence is required before closure")
