@@ -27,3 +27,16 @@ class UserView(BaseModel):
 class TokenView(BaseModel):
     access_token: str
     token_type: str = "bearer"
+
+
+class UserUpdate(BaseModel):
+    full_name: str | None = Field(default=None, min_length=1, max_length=160)
+    is_active: bool | None = None
+    role_keys: list[str] | None = None
+
+
+class RoleView(BaseModel):
+    id: int
+    key: str
+    name: str
+    permissions: list[str]
