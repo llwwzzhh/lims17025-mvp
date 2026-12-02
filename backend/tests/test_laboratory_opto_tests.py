@@ -97,7 +97,7 @@ class IndependentLaboratoryOptocouplerTests(unittest.TestCase):
 
     def test_trend_window_normalizes_naive_and_aware_datetimes_to_utc(self):
         from datetime import datetime, timezone, timedelta
-        start = datetime(2026, 1, 1, 9, 0)
+        start = datetime(2026, 1, 1, 1, 0)
         end = datetime(2026, 1, 1, 10, 0, tzinfo=timezone(timedelta(hours=8)))
         normalized_start, normalized_end = _normalize_trend_window(start, end)
         self.assertEqual(normalized_start.tzinfo, timezone.utc)
