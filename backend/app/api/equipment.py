@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
-from app.models.core import Equipment, EquipmentCalibration, EquipmentCalibrationImpactAssessment, EquipmentCalibrationImpactNonconformity, EquipmentCalibrationImpactReportAction, EquipmentCalibrationReportRestriction, EquipmentCheck, EquipmentMaintenance, Sample
+from app.models.core import Equipment, EquipmentCalibration, EquipmentCalibrationImpactAssessment, EquipmentCalibrationImpactNonconformity, EquipmentCalibrationImpactReportAction, EquipmentCalibrationReportRestriction, EquipmentCalibrationReportRestrictionNotice, EquipmentCheck, EquipmentMaintenance, Sample
 from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerRetest, LaboratoryOptocouplerImportBatch, EquipmentCalibrationRetestWorkItem
 from app.models.identity import User
 from app.models.quality import Nonconformity
@@ -229,6 +229,36 @@ class CalibrationReportRestrictionRelease(BaseModel):
         value = value.strip()
         if not value:
             raise ValueError("Release reason and evidence are required")
+        return value
+
+
+class CalibrationReportRestrictionNoticeCreate(BaseModel):
+    original_delivery_id: int = Field(gt=0)
+    channel: str = Field(pattern="^(email|portal|physical)$")
+    sent_at: datetime
+    evidence_reference: str = Field(min_length=3, max_length=1000)
+    notes: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("evidence_reference")
+    @classmethod
+    def trim_notice_evidence(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Notice delivery evidence is required")
+        return value
+
+
+class CalibrationReportRestrictionAcknowledgement(BaseModel):
+    acknowledged_by_name: str = Field(min_length=2, max_length=200)
+    acknowledged_at: datetime
+    acknowledgement_reference: str = Field(min_length=3, max_length=1000)
+
+    @field_validator("acknowledged_by_name", "acknowledgement_reference")
+    @classmethod
+    def trim_acknowledgement_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Customer acknowledgement contact and evidence are required")
         return value
 
 
@@ -1180,6 +1210,95 @@ async def release_calibration_report_restriction(
     await db.commit()
     await db.refresh(item)
     return item
+
+
+@router.post("/calibration-report-restrictions/{restriction_id}/notices", status_code=201)
+async def record_calibration_report_restriction_notice(
+    restriction_id: int,
+    payload: CalibrationReportRestrictionNoticeCreate,
+    actor: Annotated[User, Depends(require_permission("equipment.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    restriction = await db.get(EquipmentCalibrationReportRestriction, restriction_id)
+    if restriction is None:
+        raise HTTPException(404, "Report restriction not found")
+    if restriction.status != "active":
+        raise HTTPException(409, "Customer notices can only be recorded for an approved active restriction")
+    delivery = await db.get(LaboratoryOptocouplerReportDelivery, payload.original_delivery_id)
+    if delivery is None or delivery.report_id != restriction.report_id:
+        raise HTTPException(422, "Notice must reference an original delivery of this exact report")
+    sent_at = _as_utc(payload.sent_at)
+    if sent_at > datetime.now(timezone.utc):
+        raise HTTPException(422, "Notice sent time cannot be in the future")
+    if payload.channel == "email" and not delivery.recipient_email:
+        raise HTTPException(422, "The original recipient has no email address; use portal or physical notice evidence")
+    item = EquipmentCalibrationReportRestrictionNotice(
+        restriction_id=restriction.id, original_delivery_id=delivery.id,
+        channel=payload.channel, recipient_name=delivery.recipient_name,
+        recipient_email=delivery.recipient_email, sent_at=payload.sent_at,
+        evidence_reference=payload.evidence_reference, notes=payload.notes,
+        recorded_by=actor.id,
+    )
+    db.add(item)
+    await db.flush()
+    await write_audit(
+        db, actor_user_id=actor.id, action="equipment.calibration_impact.report_restriction.notice",
+        entity_type="equipment_calibration_report_restriction_notice", entity_id=str(item.id),
+        details={"restriction_id": restriction.id, "report_id": restriction.report_id,
+                 "original_delivery_id": delivery.id, "channel": item.channel,
+                 "recipient_name": item.recipient_name},
+    )
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.post("/calibration-report-restriction-notices/{notice_id}/acknowledge")
+async def acknowledge_calibration_report_restriction_notice(
+    notice_id: int,
+    payload: CalibrationReportRestrictionAcknowledgement,
+    actor: Annotated[User, Depends(require_permission("reports.approve"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    item = await db.get(EquipmentCalibrationReportRestrictionNotice, notice_id)
+    if item is None:
+        raise HTTPException(404, "Restriction notice not found")
+    if item.acknowledged_at is not None:
+        raise HTTPException(409, "Customer acknowledgement has already been recorded")
+    acknowledged_at = _as_utc(payload.acknowledged_at)
+    if acknowledged_at > datetime.now(timezone.utc) or acknowledged_at < _as_utc(item.sent_at):
+        raise HTTPException(422, "Acknowledgement time must be between notice delivery and now")
+    item.acknowledged_at = payload.acknowledged_at
+    item.acknowledged_by_name = payload.acknowledged_by_name
+    item.acknowledgement_reference = payload.acknowledgement_reference
+    item.acknowledgement_recorded_by = actor.id
+    await write_audit(
+        db, actor_user_id=actor.id, action="equipment.calibration_impact.report_restriction.acknowledge",
+        entity_type="equipment_calibration_report_restriction_notice", entity_id=str(item.id),
+        details={"restriction_id": item.restriction_id, "report_id": (
+            await db.get(EquipmentCalibrationReportRestriction, item.restriction_id)
+        ).report_id, "acknowledged_by_name": item.acknowledged_by_name},
+    )
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.get("/calibration-report-restrictions/{restriction_id}/notices")
+async def list_calibration_report_restriction_notices(
+    restriction_id: int,
+    _: Annotated[User, Depends(require_permission("equipment.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    restriction = await db.get(EquipmentCalibrationReportRestriction, restriction_id)
+    if restriction is None:
+        raise HTTPException(404, "Report restriction not found")
+    return (await db.scalars(
+        select(EquipmentCalibrationReportRestrictionNotice)
+        .where(EquipmentCalibrationReportRestrictionNotice.restriction_id == restriction_id)
+        .order_by(EquipmentCalibrationReportRestrictionNotice.sent_at.asc(),
+                  EquipmentCalibrationReportRestrictionNotice.id.asc())
+    )).all()
 
 
 @router.get("/calibration-report-restrictions/{restriction_id}")
