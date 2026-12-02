@@ -115,3 +115,62 @@ class AppendOnlyModelGuardTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class OptocouplerHistoryProtectionTests(unittest.TestCase):
+    def test_issued_report_delivery_notice_and_retest_are_append_only(self):
+        from app.models.optocoupler import (
+            ICOptocouplerReport,
+            ICOptocouplerRetest,
+            LaboratoryOptocouplerReportDelivery,
+            LaboratoryOptocouplerReportNotice,
+            LaboratoryOptocouplerRetest,
+            _block_opto_history_delete,
+            _block_opto_history_mutation,
+        )
+        for model in (
+            ICOptocouplerReport,
+            ICOptocouplerRetest,
+            LaboratoryOptocouplerReportDelivery,
+            LaboratoryOptocouplerReportNotice,
+            LaboratoryOptocouplerRetest,
+        ):
+            with self.subTest(model=model.__name__):
+                item = model()
+                with self.assertRaisesRegex(ValueError, "append-only"):
+                    _block_opto_history_mutation(None, None, item)
+                with self.assertRaisesRegex(ValueError, "append-only"):
+                    _block_opto_history_delete(None, None, item)
+
+    def test_report_history_foreign_keys_use_restrict(self):
+        from app.models.optocoupler import (
+            ICOptocouplerRetest,
+            LaboratoryOptocouplerDataCorrection,
+            LaboratoryOptocouplerReport,
+            LaboratoryOptocouplerReportDelivery,
+            LaboratoryOptocouplerReportNotice,
+            LaboratoryOptocouplerRetest,
+        )
+        checks = (
+            (LaboratoryOptocouplerReport, "supersedes_report_id"),
+            (LaboratoryOptocouplerReportDelivery, "report_id"),
+            (LaboratoryOptocouplerReportDelivery, "replaces_delivery_id"),
+            (LaboratoryOptocouplerDataCorrection, "report_id"),
+            (LaboratoryOptocouplerDataCorrection, "test_record_id"),
+            (LaboratoryOptocouplerReportNotice, "original_report_id"),
+            (LaboratoryOptocouplerReportNotice, "replacement_report_id"),
+            (LaboratoryOptocouplerReportNotice, "original_delivery_id"),
+            (LaboratoryOptocouplerReportNotice, "replacement_delivery_id"),
+            (LaboratoryOptocouplerRetest, "original_test_record_id"),
+            (LaboratoryOptocouplerRetest, "retest_test_record_id"),
+            (ICOptocouplerRetest, "original_test_record_id"),
+            (ICOptocouplerRetest, "retest_test_record_id"),
+        )
+        for model, column_name in checks:
+            with self.subTest(model=model.__name__, column=column_name):
+                foreign_key = next(
+                    fk for fk in model.__table__.foreign_keys
+                    if fk.parent.name == column_name
+                )
+                self.assertEqual(foreign_key.ondelete, "RESTRICT")
