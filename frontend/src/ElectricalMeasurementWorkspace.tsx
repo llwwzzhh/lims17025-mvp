@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { api } from './api';
 
 type Product = { id:number; product_code:string; product_name:string };
@@ -57,7 +57,7 @@ export default function ElectricalMeasurementWorkspace({token,canExecute}:{token
   const selectedSpecification=specifications.find(x=>x.specification_revision===form.revision);
   const allowedParameters=Object.entries(selectedSpecification?.acceptance_limits??{});
   function set<K extends keyof typeof empty>(key:K,value:string){setForm(old=>({...old,[key]:value}));}
-  async function submit(event:React.FormEvent){
+  async function submit(event:FormEvent){
     event.preventDefault();
     if(!canExecute)return;
     setBusy(true);setError('');
