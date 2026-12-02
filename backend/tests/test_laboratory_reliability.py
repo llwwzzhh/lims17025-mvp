@@ -8,6 +8,7 @@ from app.api.quality import _validate_optocoupler_nc_transition, _validate_relia
 from app.api.laboratory_reliability import (
     IMPORT_FIELDS,
     ReliabilityStudyCreate,
+    _validate_reliability_specimen_quantity,
     ReliabilityInterruptionRequest,
     _finite_tree,
     _parse_reliability_rows,
@@ -341,6 +342,19 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
         # follow_up_required is an assessed outcome; the linked NC/CAPA workflow
         # must still complete its own independent effectiveness verification.
         _validate_reliability_correction_nc_closure(["follow_up_required"])
+
+    def test_reliability_study_quantity_must_meet_approved_specification(self):
+        _validate_reliability_specimen_quantity(20, 10, 8)
+        _validate_reliability_specimen_quantity(20, 8, 8)
+        with self.assertRaises(HTTPException) as below_requirement:
+            _validate_reliability_specimen_quantity(20, 7, 8)
+        self.assertEqual(below_requirement.exception.status_code, 409)
+
+    def test_reliability_study_quantity_cannot_exceed_received_or_be_negative_requirement(self):
+        with self.assertRaises(HTTPException):
+            _validate_reliability_specimen_quantity(5, 6, 3)
+        with self.assertRaises(HTTPException):
+            _validate_reliability_specimen_quantity(10, 5, -1)
 
 
 if __name__ == "__main__":
