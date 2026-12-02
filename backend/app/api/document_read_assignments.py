@@ -25,7 +25,7 @@ def _locked_controlled_document_query(document_id:int):
 async def assign_reading(payload:DocumentReadAssignmentCreate,actor:Annotated[User,Depends(require_permission("documents.manage"))],db:Annotated[AsyncSession,Depends(get_db)]):
  version=await db.scalar(_locked_document_version_query(payload.document_version_id))
  if version is None or version.status!="approved":raise HTTPException(409,"Required reading must reference an approved document version")
- document=await db.get(ControlledDocument,version.document_id)
+ document=await db.scalar(_locked_controlled_document_query(version.document_id))
  if document is None or document.status!="active" or document.current_version!=version.version:raise HTTPException(409,"Required reading must reference the current active document version")
  target=await db.get(User,payload.user_id)
  if target is None or not target.is_active:raise HTTPException(422,"Assignee must be an active user")
