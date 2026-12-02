@@ -15,6 +15,21 @@ from app.schemas_personnel import AuthorizationCreate, AuthorizationView, Compet
 
 router = APIRouter(prefix="/api/personnel-authorizations", tags=["personnel competence"])
 
+
+def _latest_competence_assessment_query(*, user_id: int, test_type: str, method_code: str):
+    """Select the latest competence evidence while serializing authorization decisions."""
+    return (
+        select(PersonnelCompetenceAssessment)
+        .where(
+            PersonnelCompetenceAssessment.user_id == user_id,
+            PersonnelCompetenceAssessment.test_type == test_type,
+            PersonnelCompetenceAssessment.method_code == method_code,
+        )
+        .order_by(PersonnelCompetenceAssessment.assessed_at.desc(), PersonnelCompetenceAssessment.id.desc())
+        .limit(1)
+        .with_for_update()
+    )
+
 async def require_current_authorization(db: AsyncSession, *, user_id: int, test_type: str, method_code: str, at: datetime | None = None) -> PersonnelAuthorization:
     """Return a matching, currently effective authorization or raise 403."""
     now = at or datetime.now(timezone.utc)
@@ -34,11 +49,9 @@ async def require_current_authorization(db: AsyncSession, *, user_id: int, test_
                 valid_until = valid_until.replace(tzinfo=timezone.utc)
             if valid_until < now:
                 continue
-        latest_assessment = await db.scalar(select(PersonnelCompetenceAssessment).where(
-            PersonnelCompetenceAssessment.user_id == user_id,
-            PersonnelCompetenceAssessment.test_type == test_type,
-            PersonnelCompetenceAssessment.method_code == method_code,
-        ).order_by(PersonnelCompetenceAssessment.assessed_at.desc(), PersonnelCompetenceAssessment.id.desc()).limit(1).with_for_update())
+        latest_assessment = await db.scalar(
+            _latest_competence_assessment_query(user_id=user_id, test_type=test_type, method_code=method_code)
+        )
         if latest_assessment is None or latest_assessment.outcome != "competent":
             continue
         assessed_at = latest_assessment.assessed_at
@@ -65,11 +78,11 @@ async def create_authorization(
         raise HTTPException(404, "User not found")
     if not target.is_active:
         raise HTTPException(409, "Cannot authorize an inactive user")
-    latest_assessment = await db.scalar(select(PersonnelCompetenceAssessment).where(
-        PersonnelCompetenceAssessment.user_id == payload.user_id,
-        PersonnelCompetenceAssessment.test_type == payload.test_type,
-        PersonnelCompetenceAssessment.method_code == payload.method_code,
-    ).order_by(PersonnelCompetenceAssessment.assessed_at.desc(), PersonnelCompetenceAssessment.id.desc()).limit(1))
+    latest_assessment = await db.scalar(
+        _latest_competence_assessment_query(
+            user_id=payload.user_id, test_type=payload.test_type, method_code=payload.method_code
+        )
+    )
     now = datetime.now(timezone.utc)
     if latest_assessment is None or latest_assessment.outcome != "competent":
         raise HTTPException(409, "A current competent assessment is required before issuing this method authorization")
@@ -130,7 +143,7 @@ async def create_competence_assessment(
     actor: Annotated[User, Depends(require_permission("personnel.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    target = await db.get(User, payload.user_id)
+    target = await db.get(User, payload.user_id, with_for_update=True)
     if target is None:
         raise HTTPException(404, "User not found")
     if not target.is_active:
