@@ -104,7 +104,7 @@ class ICOptocouplerReport(Base):
     lot_id: Mapped[int] = mapped_column(ForeignKey("ic_lots.id", ondelete="RESTRICT"), index=True)
     specification_revision: Mapped[str] = mapped_column(String(40))
     status: Mapped[str] = mapped_column(String(30), default="draft", index=True)
-    content: Mapped[dict] = mapped_column(MutableDict.as_mutable(JSON), nullable=False)
+    content: Mapped[dict] = mapped_column(NestedMutableDict.as_mutable(JSON), nullable=False)
     revision_reason: Mapped[str | None] = mapped_column(Text)
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     technical_reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
