@@ -14,6 +14,15 @@ from app.models.laboratory_scope import LaboratoryTechnicalScope
 
 router = APIRouter(prefix="/api/laboratory", tags=["independent laboratory technical scope"])
 
+def _locked_technical_scope_query(scope_id: int):
+    return select(LaboratoryTechnicalScope).where(LaboratoryTechnicalScope.id == scope_id).with_for_update()
+
+def _locked_technical_scope_revisions_query(scope_code: str):
+    return select(LaboratoryTechnicalScope).where(LaboratoryTechnicalScope.scope_code == scope_code).order_by(LaboratoryTechnicalScope.id).with_for_update()
+
+def _locked_scope_method_query(document_id: int):
+    return select(ControlledDocument).where(ControlledDocument.id == document_id).with_for_update()
+
 class TechnicalScopeCreate(BaseModel):
     scope_code: str = Field(min_length=1, max_length=80)
     revision: int = Field(default=1, ge=1)
@@ -79,7 +88,7 @@ def _validate_scope_approval(*, status: str, created_by: int, actor_id: int) -> 
 async def create_technical_scope(payload: TechnicalScopeCreate, actor: Annotated[User, Depends(require_permission("laboratory.scope.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
     if await db.scalar(select(LaboratoryTechnicalScope.id).where(LaboratoryTechnicalScope.scope_code == payload.scope_code, LaboratoryTechnicalScope.revision == payload.revision)):
         raise HTTPException(409, "Technical scope code and revision already exist")
-    method = await db.get(ControlledDocument, payload.method_document_id)
+    method = await db.scalar(_locked_scope_method_query(payload.method_document_id))
     if method is None or method.status != "active" or method.current_version != payload.method_version:
         raise HTTPException(409, "Technical scope must reference the exact current active controlled method version")
     item = LaboratoryTechnicalScope(**payload.model_dump(), created_by=actor.id, status="draft")
