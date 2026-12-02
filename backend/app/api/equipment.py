@@ -229,6 +229,15 @@ def _validate_replacement_report(*, action_type: str, original_report: Laborator
     elif replacement_report is not None:
         raise HTTPException(422, "Replacement report is only accepted for a revision action")
 
+def _validate_calibration_report_recall_closure(
+    *, report_status: str, original_delivery_count: int, recall_notice_count: int,
+) -> None:
+    if report_status != "recalled":
+        raise HTTPException(409, "The report must be formally recalled before withdrawal action completion")
+    if recall_notice_count != original_delivery_count:
+        raise HTTPException(409, "Every original customer delivery must have a traceable recall notice")
+
+
 def _validate_report_action_customer_closure(
     *, action_type: str, original_delivery_count: int,
     replacement_delivery_count: int, customer_notice_count: int,
@@ -881,8 +890,6 @@ async def complete_calibration_impact_report_action(
         replacement_delivery_count = 0
         notice_count = 0
         if item.action_type == "withdraw":
-            if report.status != "recalled":
-                raise HTTPException(409, "Withdraw action requires the report to be formally recalled first")
             if original_delivery_ids:
                 notice_count = len((await db.scalars(
                     select(LaboratoryOptocouplerReportNotice.id).where(
@@ -893,6 +900,11 @@ async def complete_calibration_impact_report_action(
                         LaboratoryOptocouplerReportNotice.replacement_delivery_id.is_(None),
                     )
                 )).all())
+            _validate_calibration_report_recall_closure(
+                report_status=report.status,
+                original_delivery_count=len(original_delivery_ids),
+                recall_notice_count=notice_count,
+            )
         elif original_delivery_ids:
             replacement_delivery_count = len((await db.scalars(
                 select(LaboratoryOptocouplerReportDelivery.id).where(
