@@ -4,7 +4,7 @@ from pydantic import ValidationError
 
 from app.api.laboratory_opto_reports import (
     ReportDeliveryCreate, ReportSupersessionNoticeCreate,
-    check_notice_contact, check_replacement_delivery, check_supersession_notice, check_revision,
+    check_notice_contact, check_notice_recipient, check_replacement_delivery, check_supersession_notice, check_revision,
 )
 
 
@@ -84,6 +84,30 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
                 with self.assertRaises(HTTPException) as ctx:
                     check_supersession_notice(**{**args, **changes})
                 self.assertEqual(ctx.exception.status_code, status)
+
+    def test_supersession_notice_must_target_the_same_recipient(self):
+        check_notice_recipient(
+            original_recipient_name="Customer QA",
+            original_recipient_email="QA@example.com",
+            replacement_recipient_name="customer qa",
+            replacement_recipient_email="qa@example.com",
+        )
+        cases = [
+            {"replacement_recipient_name": "Another Customer", "replacement_recipient_email": "qa@example.com"},
+            {"replacement_recipient_name": "Customer QA", "replacement_recipient_email": "other@example.com"},
+            {"replacement_recipient_name": "Customer QA", "replacement_recipient_email": None},
+        ]
+        for changes in cases:
+            with self.subTest(changes=changes):
+                args = dict(
+                    original_recipient_name="Customer QA",
+                    original_recipient_email="QA@example.com",
+                    replacement_recipient_name="customer qa",
+                    replacement_recipient_email="qa@example.com",
+                )
+                with self.assertRaises(HTTPException) as ctx:
+                    check_notice_recipient(**{**args, **changes})
+                self.assertEqual(ctx.exception.status_code, 422)
 
     def test_email_notice_requires_original_delivery_email(self):
         check_notice_contact(channel="portal", recipient_email=None)
