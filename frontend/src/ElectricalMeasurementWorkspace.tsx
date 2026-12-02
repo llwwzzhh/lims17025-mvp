@@ -22,7 +22,8 @@ export default function ElectricalMeasurementWorkspace({token,canExecute}:{token
   const [busy,setBusy]=useState(false);
 
   async function loadRows() {
-    setRows(await api<Measurement[]>('/api/ic/quality/electrical-measurements',token));
+    try { setRows(await api<Measurement[]>('/api/ic/quality/electrical-measurements',token)); }
+    catch(e) { setError(e instanceof Error?e.message:'刷新电气检测记录失败'); }
   }
   useEffect(()=>{
     let live=true;
@@ -32,7 +33,7 @@ export default function ElectricalMeasurementWorkspace({token,canExecute}:{token
       api<Equipment[]>('/api/equipment',token),
       api<Method[]>('/api/documents',token),
       api<Measurement[]>('/api/ic/quality/electrical-measurements',token),
-    ]).then(results=>{if(!live)return;
+    ] as const).then(results=>{if(!live)return;
       const [p,l,e,m,r]=results;
       if(p.status==='fulfilled')setProducts(p.value);else setError(p.reason instanceof Error?p.reason.message:'产品列表加载失败');
       if(l.status==='fulfilled')setLots(l.value);
