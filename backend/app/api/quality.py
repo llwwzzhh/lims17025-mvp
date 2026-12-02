@@ -477,11 +477,11 @@ async def review_structured_failure_analysis(
         raise HTTPException(404, "Structured failure analysis record not found")
     if actor.id == source.actor_id:
         raise HTTPException(403, "Failure analysis review must be performed by someone other than its author")
-    existing = await db.scalar(select(NonconformityEvent.id).where(
+    prior_reviews = list((await db.scalars(select(NonconformityEvent).where(
         NonconformityEvent.nonconformity_id == nc.id,
         NonconformityEvent.event_type == "structured_failure_analysis_reviewed",
-    ).where(NonconformityEvent.details["source_event_id"].as_integer() == event_id).limit(1))
-    if existing is not None:
+    ))).all())
+    if any((row.details or {}).get("source_event_id") == event_id for row in prior_reviews):
         raise HTTPException(409, "This failure analysis record has already been reviewed; submit a new analysis record")
     details = {"source_event_id": event_id, "decision": payload.decision, "notes": payload.notes.strip()}
     _append_nonconformity_event(db, nonconformity_id=nc.id, event_type="structured_failure_analysis_reviewed",
