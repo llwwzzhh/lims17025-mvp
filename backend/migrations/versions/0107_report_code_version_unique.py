@@ -19,15 +19,14 @@ def upgrade() -> None:
         for item in unique_constraints
     )
     indexes = {item["name"]: item for item in inspector.get_indexes("reports")}
-    if has_version_constraint:
-        return
     if "ix_reports_report_code" in indexes:
         op.drop_index("ix_reports_report_code", table_name="reports")
-    op.create_unique_constraint(
-        "uq_reports_report_code_version",
-        "reports",
-        ["report_code", "version"],
-    )
+    if not has_version_constraint:
+        op.create_unique_constraint(
+            "uq_reports_report_code_version",
+            "reports",
+            ["report_code", "version"],
+        )
 
 
 def downgrade() -> None:
