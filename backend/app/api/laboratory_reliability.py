@@ -317,6 +317,20 @@ def _as_utc(value: datetime | None) -> datetime | None:
     return value
 
 
+def _locked_reliability_study_query(study_id: int):
+    """Serialize study state changes with observation and import operations."""
+    return select(LaboratoryReliabilityStudy).where(
+        LaboratoryReliabilityStudy.id == study_id
+    ).with_for_update()
+
+
+def _locked_reliability_report_query(report_id: int):
+    """Serialize reliability report review, approval and submission transitions."""
+    return select(LaboratoryReliabilityReport).where(
+        LaboratoryReliabilityReport.id == report_id
+    ).with_for_update()
+
+
 async def _validate_study_context(db: AsyncSession, study: LaboratoryReliabilityStudy, actor: User, *, authorize: bool = True):
     sample = await db.scalar(select(Sample).where(Sample.id == study.sample_id).with_for_update())
     product = await db.get(ICProduct, study.product_id)
@@ -526,7 +540,7 @@ async def start_laboratory_reliability_study(
     actor: Annotated[User, Depends(require_permission("laboratory.reliability.execute"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    study = await db.scalar(select(LaboratoryReliabilityStudy).where(LaboratoryReliabilityStudy.id == study_id).with_for_update())
+    study = await db.scalar(_locked_reliability_study_query(study_id))
     if study is None or study.status != "planned":
         raise HTTPException(409, "只有计划状态的可靠性试验可以启动")
     await _validate_study_context(db, study, actor)
@@ -1163,7 +1177,7 @@ async def create_reliability_report_revision(
     actor: Annotated[User, Depends(require_permission("reports.create"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    original = await db.scalar(select(LaboratoryReliabilityReport).where(LaboratoryReliabilityReport.id == report_id).with_for_update())
+    original = await db.scalar(_locked_reliability_report_query(report_id))
     if original is None:
         raise HTTPException(404, "原可靠性报告不存在")
     if original.status != "approved":
