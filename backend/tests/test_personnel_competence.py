@@ -44,3 +44,16 @@ def test_personnel_authorization_user_references_restrict_deletion():
     ]
     assert {tuple(constraint.column_keys) for constraint in foreign_keys} == {("user_id",), ("authorized_by",)}
     assert all(constraint.ondelete == "RESTRICT" for constraint in foreign_keys)
+
+def test_latest_competence_query_locks_the_assessment_row():
+    from sqlalchemy.dialects import postgresql
+    from app.api.personnel import _latest_competence_assessment_query
+
+    statement = _latest_competence_assessment_query(
+        user_id=12, test_type="final", method_code="OPTO-FINAL-01"
+    )
+    compiled = str(statement.compile(dialect=postgresql.dialect()))
+    assert "FOR UPDATE" in compiled
+    assert "personnel_competence_assessments.user_id" in compiled
+    assert "personnel_competence_assessments.test_type" in compiled
+    assert "personnel_competence_assessments.method_code" in compiled
