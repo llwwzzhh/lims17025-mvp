@@ -626,3 +626,16 @@ event.listen(
 # Sample custody and lifecycle history is evidence and must remain append-only.
 event.listen(SampleEvent, "before_update", _block_sample_event_update)
 event.listen(SampleEvent, "before_delete", _block_sample_event_delete)
+
+
+def _block_equipment_evidence_update(mapper, connection, target):
+    raise ValueError(f"{type(target).__name__} is append-only equipment evidence and cannot be updated")
+
+
+def _block_equipment_evidence_delete(mapper, connection, target):
+    raise ValueError(f"{type(target).__name__} is append-only equipment evidence and cannot be deleted")
+
+
+for _equipment_evidence_model in (EquipmentCalibration, EquipmentCheck, EquipmentMaintenance):
+    event.listen(_equipment_evidence_model, "before_update", _block_equipment_evidence_update)
+    event.listen(_equipment_evidence_model, "before_delete", _block_equipment_evidence_delete)
