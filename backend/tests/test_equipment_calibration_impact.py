@@ -14,6 +14,7 @@ from app.api.equipment import (
     _validate_calibration_report_action,
     _validate_replacement_report,
     _validate_report_action_customer_closure,
+    _validate_calibration_report_recall_closure,
 )
 
 
@@ -107,6 +108,21 @@ class EquipmentCalibrationImpactQueryTests(unittest.TestCase):
         _validate_report_action_customer_closure(
             action_type="revise", original_delivery_count=2,
             replacement_delivery_count=2, customer_notice_count=2,
+        )
+
+    def test_withdrawal_requires_recalled_status_and_notice_for_each_delivery(self):
+        with self.assertRaises(HTTPException) as not_recalled:
+            _validate_calibration_report_recall_closure(
+                report_status="approved", original_delivery_count=2, recall_notice_count=2,
+            )
+        self.assertEqual(not_recalled.exception.status_code, 409)
+        with self.assertRaises(HTTPException) as missing_notice:
+            _validate_calibration_report_recall_closure(
+                report_status="recalled", original_delivery_count=2, recall_notice_count=1,
+            )
+        self.assertEqual(missing_notice.exception.status_code, 409)
+        _validate_calibration_report_recall_closure(
+            report_status="recalled", original_delivery_count=2, recall_notice_count=2,
         )
 
     def test_no_action_can_close_with_documented_evidence(self):
