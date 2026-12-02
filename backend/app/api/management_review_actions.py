@@ -25,7 +25,7 @@ async def create_action(payload:ManagementReviewActionCreate,actor:Annotated[Use
     review=await db.scalar(_locked_management_review_query(payload.review_id))
     if review is None or review.status!="approved":
         raise HTTPException(409,"Action must belong to an approved management review")
-    owner=await db.get(User,payload.owner_id)
+    owner=await db.get(User,payload.owner_id,with_for_update=True)
     if owner is None or not owner.is_active: raise HTTPException(422,"Action owner must be an active user")
     if payload.due_at.tzinfo is None: raise HTTPException(422,"due_at must include timezone")
     if await db.scalar(select(ManagementReviewAction.id).where(ManagementReviewAction.action_code==payload.action_code)):
