@@ -308,6 +308,33 @@ class EquipmentCalibrationImpactAssessment(Base):
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class EquipmentCalibrationReportRestriction(Base):
+    """Controlled restriction on use of a customer report after calibration impact review."""
+    __tablename__ = "equipment_calibration_report_restrictions"
+    __table_args__ = (
+        UniqueConstraint("report_action_id", name="uq_calibration_report_restriction_action"),
+        Index("ix_cal_report_restriction_report_status", "report_id", "status"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    report_action_id: Mapped[int] = mapped_column(ForeignKey("equipment_calibration_impact_report_actions.id", ondelete="RESTRICT"), index=True)
+    report_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_reports.id", ondelete="RESTRICT"), index=True)
+    restriction_scope: Mapped[str] = mapped_column(Text)
+    reason: Mapped[str] = mapped_column(Text)
+    effective_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    approval_notes: Mapped[str | None] = mapped_column(Text)
+    released_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    release_reason: Mapped[str | None] = mapped_column(Text)
+    release_evidence: Mapped[str | None] = mapped_column(String(1000))
+
+
 class EquipmentCalibrationImpactNonconformity(Base):
     """Traceable link between a calibration impact assessment and an NCR."""
     __tablename__ = "equipment_calibration_impact_nonconformities"
