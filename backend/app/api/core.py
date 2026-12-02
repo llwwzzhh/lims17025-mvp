@@ -60,7 +60,7 @@ async def list_contracts(_: Annotated[User, Depends(require_permission("contract
 
 @router.post("/contracts/{contract_id}/review", response_model=ContractView)
 async def review_contract(contract_id: int, payload: ContractReview, actor: Annotated[User, Depends(require_permission("contracts.review"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    item = await db.get(Contract, contract_id)
+    item = await db.scalar(select(Contract).where(Contract.id == contract_id).with_for_update())
     if item is None:
         raise HTTPException(404, "Contract not found")
     if item.created_by == actor.id:
@@ -78,7 +78,7 @@ async def review_contract(contract_id: int, payload: ContractReview, actor: Anno
 
 @router.post("/samples", response_model=SampleView, status_code=201)
 async def create_sample(payload: SampleCreate, actor: Annotated[User, Depends(require_permission("samples.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    contract = await db.get(Contract, payload.contract_id)
+    contract = await db.scalar(select(Contract).where(Contract.id == payload.contract_id).with_for_update())
     if contract is None or contract.customer_id != payload.customer_id:
         raise HTTPException(422, "Contract must exist and belong to the selected customer")
     if contract.review_status != "accepted":
@@ -116,7 +116,7 @@ async def create_sample_receipt_inspection(
     actor: Annotated[User, Depends(require_permission("samples.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    sample = await db.get(Sample, sample_id)
+    sample = await db.scalar(select(Sample).where(Sample.id == sample_id).with_for_update())
     if sample is None:
         raise HTTPException(404, "Sample not found")
     if sample.created_by == actor.id:
@@ -261,7 +261,7 @@ async def approve_sample_disposition(
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     sample = await db.scalar(select(Sample).where(Sample.id == sample_id).with_for_update())
-    item = await db.get(SampleDisposition, disposition_id)
+    item = await db.scalar(select(SampleDisposition).where(SampleDisposition.id == disposition_id).with_for_update())
     if sample is None or item is None or item.sample_id != sample_id:
         raise HTTPException(404, "Sample disposition request not found")
     _validate_sample_disposition_approval(status=item.status, requested_by=item.requested_by, actor_id=actor.id)
@@ -410,7 +410,7 @@ async def approve_sample_retention_plan(
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     sample = await db.scalar(select(Sample).where(Sample.id == sample_id).with_for_update())
-    item = await db.get(SampleRetentionPlan, plan_id)
+    item = await db.scalar(select(SampleRetentionPlan).where(SampleRetentionPlan.id == plan_id).with_for_update())
     if sample is None or item is None or item.sample_id != sample_id:
         raise HTTPException(404, "Sample retention plan not found")
     if item.status != "draft":
@@ -768,7 +768,7 @@ async def list_documents(_: Annotated[User, Depends(require_permission("document
 
 @router.post("/documents/{document_id}/versions", response_model=DocumentVersionView, status_code=201)
 async def add_document_version(document_id: int, payload: DocumentVersionCreate, actor: Annotated[User, Depends(require_permission("documents.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    document = await db.get(ControlledDocument, document_id)
+    document = await db.scalar(select(ControlledDocument).where(ControlledDocument.id == document_id).with_for_update())
     if document is None:
         raise HTTPException(404, "Document not found")
     item = DocumentVersion(document_id=document.id, created_by=actor.id, **payload.model_dump())
@@ -783,8 +783,8 @@ async def add_document_version(document_id: int, payload: DocumentVersionCreate,
 
 @router.post("/documents/{document_id}/versions/{version_id}/approve", response_model=DocumentVersionView)
 async def approve_document_version(document_id: int, version_id: int, actor: Annotated[User, Depends(require_permission("documents.approve"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    item = await db.get(DocumentVersion, version_id)
-    document = await db.get(ControlledDocument, document_id)
+    item = await db.scalar(select(DocumentVersion).where(DocumentVersion.id == version_id).with_for_update())
+    document = await db.scalar(select(ControlledDocument).where(ControlledDocument.id == document_id).with_for_update())
     if item is None or document is None or item.document_id != document_id:
         raise HTTPException(404, "Document version not found")
     item.status = "approved"
@@ -822,7 +822,7 @@ async def list_equipment(_: Annotated[User, Depends(require_permission("equipmen
 
 @router.patch("/equipment/{equipment_id}/status", response_model=EquipmentView)
 async def set_equipment_status(equipment_id: int, payload: EquipmentStatusUpdate, actor: Annotated[User, Depends(require_permission("equipment.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    item = await db.get(Equipment, equipment_id)
+    item = await db.scalar(select(Equipment).where(Equipment.id == equipment_id).with_for_update())
     if item is None:
         raise HTTPException(404, "Equipment not found")
     old_status = item.status
@@ -857,14 +857,14 @@ async def list_templates(_: Annotated[User, Depends(require_permission("template
 
 @router.post("/tasks", response_model=TaskView, status_code=201)
 async def create_task(payload: TaskCreate, actor: Annotated[User, Depends(require_permission("tasks.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    sample = await db.get(Sample, payload.sample_id)
-    template = await db.get(TestTemplate, payload.template_id)
+    sample = await db.scalar(select(Sample).where(Sample.id == payload.sample_id).with_for_update())
+    template = await db.scalar(select(TestTemplate).where(TestTemplate.id == payload.template_id).with_for_update())
     if sample is None or template is None or not template.is_active:
         raise HTTPException(422, "Sample and active test template are required")
     if sample.receipt_status != "accepted" or sample.status not in {"accepted_for_testing", "in_testing"}:
         raise HTTPException(409, "Sample must remain accepted and in laboratory custody before a test task can be created")
     if payload.equipment_id is not None:
-        equipment = await db.get(Equipment, payload.equipment_id)
+        equipment = await db.scalar(select(Equipment).where(Equipment.id == payload.equipment_id).with_for_update())
         if equipment is None or equipment.status != "available":
             raise HTTPException(409, "Equipment is unavailable")
         now = datetime.now(timezone.utc)
@@ -888,20 +888,20 @@ async def list_tasks(_: Annotated[User, Depends(require_permission("tasks.read")
 
 @router.post("/tasks/{task_id}/start", response_model=TaskView)
 async def start_task(task_id: int, actor: Annotated[User, Depends(require_permission("tasks.execute"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    item = await db.get(TestTask, task_id)
+    item = await db.scalar(select(TestTask).where(TestTask.id == task_id).with_for_update())
     if item is None:
         raise HTTPException(404, "Task not found")
     if item.status != "planned":
         raise HTTPException(409, "Only planned tasks can be started")
-    sample = await db.get(Sample, item.sample_id)
+    sample = await db.scalar(select(Sample).where(Sample.id == item.sample_id).with_for_update())
     if sample is None or sample.receipt_status != "accepted" or sample.status not in {"accepted_for_testing", "in_testing"}:
         raise HTTPException(409, "Sample must remain accepted and in laboratory custody before testing")
-    template = await db.get(TestTemplate, item.template_id)
+    template = await db.scalar(select(TestTemplate).where(TestTemplate.id == item.template_id).with_for_update())
     if template is None or not template.is_active:
         raise HTTPException(409, "Active test template is required")
     if template.method_document_id is None:
         raise HTTPException(409, "A controlled method document must be linked before starting this task")
-    method_document = await db.get(ControlledDocument, template.method_document_id)
+    method_document = await db.scalar(select(ControlledDocument).where(ControlledDocument.id == template.method_document_id).with_for_update())
     if method_document is None or method_document.status != "active":
         raise HTTPException(409, "The controlled test method is not active")
     await require_current_authorization(
@@ -911,7 +911,7 @@ async def start_task(task_id: int, actor: Annotated[User, Depends(require_permis
         method_code=method_document.document_code,
     )
     if item.equipment_id:
-        equipment = await db.get(Equipment, item.equipment_id)
+        equipment = await db.scalar(select(Equipment).where(Equipment.id == item.equipment_id).with_for_update())
         now = datetime.now(timezone.utc)
         if equipment is None or equipment.status != "available" or (equipment.calibration_due_at is None or equipment.calibration_due_at < now) or (equipment.maintenance_due_at and equipment.maintenance_due_at < now):
             raise HTTPException(409, "Equipment is unavailable, uncalibrated or overdue")
