@@ -1326,6 +1326,41 @@ async def review_calibration_retest_result(
     return work
 
 
+@router.get("/calibration-impact-assessments/{assessment_id}/retest-work-items")
+async def list_calibration_retest_work_items(
+    assessment_id: int,
+    _: Annotated[User, Depends(require_permission("equipment.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    assessment = await db.get(EquipmentCalibrationImpactAssessment, assessment_id)
+    if assessment is None:
+        raise HTTPException(404, "Calibration impact assessment not found")
+    items = (await db.scalars(
+        select(EquipmentCalibrationRetestWorkItem)
+        .where(EquipmentCalibrationRetestWorkItem.assessment_id == assessment_id)
+        .order_by(EquipmentCalibrationRetestWorkItem.created_at.desc(), EquipmentCalibrationRetestWorkItem.id.desc())
+    )).all()
+    return items
+
+
+@router.get("/calibration-report-restrictions")
+async def list_calibration_report_restrictions(
+    report_id: int | None = None,
+    status: str | None = None,
+    _: Annotated[User, Depends(require_permission("equipment.read"))] = None,
+    db: Annotated[AsyncSession, Depends(get_db)] = None,
+):
+    if status is not None and status not in {"pending", "active", "released"}:
+        raise HTTPException(422, "Restriction status must be pending, active, or released")
+    query = select(EquipmentCalibrationReportRestriction)
+    if report_id is not None:
+        query = query.where(EquipmentCalibrationReportRestriction.report_id == report_id)
+    if status is not None:
+        query = query.where(EquipmentCalibrationReportRestriction.status == status)
+    query = query.order_by(EquipmentCalibrationReportRestriction.created_at.desc(), EquipmentCalibrationReportRestriction.id.desc())
+    return (await db.scalars(query)).all()
+
+
 @router.get("/calibration-retest-work-items/{work_item_id}")
 async def get_calibration_retest_work_item(
     work_item_id: int,
