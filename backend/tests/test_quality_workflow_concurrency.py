@@ -13,6 +13,10 @@ from app.api.quality import (
     _locked_capa_action_query,
     _locked_nonconformity_evidence_query,
 )
+from app.api.quality_objectives import _locked_quality_objective_query
+from app.api.laboratory_governance import _locked_impartiality_risk_query
+from app.api.management_review_actions import _locked_management_review_query, _locked_management_review_action_query
+from app.api.laboratory_risk import _locked_risk_opportunity_query
 
 
 class QualityWorkflowConcurrencyTests(unittest.TestCase):
@@ -48,3 +52,17 @@ class QualityWorkflowConcurrencyTests(unittest.TestCase):
         self.assertIn("CAPA_ACTIONS", action_sql)
         self.assertIn("FOR UPDATE", evidence_sql)
         self.assertIn("NONCONFORMITY_EVIDENCE", evidence_sql)
+
+    def test_quality_governance_and_management_review_transitions_use_row_locks(self):
+        statements = [
+            (_locked_quality_objective_query(51), "QUALITY_OBJECTIVES"),
+            (_locked_impartiality_risk_query(52), "LABORATORY_IMPARTIALITY_RISKS"),
+            (_locked_management_review_query(53), "MANAGEMENT_REVIEWS"),
+            (_locked_management_review_action_query(54), "MANAGEMENT_REVIEW_ACTIONS"),
+            (_locked_risk_opportunity_query(55), "LABORATORY_RISK_OPPORTUNITIES"),
+        ]
+        for statement, table_name in statements:
+            with self.subTest(table=table_name):
+                sql = str(statement.compile(dialect=postgresql.dialect())).upper()
+                self.assertIn("FOR UPDATE", sql)
+                self.assertIn(table_name, sql)
