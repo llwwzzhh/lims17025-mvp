@@ -113,10 +113,6 @@ class AppendOnlyModelGuardTests(unittest.TestCase):
             _block_append_only_delete(None, None, CAPADueDateExtension())
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 
 class OptocouplerHistoryProtectionTests(unittest.TestCase):
     def test_issued_report_delivery_notice_and_retest_are_append_only(self):
@@ -349,3 +345,6 @@ class SemiconductorEvidenceProtectionTests(unittest.TestCase):
                     if fk.parent.name == column_name
                 )
                 self.assertEqual(foreign_key.ondelete, "RESTRICT")
+
+if __name__ == "__main__":
+    unittest.main()
