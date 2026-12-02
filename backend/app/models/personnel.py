@@ -44,3 +44,14 @@ class PersonnelCompetenceAssessment(Base):
     review_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     assessor_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+from sqlalchemy import event
+
+def _block_competence_assessment_mutation(mapper, connection, target):
+    raise ValueError("PersonnelCompetenceAssessment is append-only; create a new assessment")
+
+def _block_competence_assessment_delete(mapper, connection, target):
+    raise ValueError("PersonnelCompetenceAssessment is append-only and cannot be deleted")
+
+event.listen(PersonnelCompetenceAssessment, "before_update", _block_competence_assessment_mutation)
+event.listen(PersonnelCompetenceAssessment, "before_delete", _block_competence_assessment_delete)
