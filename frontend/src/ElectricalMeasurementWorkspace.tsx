@@ -26,14 +26,20 @@ export default function ElectricalMeasurementWorkspace({token,canExecute}:{token
   }
   useEffect(()=>{
     let live=true;
-    Promise.all([
+    Promise.allSettled([
       api<Product[]>('/api/ic/products',token),
       api<Lot[]>('/api/ic/lots',token),
       api<Equipment[]>('/api/equipment',token),
       api<Method[]>('/api/documents',token),
       api<Measurement[]>('/api/ic/quality/electrical-measurements',token),
-    ]).then(([p,l,e,m,r])=>{if(live){setProducts(p);setLots(l);setEquipment(e);setMethods(m);setRows(r)}})
-      .catch(e=>{if(live)setError(e instanceof Error?e.message:'加载电气检测资料失败')});
+    ]).then(results=>{if(!live)return;
+      const [p,l,e,m,r]=results;
+      if(p.status==='fulfilled')setProducts(p.value);else setError(p.reason instanceof Error?p.reason.message:'产品列表加载失败');
+      if(l.status==='fulfilled')setLots(l.value);
+      if(e.status==='fulfilled')setEquipment(e.value);
+      if(m.status==='fulfilled')setMethods(m.value);
+      if(r.status==='fulfilled')setRows(r.value);
+    });
     return ()=>{live=false};
   },[token]);
   useEffect(()=>{
