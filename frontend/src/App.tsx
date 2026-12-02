@@ -2354,7 +2354,7 @@ function FailureAnalysisWorkspace({token,nonconformities,canManage,initialNcId,u
         <p>客观证据：{String(d.observed_evidence??'')}</p><p>根因假设：{String(d.root_cause_hypothesis??'')}</p>
         <p>假设验证：{String(d.hypothesis_verification??'')}</p><p>分析结论：{String(d.conclusion??'')}</p>
         <p>证据附件 ID：{Array.isArray(d.evidence_ids)?d.evidence_ids.join(', '):'无'}</p>
-        {reviewed?<p className="status-chip">已完成审核</p>:canManage&&selected&&x.actor_id!==userId&&<div className="form-grid">
+        {reviewed&&<div className="status-chip">审核结论：{({accepted:'接受',rejected:'拒绝',needs_more_evidence:'要求补充证据'} as Record<string,string>)[String(reviews.find(r=>Number(r.details?.source_event_id)===x.id)?.details?.decision??'')]??'已审核'}；审核人 ID {reviews.find(r=>Number(r.details?.source_event_id)===x.id)?.actor_id??'—'}<p>{String(reviews.find(r=>Number(r.details?.source_event_id)===x.id)?.details?.notes??'')}</p></div>}{!reviewed&&canManage&&selected&&x.actor_id!==userId&&<div className="form-grid">
           <label>审核结论<select value={reviewDecision[x.id]??'accepted'} onChange={e=>setReviewDecision({...reviewDecision,[x.id]:e.target.value})}><option value="accepted">接受分析结论</option><option value="rejected">拒绝分析结论</option><option value="needs_more_evidence">要求补充证据</option></select></label>
           <label className="wide">审核依据<textarea rows={2} minLength={10} value={reviewNotes[x.id]??''} onChange={e=>setReviewNotes({...reviewNotes,[x.id]:e.target.value})} placeholder="核对原始证据、方法适用性、根因逻辑及验证充分性"/></label>
           <button className="secondary" disabled={busy} onClick={()=>void review(x.id)}>提交独立审核</button>
