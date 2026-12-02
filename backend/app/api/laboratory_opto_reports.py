@@ -118,6 +118,27 @@ class RevisionCreate(BaseModel):
         return value
 
 
+def _report_content_digest(content: dict[str, Any]) -> str:
+    payload = {key: value for key, value in content.items() if key != "snapshot_sha256"}
+    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _seal_report_content(content: dict[str, Any]) -> dict[str, Any]:
+    content.pop("snapshot_sha256", None)
+    content["snapshot_sha256"] = _report_content_digest(content)
+    return content
+
+
+def _verify_report_snapshot(report: LaboratoryOptocouplerReport) -> str:
+    content = report.content or {}
+    stored = content.get("snapshot_sha256")
+    actual = _report_content_digest(content)
+    if not stored or not isinstance(stored, str) or not hashlib.compare_digest(stored, actual):
+        raise HTTPException(409, "Report snapshot integrity verification failed; approval or PDF export is blocked")
+    return actual
+
+
 def check_technical_review(*, status: str, created_by: int, actor_id: int) -> None:
     if status != "technical_review":
         raise HTTPException(409, "Report is not awaiting technical review")
@@ -291,10 +312,16 @@ async def export_approved_report_pdf(
     _: Annotated[User, Depends(require_permission("reports.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    item = await _report_or_404(db, report_id)
+    item = await db.scalar(select(LaboratoryOptocouplerReport).where(
+        LaboratoryOptocouplerReport.id == report_id
+    ).with_for_update())
+    if item is None:
+        raise HTTPException(404, "Optocoupler laboratory report not found")
+    snapshot_digest = _verify_report_snapshot(item)
     await _assert_report_not_restricted(db, item.id)
     pdf = build_report_pdf(item)
-    await write_audit(db, actor_user_id=_.id, action="laboratory.optocoupler_report.pdf.export", entity_type="laboratory_optocoupler_report", entity_id=str(item.id), details={"report_code": item.report_code, "version": item.version})
+    pdf_digest = hashlib.sha256(pdf).hexdigest()
+    await write_audit(db, actor_user_id=_.id, action="laboratory.optocoupler_report.pdf.export", entity_type="laboratory_optocoupler_report", entity_id=str(item.id), details={"report_code": item.report_code, "version": item.version, "snapshot_sha256": snapshot_digest, "pdf_sha256": pdf_digest})
     await db.commit()
     return Response(
         content=pdf, media_type="application/pdf",
@@ -449,6 +476,7 @@ async def create_report(
         "observations": observations,
         "disclaimer": "Results apply only to the customer-submitted sample and tested units described in this report; they do not automatically establish conformity of an entire production lot.",
     }
+    _seal_report_content(content)
     item = LaboratoryOptocouplerReport(
         report_code=payload.report_code, version=1, sample_id=sample.id,
         product_id=product.id, specification_revision=records[0].specification_revision,
@@ -505,6 +533,7 @@ async def technically_review_report(
     if item is None:
         raise HTTPException(404, "Optocoupler laboratory report not found")
     check_technical_review(status=item.status, created_by=item.created_by, actor_id=actor.id)
+    _verify_report_snapshot(item)
     if payload.decision not in {"accepted", "rejected"}:
         raise HTTPException(422, "Technical review decision must be accepted or rejected")
     if payload.decision == "rejected":
@@ -531,6 +560,7 @@ async def approve_report(
     if item is None:
         raise HTTPException(404, "Optocoupler laboratory report not found")
     check_approval(status=item.status, created_by=item.created_by, technical_reviewer_id=item.technical_reviewed_by, actor_id=actor.id)
+    _verify_report_snapshot(item)
     item.status = "approved"
     item.approved_by = actor.id
     item.approved_at = datetime.now(timezone.utc)
@@ -615,6 +645,7 @@ async def create_report_revision(
         "reviewed_by": correction.reviewed_by,
         "reviewed_at": correction.reviewed_at.isoformat() if correction.reviewed_at else None,
     }]
+    _seal_report_content(corrected_content)
     item = LaboratoryOptocouplerReport(
         report_code=original.report_code, version=original.version + 1,
         sample_id=original.sample_id, product_id=original.product_id,
