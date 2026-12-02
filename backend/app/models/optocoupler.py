@@ -175,7 +175,7 @@ class LaboratoryOptocouplerReportDelivery(Base):
     __tablename__ = "laboratory_optocoupler_report_deliveries"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    report_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_reports.id", ondelete="RESTRICT"), index=True)
+    report_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_reports.id", ondelete="RESTRICT"))
     channel: Mapped[str] = mapped_column(String(20))
     recipient_name: Mapped[str] = mapped_column(String(200))
     recipient_email: Mapped[str | None] = mapped_column(String(320))
@@ -309,7 +309,7 @@ class LaboratoryOptocouplerRetest(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    original_test_record_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_test_records.id", ondelete="RESTRICT"), index=True)
+    original_test_record_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_test_records.id", ondelete="RESTRICT"))
     retest_test_record_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_test_records.id", ondelete="RESTRICT"), index=True)
     reason: Mapped[str] = mapped_column(String(1000))
     initiated_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
@@ -321,17 +321,22 @@ class EquipmentCalibrationRetestWorkItem(Base):
     __tablename__ = "equipment_calibration_retest_work_items"
     __table_args__ = (
         UniqueConstraint("report_action_id", name="uq_calibration_retest_action"),
+        Index("ix_cal_retest_report_action", "report_action_id"),
+        Index("ix_cal_retest_assessment", "assessment_id"),
+        Index("ix_cal_retest_report", "report_id"),
+        Index("ix_cal_retest_original_record", "original_test_record_id"),
+        Index("ix_cal_retest_assigned_to", "assigned_to"),
         Index("ix_cal_retest_status", "status"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    report_action_id: Mapped[int] = mapped_column(ForeignKey("equipment_calibration_impact_report_actions.id", ondelete="RESTRICT"), index=True)
-    assessment_id: Mapped[int] = mapped_column(ForeignKey("equipment_calibration_impact_assessments.id", ondelete="RESTRICT"), index=True)
+    report_action_id: Mapped[int] = mapped_column(ForeignKey("equipment_calibration_impact_report_actions.id", ondelete="RESTRICT"))
+    assessment_id: Mapped[int] = mapped_column(ForeignKey("equipment_calibration_impact_assessments.id", ondelete="RESTRICT"))
     report_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_reports.id", ondelete="RESTRICT"), index=True)
     original_test_record_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_test_records.id", ondelete="RESTRICT"), index=True)
     assigned_to: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     reason: Mapped[str] = mapped_column(Text)
-    status: Mapped[str] = mapped_column(String(20), default="assigned", index=True)
+    status: Mapped[str] = mapped_column(String(20), default="assigned")
     retest_test_record_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_optocoupler_test_records.id", ondelete="RESTRICT"), nullable=True, unique=True)
     import_batch_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_optocoupler_import_batches.id", ondelete="RESTRICT"), nullable=True)
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
