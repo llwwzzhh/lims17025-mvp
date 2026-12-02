@@ -324,7 +324,7 @@ async def _validate_study_context(db: AsyncSession, study: LaboratoryReliability
         raise HTTPException(404, "客户样品或实验室产品目录不存在")
     if sample.receipt_status != "accepted" or sample.status not in {"accepted_for_testing", "in_testing"}:
         raise HTTPException(409, "客户样品必须已完成独立验收且允许检测")
-    contract = await db.get(Contract, sample.contract_id)
+    contract = await db.scalar(select(Contract).where(Contract.id == sample.contract_id).with_for_update())
     if contract is None or contract.customer_id != sample.customer_id or contract.review_status != "accepted":
         raise HTTPException(409, "客户合同必须保持已接受状态")
     if "opto" not in product.device_family.casefold() or sample.model.strip().casefold() not in {product.product_code.strip().casefold(), product.product_name.strip().casefold()}:
@@ -437,7 +437,7 @@ async def create_laboratory_reliability_study(
     actor: Annotated[User, Depends(require_permission("laboratory.reliability.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    sample = await db.get(Sample, payload.sample_id)
+    sample = await db.scalar(select(Sample).where(Sample.id == payload.sample_id).with_for_update())
     product = await db.get(ICProduct, payload.product_id)
     if sample is None or product is None:
         raise HTTPException(404, "客户样品或实验室产品目录不存在")
@@ -452,15 +452,15 @@ async def create_laboratory_reliability_study(
         raise HTTPException(422, "试验样品数量不能超过客户实际送检数量")
     if await db.scalar(select(LaboratoryReliabilityStudy.id).where(LaboratoryReliabilityStudy.study_number == payload.study_number)):
         raise HTTPException(409, "可靠性试验编号已存在")
-    spec = await db.scalar(select(ICOptocouplerSpecification).where(ICOptocouplerSpecification.product_id == product.id, ICOptocouplerSpecification.specification_revision == payload.specification_revision, ICOptocouplerSpecification.status == "approved"))
+    spec = await db.scalar(select(ICOptocouplerSpecification).where(ICOptocouplerSpecification.product_id == product.id, ICOptocouplerSpecification.specification_revision == payload.specification_revision, ICOptocouplerSpecification.status == "approved").with_for_update())
     if spec is None:
         raise HTTPException(409, "必须选择已批准的光电耦合器规格版本")
     _validate_reliability_specimen_quantity(sample.quantity, payload.sample_quantity, spec.required_sample_quantity)
-    method = await db.get(ControlledDocument, payload.method_document_id)
+    method = await db.scalar(select(ControlledDocument).where(ControlledDocument.id == payload.method_document_id).with_for_update())
     if method is None or method.status != "active" or method.current_version != payload.method_version:
         raise HTTPException(409, "必须选择版本完全匹配的有效受控试验方法")
     await require_current_authorization(db, user_id=actor.id, test_type="reliability", method_code=method.document_code)
-    equipment = await db.get(Equipment, payload.equipment_id)
+    equipment = await db.scalar(select(Equipment).where(Equipment.id == payload.equipment_id).with_for_update())
     now = datetime.now(timezone.utc)
     due = _as_utc(equipment.calibration_due_at) if equipment else None
     maintenance = _as_utc(equipment.maintenance_due_at) if equipment else None
@@ -498,7 +498,7 @@ async def get_laboratory_reliability_study(
         raise HTTPException(404, "可靠性试验任务不存在")
     observations = list((await db.scalars(select(LaboratoryReliabilityObservation).where(LaboratoryReliabilityObservation.study_id == study.id).order_by(LaboratoryReliabilityObservation.unit_identifier, LaboratoryReliabilityObservation.observation_time_hours))).all())
     batches = list((await db.scalars(select(LaboratoryReliabilityImportBatch).where(LaboratoryReliabilityImportBatch.study_id == study.id).order_by(LaboratoryReliabilityImportBatch.id.desc()))).all())
-    events = list((await db.scalars(select(LaboratoryReliabilityEvent).where(LaboratoryReliabilityEvent.study_id == study.id).order_by(LaboratoryReliabilityEvent.created_at, LaboratoryReliabilityEvent.id))).all())
+    events = list((await db.scalars(select(LaboratoryReliabilityEvent).where(LaboratoryReliabilityEvent.study_id == study.id).order_by(LaboratoryReliabilityEvent.created_at, LaboratoryReliabilityEvent.id).with_for_update())).all())
     return {
         "study": {**_study_view(study), "started_at": study.started_at.isoformat() if study.started_at else None, "completed_at": study.completed_at.isoformat() if study.completed_at else None, "created_at": study.created_at.isoformat() if study.created_at else None},
         "events": [{
@@ -730,7 +730,7 @@ async def preview_laboratory_reliability_export(
     db: Annotated[AsyncSession, Depends(get_db)],
     column_mapping: Annotated[str, Form()] = "{}",
 ):
-    study = await db.get(LaboratoryReliabilityStudy, study_id)
+    study = await db.scalar(select(LaboratoryReliabilityStudy).where(LaboratoryReliabilityStudy.id == study_id).with_for_update())
     if study is None or study.status != "in_progress":
         raise HTTPException(409, "只有进行中的可靠性试验可以导入测试系统数据")
     await _validate_study_context(db, study, actor)
@@ -1109,7 +1109,7 @@ async def create_reliability_report(
     actor: Annotated[User, Depends(require_permission("reports.create"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    study = await db.get(LaboratoryReliabilityStudy, study_id)
+    study = await db.scalar(select(LaboratoryReliabilityStudy).where(LaboratoryReliabilityStudy.id == study_id).with_for_update())
     if study is None:
         raise HTTPException(404, "可靠性试验不存在")
     if study.status != "completed":
@@ -1117,9 +1117,9 @@ async def create_reliability_report(
     existing = await db.scalar(select(LaboratoryReliabilityReport.id).where(LaboratoryReliabilityReport.study_id == study.id))
     if existing is not None:
         raise HTTPException(409, "该试验已生成报告；请通过受控修订流程处理，不得覆盖原快照")
-    observations = list((await db.scalars(select(LaboratoryReliabilityObservation).where(LaboratoryReliabilityObservation.study_id == study.id).order_by(LaboratoryReliabilityObservation.observation_time_hours, LaboratoryReliabilityObservation.unit_identifier))).all())
+    observations = list((await db.scalars(select(LaboratoryReliabilityObservation).where(LaboratoryReliabilityObservation.study_id == study.id).order_by(LaboratoryReliabilityObservation.observation_time_hours, LaboratoryReliabilityObservation.unit_identifier).with_for_update())).all())
     events = list((await db.scalars(select(LaboratoryReliabilityEvent).where(LaboratoryReliabilityEvent.study_id == study.id).order_by(LaboratoryReliabilityEvent.created_at, LaboratoryReliabilityEvent.id))).all())
-    batches = {row.id: row for row in (await db.scalars(select(LaboratoryReliabilityImportBatch).where(LaboratoryReliabilityImportBatch.study_id == study.id))).all()}
+    batches = {row.id: row for row in (await db.scalars(select(LaboratoryReliabilityImportBatch).where(LaboratoryReliabilityImportBatch.study_id == study.id).with_for_update())).all()}
     content = {
         "study": {**_study_view(study), "started_at": study.started_at.isoformat() if study.started_at else None, "completed_at": study.completed_at.isoformat() if study.completed_at else None, "created_at": study.created_at.isoformat() if study.created_at else None},
         "pass_count": sum(row.result == "pass" for row in observations),
@@ -1271,7 +1271,7 @@ async def list_reliability_observation_corrections(
     _: Annotated[User, Depends(require_permission("reports.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    report = await db.get(LaboratoryReliabilityReport, report_id)
+    report = await db.scalar(select(LaboratoryReliabilityReport).where(LaboratoryReliabilityReport.id == report_id).with_for_update())
     if report is None:
         raise HTTPException(404, "可靠性报告不存在")
     rows = (await db.scalars(select(LaboratoryReliabilityObservationCorrection).where(
