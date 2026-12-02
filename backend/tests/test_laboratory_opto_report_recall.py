@@ -12,7 +12,7 @@ class LaboratoryOptocouplerReportRecallTests(unittest.TestCase):
                 with self.assertRaises(HTTPException) as blocked:
                     check_report_recall(
                         status=status, created_by=1, technical_reviewer_id=2,
-                        approver_id=3, actor_id=4, reason="Calibration impact",
+                        approver_id=3, actor_id=4, reason="Calibration impact", has_delivery=True,
                     )
                 self.assertEqual(blocked.exception.status_code, 409)
 
@@ -44,7 +44,7 @@ class LaboratoryOptocouplerReportRecallTests(unittest.TestCase):
         self.assertEqual(blocked.exception.status_code, 422)
         check_report_recall(
             status="approved", created_by=1, technical_reviewer_id=2,
-            approver_id=3, actor_id=4, reason="Calibration validity failure",
+            approver_id=3, actor_id=4, reason="Calibration validity failure", has_delivery=True,
         )
 
     def test_email_recall_notice_requires_original_recipient_email(self):
