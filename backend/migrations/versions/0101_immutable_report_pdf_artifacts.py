@@ -31,10 +31,6 @@ def upgrade():
         sa.UniqueConstraint("delivery_id", name="uq_lab_opto_report_artifact_delivery"),
     )
     op.create_index(
-        "ix_laboratory_optocoupler_report_artifacts_delivery_id",
-        "laboratory_optocoupler_report_artifacts", ["delivery_id"], unique=True,
-    )
-    op.create_index(
         "ix_laboratory_optocoupler_report_artifacts_report_id",
         "laboratory_optocoupler_report_artifacts", ["report_id"], unique=False,
     )
@@ -43,10 +39,6 @@ def upgrade():
 def downgrade():
     op.drop_index(
         "ix_laboratory_optocoupler_report_artifacts_report_id",
-        table_name="laboratory_optocoupler_report_artifacts",
-    )
-    op.drop_index(
-        "ix_laboratory_optocoupler_report_artifacts_delivery_id",
         table_name="laboratory_optocoupler_report_artifacts",
     )
     op.drop_table("laboratory_optocoupler_report_artifacts")
