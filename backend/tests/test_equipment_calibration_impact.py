@@ -109,8 +109,14 @@ class EquipmentCalibrationImpactQueryTests(unittest.TestCase):
             replacement_delivery_count=2, customer_notice_count=2,
         )
 
+    def test_no_action_can_close_with_documented_evidence(self):
+        _validate_report_action_customer_closure(
+            action_type="no_action", original_delivery_count=0,
+            replacement_delivery_count=0, customer_notice_count=0,
+        )
+
     def test_withdraw_restrict_and_retest_cannot_be_closed_as_generic_evidence(self):
-        for action_type in ("withdraw", "restrict", "retest", "no_action"):
+        for action_type in ("withdraw", "restrict", "retest"):
             with self.subTest(action_type=action_type):
                 with self.assertRaises(HTTPException) as blocked:
                     _validate_report_action_customer_closure(
