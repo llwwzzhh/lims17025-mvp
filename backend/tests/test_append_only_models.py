@@ -479,6 +479,7 @@ class SampleAndCalibrationWorkflowProtectionTests(unittest.TestCase):
             EquipmentCalibrationReportRestriction, EquipmentCalibrationReportRestrictionNotice,
             EquipmentCalibrationImpactNonconformity,
         )
+        from app.models.optocoupler import EquipmentCalibrationRetestWorkItem
         checks = (
             (SampleAliquot, "sample_id"),
             (SampleAliquot, "preparation_method_document_id"),
@@ -497,6 +498,16 @@ class SampleAndCalibrationWorkflowProtectionTests(unittest.TestCase):
             (EquipmentCalibrationReportRestrictionNotice, "original_delivery_id"),
             (EquipmentCalibrationImpactNonconformity, "assessment_id"),
             (EquipmentCalibrationImpactNonconformity, "nonconformity_id"),
+        (EquipmentCalibrationRetestWorkItem, "report_action_id"),
+        (EquipmentCalibrationRetestWorkItem, "assessment_id"),
+        (EquipmentCalibrationRetestWorkItem, "report_id"),
+        (EquipmentCalibrationRetestWorkItem, "original_test_record_id"),
+        (EquipmentCalibrationRetestWorkItem, "retest_test_record_id"),
+        (EquipmentCalibrationRetestWorkItem, "import_batch_id"),
+        (EquipmentCalibrationRetestWorkItem, "assigned_to"),
+        (EquipmentCalibrationRetestWorkItem, "created_by"),
+        (EquipmentCalibrationRetestWorkItem, "reviewed_by"),
+        (EquipmentCalibrationRetestWorkItem, "completed_by"),
         )
         for model, column_name in checks:
             with self.subTest(model=model.__name__, column=column_name):
