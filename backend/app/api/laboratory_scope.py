@@ -119,7 +119,8 @@ async def approve_technical_scope(scope_id: int, actor: Annotated[User, Depends(
     method = await db.scalar(_locked_scope_method_query(item.method_document_id))
     if method is None or method.status != "active" or method.current_version != item.method_version:
         raise HTTPException(409, "The referenced controlled method is no longer the current active version")
-    active = list((await db.scalars(select(LaboratoryTechnicalScope).where(LaboratoryTechnicalScope.scope_code == item.scope_code, LaboratoryTechnicalScope.status == "active"))).all())
+    revisions = list((await db.scalars(_locked_technical_scope_revisions_query(item.scope_code))).all())
+    active = [row for row in revisions if row.status == "active"]
     now = datetime.now(timezone.utc)
     for previous in active:
         previous.status = "superseded"
