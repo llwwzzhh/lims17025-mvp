@@ -3,6 +3,7 @@ import unittest
 from types import SimpleNamespace
 
 from fastapi import HTTPException
+from sqlalchemy.dialects import postgresql
 
 from pydantic import ValidationError
 
@@ -17,6 +18,7 @@ from app.api.semiconductor_quality import (
     _validate_failure_case_closure,
     _ALLOWED_FA_UPLOADS,
     _safe_attachment_name,
+    _locked_failure_case_query,
     ReliabilityReportCreate,
     ReliabilityReportRevisionCreate,
     _validate_reliability_report_revision,
@@ -54,6 +56,11 @@ class SemiconductorQualityValidationTests(unittest.TestCase):
             PackageInspectionCreate(**base, result="unknown")
         with self.assertRaises(ValidationError):
             PackageInspectionCreate(**base, result="fail", disposition="approved")
+
+    def test_fa_mutations_use_a_row_lock_to_serialize_case_changes(self):
+        statement = _locked_failure_case_query(42).compile(dialect=postgresql.dialect())
+        self.assertIn("FOR UPDATE", str(statement).upper())
+        self.assertIn("failure_analysis_cases", str(statement))
 
     def test_fa_attachment_filename_and_binary_signatures(self):
         self.assertEqual(_safe_attachment_name("micrograph.png"), "micrograph.png")
