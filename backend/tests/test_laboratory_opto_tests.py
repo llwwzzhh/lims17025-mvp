@@ -1,7 +1,7 @@
 import unittest
 from pydantic import ValidationError
 from sqlalchemy.dialects import sqlite
-from app.api.laboratory_opto_tests import LaboratoryOptocouplerTestCreate, _classify_opto_failure, _repeated_failure_query
+from app.api.laboratory_opto_tests import LaboratoryOptocouplerTestCreate, _classify_opto_failure, _normalize_trend_window, _repeated_failure_query
 
 
 class IndependentLaboratoryOptocouplerTests(unittest.TestCase):
@@ -94,6 +94,24 @@ class IndependentLaboratoryOptocouplerTests(unittest.TestCase):
                 "led_forward_current_ma": 10, "collector_emitter_voltage_v": 5,
                 "ambient_temperature_c": 25, "instrument": object(),
             }))
+
+    def test_trend_window_normalizes_naive_and_aware_datetimes_to_utc(self):
+        from datetime import datetime, timezone, timedelta
+        start = datetime(2026, 1, 1, 9, 0)
+        end = datetime(2026, 1, 1, 10, 0, tzinfo=timezone(timedelta(hours=8)))
+        normalized_start, normalized_end = _normalize_trend_window(start, end)
+        self.assertEqual(normalized_start.tzinfo, timezone.utc)
+        self.assertEqual(normalized_end.tzinfo, timezone.utc)
+        self.assertEqual(normalized_end.hour, 2)
+
+    def test_trend_window_rejects_reversed_mixed_timezone_values(self):
+        from datetime import datetime, timezone, timedelta
+        from fastapi import HTTPException
+        start = datetime(2026, 1, 1, 12, 0, tzinfo=timezone(timedelta(hours=8)))
+        end = datetime(2026, 1, 1, 3, 0, tzinfo=timezone.utc)
+        with self.assertRaises(HTTPException) as raised:
+            _normalize_trend_window(start, end)
+        self.assertEqual(raised.exception.status_code, 422)
 
 
 if __name__ == "__main__":
