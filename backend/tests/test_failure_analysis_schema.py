@@ -47,3 +47,18 @@ def test_failure_analysis_review_accepts_controlled_decisions(decision):
 def test_failure_analysis_review_rejects_short_notes():
     with pytest.raises(ValidationError):
         FailureAnalysisReviewCreate(decision="accepted", notes="ok")
+
+
+from fastapi import HTTPException
+from app.api.quality import _validate_failure_analysis_reviewer
+
+
+def test_failure_analysis_review_requires_independent_reviewer():
+    _validate_failure_analysis_reviewer(actor_id=99, author_id=10, nc_creator_id=11, nc_owner_id=12)
+
+
+@pytest.mark.parametrize("actor_id", [10, 11, 12])
+def test_failure_analysis_review_rejects_author_creator_and_owner(actor_id):
+    with pytest.raises(HTTPException) as exc:
+        _validate_failure_analysis_reviewer(actor_id=actor_id, author_id=10, nc_creator_id=11, nc_owner_id=12)
+    assert exc.value.status_code == 403
