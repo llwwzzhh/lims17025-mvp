@@ -29,6 +29,12 @@ def test_expanded_uncertainty_must_cover_combined_uncertainty():
         UncertaintyCreate(**{**valid_payload(), "expanded_uncertainty": 5.0})
 
 
+
+def test_expanded_uncertainty_must_match_coverage_factor_calculation():
+    with pytest.raises(ValidationError, match="must equal"):
+        UncertaintyCreate(**{**valid_payload(), "expanded_uncertainty": 6.5})
+
+
 def test_combined_uncertainty_must_match_budget_root_sum_square():
     with pytest.raises(ValidationError, match="root-sum-square"):
         UncertaintyCreate(**{**valid_payload(), "combined_standard_uncertainty": 4.0})
