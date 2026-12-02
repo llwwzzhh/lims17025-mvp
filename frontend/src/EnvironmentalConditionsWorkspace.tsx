@@ -6,7 +6,7 @@ export default function EnvironmentalConditionsWorkspace({token,canManage,canRev
  const [limits,setLimits]=useState<Limit[]>([]),[readings,setReadings]=useState<Reading[]>([]),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [limit,setLimit]=useState({limit_code:'ENV-TEMP-001',location:'环境试验室',parameter:'temperature',unit:'°C',minimum_value:'20',maximum_value:'26',effective_from:new Date().toISOString().slice(0,16),method_reference:'实验室环境控制程序及设备制造商要求'});
  const [reading,setReading]=useState({limit_id:'',measured_value:'23',measured_at:new Date().toISOString().slice(0,16),instrument_reference:'ENV-METER-001',notes:''});
- const [review,setReview]=useState({status:'approved',conclusion:'已核对环境控制要求、适用区域、监测参数及计量器具，批准本限值用于日常人工监测。'});
+ const review={status:'approved',conclusion:'已核对环境控制要求、适用区域、监测参数及计量器具，批准本限值用于日常人工监测。'};
  async function load(){const [l,r]=await Promise.all([api<Limit[]>('/api/environmental-conditions/limits',token),api<Reading[]>('/api/environmental-conditions/readings',token)]);setLimits(l);setReadings(r);}
  useEffect(()=>{let live=true;Promise.all([api<Limit[]>('/api/environmental-conditions/limits',token),api<Reading[]>('/api/environmental-conditions/readings',token)]).then(([l,r])=>{if(live){setLimits(l);setReadings(r)}}).catch(e=>{if(live)setError(e instanceof Error?e.message:'环境监测记录加载失败')});return()=>{live=false}},[token]);
  async function run(fn:()=>Promise<unknown>,message:string){setBusy(true);setError('');try{await fn();await load();setError(message)}catch(e){setError(e instanceof Error?e.message:'操作失败')}finally{setBusy(false)}}
