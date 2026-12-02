@@ -32,6 +32,9 @@ class UncertaintyCreate(BaseModel):
                 raise ValueError("Each budget component needs source, distribution, sensitivity_coefficient and standard_uncertainty")
             if not str(item["source"]).strip() or not str(item["distribution"]).strip():
                 raise ValueError("Budget component source and distribution must not be empty")
+            distribution = str(item["distribution"]).strip().lower()
+            if distribution not in {"normal", "rectangular", "triangular", "u_shaped", "other"}:
+                raise ValueError("Distribution must be normal, rectangular, triangular, u_shaped or other")
             try:
                 coefficient = float(item["sensitivity_coefficient"])
                 standard_uncertainty = float(item["standard_uncertainty"])
@@ -41,6 +44,25 @@ class UncertaintyCreate(BaseModel):
                 raise ValueError("Budget component values must be finite numbers")
             if standard_uncertainty < 0:
                 raise ValueError("Standard uncertainty cannot be negative")
+            raw_value = item.get("input_value")
+            divisor = item.get("divisor")
+            if raw_value is not None or divisor is not None:
+                if raw_value is None or divisor is None:
+                    raise ValueError("Distribution conversion requires both input_value and divisor")
+                try:
+                    raw_value = float(raw_value)
+                    divisor = float(divisor)
+                except (TypeError, ValueError):
+                    raise ValueError("Distribution input_value and divisor must be numeric")
+                if not isfinite(raw_value) or not isfinite(divisor) or divisor <= 0:
+                    raise ValueError("Distribution input_value must be finite and divisor must be positive and finite")
+                expected_standard = abs(raw_value) / divisor
+                conversion_tolerance = max(1e-12, expected_standard * 1e-6)
+                if abs(standard_uncertainty - expected_standard) > conversion_tolerance:
+                    raise ValueError("Standard uncertainty must equal absolute input_value divided by distribution divisor")
+                expected_divisors = {"rectangular": sqrt(3), "triangular": sqrt(6), "u_shaped": sqrt(2)}
+                if distribution in expected_divisors and abs(divisor - expected_divisors[distribution]) > 1e-6:
+                    raise ValueError("Divisor does not match the selected probability distribution")
             contribution = coefficient * standard_uncertainty
             variance_sum += contribution ** 2
             degrees_of_freedom = item.get("degrees_of_freedom")
