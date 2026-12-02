@@ -98,6 +98,9 @@ async def update_user(
 ) -> UserView:
     if not payload.model_fields_set:
         raise HTTPException(422, "At least one user field must be supplied")
+    admin_role = await db.scalar(select(Role).where(Role.key == "admin").with_for_update())
+    if admin_role is None:
+        raise HTTPException(409, "The administrator role is not configured")
     user = await db.scalar(select(User).where(User.id == user_id).with_for_update())
     if user is None:
         raise HTTPException(404, "User not found")
