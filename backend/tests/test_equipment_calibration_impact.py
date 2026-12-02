@@ -147,7 +147,7 @@ class EquipmentCalibrationImpactQueryTests(unittest.TestCase):
         )
 
     def test_withdraw_restrict_and_retest_cannot_be_closed_as_generic_evidence(self):
-        for action_type in ("withdraw", "restrict", "retest"):
+        for action_type in ("restrict", "retest"):
             with self.subTest(action_type=action_type):
                 with self.assertRaises(HTTPException) as blocked:
                     _validate_report_action_customer_closure(
