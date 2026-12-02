@@ -657,14 +657,33 @@ async def revise_report(report_id: int, payload: ReportRevisionCreate, actor: An
     if not snapshot_verified:
         raise HTTPException(409, "Legacy report has no verifiable source snapshot and cannot be revised through the controlled workflow")
     revision_content = dict(payload.content)
-    if snapshot_verified:
-        revision_content["source_snapshot"] = original.content["source_snapshot"]
-        revision_content["source_snapshot_sha256"] = original.content["source_snapshot_sha256"]
-        revision_content["source_snapshot_parent_report_id"] = original.id
+    snapshot = json.loads(json.dumps(original.content["source_snapshot"], ensure_ascii=False, default=str))
+    raw_data_ids = [row.get("id") for row in snapshot.get("raw_data", []) if isinstance(row, dict) and row.get("id") is not None]
+    if raw_data_ids:
+        locked_raw_records = list((await db.scalars(
+            select(RawDataRecord).where(RawDataRecord.id.in_(raw_data_ids))
+            .order_by(RawDataRecord.id).with_for_update()
+        )).all())
+        if {row.id for row in locked_raw_records} != set(raw_data_ids):
+            raise HTTPException(409, "One or more original raw data records are no longer available")
+        corrections = list((await db.scalars(
+            select(DataCorrection).where(DataCorrection.raw_data_id.in_(raw_data_ids))
+            .order_by(DataCorrection.corrected_at, DataCorrection.id).with_for_update()
+        )).all())
+    else:
+        corrections = []
+    snapshot["data_corrections"] = [_data_correction_snapshot(row) for row in corrections]
+    snapshot["snapshot_updated_at"] = datetime.now(timezone.utc).isoformat()
+    snapshot_digest = hashlib.sha256(json.dumps(
+        snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str
+    ).encode("utf-8")).hexdigest()
+    revision_content["source_snapshot"] = snapshot
+    revision_content["source_snapshot_sha256"] = snapshot_digest
+    revision_content["source_snapshot_parent_report_id"] = original.id
     item = Report(report_code=original.report_code, task_id=original.task_id, version=latest.version + 1, status="draft", content=revision_content, revision_reason=payload.revision_reason, created_by=actor.id)
     db.add(item)
     await db.flush()
-    await write_audit(db, actor_user_id=actor.id, action="report.revision.create", entity_type="report", entity_id=str(item.id), details={"previous_report_id": original.id, "version": item.version, "reason": payload.revision_reason})
+    await write_audit(db, actor_user_id=actor.id, action="report.revision.create", entity_type="report", entity_id=str(item.id), details={"previous_report_id": original.id, "version": item.version, "reason": payload.revision_reason, "source_snapshot_sha256": snapshot_digest, "correction_count": len(corrections)})
     await db.commit()
     await db.refresh(item)
     return item
