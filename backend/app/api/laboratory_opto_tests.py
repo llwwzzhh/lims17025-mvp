@@ -77,6 +77,26 @@ class LaboratoryOptocouplerTestCreate(BaseModel):
 
     @model_validator(mode="after")
     def validate_conditions(self):
+        def validate_json_value(value, path="test_conditions"):
+            if value is None or isinstance(value, (str, bool, int)):
+                return
+            if isinstance(value, float):
+                if not math.isfinite(value):
+                    raise ValueError(f"{path} must not contain NaN or infinity")
+                return
+            if isinstance(value, list):
+                for index, child in enumerate(value):
+                    validate_json_value(child, f"{path}[{index}]")
+                return
+            if isinstance(value, dict):
+                for key, child in value.items():
+                    if not isinstance(key, str):
+                        raise ValueError(f"{path} object keys must be strings")
+                    validate_json_value(child, f"{path}.{key}")
+                return
+            raise ValueError(f"{path} must contain JSON-compatible values only")
+
+        validate_json_value(self.test_conditions)
         for name in ("unit_identifier", "parameter_code", "unit", "method_version", "specification_revision"):
             if not getattr(self, name):
                 raise ValueError(f"{name} cannot be blank")
