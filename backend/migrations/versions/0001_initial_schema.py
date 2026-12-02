@@ -71,6 +71,7 @@ POST_BASELINE_TABLES = {
     "sample_retention_plans",
     "sample_dispositions",
     "personnel_authorizations",
+    "personnel_competence_assessments",
     "equipment_calibration_impact_assessments",
     "equipment_calibration_impact_nonconformities",
     "equipment_calibration_impact_report_actions",
