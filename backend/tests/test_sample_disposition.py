@@ -57,9 +57,6 @@ class SampleDispositionTests(unittest.TestCase):
         )
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 
 class SampleDispositionDatabaseConstraintTests(unittest.TestCase):
@@ -78,3 +75,7 @@ class SampleDispositionDatabaseConstraintTests(unittest.TestCase):
             "status IN ('requested', 'approved')",
         )
         self.assertEqual(len(index.expressions), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
