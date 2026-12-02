@@ -29,8 +29,9 @@ def test_structured_failure_analysis_accepts_complete_record():
     "hypothesis_verification", "conclusion",
 ])
 def test_structured_failure_analysis_rejects_insufficient_narrative(field):
+    short_value = "bad" if field == "failure_mode" else "too short"
     with pytest.raises(ValidationError):
-        FailureAnalysisRecordCreate(**valid_payload(**{field: "too short"}))
+        FailureAnalysisRecordCreate(**valid_payload(**{field: short_value}))
 
 
 def test_structured_failure_analysis_rejects_unknown_analysis_method():
