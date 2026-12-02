@@ -48,6 +48,9 @@ def _overlapping_active_authorization_query(*, user_id: int, test_type: str, met
 
 async def require_current_authorization(db: AsyncSession, *, user_id: int, test_type: str, method_code: str, at: datetime | None = None) -> PersonnelAuthorization:
     """Return a matching, currently effective authorization or raise 403."""
+    person = await db.get(User, user_id, with_for_update=True)
+    if person is None or not person.is_active:
+        raise HTTPException(status_code=403, detail="Inactive or missing personnel cannot perform controlled laboratory work")
     now = at or datetime.now(timezone.utc)
     rows = await db.scalars(
         select(PersonnelAuthorization).where(
@@ -63,7 +66,7 @@ async def require_current_authorization(db: AsyncSession, *, user_id: int, test_
         if valid_until is not None:
             if valid_until.tzinfo is None:
                 valid_until = valid_until.replace(tzinfo=timezone.utc)
-            if valid_until < now:
+            if valid_until <= now:
                 continue
         latest_assessment = await db.scalar(
             _latest_competence_assessment_query(user_id=user_id, test_type=test_type, method_code=method_code)
@@ -76,7 +79,7 @@ async def require_current_authorization(db: AsyncSession, *, user_id: int, test_
         review_due = latest_assessment.review_due_at
         if review_due is not None and review_due.tzinfo is None:
             review_due = review_due.replace(tzinfo=timezone.utc)
-        if assessed_at > now or (review_due is not None and review_due < now):
+        if assessed_at > now or (review_due is not None and review_due <= now):
             continue
         return authorization
     raise HTTPException(status_code=403, detail="No current authorization supported by a current competent assessment")
