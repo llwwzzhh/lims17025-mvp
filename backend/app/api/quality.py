@@ -242,6 +242,13 @@ def _verify_report_source_snapshot(content: dict[str, Any]) -> bool:
     return True
 
 
+def _require_report_source_snapshot(content: dict[str, Any]) -> bool:
+    verified = _verify_report_source_snapshot(content)
+    if not verified:
+        raise HTTPException(409, "A report without a verifiable source snapshot cannot be approved")
+    return True
+
+
 def _locked_nonconformity_query(nc_id: int):
     return select(Nonconformity).where(Nonconformity.id == nc_id).with_for_update()
 
@@ -676,9 +683,7 @@ async def approve_report(report_id: int, actor: Annotated[User, Depends(require_
         raise HTTPException(409, "The latest technical review must be accepted for report approval")
     if technical_review.reviewer_id == actor.id:
         raise HTTPException(403, "The technical reviewer cannot approve the report they reviewed")
-    snapshot_verified = _verify_report_source_snapshot(item.content or {})
-    if not snapshot_verified:
-        raise HTTPException(409, "A report without a verifiable source snapshot cannot be approved; regenerate it through the controlled report workflow")
+    snapshot_verified = _require_report_source_snapshot(item.content or {})
     item.status = "approved"
     item.approved_by = actor.id
     item.approved_at = datetime.now(timezone.utc)
