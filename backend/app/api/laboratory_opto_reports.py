@@ -439,7 +439,9 @@ async def technically_review_report(
     actor: Annotated[User, Depends(require_permission("reports.review"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    item = await _report_or_404(db, report_id)
+    item = await db.scalar(select(LaboratoryOptocouplerReport).where(LaboratoryOptocouplerReport.id == report_id).with_for_update())
+    if item is None:
+        raise HTTPException(404, "Optocoupler laboratory report not found")
     check_technical_review(status=item.status, created_by=item.created_by, actor_id=actor.id)
     if payload.decision not in {"accepted", "rejected"}:
         raise HTTPException(422, "Technical review decision must be accepted or rejected")
@@ -463,13 +465,17 @@ async def approve_report(
     actor: Annotated[User, Depends(require_permission("reports.approve"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    item = await _report_or_404(db, report_id)
+    item = await db.scalar(select(LaboratoryOptocouplerReport).where(LaboratoryOptocouplerReport.id == report_id).with_for_update())
+    if item is None:
+        raise HTTPException(404, "Optocoupler laboratory report not found")
     check_approval(status=item.status, created_by=item.created_by, technical_reviewer_id=item.technical_reviewed_by, actor_id=actor.id)
     item.status = "approved"
     item.approved_by = actor.id
     item.approved_at = datetime.now(timezone.utc)
     if item.supersedes_report_id is not None:
-        predecessor = await _report_or_404(db, item.supersedes_report_id)
+        predecessor = await db.scalar(select(LaboratoryOptocouplerReport).where(LaboratoryOptocouplerReport.id == item.supersedes_report_id).with_for_update())
+        if predecessor is None:
+            raise HTTPException(404, "Predecessor report not found")
         if predecessor.status != "approved":
             raise HTTPException(409, "The predecessor report is no longer the active approved version")
         predecessor.status = "superseded"
@@ -487,14 +493,16 @@ async def create_report_revision(
     actor: Annotated[User, Depends(require_permission("reports.create"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    original = await _report_or_404(db, report_id)
+    original = await db.scalar(select(LaboratoryOptocouplerReport).where(LaboratoryOptocouplerReport.id == report_id).with_for_update())
+    if original is None:
+        raise HTTPException(404, "Optocoupler laboratory report not found")
     check_revision(status=original.status, reason=payload.reason)
     latest = await db.scalar(select(LaboratoryOptocouplerReport).where(
         LaboratoryOptocouplerReport.report_code == original.report_code
     ).order_by(LaboratoryOptocouplerReport.version.desc()).limit(1))
     if latest is None or latest.id != original.id:
         raise HTTPException(409, "A newer report revision already exists")
-    correction = await db.get(LaboratoryOptocouplerDataCorrection, payload.correction_request_id)
+    correction = await db.scalar(select(LaboratoryOptocouplerDataCorrection).where(LaboratoryOptocouplerDataCorrection.id == payload.correction_request_id).with_for_update())
     if correction is None or correction.status != "approved":
         raise HTTPException(409, "A separately approved source-data correction is required before report revision")
     if correction.report_id != original.id:
