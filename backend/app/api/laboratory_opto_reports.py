@@ -26,7 +26,7 @@ from app.core.security import require_permission
 from app.db import get_db
 from app.models.core import Contract, Customer, Equipment, Sample, ControlledDocument, EquipmentCalibrationReportRestriction
 from app.models.identity import User
-from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportArtifact, LaboratoryOptocouplerDataCorrection, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerImportBatch, LaboratoryOptocouplerRetest
+from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportArtifact, LaboratoryOptocouplerLegacySnapshotVerification, LaboratoryOptocouplerDataCorrection, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerImportBatch, LaboratoryOptocouplerRetest
 from app.models.laboratory_complaints import LaboratoryComplaint
 from app.models.semiconductor import ICProduct
 
@@ -91,6 +91,20 @@ class ReportDeliveryCreate(BaseModel):
         if self.channel == "email" and not self.recipient_email:
             raise ValueError("An email address is required for email delivery")
         return self
+
+
+
+class LegacySnapshotVerificationCreate(BaseModel):
+    evidence_reference: str = Field(min_length=5, max_length=1000)
+    verification_notes: str = Field(min_length=20, max_length=4000)
+
+    @field_validator("evidence_reference", "verification_notes")
+    @classmethod
+    def trim_verification_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Historical verification evidence and notes are required")
+        return value
 
 
 class ReviewDecision(BaseModel):
@@ -168,6 +182,28 @@ async def _verified_delivery_artifact(
     if artifact is None:
         raise HTTPException(409, "The historical delivery has no retained original PDF artifact")
     return _verify_delivery_artifact_integrity(artifact, report)
+
+
+
+def check_legacy_snapshot_verification(
+    *,
+    status: str,
+    snapshot_sha256: str | None,
+    created_by: int,
+    technical_reviewer_id: int | None,
+    approved_by: int | None,
+    actor_id: int,
+    evidence_reference: str,
+    verification_notes: str,
+) -> None:
+    if status not in {"approved", "superseded"}:
+        raise HTTPException(409, "Only an already issued historical report can enter legacy snapshot verification")
+    if snapshot_sha256:
+        raise HTTPException(409, "This report already has a sealed snapshot digest")
+    if actor_id in {created_by, technical_reviewer_id, approved_by}:
+        raise HTTPException(403, "The author, technical reviewer and approver cannot independently verify this legacy snapshot")
+    if len(evidence_reference.strip()) < 5 or len(verification_notes.strip()) < 20:
+        raise HTTPException(422, "A traceable source evidence reference and substantive verification notes are required")
 
 
 def check_technical_review(*, status: str, created_by: int, actor_id: int) -> None:
@@ -1123,3 +1159,72 @@ async def list_report_deliveries(
     ).order_by(LaboratoryOptocouplerReportDelivery.delivered_at.desc(),
                LaboratoryOptocouplerReportDelivery.id.desc())
     return list((await db.scalars(query)).all())
+
+
+@router.post("/{report_id}/legacy-snapshot-verification", status_code=201)
+async def verify_legacy_report_snapshot(
+    report_id: int,
+    payload: LegacySnapshotVerificationCreate,
+    actor: Annotated[User, Depends(require_permission("reports.approve"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    """Independently attest a historical issued report before sealing its existing content."""
+    report = await db.scalar(select(LaboratoryOptocouplerReport).where(
+        LaboratoryOptocouplerReport.id == report_id
+    ).with_for_update())
+    if report is None:
+        raise HTTPException(404, "Optocoupler laboratory report not found")
+    content = report.content or {}
+    existing_verification = await db.scalar(select(LaboratoryOptocouplerLegacySnapshotVerification.id).where(
+        LaboratoryOptocouplerLegacySnapshotVerification.report_id == report.id
+    ).limit(1))
+    if existing_verification is not None:
+        raise HTTPException(409, "A legacy snapshot verification record already exists")
+    check_legacy_snapshot_verification(
+        status=report.status,
+        snapshot_sha256=content.get("snapshot_sha256"),
+        created_by=report.created_by,
+        technical_reviewer_id=report.technical_reviewed_by,
+        approved_by=report.approved_by,
+        actor_id=actor.id,
+        evidence_reference=payload.evidence_reference,
+        verification_notes=payload.verification_notes,
+    )
+    # The reviewer attests that the unchanged stored content was compared with the
+    # cited controlled historical evidence. This endpoint never rebuilds report data.
+    snapshot_digest = _report_content_digest(content)
+    verification = LaboratoryOptocouplerLegacySnapshotVerification(
+        report_id=report.id,
+        snapshot_sha256=snapshot_digest,
+        evidence_reference=payload.evidence_reference,
+        verification_notes=payload.verification_notes,
+        verified_by=actor.id,
+        verified_at=datetime.now(timezone.utc),
+    )
+    db.add(verification)
+    content["snapshot_sha256"] = snapshot_digest
+    report.content = content
+    await write_audit(
+        db, actor_user_id=actor.id,
+        action="laboratory.optocoupler_report.legacy_snapshot_verified",
+        entity_type="laboratory_optocoupler_report",
+        entity_id=str(report.id),
+        details={
+            "report_code": report.report_code, "version": report.version,
+            "verification_id": verification.id,
+            "snapshot_sha256": snapshot_digest,
+            "evidence_reference": payload.evidence_reference,
+            "verification_notes": payload.verification_notes,
+        },
+    )
+    await db.commit()
+    await db.refresh(verification)
+    return {
+        "verification_id": verification.id,
+        "report_id": report.id,
+        "snapshot_sha256": snapshot_digest,
+        "verification_status": "independently_verified",
+        "verified_by": verification.verified_by,
+        "verified_at": verification.verified_at,
+        "evidence_reference": verification.evidence_reference,
+    }
