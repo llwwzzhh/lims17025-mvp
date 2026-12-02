@@ -45,6 +45,19 @@ def _locked_reliability_study_query(study_id: int):
     return select(ICReliabilityStudy).where(ICReliabilityStudy.id == study_id).with_for_update()
 
 
+def _locked_package_profile_query(profile_code: str, package_type: str):
+    """Serialize activation of revisions sharing one package profile identity."""
+    return (
+        select(ICPackageInspectionProfile)
+        .where(
+            ICPackageInspectionProfile.profile_code == profile_code,
+            ICPackageInspectionProfile.package_type == package_type,
+        )
+        .order_by(ICPackageInspectionProfile.id)
+        .with_for_update()
+    )
+
+
 class ReliabilityStudyCreate(BaseModel):
     study_number: str = Field(min_length=1, max_length=100)
     product_id: int
@@ -294,7 +307,7 @@ async def _validate_package_profile_criteria_sources(db: AsyncSession, profile: 
 async def _check_equipment(db: AsyncSession, equipment_id: int | None) -> Equipment | None:
     if equipment_id is None:
         return None
-    equipment = await db.get(Equipment, equipment_id)
+    equipment = await db.scalar(select(Equipment).where(Equipment.id == equipment_id).with_for_update())
     now = datetime.now(timezone.utc)
     due = equipment.calibration_due_at if equipment else None
     maintenance = equipment.maintenance_due_at if equipment else None
@@ -760,6 +773,12 @@ async def approve_package_inspection_profile(profile_id: int, actor: Annotated[U
     item = await db.get(ICPackageInspectionProfile, profile_id)
     if item is None:
         raise HTTPException(404, "Package inspection profile not found")
+    locked_revisions = list((await db.scalars(
+        _locked_package_profile_query(item.profile_code, item.package_type)
+    )).all())
+    item = next((row for row in locked_revisions if row.id == profile_id), None)
+    if item is None:
+        raise HTTPException(404, "Package inspection profile not found")
     if item.status != "draft":
         raise HTTPException(409, "Only draft package inspection profiles can be approved")
     if item.created_by == actor.id:
@@ -767,7 +786,7 @@ async def approve_package_inspection_profile(profile_id: int, actor: Annotated[U
     if not item.inspection_items or any(not row.get("acceptance_criteria") for row in item.inspection_items):
         raise HTTPException(409, "Every profile inspection item must have acceptance criteria")
     await _validate_package_profile_criteria_sources(db, item)
-    previous = list((await db.scalars(select(ICPackageInspectionProfile).where(ICPackageInspectionProfile.profile_code == item.profile_code, ICPackageInspectionProfile.package_type == item.package_type, ICPackageInspectionProfile.status == "active"))).all())
+    previous = [row for row in locked_revisions if row.status == "active"]
     for old in previous:
         old.status = "superseded"
     item.status = "active"
@@ -781,12 +800,17 @@ async def approve_package_inspection_profile(profile_id: int, actor: Annotated[U
 
 @router.post("/package-inspections", status_code=201)
 async def add_package_inspection(payload: PackageInspectionCreate, actor: Annotated[User, Depends(require_permission("ic.execute"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    product, lot = await db.get(ICProduct, payload.product_id), await db.get(ICLot, payload.lot_id)
+    product = await db.get(ICProduct, payload.product_id)
+    lot = await db.scalar(select(ICLot).where(ICLot.id == payload.lot_id).with_for_update())
     if product is None or lot is None or lot.product_id != product.id:
         raise HTTPException(422, "Inspection product and lot must match")
     if lot.status in {"hold", "released", "scrapped"}:
         raise HTTPException(409, "Package inspection cannot be recorded for a held, released or scrapped lot")
-    profile = await db.get(ICPackageInspectionProfile, payload.profile_id)
+    profile = await db.scalar(
+        select(ICPackageInspectionProfile)
+        .where(ICPackageInspectionProfile.id == payload.profile_id)
+        .with_for_update()
+    )
     if profile is None or profile.status != "active" or profile.package_type != payload.package_type:
         raise HTTPException(409, "An active approved inspection profile for this package type is required")
     profile_item = next((row for row in profile.inspection_items if row.get("name") == payload.inspection_item or row.get("code") == payload.inspection_item), None)
