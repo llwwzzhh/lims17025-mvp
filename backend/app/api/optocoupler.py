@@ -226,7 +226,11 @@ async def approve_specification_revision(product_id: int, revision: str, actor: 
     item = await db.scalar(select(ICOptocouplerSpecification).where(
         ICOptocouplerSpecification.product_id == product_id,
         ICOptocouplerSpecification.specification_revision == revision,
-    ).with_for_update())
+    ))
+    if item is None:
+        raise HTTPException(404, "Specification revision not found")
+    locked_revisions = list((await db.scalars(_locked_opto_specifications_query(product_id))).all())
+    item = next((row for row in locked_revisions if row.id == item.id), None)
     if item is None:
         raise HTTPException(404, "Specification revision not found")
     if item.status != "draft":
@@ -240,8 +244,6 @@ async def approve_specification_revision(product_id: int, revision: str, actor: 
     limit_codes = {code.strip().upper() for code in item.acceptance_limits}
     if any(code not in limit_codes for code in item.required_test_parameters):
         raise HTTPException(409, "Every required test parameter must have an acceptance limit")
-    locked_revisions = list((await db.scalars(_locked_opto_specifications_query(product_id))).all())
-    item = next((row for row in locked_revisions if row.id == item.id), item)
     previous = [row for row in locked_revisions if row.status == "approved"]
     for old in previous:
         old.status = "superseded"
