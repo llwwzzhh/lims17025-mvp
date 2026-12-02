@@ -12,9 +12,18 @@ from app.models.identity import User
 from app.models.document_read_assignments import DocumentReadAssignment,DocumentReadAssignmentEvent
 from app.schemas_document_read_assignments import DocumentReadAssignmentCreate,DocumentReadAcknowledge,DocumentReadAssignmentView
 router=APIRouter(prefix="/api/document-read-assignments",tags=["controlled document reading"])
+
+def _locked_document_read_assignment_query(assignment_id:int):
+ return select(DocumentReadAssignment).where(DocumentReadAssignment.id==assignment_id).with_for_update()
+
+def _locked_document_version_query(version_id:int):
+ return select(DocumentVersion).where(DocumentVersion.id==version_id).with_for_update()
+
+def _locked_controlled_document_query(document_id:int):
+ return select(ControlledDocument).where(ControlledDocument.id==document_id).with_for_update()
 @router.post("",response_model=DocumentReadAssignmentView,status_code=201)
 async def assign_reading(payload:DocumentReadAssignmentCreate,actor:Annotated[User,Depends(require_permission("documents.manage"))],db:Annotated[AsyncSession,Depends(get_db)]):
- version=await db.get(DocumentVersion,payload.document_version_id)
+ version=await db.scalar(_locked_document_version_query(payload.document_version_id))
  if version is None or version.status!="approved":raise HTTPException(409,"Required reading must reference an approved document version")
  document=await db.get(ControlledDocument,version.document_id)
  if document is None or document.status!="active" or document.current_version!=version.version:raise HTTPException(409,"Required reading must reference the current active document version")
