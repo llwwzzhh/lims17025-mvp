@@ -845,7 +845,7 @@ async def upload_nonconformity_evidence(
     actor: User = Depends(require_permission("nonconformities.manage")),
     db: AsyncSession = Depends(get_db),
 ):
-    nc = await db.get(Nonconformity, nc_id)
+    nc = await db.scalar(_locked_nonconformity_query(nc_id))
     if nc is None:
         raise HTTPException(404, "Nonconformity not found")
     if nc.status == "closed":
@@ -1201,7 +1201,7 @@ async def review_capa_escalation(
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     _require_quality_manager(actor)
-    action = await db.get(CAPAAction, action_id)
+    action = await db.scalar(_locked_capa_action_query(action_id))
     if action is None:
         raise HTTPException(404, "CAPA action not found")
     if action.status not in {"approved", "implemented"}:
