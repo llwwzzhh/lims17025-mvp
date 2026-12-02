@@ -156,6 +156,7 @@ class LaboratoryOptocouplerReport(Base):
     status: Mapped[str] = mapped_column(String(30), default="draft", index=True)
     content: Mapped[dict] = mapped_column(JSON, nullable=False)
     revision_reason: Mapped[str | None] = mapped_column(Text)
+    recall_reason: Mapped[str | None] = mapped_column(Text)
     supersedes_report_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_optocoupler_reports.id"))
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     technical_reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
