@@ -37,9 +37,10 @@ def _overlapping_active_authorization_query(*, user_id: int, test_type: str, met
         PersonnelAuthorization.test_type == test_type,
         PersonnelAuthorization.method_code == method_code,
         PersonnelAuthorization.status == "active",
-        PersonnelAuthorization.valid_from < valid_until if valid_until is not None else True,
         (PersonnelAuthorization.valid_until.is_(None) | (PersonnelAuthorization.valid_until > valid_from)),
     ]
+    if valid_until is not None:
+        conditions.append(PersonnelAuthorization.valid_from < valid_until)
     return select(PersonnelAuthorization).where(*conditions).order_by(
         PersonnelAuthorization.valid_from, PersonnelAuthorization.id
     ).with_for_update()
