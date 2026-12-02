@@ -1068,6 +1068,49 @@ async def list_report_supersession_notices(
     return list((await db.scalars(query)).all())
 
 
+@router.get("/{report_id}/deliveries/{delivery_id}/pdf")
+async def download_issued_delivery_pdf(
+    report_id: int,
+    delivery_id: int,
+    actor: Annotated[User, Depends(require_permission("reports.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    report = await db.scalar(select(LaboratoryOptocouplerReport).where(
+        LaboratoryOptocouplerReport.id == report_id
+    ).with_for_update())
+    if report is None:
+        raise HTTPException(404, "Optocoupler laboratory report not found")
+    delivery = await db.scalar(select(LaboratoryOptocouplerReportDelivery).where(
+        LaboratoryOptocouplerReportDelivery.id == delivery_id,
+        LaboratoryOptocouplerReportDelivery.report_id == report.id,
+    ).with_for_update())
+    if delivery is None:
+        raise HTTPException(404, "Report delivery record not found")
+    artifact = await _verified_delivery_artifact(db, delivery, report)
+    await write_audit(
+        db, actor_user_id=actor.id,
+        action="laboratory.optocoupler_report.delivery_pdf.download",
+        entity_type="laboratory_optocoupler_report_delivery",
+        entity_id=str(delivery.id),
+        details={
+            "report_id": report.id, "report_code": report.report_code,
+            "version": report.version, "artifact_id": artifact.id,
+            "snapshot_sha256": artifact.snapshot_sha256,
+            "pdf_sha256": artifact.pdf_sha256,
+        },
+    )
+    await db.commit()
+    return Response(
+        content=artifact.pdf_content,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{report.report_code}-v{report.version}-delivery-{delivery.id}.pdf"',
+            "X-Report-Snapshot-SHA256": artifact.snapshot_sha256,
+            "X-Report-PDF-SHA256": artifact.pdf_sha256,
+        },
+    )
+
+
 @router.get("/{report_id}/deliveries")
 async def list_report_deliveries(
     report_id: int,
