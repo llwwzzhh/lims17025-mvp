@@ -16,3 +16,13 @@ def test_method_change_review_requires_valid_disposition_and_conclusion():
         MethodChangeImpactReview(disposition="accept",review_conclusion="The revised method changes test conditions and requires independent revalidation before use.")
     with pytest.raises(ValidationError):
         MethodChangeImpactReview(disposition="no_impact",review_conclusion="ok")
+
+from app.models.method_change_impact import MethodChangeImpactEvent, _block_method_change_event_update, _block_method_change_event_delete
+
+
+def test_method_change_impact_event_is_append_only():
+    event = MethodChangeImpactEvent()
+    with pytest.raises(ValueError, match="append-only"):
+        _block_method_change_event_update(None, None, event)
+    with pytest.raises(ValueError, match="cannot be deleted"):
+        _block_method_change_event_delete(None, None, event)
