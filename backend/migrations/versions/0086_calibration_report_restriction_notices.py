@@ -28,11 +28,11 @@ def upgrade() -> None:
         sa.Column("acknowledgement_recorded_by", sa.Integer(), sa.ForeignKey("users.id"), nullable=True),
     )
     op.create_index(
-        "ix_equipment_calibration_report_restriction_notices_restriction_id",
+        "ix_cal_report_restriction_notice_restriction_id",
         "equipment_calibration_report_restriction_notices", ["restriction_id"],
     )
     op.create_index(
-        "ix_equipment_calibration_report_restriction_notices_original_delivery_id",
+        "ix_cal_report_restriction_notice_delivery_id",
         "equipment_calibration_report_restriction_notices", ["original_delivery_id"],
     )
     op.create_index(
@@ -43,6 +43,6 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_index("ix_cal_report_restriction_notice_restriction", table_name="equipment_calibration_report_restriction_notices")
-    op.drop_index("ix_equipment_calibration_report_restriction_notices_original_delivery_id", table_name="equipment_calibration_report_restriction_notices")
-    op.drop_index("ix_equipment_calibration_report_restriction_notices_restriction_id", table_name="equipment_calibration_report_restriction_notices")
+    op.drop_index("ix_cal_report_restriction_notice_delivery_id", table_name="equipment_calibration_report_restriction_notices")
+    op.drop_index("ix_cal_report_restriction_notice_restriction_id", table_name="equipment_calibration_report_restriction_notices")
     op.drop_table("equipment_calibration_report_restriction_notices")
