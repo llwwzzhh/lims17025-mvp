@@ -236,6 +236,13 @@ def _validate_report_action_customer_closure(
     """Prevent an action from being marked complete before customer-facing controls exist."""
     if action_type == "no_action":
         return
+    if action_type == "withdraw":
+        if replacement_delivery_count != 0 or customer_notice_count != original_delivery_count:
+            raise HTTPException(
+                409,
+                "A withdrawn report requires a recorded recall notice for every original customer delivery",
+            )
+        return
     if action_type != "revise":
         raise HTTPException(
             409,
@@ -864,7 +871,7 @@ async def complete_calibration_impact_report_action(
     _validate_replacement_report(action_type=item.action_type, original_report=report, replacement_report=replacement)
     if item.action_type == "revise" and replacement is None:
         raise HTTPException(422, "Revision completion requires an approved replacement report")
-    if item.action_type == "revise":
+    if item.action_type in {"revise", "withdraw"}:
         original_deliveries = list((await db.scalars(
             select(LaboratoryOptocouplerReportDelivery).where(
                 LaboratoryOptocouplerReportDelivery.report_id == report.id
@@ -873,7 +880,20 @@ async def complete_calibration_impact_report_action(
         original_delivery_ids = [delivery.id for delivery in original_deliveries]
         replacement_delivery_count = 0
         notice_count = 0
-        if original_delivery_ids:
+        if item.action_type == "withdraw":
+            if report.status != "recalled":
+                raise HTTPException(409, "Withdraw action requires the report to be formally recalled first")
+            if original_delivery_ids:
+                notice_count = len((await db.scalars(
+                    select(LaboratoryOptocouplerReportNotice.id).where(
+                        LaboratoryOptocouplerReportNotice.original_delivery_id.in_(original_delivery_ids),
+                        LaboratoryOptocouplerReportNotice.original_report_id == report.id,
+                        LaboratoryOptocouplerReportNotice.notice_type == "recalled",
+                        LaboratoryOptocouplerReportNotice.replacement_report_id.is_(None),
+                        LaboratoryOptocouplerReportNotice.replacement_delivery_id.is_(None),
+                    )
+                )).all())
+        elif original_delivery_ids:
             replacement_delivery_count = len((await db.scalars(
                 select(LaboratoryOptocouplerReportDelivery.id).where(
                     LaboratoryOptocouplerReportDelivery.report_id == replacement.id,
