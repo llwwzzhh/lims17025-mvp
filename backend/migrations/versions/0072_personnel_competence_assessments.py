@@ -9,6 +9,19 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # Alembic's default version_num column is VARCHAR(32), but this and later
+    # revision identifiers exceed that limit. Widen it before Alembic stores
+    # this revision so fresh installs and existing upgrades can continue.
+    version_columns = sa.inspect(op.get_bind()).get_columns("alembic_version")
+    version_column = next((column for column in version_columns if column["name"] == "version_num"), None)
+    current_length = getattr(version_column["type"], "length", None) if version_column else None
+    if current_length is not None and current_length < 128:
+        op.alter_column(
+            "alembic_version", "version_num",
+            existing_type=sa.String(length=current_length),
+            type_=sa.String(length=128),
+            existing_nullable=False,
+        )
     op.create_table(
         "personnel_competence_assessments",
         sa.Column("id", sa.Integer(), primary_key=True),
