@@ -22,7 +22,7 @@ class LaboratoryOptocouplerReportRecallTests(unittest.TestCase):
                 with self.assertRaises(HTTPException) as blocked:
                     check_report_recall(
                         status="approved", created_by=1, technical_reviewer_id=2,
-                        approver_id=3, actor_id=actor_id, reason="Calibration impact",
+                        approver_id=3, actor_id=actor_id, reason="Calibration impact", has_delivery=True,
                     )
                 self.assertEqual(blocked.exception.status_code, 403)
 
