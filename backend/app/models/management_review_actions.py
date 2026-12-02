@@ -1,6 +1,6 @@
 """Traceable execution records for management review decisions."""
 from datetime import datetime, timezone
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, JSON
+from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, JSON, event
 from sqlalchemy.orm import Mapped, mapped_column
 from app.models.base import Base
 
@@ -29,3 +29,12 @@ class ManagementReviewActionEvent(Base):
     details: Mapped[dict] = mapped_column(JSON, default=dict)
     actor_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+def _block_management_review_action_event_mutation(mapper, connection, target):
+    raise ValueError("ManagementReviewActionEvent is append-only and cannot be updated")
+
+def _block_management_review_action_event_delete(mapper, connection, target):
+    raise ValueError("ManagementReviewActionEvent is append-only and cannot be deleted")
+
+event.listen(ManagementReviewActionEvent, "before_update", _block_management_review_action_event_mutation)
+event.listen(ManagementReviewActionEvent, "before_delete", _block_management_review_action_event_delete)
