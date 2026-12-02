@@ -1,5 +1,6 @@
 import unittest
 
+from app.models.core import SampleEvent, _block_sample_event_delete, _block_sample_event_update
 from app.models.identity import AuditLog
 from app.models.quality import DataCorrection, NonconformityEvent, NonconformityEvidence, RawDataRecord, _block_append_only_delete, _block_append_only_update
 from app.models.identity import _block_audit_log_delete, _block_audit_log_mutation
@@ -36,6 +37,14 @@ class AppendOnlyModelGuardTests(unittest.TestCase):
             _block_audit_log_mutation(None, None, item)
         with self.assertRaisesRegex(ValueError, "cannot be deleted"):
             _block_audit_log_delete(None, None, item)
+
+
+    def test_sample_timeline_events_cannot_be_updated_or_deleted(self):
+        item = SampleEvent()
+        with self.assertRaisesRegex(ValueError, "append-only"):
+            _block_sample_event_update(None, None, item)
+        with self.assertRaisesRegex(ValueError, "cannot be deleted"):
+            _block_sample_event_delete(None, None, item)
 
 
 if __name__ == "__main__":
