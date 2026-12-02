@@ -2,6 +2,7 @@
 from datetime import datetime,timezone
 from sqlalchemy import Boolean,DateTime,ForeignKey,Integer,Float,String,Text
 from sqlalchemy.orm import Mapped,mapped_column
+from sqlalchemy import event
 from app.models.base import Base
 def utcnow():return datetime.now(timezone.utc)
 class EnvironmentalConditionLimit(Base):
@@ -34,3 +35,12 @@ class EnvironmentalConditionReading(Base):
  nonconformity_id:Mapped[int|None]=mapped_column(ForeignKey("nonconformities.id",ondelete="RESTRICT"),index=True)
  recorded_by:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="RESTRICT"))
  recorded_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=utcnow)
+
+def _block_environment_reading_mutation(mapper, connection, target):
+    raise ValueError("EnvironmentalConditionReading is append-only and cannot be updated")
+
+def _block_environment_reading_delete(mapper, connection, target):
+    raise ValueError("EnvironmentalConditionReading is append-only and cannot be deleted")
+
+event.listen(EnvironmentalConditionReading, "before_update", _block_environment_reading_mutation)
+event.listen(EnvironmentalConditionReading, "before_delete", _block_environment_reading_delete)
