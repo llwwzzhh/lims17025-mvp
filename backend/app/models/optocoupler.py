@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from sqlalchemy import event, inspect
 from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, JSON, LargeBinary, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
-from sqlalchemy.ext.mutable import MutableDict, MutableList
+from app.models.mutable_json import NestedMutableDict, NestedMutableList
 
 from app.models.base import Base
 
@@ -43,8 +43,8 @@ class ICOptocouplerSpecification(Base):
     creepage_distance_min_mm: Mapped[float | None] = mapped_column(Float)
     clearance_distance_min_mm: Mapped[float | None] = mapped_column(Float)
     specification_revision: Mapped[str] = mapped_column(String(40))
-    acceptance_limits: Mapped[dict] = mapped_column(MutableDict.as_mutable(JSON), default=dict, nullable=False)
-    required_test_parameters: Mapped[list] = mapped_column(MutableList.as_mutable(JSON), default=list, nullable=False)
+    acceptance_limits: Mapped[dict] = mapped_column(NestedMutableDict.as_mutable(JSON), default=dict, nullable=False)
+    required_test_parameters: Mapped[list] = mapped_column(NestedMutableList.as_mutable(JSON), default=list, nullable=False)
     required_sample_quantity: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     status: Mapped[str] = mapped_column(String(20), default="draft", index=True)
     approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
