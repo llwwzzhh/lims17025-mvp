@@ -419,6 +419,14 @@ def _validate_import_rows(rows: list[dict[str, Any]], spec: ICOptocouplerSpecifi
     return result
 
 
+def _verified_source_content(data: bytes, expected_sha256: str) -> bytes:
+    """Refuse to serve an original export if its stored bytes no longer match the intake digest."""
+    actual_sha256 = hashlib.sha256(data).hexdigest()
+    if not expected_sha256 or actual_sha256 != expected_sha256:
+        raise HTTPException(409, "原始检测文件完整性校验失败，已阻止下载；请联系系统管理员调查存储数据")
+    return data
+
+
 def _batch_view(batch: LaboratoryOptocouplerImportBatch) -> dict[str, Any]:
     return {
         "id": batch.id, "original_filename": batch.original_filename, "file_format": batch.file_format,
@@ -667,10 +675,11 @@ async def download_original_export(
     batch = await db.get(LaboratoryOptocouplerImportBatch, batch_id)
     if batch is None:
         raise HTTPException(404, "导入批次不存在")
+    source_content = _verified_source_content(batch.raw_file_data, batch.sha256)
     await write_audit(db, actor_user_id=actor.id, action="laboratory.opto_import.source.download", entity_type="laboratory_opto_import_batch", entity_id=str(batch.id), details={"filename": batch.original_filename, "sha256": batch.sha256})
     await db.commit()
     return Response(
-        content=batch.raw_file_data,
+        content=source_content,
         media_type=batch.content_type or "application/octet-stream",
         headers={
             "Content-Disposition": f'attachment; filename="{batch.original_filename}"',
