@@ -41,6 +41,10 @@ class GenericReportSnapshotTests(unittest.TestCase):
             acceptance_criteria={"VF": {"lower": 1.0, "upper": 1.5}},
         )
         method = SimpleNamespace(id=9, document_code="M-1", title="Electrical Method", status="active", current_version="M2")
+        method_version_record = SimpleNamespace(
+            id=10, version="M2", status="approved", change_summary="Validated method revision",
+            file_reference="methods/M-1-M2.pdf", approved_by=7, approved_at=now, created_at=now,
+        )
         equipment = SimpleNamespace(
             id=8, equipment_code="EQ-1", name="Meter", model="DMM", serial_number="SN-1",
             status="available", location="Lab", calibration_due_at=now,
@@ -57,7 +61,7 @@ class GenericReportSnapshotTests(unittest.TestCase):
         )
         snapshot = _build_report_source_snapshot(
             generated_at=now, task=task, sample=sample, contract=contract,
-            customer=customer, template=template, method=method, equipment=equipment,
+            customer=customer, template=template, method=method, method_version_record=method_version_record, equipment=equipment,
             calibrations=[], checks=[], maintenances=[], raw_records=[raw], reviews=[review],
         )
         self.assertEqual(snapshot["sample"]["sample_code"], "S-001")
