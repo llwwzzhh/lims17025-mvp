@@ -47,6 +47,14 @@ class AppendOnlyModelGuardTests(unittest.TestCase):
             _block_sample_event_delete(None, None, item)
 
 
+    def test_sample_event_foreign_key_restricts_parent_sample_deletion(self):
+        foreign_key = next(
+            fk for fk in SampleEvent.__table__.foreign_keys
+            if fk.parent.name == "sample_id"
+        )
+        self.assertEqual(foreign_key.ondelete, "RESTRICT")
+
+
     def test_workflow_review_and_capa_evidence_link_are_immutable(self):
         for item in (WorkflowReview(), CAPAEvidenceLink()):
             with self.subTest(model=type(item).__name__):
