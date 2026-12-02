@@ -1317,3 +1317,33 @@ async def verify_legacy_delivery_pdf(
             "snapshot_sha256": snapshot_digest, "pdf_sha256": pdf_digest,
             "archive_status": "legacy_pdf_independently_verified", "verified_by": item.verified_by,
             "verified_at": item.verified_at, "evidence_reference": item.evidence_reference}
+
+@router.get("/{report_id}/deliveries/{delivery_id}/archive-status")
+async def get_report_delivery_archive_status(
+    report_id: int, delivery_id: int,
+    _: Annotated[User, Depends(require_permission("reports.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    delivery = await db.scalar(select(LaboratoryOptocouplerReportDelivery).where(
+        LaboratoryOptocouplerReportDelivery.id == delivery_id,
+        LaboratoryOptocouplerReportDelivery.report_id == report_id,
+    ))
+    if delivery is None:
+        raise HTTPException(404, "Report delivery record not found")
+    original = await db.scalar(select(LaboratoryOptocouplerReportArtifact).where(
+        LaboratoryOptocouplerReportArtifact.delivery_id == delivery.id
+    ))
+    if original is not None:
+        return {"delivery_id": delivery.id, "archive_status": "system_original_retained",
+                "artifact_id": original.id, "pdf_sha256": original.pdf_sha256,
+                "snapshot_sha256": original.snapshot_sha256}
+    legacy = await db.scalar(select(LaboratoryOptocouplerLegacyDeliveryArtifact).where(
+        LaboratoryOptocouplerLegacyDeliveryArtifact.delivery_id == delivery.id
+    ))
+    if legacy is not None:
+        return {"delivery_id": delivery.id, "archive_status": "legacy_pdf_independently_verified",
+                "artifact_id": legacy.id, "pdf_sha256": legacy.pdf_sha256,
+                "snapshot_sha256": legacy.snapshot_sha256, "verified_by": legacy.verified_by,
+                "verified_at": legacy.verified_at, "evidence_reference": legacy.evidence_reference}
+    return {"delivery_id": delivery.id, "archive_status": "legacy_pdf_unverified_missing",
+            "artifact_id": None, "pdf_sha256": None, "snapshot_sha256": None}
