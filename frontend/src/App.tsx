@@ -623,12 +623,11 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
   }
 
   async function submitBatchTests() {
-    const rows = batchText.split(/\\r?\
-/).map(line => line.trim()).filter(Boolean);
+    const rows = batchText.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
     if (!rows.length) { setError('请至少输入一行单颗编号和实测值'); return; }
     const parsed = rows.map((line, index) => {
       const parts = line.split(/[，,\\t;]/).map(value => value.trim());
-      if (parts.length !== 2 || !parts[0] || !Number.isFinite(Number(parts[1]))) {
+      const parts = line.split(/[，,\t;]/).map(value => value.trim());
         throw new Error(`第 ${index + 1} 行格式错误，应为：单颗编号,实测值`);
       }
       return { unit_identifier: parts[0], measured_value: Number(parts[1]) };
@@ -2181,11 +2180,9 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
           if(report.supersedes_report_id){
             if(!priorDeliveries.length){setError('旧报告没有交付记录，无法建立更正版交付关系');return;}
             const choices=priorDeliveries.map(x=>'#'+x.id+' '+x.recipient_name+' '+(x.recipient_email??'')+' ['+x.channel+']').join('
-');
-            const chosen=window.prompt('输入本次要替代的旧版交付记录 ID：
+            const choices=priorDeliveries.map(x=>'#'+x.id+' '+x.recipient_name+' '+(x.recipient_email??'')+' ['+x.channel+']').join('\n');
 '+choices,String(priorDeliveries[0].id));
-            if(!chosen?.trim())return;
-            replacesDeliveryId=Number(chosen);
+            const chosen=window.prompt('输入本次要替代的旧版交付记录 ID：\n'+choices,String(priorDeliveries[0].id));
             if(!priorDeliveries.some(x=>x.id===replacesDeliveryId)){setError('所选旧版交付记录不属于该报告');return;}
           }
           const prior=priorDeliveries.find(x=>x.id===replacesDeliveryId);
