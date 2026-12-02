@@ -202,6 +202,22 @@ class LaboratoryOptocouplerLegacySnapshotVerification(Base):
     verified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
+class LaboratoryOptocouplerLegacyDeliveryArtifact(Base):
+    """Historical customer-issued PDF uploaded later and independently attested."""
+    __tablename__ = "laboratory_optocoupler_legacy_delivery_artifacts"
+    __table_args__ = (UniqueConstraint("delivery_id", name="uq_lab_opto_legacy_delivery_artifact"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    delivery_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_report_deliveries.id", ondelete="RESTRICT"), nullable=False)
+    report_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_reports.id", ondelete="RESTRICT"), nullable=False, index=True)
+    snapshot_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    pdf_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    pdf_content: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    evidence_reference: Mapped[str] = mapped_column(String(1000), nullable=False)
+    verification_notes: Mapped[str] = mapped_column(Text, nullable=False)
+    verified_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    verified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
 class LaboratoryOptocouplerReportArtifact(Base):
     """Exact immutable PDF bytes issued with a customer report delivery."""
     __tablename__ = "laboratory_optocoupler_report_artifacts"
@@ -504,3 +520,6 @@ for _immutable_opto_model in (
 
 event.listen(LaboratoryOptocouplerLegacySnapshotVerification, "before_update", _block_opto_history_mutation)
 event.listen(LaboratoryOptocouplerLegacySnapshotVerification, "before_delete", _block_opto_history_delete)
+
+event.listen(LaboratoryOptocouplerLegacyDeliveryArtifact, "before_update", _block_opto_history_mutation)
+event.listen(LaboratoryOptocouplerLegacyDeliveryArtifact, "before_delete", _block_opto_history_delete)
