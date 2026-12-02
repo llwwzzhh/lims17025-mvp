@@ -24,3 +24,14 @@ class DocumentReadAssignmentEvent(Base):
  details:Mapped[dict]=mapped_column(JSON,default=dict)
  actor_id:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="RESTRICT"))
  created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=utcnow)
+
+from sqlalchemy import event
+
+def _block_document_read_event_mutation(mapper, connection, target):
+    raise ValueError("DocumentReadAssignmentEvent is append-only and cannot be updated")
+
+def _block_document_read_event_delete(mapper, connection, target):
+    raise ValueError("DocumentReadAssignmentEvent is append-only and cannot be deleted")
+
+event.listen(DocumentReadAssignmentEvent, "before_update", _block_document_read_event_mutation)
+event.listen(DocumentReadAssignmentEvent, "before_delete", _block_document_read_event_delete)
