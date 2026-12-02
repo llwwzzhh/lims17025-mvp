@@ -17,7 +17,7 @@ from app.core.audit import write_audit
 from app.core.config import settings
 from app.core.security import require_permission
 from app.db import get_db
-from app.models.core import Contract, ControlledDocument, Customer, Equipment, EquipmentCalibration, EquipmentCheck, EquipmentMaintenance, Sample, TestTask, TestTemplate
+from app.models.core import Contract, ControlledDocument, Customer, DocumentVersion, Equipment, EquipmentCalibration, EquipmentCheck, EquipmentMaintenance, Sample, TestTask, TestTemplate
 from app.api.personnel import require_current_authorization
 from app.models.identity import AuditLog, Role, User
 from app.models.quality import CAPAAction, DataCorrection, Nonconformity, NonconformityEvent, NonconformityEvidence, CAPADueDateExtension, CAPAEvidenceLink, CAPAReminder, RawDataRecord, Report, SystemValidationRecord, WorkflowReview
@@ -60,6 +60,13 @@ def _locked_report_source_query(model: Any, source_id: int):
     return select(model).where(model.id == source_id).with_for_update()
 
 
+def _locked_report_method_version_query(document_id: int, version: str):
+    return select(DocumentVersion).where(
+        DocumentVersion.document_id == document_id,
+        DocumentVersion.version == version,
+    ).with_for_update()
+
+
 def _snapshot_time(value: datetime | None) -> str | None:
     return value.isoformat() if value is not None else None
 
@@ -73,6 +80,7 @@ def _build_report_source_snapshot(
     customer: Any,
     template: Any,
     method: Any,
+    method_version_record: Any,
     equipment: Any,
     calibrations: list[Any],
     checks: list[Any],
@@ -142,6 +150,14 @@ def _build_report_source_snapshot(
         "method": None if method is None else {
             "id": method.id, "document_code": method.document_code, "title": method.title,
             "status": method.status, "current_version": method.current_version,
+        },
+        "method_version_record": None if method_version_record is None else {
+            "id": method_version_record.id, "version": method_version_record.version,
+            "status": method_version_record.status, "change_summary": method_version_record.change_summary,
+            "file_reference": method_version_record.file_reference,
+            "approved_by": method_version_record.approved_by,
+            "approved_at": _snapshot_time(method_version_record.approved_at),
+            "created_at": _snapshot_time(method_version_record.created_at),
         },
         "equipment": None if equipment is None else {
             "id": equipment.id, "equipment_code": equipment.equipment_code, "name": equipment.name,
@@ -503,7 +519,15 @@ async def create_report(payload: ReportCreate, actor: Annotated[User, Depends(re
     if contract is None or customer is None or template is None:
         raise HTTPException(409, "Report source master data is incomplete")
 
+    if contract.customer_id != sample.customer_id:
+        raise HTTPException(409, "Report sample and contract customer references do not match")
     method = await db.scalar(_locked_report_source_query(ControlledDocument, template.method_document_id)) if template.method_document_id else None
+    method_version = task.method_version or template.method_version
+    method_version_record = await db.scalar(
+        _locked_report_method_version_query(method.id, method_version)
+    ) if method is not None and method_version else None
+    if method is not None and method_version and method_version_record is None:
+        raise HTTPException(409, "The exact controlled method version used by the task is missing")
     equipment = await db.scalar(_locked_report_source_query(Equipment, task.equipment_id)) if task.equipment_id else None
     calibrations: list[Any] = []
     checks: list[Any] = []
@@ -533,7 +557,7 @@ async def create_report(payload: ReportCreate, actor: Annotated[User, Depends(re
     generated_at = datetime.now(timezone.utc)
     snapshot = _build_report_source_snapshot(
         generated_at=generated_at, task=task, sample=sample, contract=contract,
-        customer=customer, template=template, method=method, equipment=equipment,
+        customer=customer, template=template, method=method, method_version_record=method_version_record, equipment=equipment,
         calibrations=calibrations, checks=checks, maintenances=maintenances,
         raw_records=raw_records, reviews=reviews,
     )
