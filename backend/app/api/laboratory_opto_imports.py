@@ -53,6 +53,8 @@ def _locked_import_batch_query(batch_id: int):
 
 MAX_FILE_SIZE = 20 * 1024 * 1024
 MAX_ROWS = 5000
+MAX_COLUMNS = 200
+MAX_CELL_LENGTH = 10_000
 ALLOWED_FORMATS = {".csv", ".xlsx", ".xls"}
 DEFAULT_MAPPING = {
     "unit_identifier": "unit_identifier",
@@ -109,6 +111,13 @@ def _normalize_header(value: Any) -> str:
     return " ".join(str(value or "").strip().casefold().replace("_", " ").split())
 
 
+def _validate_export_row_shape(row: list[Any]) -> None:
+    if len(row) > MAX_COLUMNS:
+        raise ValueError(f"单行最多允许 {MAX_COLUMNS} 列")
+    if any(isinstance(value, str) and len(value) > MAX_CELL_LENGTH for value in row):
+        raise ValueError(f"单元格文本最多允许 {MAX_CELL_LENGTH} 个字符")
+
+
 def _read_export_file(filename: str, data: bytes) -> tuple[list[str], list[list[Any]]]:
     suffix = PurePosixPath(filename.replace("\\", "/")).suffix.casefold()
     if suffix not in ALLOWED_FORMATS:
@@ -127,22 +136,31 @@ def _read_export_file(filename: str, data: bytes) -> tuple[list[str], list[list[
             for row in csv.reader(io.StringIO(decoded, newline=""), dialect=dialect):
                 if len(rows) >= MAX_ROWS + 1:
                     raise ValueError(f"单次最多读取 {MAX_ROWS} 条检测记录")
+                _validate_export_row_shape(row)
                 rows.append(row)
         elif suffix == ".xlsx":
             workbook = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
             sheet = workbook.active
+            if sheet.max_column and sheet.max_column > MAX_COLUMNS:
+                raise ValueError(f"单行最多允许 {MAX_COLUMNS} 列")
             rows = []
             for row_number, row in enumerate(sheet.iter_rows(values_only=True)):
                 if row_number >= MAX_ROWS + 1:
                     raise ValueError(f"单次最多允许 {MAX_ROWS} 条检测记录")
-                rows.append(list(row))
+                values = list(row)
+                _validate_export_row_shape(values)
+                rows.append(values)
             workbook.close()
         else:
             workbook = xlrd.open_workbook(file_contents=data, on_demand=True)
             sheet = workbook.sheet_by_index(0)
+            if sheet.ncols > MAX_COLUMNS:
+                raise ValueError(f"单行最多允许 {MAX_COLUMNS} 列")
             if sheet.nrows > MAX_ROWS + 1:
                 raise ValueError(f"单次最多允许 {MAX_ROWS} 条检测记录")
             rows = [sheet.row_values(index) for index in range(sheet.nrows)]
+            for row in rows:
+                _validate_export_row_shape(row)
             workbook.release_resources()
     except Exception as exc:
         raise HTTPException(422, "无法读取导出文件，请确认文件未损坏且格式与扩展名一致") from exc
