@@ -1272,7 +1272,11 @@ async def record_calibration_report_restriction_notice(
     actor: Annotated[User, Depends(require_permission("equipment.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    restriction = await db.get(EquipmentCalibrationReportRestriction, restriction_id)
+    # Serialize notice registration with restriction release so the release check
+    # cannot miss a notice being committed concurrently.
+    restriction = await db.get(
+        EquipmentCalibrationReportRestriction, restriction_id, with_for_update=True
+    )
     if restriction is None:
         raise HTTPException(404, "Report restriction not found")
     delivery = await db.get(LaboratoryOptocouplerReportDelivery, payload.original_delivery_id)
