@@ -22,7 +22,7 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
-from app.models.core import Contract, Customer, Equipment, Sample, ControlledDocument
+from app.models.core import Contract, Customer, Equipment, Sample, ControlledDocument, EquipmentCalibrationReportRestriction
 from app.models.identity import User
 from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerDataCorrection, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerImportBatch, LaboratoryOptocouplerRetest
 from app.models.laboratory_complaints import LaboratoryComplaint
@@ -271,6 +271,19 @@ def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
     return buffer.getvalue()
 
 
+async def _assert_report_not_restricted(db: AsyncSession, report_id: int) -> None:
+    now = datetime.now(timezone.utc)
+    active = await db.scalar(select(EquipmentCalibrationReportRestriction.id).where(
+        EquipmentCalibrationReportRestriction.report_id == report_id,
+        EquipmentCalibrationReportRestriction.status == "active",
+        EquipmentCalibrationReportRestriction.effective_at <= now,
+        (EquipmentCalibrationReportRestriction.expires_at.is_(None) |
+         (EquipmentCalibrationReportRestriction.expires_at > now)),
+    ).limit(1))
+    if active is not None:
+        raise HTTPException(423, "This report is under an approved use restriction; PDF export and customer delivery are blocked")
+
+
 @router.get("/{report_id}/pdf")
 async def export_approved_report_pdf(
     report_id: int,
@@ -278,6 +291,7 @@ async def export_approved_report_pdf(
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     item = await _report_or_404(db, report_id)
+    await _assert_report_not_restricted(db, item.id)
     pdf = build_report_pdf(item)
     await write_audit(db, actor_user_id=_.id, action="laboratory.optocoupler_report.pdf.export", entity_type="laboratory_optocoupler_report", entity_id=str(item.id), details={"report_code": item.report_code, "version": item.version})
     await db.commit()
@@ -613,6 +627,7 @@ async def record_report_delivery(
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     report = await _report_or_404(db, report_id)
+    await _assert_report_not_restricted(db, report.id)
     if payload.channel == "email" and not payload.recipient_email:
         raise HTTPException(422, "An email address is required for email delivery")
     old_delivery = await db.get(LaboratoryOptocouplerReportDelivery, payload.replaces_delivery_id) if payload.replaces_delivery_id else None
