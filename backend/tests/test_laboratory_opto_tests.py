@@ -1,7 +1,7 @@
 import unittest
 from pydantic import ValidationError
 from sqlalchemy.dialects import sqlite
-from app.api.laboratory_opto_tests import LaboratoryOptocouplerTestCreate, _classify_opto_failure, _authorization_test_type, _normalize_trend_window, _repeated_failure_query
+from app.api.laboratory_opto_tests import LaboratoryOptocouplerTestCreate, _classify_opto_failure, _authorization_test_type, _validate_specimen_quantity, _normalize_trend_window, _repeated_failure_query
 
 
 class IndependentLaboratoryOptocouplerTests(unittest.TestCase):
@@ -126,6 +126,17 @@ class IndependentLaboratoryOptocouplerTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as raised:
             _authorization_test_type("CTR", "manufacturing")
         self.assertEqual(raised.exception.status_code, 422)
+
+    def test_approved_specimen_quantity_is_enforced(self):
+        _validate_specimen_quantity(12, 10)
+        _validate_specimen_quantity(10, 10)
+        from fastapi import HTTPException
+        with self.assertRaises(HTTPException) as raised:
+            _validate_specimen_quantity(8, 10)
+        self.assertEqual(raised.exception.status_code, 409)
+        with self.assertRaises(HTTPException) as invalid:
+            _validate_specimen_quantity(10, -1)
+        self.assertEqual(invalid.exception.status_code, 409)
 
 
 if __name__ == "__main__":
