@@ -1,6 +1,7 @@
 """Versioned report workflow for customer-submitted optocoupler samples."""
 from datetime import datetime, timezone
 import hashlib
+import hmac
 from io import BytesIO
 import json
 from typing import Annotated, Any
@@ -134,7 +135,7 @@ def _verify_report_snapshot(report: LaboratoryOptocouplerReport) -> str:
     content = report.content or {}
     stored = content.get("snapshot_sha256")
     actual = _report_content_digest(content)
-    if not stored or not isinstance(stored, str) or not hashlib.compare_digest(stored, actual):
+    if not stored or not isinstance(stored, str) or not hmac.compare_digest(stored, actual):
         raise HTTPException(409, "Report snapshot integrity verification failed; approval or PDF export is blocked")
     return actual
 
@@ -172,6 +173,7 @@ def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
     """Render an approved, immutable report snapshot as a Chinese-capable PDF."""
     if report.status not in {"approved", "superseded"}:
         raise HTTPException(409, "Only approved or superseded historical reports can be exported as a formal PDF")
+    _verify_report_snapshot(report)
     pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
     buffer = BytesIO()
     doc = SimpleDocTemplate(
