@@ -188,9 +188,10 @@ class LaboratoryOptocouplerReportDelivery(Base):
 class LaboratoryOptocouplerReportArtifact(Base):
     """Exact immutable PDF bytes issued with a customer report delivery."""
     __tablename__ = "laboratory_optocoupler_report_artifacts"
+    __table_args__ = (UniqueConstraint("delivery_id", name="uq_lab_opto_report_artifact_delivery"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    delivery_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_report_deliveries.id", ondelete="RESTRICT"), unique=True)
+    delivery_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_report_deliveries.id", ondelete="RESTRICT"))
     report_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_reports.id", ondelete="RESTRICT"), index=True)
     snapshot_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     pdf_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
