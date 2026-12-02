@@ -11,7 +11,7 @@ from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
 from app.models.core import Equipment, EquipmentCalibration, EquipmentCalibrationImpactAssessment, EquipmentCalibrationImpactNonconformity, EquipmentCalibrationImpactReportAction, EquipmentCalibrationReportRestriction, EquipmentCheck, EquipmentMaintenance, Sample
-from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportNotice
+from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerRetest, LaboratoryOptocouplerImportBatch, EquipmentCalibrationRetestWorkItem
 from app.models.identity import User
 from app.models.quality import Nonconformity
 
@@ -246,6 +246,32 @@ def _validate_report_restriction_release(
         raise HTTPException(409, "Only active report restrictions can be released")
     if actor_id in {created_by, approved_by}:
         raise HTTPException(403, "Restriction release must be independent of its author and approver")
+
+
+class CalibrationRetestWorkItemCreate(BaseModel):
+    original_test_record_id: int = Field(gt=0)
+    assigned_to: int = Field(gt=0)
+    reason: str = Field(min_length=10, max_length=4000)
+
+    @field_validator("reason")
+    @classmethod
+    def clean_retest_reason(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("A documented retest reason is required")
+        return value
+
+
+class CalibrationRetestReview(BaseModel):
+    review_notes: str = Field(min_length=10, max_length=4000)
+
+    @field_validator("review_notes")
+    @classmethod
+    def clean_retest_review(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Independent technical review notes are required")
+        return value
 
 
 class CalibrationImpactReportActionComplete(BaseModel):
@@ -989,6 +1015,20 @@ async def complete_calibration_impact_report_action(
             replacement_delivery_count=replacement_delivery_count,
             customer_notice_count=notice_count,
         )
+    elif item.action_type == "retest":
+        work_item = await db.scalar(select(EquipmentCalibrationRetestWorkItem).where(
+            EquipmentCalibrationRetestWorkItem.report_action_id == item.id
+        ).with_for_update())
+        if work_item is None or work_item.status != "reviewed" or work_item.retest_test_record_id is None:
+            raise HTTPException(409, "A completed retest import and independent technical review are required")
+        retest_result = await db.get(LaboratoryOptocouplerTestRecord, work_item.retest_test_record_id)
+        if retest_result is None or retest_result.verdict != "pass":
+            raise HTTPException(409, "A passing retest result is required; failed retests remain open for nonconformity investigation")
+        if work_item.report_id != report.id:
+            raise HTTPException(409, "Retest work item does not apply to this report")
+        work_item.status = "completed"
+        work_item.completed_by = actor.id
+        work_item.completed_at = datetime.now(timezone.utc)
     elif item.action_type == "restrict":
         restriction = await db.scalar(select(EquipmentCalibrationReportRestriction).where(
             EquipmentCalibrationReportRestriction.report_action_id == item.id
@@ -1135,3 +1175,142 @@ async def get_calibration_report_restriction(
     if item is None:
         raise HTTPException(404, "Report restriction not found")
     return item
+
+
+@router.post("/calibration-impact-report-actions/{action_id}/retest-work-items", status_code=201)
+async def create_calibration_retest_work_item(
+    action_id: int,
+    payload: CalibrationRetestWorkItemCreate,
+    actor: Annotated[User, Depends(require_permission("equipment.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    action = await db.get(EquipmentCalibrationImpactReportAction, action_id)
+    if action is None:
+        raise HTTPException(404, "Report disposition action not found")
+    if action.action_type != "retest" or action.status != "planned":
+        raise HTTPException(409, "A retest work item requires a planned retest action")
+    if await db.scalar(select(EquipmentCalibrationRetestWorkItem.id).where(
+        EquipmentCalibrationRetestWorkItem.report_action_id == action.id
+    )) is not None:
+        raise HTTPException(409, "A retest work item already exists for this action")
+    assessment = await db.get(EquipmentCalibrationImpactAssessment, action.assessment_id)
+    report = await db.get(LaboratoryOptocouplerReport, action.report_id)
+    original = await db.get(LaboratoryOptocouplerTestRecord, payload.original_test_record_id)
+    assignee = await db.get(User, payload.assigned_to)
+    if assessment is None or report is None or original is None or assignee is None or not assignee.is_active:
+        raise HTTPException(404, "Assessment, report, original test record, or active assignee not found")
+    if payload.original_test_record_id not in (assessment.candidate_test_record_ids or []):
+        raise HTTPException(422, "The original test record is not part of this calibration impact assessment")
+    if original.sample_id != report.sample_id or original.verdict != "fail":
+        raise HTTPException(409, "Retest must target a failed original record belonging to the affected report sample")
+    if original.equipment_id != assessment.equipment_id:
+        raise HTTPException(409, "The original test record was not produced using the affected equipment")
+    if original.recorded_by == payload.assigned_to:
+        # Allowed operationally, but an independent reviewer is still mandatory; retain this as an audit fact.
+        pass
+    work = EquipmentCalibrationRetestWorkItem(
+        report_action_id=action.id, assessment_id=assessment.id, report_id=report.id,
+        original_test_record_id=original.id, assigned_to=payload.assigned_to,
+        reason=payload.reason, status="assigned", created_by=actor.id,
+    )
+    db.add(work)
+    await db.flush()
+    await write_audit(
+        db, actor_user_id=actor.id, action="equipment.calibration_impact.retest.assign",
+        entity_type="equipment_calibration_retest_work_item", entity_id=str(work.id),
+        details={"action_id": action.id, "report_id": report.id, "original_test_record_id": original.id,
+                 "assigned_to": payload.assigned_to, "reason": payload.reason},
+    )
+    await db.commit()
+    await db.refresh(work)
+    return work
+
+
+@router.post("/calibration-retest-work-items/{work_item_id}/attach-result")
+async def attach_calibration_retest_result(
+    work_item_id: int,
+    import_batch_id: int,
+    actor: Annotated[User, Depends(require_permission("laboratory.opto_tests.execute"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    work = await db.get(EquipmentCalibrationRetestWorkItem, work_item_id, with_for_update=True)
+    if work is None:
+        raise HTTPException(404, "Retest work item not found")
+    if work.status != "assigned" or work.retest_test_record_id is not None:
+        raise HTTPException(409, "Only an assigned retest work item without a result can accept a result")
+    if actor.id != work.assigned_to:
+        raise HTTPException(403, "Only the assigned testing person may attach the retest result")
+    batch = await db.get(LaboratoryOptocouplerImportBatch, import_batch_id)
+    if batch is None or batch.status != "committed" or batch.imported_by != actor.id:
+        raise HTTPException(409, "A committed source-file import created by the assigned tester is required")
+    original = await db.get(LaboratoryOptocouplerTestRecord, work.original_test_record_id)
+    if batch.retest_of_record_id != original.id:
+        raise HTTPException(409, "The committed import batch does not reference this original failed result")
+    link = await db.scalar(select(LaboratoryOptocouplerRetest).where(
+        LaboratoryOptocouplerRetest.original_test_record_id == original.id,
+        LaboratoryOptocouplerRetest.retest_test_record_id.is_not(None),
+    ).order_by(LaboratoryOptocouplerRetest.created_at.desc()))
+    if link is None:
+        raise HTTPException(409, "The imported result has no immutable original-to-retest relationship")
+    result = await db.get(LaboratoryOptocouplerTestRecord, link.retest_test_record_id)
+    if result is None or result.import_batch_id != batch.id or result.recorded_by != actor.id:
+        raise HTTPException(409, "The retest result does not match the assigned tester's committed source batch")
+    work.retest_test_record_id = result.id
+    work.import_batch_id = batch.id
+    work.status = "result_imported"
+    await write_audit(
+        db, actor_user_id=actor.id, action="equipment.calibration_impact.retest.attach_result",
+        entity_type="equipment_calibration_retest_work_item", entity_id=str(work.id),
+        details={"retest_record_id": result.id, "import_batch_id": batch.id, "verdict": result.verdict},
+    )
+    await db.commit()
+    await db.refresh(work)
+    return {"work_item": work, "result_verdict": result.verdict, "nonconformity_required": result.verdict == "fail"}
+
+
+@router.post("/calibration-retest-work-items/{work_item_id}/review")
+async def review_calibration_retest_result(
+    work_item_id: int,
+    payload: CalibrationRetestReview,
+    actor: Annotated[User, Depends(require_permission("reports.approve"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    work = await db.get(EquipmentCalibrationRetestWorkItem, work_item_id, with_for_update=True)
+    if work is None:
+        raise HTTPException(404, "Retest work item not found")
+    if work.status != "result_imported" or work.retest_test_record_id is None:
+        raise HTTPException(409, "Only an imported retest result can be technically reviewed")
+    result = await db.get(LaboratoryOptocouplerTestRecord, work.retest_test_record_id)
+    if result is None:
+        raise HTTPException(409, "Retest result is missing")
+    if actor.id in {work.created_by, work.assigned_to, result.recorded_by}:
+        raise HTTPException(403, "Retest technical review must be independent of creator, tester, and result recorder")
+    if result.verdict != "pass":
+        raise HTTPException(409, "A failed retest cannot be accepted as closure; investigate the linked nonconformity")
+    work.status = "reviewed"
+    work.reviewed_by = actor.id
+    work.reviewed_at = datetime.now(timezone.utc)
+    work.review_notes = payload.review_notes
+    await write_audit(
+        db, actor_user_id=actor.id, action="equipment.calibration_impact.retest.review",
+        entity_type="equipment_calibration_retest_work_item", entity_id=str(work.id),
+        details={"retest_record_id": result.id, "review_notes": payload.review_notes, "verdict": result.verdict},
+    )
+    await db.commit()
+    await db.refresh(work)
+    return work
+
+
+@router.get("/calibration-retest-work-items/{work_item_id}")
+async def get_calibration_retest_work_item(
+    work_item_id: int,
+    _: Annotated[User, Depends(require_permission("equipment.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    work = await db.get(EquipmentCalibrationRetestWorkItem, work_item_id)
+    if work is None:
+        raise HTTPException(404, "Retest work item not found")
+    result = await db.get(LaboratoryOptocouplerTestRecord, work.retest_test_record_id) if work.retest_test_record_id else None
+    return {"work_item": work, "result": result}
+
+
