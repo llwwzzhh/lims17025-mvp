@@ -174,3 +174,36 @@ class OptocouplerHistoryProtectionTests(unittest.TestCase):
                     if fk.parent.name == column_name
                 )
                 self.assertEqual(foreign_key.ondelete, "RESTRICT")
+
+
+class OptocouplerImportBatchProtectionTests(unittest.TestCase):
+    def test_import_batch_source_fields_are_immutable_but_commit_state_can_change(self):
+        from app.models.optocoupler import (
+            LaboratoryOptocouplerImportBatch,
+            _guard_import_batch_update,
+        )
+        batch = LaboratoryOptocouplerImportBatch()
+        batch.raw_file_data = b"tampered"
+        with self.assertRaisesRegex(ValueError, "source evidence is immutable"):
+            _guard_import_batch_update(None, None, batch)
+
+        committed = LaboratoryOptocouplerImportBatch()
+        committed.status = "committed"
+        committed.committed_by = 7
+        _guard_import_batch_update(None, None, committed)
+
+    def test_import_batch_cannot_be_deleted(self):
+        from app.models.optocoupler import (
+            LaboratoryOptocouplerImportBatch,
+            _block_import_batch_delete,
+        )
+        with self.assertRaisesRegex(ValueError, "cannot be deleted"):
+            _block_import_batch_delete(None, None, LaboratoryOptocouplerImportBatch())
+
+    def test_test_record_import_batch_foreign_key_restricts_deletion(self):
+        from app.models.optocoupler import LaboratoryOptocouplerTestRecord
+        foreign_key = next(
+            fk for fk in LaboratoryOptocouplerTestRecord.__table__.foreign_keys
+            if fk.parent.name == "import_batch_id"
+        )
+        self.assertEqual(foreign_key.ondelete, "RESTRICT")
