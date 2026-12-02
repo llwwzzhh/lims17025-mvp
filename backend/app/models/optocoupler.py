@@ -190,7 +190,7 @@ class LaboratoryOptocouplerReportArtifact(Base):
     __tablename__ = "laboratory_optocoupler_report_artifacts"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    delivery_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_report_deliveries.id", ondelete="RESTRICT"), unique=True, index=True)
+    delivery_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_report_deliveries.id", ondelete="RESTRICT"), unique=True)
     report_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_reports.id", ondelete="RESTRICT"), index=True)
     snapshot_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     pdf_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
