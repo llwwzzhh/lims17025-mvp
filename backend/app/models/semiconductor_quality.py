@@ -212,7 +212,7 @@ class ICPackageInspectionReport(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     report_code: Mapped[str] = mapped_column(String(80), index=True)
     version: Mapped[int] = mapped_column(Integer, default=1)
-    lot_id: Mapped[int] = mapped_column(ForeignKey("ic_lots.id"), index=True)
+    lot_id: Mapped[int] = mapped_column(ForeignKey("ic_lots.id", ondelete="RESTRICT"), index=True)
     status: Mapped[str] = mapped_column(String(30), default="draft", index=True)
     content: Mapped[dict] = mapped_column(MutableDict.as_mutable(JSON), nullable=False)
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
