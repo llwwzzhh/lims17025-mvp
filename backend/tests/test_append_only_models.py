@@ -578,6 +578,10 @@ class SampleAndCalibrationWorkflowProtectionTests(unittest.TestCase):
         notice.acknowledgement_reference = "Email reply"
         notice.acknowledgement_recorded_by = 10
         _guard_calibration_restriction_notice_acknowledgement(None, None, notice)
+        set_committed_value(notice, "acknowledged_at", notice.acknowledged_at)
+        set_committed_value(notice, "acknowledged_by_name", notice.acknowledged_by_name)
+        set_committed_value(notice, "acknowledgement_reference", notice.acknowledgement_reference)
+        set_committed_value(notice, "acknowledgement_recorded_by", notice.acknowledgement_recorded_by)
 
         notice.acknowledgement_reference = "overwritten"
         with self.assertRaisesRegex(ValueError, "cannot be overwritten"):
