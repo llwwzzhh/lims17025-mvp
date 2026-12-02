@@ -101,6 +101,8 @@ async def update_user(
     user = await db.scalar(select(User).where(User.id == user_id).with_for_update())
     if user is None:
         raise HTTPException(404, "User not found")
+    old_full_name = user.full_name
+    old_is_active = user.is_active
     old_roles = {role.key for role in user.roles}
     new_roles = old_roles
     if payload.role_keys is not None:
@@ -134,8 +136,8 @@ async def update_user(
     await db.flush()
     db.add(AuditLog(
         actor_user_id=actor.id, action="user.update", entity_type="user", entity_id=str(user.id),
-        details={"full_name": {"before": None, "after": user.full_name} if payload.full_name is not None else None,
-            "is_active": {"before": not user.is_active if payload.is_active is not None else None, "after": user.is_active} if payload.is_active is not None else None,
+        details={"full_name": {"before": old_full_name, "after": user.full_name} if payload.full_name is not None else None,
+            "is_active": {"before": old_is_active, "after": user.is_active} if payload.is_active is not None else None,
             "roles": {"before": sorted(old_roles), "after": sorted(new_roles)} if payload.role_keys is not None else None},
     ))
     await db.commit()
