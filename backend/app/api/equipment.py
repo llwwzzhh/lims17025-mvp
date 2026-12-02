@@ -891,10 +891,10 @@ async def link_calibration_impact_nonconformity(
     actor: Annotated[User, Depends(require_permission("equipment.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    assessment = await db.get(EquipmentCalibrationImpactAssessment, assessment_id)
+    assessment = await db.get(EquipmentCalibrationImpactAssessment, assessment_id, with_for_update=True)
     if assessment is None:
         raise HTTPException(404, "Calibration impact assessment not found")
-    nc = await db.get(Nonconformity, payload.nonconformity_id)
+    nc = await db.get(Nonconformity, payload.nonconformity_id, with_for_update=True)
     if nc is None:
         raise HTTPException(404, "Nonconformity not found")
     existing = await db.scalar(
@@ -1001,7 +1001,7 @@ async def create_calibration_impact_report_action(
     actor: Annotated[User, Depends(require_permission("equipment.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    assessment = await db.get(EquipmentCalibrationImpactAssessment, assessment_id)
+    assessment = await db.get(EquipmentCalibrationImpactAssessment, assessment_id, with_for_update=True)
     if assessment is None:
         raise HTTPException(404, "Calibration impact assessment not found")
     report = await db.get(LaboratoryOptocouplerReport, payload.report_id)
@@ -1042,7 +1042,7 @@ async def complete_calibration_impact_report_action(
     actor: Annotated[User, Depends(require_permission("equipment.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    item = await db.get(EquipmentCalibrationImpactReportAction, action_id)
+    item = await db.get(EquipmentCalibrationImpactReportAction, action_id, with_for_update=True)
     if item is None:
         raise HTTPException(404, "Report disposition action not found")
     if item.status != "planned":
@@ -1309,7 +1309,7 @@ async def acknowledge_calibration_report_restriction_notice(
     actor: Annotated[User, Depends(require_permission("reports.approve"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    item = await db.get(EquipmentCalibrationReportRestrictionNotice, notice_id)
+    item = await db.get(EquipmentCalibrationReportRestrictionNotice, notice_id, with_for_update=True)
     if item is None:
         raise HTTPException(404, "Restriction notice not found")
     _validate_restriction_notice_acknowledgement(
@@ -1355,7 +1355,7 @@ async def get_calibration_report_restriction(
     _: Annotated[User, Depends(require_permission("equipment.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    item = await db.get(EquipmentCalibrationReportRestriction, restriction_id, with_for_update=True)
+    item = await db.get(EquipmentCalibrationReportRestriction, restriction_id)
     if item is None:
         raise HTTPException(404, "Report restriction not found")
     return item
