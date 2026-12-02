@@ -1345,10 +1345,10 @@ async def list_calibration_retest_work_items(
 
 @router.get("/calibration-report-restrictions")
 async def list_calibration_report_restrictions(
+    _: Annotated[User, Depends(require_permission("equipment.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
     report_id: int | None = None,
     status: str | None = None,
-    _: Annotated[User, Depends(require_permission("equipment.read"))] = None,
-    db: Annotated[AsyncSession, Depends(get_db)] = None,
 ):
     if status is not None and status not in {"pending", "active", "released"}:
         raise HTTPException(422, "Restriction status must be pending, active, or released")
