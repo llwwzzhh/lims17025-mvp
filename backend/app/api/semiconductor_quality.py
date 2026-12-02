@@ -317,7 +317,7 @@ async def list_reliability_studies(_: Annotated[User, Depends(require_permission
 
 @router.post("/reliability-studies/{study_id}/start")
 async def start_reliability_study(study_id: int, actor: Annotated[User, Depends(require_permission("ic.execute"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    item = await db.get(ICReliabilityStudy, study_id)
+    item = await db.scalar(select(ICReliabilityStudy).where(ICReliabilityStudy.id == study_id).with_for_update())
     if item is None:
         raise HTTPException(404, "Reliability study not found")
     if item.status != "planned":
@@ -337,10 +337,10 @@ async def start_reliability_study(study_id: int, actor: Annotated[User, Depends(
 
 @router.post("/reliability-studies/{study_id}/observations", status_code=201)
 async def add_reliability_observation(study_id: int, payload: ReliabilityObservationCreate, actor: Annotated[User, Depends(require_permission("ic.execute"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    study = await db.get(ICReliabilityStudy, study_id)
+    study = await db.scalar(select(ICReliabilityStudy).where(ICReliabilityStudy.id == study_id).with_for_update())
     if study is None or study.status != "in_progress":
         raise HTTPException(409, "An in-progress reliability study is required")
-    lot = await db.get(ICLot, study.lot_id)
+    lot = await db.scalar(select(ICLot).where(ICLot.id == study.lot_id).with_for_update())
     if lot is None or lot.status in {"hold", "released", "scrapped"}:
         raise HTTPException(409, "Cannot record reliability observations for a missing, held, released or scrapped lot")
     method = await _active_method(db, study.method_document_id, study.method_version)
