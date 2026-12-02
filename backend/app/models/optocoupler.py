@@ -1,7 +1,7 @@
 """Optocoupler-specific product specifications and test observations."""
 from datetime import datetime, timezone
 
-from sqlalchemy import event
+from sqlalchemy import event, inspect
 from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, JSON, LargeBinary, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -125,7 +125,7 @@ class LaboratoryOptocouplerTestRecord(Base):
     measured_value: Mapped[float] = mapped_column(Float)
     # Optional repeated readings from exported test-system data or controlled manual transcription.
     raw_readings: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
-    import_batch_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_optocoupler_import_batches.id"), index=True)
+    import_batch_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_optocoupler_import_batches.id", ondelete="RESTRICT"), index=True)
     source_file_row: Mapped[int | None] = mapped_column(Integer)
     measurement_time_basis: Mapped[str] = mapped_column(String(30), default="manual_entry", nullable=False)
     source_verdict: Mapped[str | None] = mapped_column(String(20))
@@ -336,6 +336,30 @@ def _block_opto_history_mutation(mapper, connection, target):
 def _block_opto_history_delete(mapper, connection, target):
     raise ValueError(f"{type(target).__name__} is append-only and cannot be deleted")
 
+
+
+def _guard_import_batch_update(mapper, connection, target):
+    allowed = {"parsed_rows", "valid_count", "invalid_count", "status", "committed_by", "committed_at"}
+    state = inspect(target)
+    changed = {
+        attribute.key
+        for attribute in state.attrs
+        if attribute.history.has_changes()
+    }
+    forbidden = changed - allowed
+    if forbidden:
+        raise ValueError(
+            "LaboratoryOptocouplerImportBatch source evidence is immutable; "
+            f"cannot change: {', '.join(sorted(forbidden))}"
+        )
+
+
+def _block_import_batch_delete(mapper, connection, target):
+    raise ValueError("LaboratoryOptocouplerImportBatch source evidence cannot be deleted")
+
+
+event.listen(LaboratoryOptocouplerImportBatch, "before_update", _guard_import_batch_update)
+event.listen(LaboratoryOptocouplerImportBatch, "before_delete", _block_import_batch_delete)
 
 for _immutable_opto_model in (
     ICOptocouplerRetest,
