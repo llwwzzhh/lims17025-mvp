@@ -9,6 +9,9 @@ from app.api.quality import (
     _locked_report_query,
     _locked_report_series_query,
     _locked_quality_method_query,
+    _locked_nonconformity_query,
+    _locked_capa_action_query,
+    _locked_nonconformity_evidence_query,
 )
 
 
@@ -34,3 +37,14 @@ class QualityWorkflowConcurrencyTests(unittest.TestCase):
         sql = str(_locked_quality_method_query(31).compile(dialect=postgresql.dialect())).upper()
         self.assertIn("FOR UPDATE", sql)
         self.assertIn("CONTROLLED_DOCUMENTS", sql)
+
+    def test_nonconformity_and_capa_evidence_writes_use_row_locks(self):
+        nc_sql = str(_locked_nonconformity_query(41).compile(dialect=postgresql.dialect())).upper()
+        action_sql = str(_locked_capa_action_query(42).compile(dialect=postgresql.dialect())).upper()
+        evidence_sql = str(_locked_nonconformity_evidence_query(43).compile(dialect=postgresql.dialect())).upper()
+        self.assertIn("FOR UPDATE", nc_sql)
+        self.assertIn("NONCONFORMITIES", nc_sql)
+        self.assertIn("FOR UPDATE", action_sql)
+        self.assertIn("CAPA_ACTIONS", action_sql)
+        self.assertIn("FOR UPDATE", evidence_sql)
+        self.assertIn("NONCONFORMITY_EVIDENCE", evidence_sql)
