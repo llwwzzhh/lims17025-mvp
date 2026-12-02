@@ -72,6 +72,14 @@ class SemiconductorQualityValidationTests(unittest.TestCase):
                 self.assertIn("FOR UPDATE", str(statement).upper())
                 self.assertIn(model.__tablename__, str(statement))
 
+    def test_package_profile_activation_locks_all_revisions_for_identity(self):
+        from app.api.semiconductor_quality import _locked_package_profile_query
+        statement = _locked_package_profile_query("DIP-4", "DIP-4").compile(dialect=postgresql.dialect())
+        sql = str(statement).upper()
+        self.assertIn("FOR UPDATE", sql)
+        self.assertIn("IC_PACKAGE_INSPECTION_PROFILES", sql)
+        self.assertIn("ORDER BY", sql)
+
     def test_fa_mutations_use_a_row_lock_to_serialize_case_changes(self):
         statement = _locked_failure_case_query(42).compile(dialect=postgresql.dialect())
         self.assertIn("FOR UPDATE", str(statement).upper())
