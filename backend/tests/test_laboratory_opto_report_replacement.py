@@ -81,11 +81,12 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
             check_notice_contact(channel="email", recipient_email=None)
         self.assertEqual(ctx.exception.status_code, 422)
 
-    def test_notice_type_supports_supersession_and_recall(self):
+    def test_supersession_endpoint_rejects_recall_notice_type(self):
         base = dict(replacement_report_id=11, original_delivery_id=20,
                     channel="portal", evidence_reference="NOTICE-2026-01")
         self.assertEqual(ReportSupersessionNoticeCreate(**base).notice_type, "superseded")
-        self.assertEqual(ReportSupersessionNoticeCreate(**base, notice_type="recalled").notice_type, "recalled")
+        with self.assertRaises(ValidationError):
+            ReportSupersessionNoticeCreate(**base, notice_type="recalled")
         with self.assertRaises(ValidationError):
             ReportSupersessionNoticeCreate(**base, notice_type="deleted")
 
