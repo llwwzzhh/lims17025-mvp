@@ -275,6 +275,20 @@ async def _report_or_404(db: AsyncSession, report_id: int) -> LaboratoryOptocoup
     return item
 
 
+def _locked_report_query(report_id: int):
+    """Serialize report lifecycle transitions against the same report row."""
+    return select(LaboratoryOptocouplerReport).where(
+        LaboratoryOptocouplerReport.id == report_id
+    ).with_for_update()
+
+
+async def _locked_report_or_404(db: AsyncSession, report_id: int) -> LaboratoryOptocouplerReport:
+    item = await db.scalar(_locked_report_query(report_id))
+    if item is None:
+        raise HTTPException(404, "Optocoupler laboratory report not found")
+    return item
+
+
 
 def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
     """Render an approved, immutable report snapshot as a Chinese-capable PDF."""
@@ -505,10 +519,14 @@ async def create_report(
     actor: Annotated[User, Depends(require_permission("reports.create"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    sample = await db.get(Sample, payload.sample_id)
+    sample = await db.scalar(select(Sample).where(
+        Sample.id == payload.sample_id
+    ).with_for_update())
     if sample is None:
         raise HTTPException(404, "Customer laboratory sample not found")
-    contract = await db.get(Contract, sample.contract_id)
+    contract = await db.scalar(select(Contract).where(
+        Contract.id == sample.contract_id
+    ).with_for_update())
     customer = await db.get(Customer, sample.customer_id)
     if contract is None or customer is None or contract.customer_id != customer.id or contract.review_status != "accepted":
         raise HTTPException(409, "An accepted customer contract is required before report preparation")
@@ -517,6 +535,7 @@ async def create_report(
         select(LaboratoryOptocouplerTestRecord)
         .where(LaboratoryOptocouplerTestRecord.sample_id == sample.id)
         .order_by(LaboratoryOptocouplerTestRecord.measured_at, LaboratoryOptocouplerTestRecord.id)
+        .with_for_update()
     )).all())
     if not records:
         raise HTTPException(409, "At least one original test record is required before report preparation")
@@ -624,7 +643,7 @@ async def submit_technical_review(
     actor: Annotated[User, Depends(require_permission("reports.create"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    item = await _report_or_404(db, report_id)
+    item = await _locked_report_or_404(db, report_id)
     if item.created_by != actor.id:
         raise HTTPException(403, "Only the report author can submit this draft for technical review")
     if item.status != "draft":
@@ -643,9 +662,7 @@ async def technically_review_report(
     actor: Annotated[User, Depends(require_permission("reports.review"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    item = await db.scalar(select(LaboratoryOptocouplerReport).where(LaboratoryOptocouplerReport.id == report_id).with_for_update())
-    if item is None:
-        raise HTTPException(404, "Optocoupler laboratory report not found")
+    item = await _locked_report_or_404(db, report_id)
     check_technical_review(status=item.status, created_by=item.created_by, actor_id=actor.id)
     _verify_report_snapshot(item)
     if payload.decision not in {"accepted", "rejected"}:
