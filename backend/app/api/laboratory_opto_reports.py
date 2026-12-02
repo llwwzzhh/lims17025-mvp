@@ -1204,6 +1204,7 @@ async def verify_legacy_report_snapshot(
     db.add(verification)
     content["snapshot_sha256"] = snapshot_digest
     report.content = content
+    await db.flush()
     await write_audit(
         db, actor_user_id=actor.id,
         action="laboratory.optocoupler_report.legacy_snapshot_verified",
