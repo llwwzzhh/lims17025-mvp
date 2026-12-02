@@ -46,7 +46,7 @@ export default function ElectricalMeasurementWorkspace({token,canExecute}:{token
   useEffect(()=>{
     if(!form.productId){setSpecifications([]);return}
     let live=true;
-    api<Specification[]>(`/api/optocouplers/${form.productId}/specifications`,token)
+    api<Specification[]>(`/api/ic/optocouplers/${form.productId}/specifications`,token)
       .then(rows=>{if(live)setSpecifications(rows.filter(x=>x.status==='approved'))})
       .catch(e=>{if(live){setSpecifications([]);setError(e instanceof Error?e.message:'加载产品规格失败')}});
     return ()=>{live=false};
