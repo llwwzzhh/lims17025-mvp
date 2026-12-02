@@ -291,6 +291,11 @@ class SampleDisposition(Base):
 class EquipmentCalibrationImpactAssessment(Base):
     """Auditable technical assessment of results potentially affected by calibration."""
     __tablename__ = "equipment_calibration_impact_assessments"
+    # A single adverse calibration event has one controlled impact assessment.
+    # Enforce this at the database layer as well as in the API workflow.
+    __table_args__ = (
+        UniqueConstraint("calibration_id", name="uq_calibration_impact_assessment_calibration"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     equipment_id: Mapped[int] = mapped_column(ForeignKey("equipment.id"), index=True)
