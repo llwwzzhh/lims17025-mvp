@@ -590,6 +590,8 @@ async def revise_report(report_id: int, payload: ReportRevisionCreate, actor: An
     if "source_snapshot" in payload.content or "source_snapshot_sha256" in payload.content:
         raise HTTPException(422, "Report source snapshots are inherited from the approved source report")
     snapshot_verified = _verify_report_source_snapshot(original.content or {})
+    if not snapshot_verified:
+        raise HTTPException(409, "Legacy report has no verifiable source snapshot and cannot be revised through the controlled workflow")
     revision_content = dict(payload.content)
     if snapshot_verified:
         revision_content["source_snapshot"] = original.content["source_snapshot"]
