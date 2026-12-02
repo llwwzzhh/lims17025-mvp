@@ -7,7 +7,7 @@ import json
 from typing import Annotated, Any
 from xml.sax.saxutils import escape
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import select
@@ -26,7 +26,7 @@ from app.core.security import require_permission
 from app.db import get_db
 from app.models.core import Contract, Customer, Equipment, Sample, ControlledDocument, EquipmentCalibrationReportRestriction
 from app.models.identity import User
-from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportArtifact, LaboratoryOptocouplerLegacySnapshotVerification, LaboratoryOptocouplerDataCorrection, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerImportBatch, LaboratoryOptocouplerRetest
+from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportArtifact, LaboratoryOptocouplerLegacyDeliveryArtifact, LaboratoryOptocouplerLegacySnapshotVerification, LaboratoryOptocouplerDataCorrection, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerImportBatch, LaboratoryOptocouplerRetest
 from app.models.laboratory_complaints import LaboratoryComplaint
 from app.models.semiconductor import ICProduct
 
@@ -107,6 +107,18 @@ class LegacySnapshotVerificationCreate(BaseModel):
         return value
 
 
+class LegacyDeliveryArtifactVerificationCreate(BaseModel):
+    evidence_reference: str = Field(min_length=5, max_length=1000)
+    verification_notes: str = Field(min_length=30, max_length=4000)
+
+    @field_validator("evidence_reference", "verification_notes")
+    @classmethod
+    def trim_legacy_artifact_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("A historical PDF evidence reference and verification notes are required")
+        return value
+
 class ReviewDecision(BaseModel):
     decision: str
     notes: str = Field(min_length=3, max_length=2000)
@@ -179,9 +191,18 @@ async def _verified_delivery_artifact(
     artifact = await db.scalar(select(LaboratoryOptocouplerReportArtifact).where(
         LaboratoryOptocouplerReportArtifact.delivery_id == delivery.id
     ).with_for_update())
-    if artifact is None:
-        raise HTTPException(409, "The historical delivery has no retained original PDF artifact")
-    return _verify_delivery_artifact_integrity(artifact, report)
+    if artifact is not None:
+        return _verify_delivery_artifact_integrity(artifact, report)
+    legacy = await db.scalar(select(LaboratoryOptocouplerLegacyDeliveryArtifact).where(
+        LaboratoryOptocouplerLegacyDeliveryArtifact.delivery_id == delivery.id
+    ).with_for_update())
+    if legacy is None:
+        raise HTTPException(409, "The historical delivery has no original PDF or independently verified legacy PDF archive")
+    snapshot_digest = _verify_report_snapshot(report)
+    actual_pdf_digest = hashlib.sha256(legacy.pdf_content).hexdigest()
+    if legacy.report_id != report.id or not hmac.compare_digest(legacy.snapshot_sha256, snapshot_digest) or not hmac.compare_digest(legacy.pdf_sha256, actual_pdf_digest):
+        raise HTTPException(409, "The legacy delivery PDF failed snapshot or file-integrity verification")
+    return legacy
 
 
 
@@ -205,6 +226,26 @@ def check_legacy_snapshot_verification(
     if len(evidence_reference.strip()) < 5 or len(verification_notes.strip()) < 20:
         raise HTTPException(422, "A traceable source evidence reference and substantive verification notes are required")
 
+
+def check_legacy_delivery_artifact_verification(
+    *, delivery_report_id: int, report_id: int, delivered_by: int, report_created_by: int,
+    technical_reviewer_id: int | None, approved_by: int | None, actor_id: int,
+    content_type: str | None, filename: str | None, pdf_content: bytes,
+    evidence_reference: str, verification_notes: str,
+) -> str:
+    if delivery_report_id != report_id:
+        raise HTTPException(422, "The delivery does not belong to this report")
+    if actor_id in {delivered_by, report_created_by, technical_reviewer_id, approved_by}:
+        raise HTTPException(403, "The original delivery operator and report author/reviewers cannot verify its historical PDF")
+    if content_type != "application/pdf" or not (filename or "").lower().endswith(".pdf"):
+        raise HTTPException(415, "Upload the actual historical issued PDF file")
+    if not pdf_content or len(pdf_content) > 20 * 1024 * 1024:
+        raise HTTPException(413, "Historical PDF must be between 1 byte and 20 MiB")
+    if not pdf_content.startswith(b"%PDF-") or b"%%EOF" not in pdf_content[-2048:]:
+        raise HTTPException(422, "The uploaded file does not have a valid PDF header and EOF marker")
+    if len(evidence_reference.strip()) < 5 or len(verification_notes.strip()) < 30:
+        raise HTTPException(422, "Traceable source evidence and substantive independent verification notes are required")
+    return hashlib.sha256(pdf_content).hexdigest()
 
 def check_technical_review(*, status: str, created_by: int, actor_id: int) -> None:
     if status != "technical_review":
@@ -1229,3 +1270,50 @@ async def verify_legacy_report_snapshot(
         "verified_at": verification.verified_at,
         "evidence_reference": verification.evidence_reference,
     }
+
+@router.post("/{report_id}/deliveries/{delivery_id}/legacy-pdf-verification", status_code=201)
+async def verify_legacy_delivery_pdf(
+    report_id: int, delivery_id: int,
+    file: Annotated[UploadFile, File()],
+    evidence_reference: Annotated[str, Form(min_length=5, max_length=1000)],
+    verification_notes: Annotated[str, Form(min_length=30, max_length=4000)],
+    actor: Annotated[User, Depends(require_permission("reports.deliver"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    report = await db.scalar(select(LaboratoryOptocouplerReport).where(LaboratoryOptocouplerReport.id == report_id).with_for_update())
+    if report is None:
+        raise HTTPException(404, "Optocoupler laboratory report not found")
+    delivery = await db.scalar(select(LaboratoryOptocouplerReportDelivery).where(LaboratoryOptocouplerReportDelivery.id == delivery_id, LaboratoryOptocouplerReportDelivery.report_id == report.id).with_for_update())
+    if delivery is None:
+        raise HTTPException(404, "Historical report delivery not found")
+    if await db.scalar(select(LaboratoryOptocouplerReportArtifact.id).where(LaboratoryOptocouplerReportArtifact.delivery_id == delivery.id).limit(1)) is not None:
+        raise HTTPException(409, "A system-retained original PDF already exists; legacy replacement is not permitted")
+    if await db.scalar(select(LaboratoryOptocouplerLegacyDeliveryArtifact.id).where(LaboratoryOptocouplerLegacyDeliveryArtifact.delivery_id == delivery.id).limit(1)) is not None:
+        raise HTTPException(409, "A legacy PDF verification record already exists")
+    snapshot_digest = _verify_report_snapshot(report)
+    pdf_content = await file.read(20 * 1024 * 1024 + 1)
+    pdf_digest = check_legacy_delivery_artifact_verification(
+        delivery_report_id=delivery.report_id, report_id=report.id, delivered_by=delivery.delivered_by,
+        report_created_by=report.created_by, technical_reviewer_id=report.technical_reviewed_by,
+        approved_by=report.approved_by, actor_id=actor.id, content_type=file.content_type,
+        filename=file.filename, pdf_content=pdf_content, evidence_reference=evidence_reference,
+        verification_notes=verification_notes,
+    )
+    item = LaboratoryOptocouplerLegacyDeliveryArtifact(
+        delivery_id=delivery.id, report_id=report.id, snapshot_sha256=snapshot_digest,
+        pdf_sha256=pdf_digest, pdf_content=pdf_content, evidence_reference=evidence_reference.strip(),
+        verification_notes=verification_notes.strip(), verified_by=actor.id, verified_at=datetime.now(timezone.utc),
+    )
+    db.add(item)
+    await db.flush()
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.optocoupler_report.legacy_delivery_pdf_verified",
+        entity_type="laboratory_optocoupler_report_delivery", entity_id=str(delivery.id),
+        details={"report_id": report.id, "legacy_artifact_id": item.id, "snapshot_sha256": snapshot_digest,
+                 "pdf_sha256": pdf_digest, "evidence_reference": item.evidence_reference,
+                 "verification_notes": item.verification_notes})
+    await db.commit()
+    await db.refresh(item)
+    return {"legacy_artifact_id": item.id, "delivery_id": delivery.id, "report_id": report.id,
+            "snapshot_sha256": snapshot_digest, "pdf_sha256": pdf_digest,
+            "archive_status": "legacy_pdf_independently_verified", "verified_by": item.verified_by,
+            "verified_at": item.verified_at, "evidence_reference": item.evidence_reference}
