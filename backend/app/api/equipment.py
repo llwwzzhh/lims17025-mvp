@@ -1263,12 +1263,20 @@ async def attach_calibration_retest_result(
     original = await db.get(LaboratoryOptocouplerTestRecord, work.original_test_record_id)
     if batch.retest_of_record_id != original.id:
         raise HTTPException(409, "The committed import batch does not reference this original failed result")
-    link = await db.scalar(select(LaboratoryOptocouplerRetest).where(
-        LaboratoryOptocouplerRetest.original_test_record_id == original.id,
-        LaboratoryOptocouplerRetest.retest_test_record_id.is_not(None),
-    ).order_by(LaboratoryOptocouplerRetest.created_at.desc()))
+    link = await db.scalar(
+        select(LaboratoryOptocouplerRetest)
+        .join(
+            LaboratoryOptocouplerTestRecord,
+            LaboratoryOptocouplerTestRecord.id == LaboratoryOptocouplerRetest.retest_test_record_id,
+        )
+        .where(
+            LaboratoryOptocouplerRetest.original_test_record_id == original.id,
+            LaboratoryOptocouplerTestRecord.import_batch_id == batch.id,
+            LaboratoryOptocouplerTestRecord.recorded_by == actor.id,
+        )
+    )
     if link is None:
-        raise HTTPException(409, "The imported result has no immutable original-to-retest relationship")
+        raise HTTPException(409, "The committed source batch has no matching immutable original-to-retest relationship")
     result = await db.get(LaboratoryOptocouplerTestRecord, link.retest_test_record_id)
     if result is None or result.import_batch_id != batch.id or result.recorded_by != actor.id:
         raise HTTPException(409, "The retest result does not match the assigned tester's committed source batch")
