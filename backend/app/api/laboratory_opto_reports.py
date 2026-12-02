@@ -1174,7 +1174,7 @@ async def verify_legacy_report_snapshot(
     ).with_for_update())
     if report is None:
         raise HTTPException(404, "Optocoupler laboratory report not found")
-    content = report.content or {}
+    content = json.loads(json.dumps(report.content or {}, ensure_ascii=False))
     existing_verification = await db.scalar(select(LaboratoryOptocouplerLegacySnapshotVerification.id).where(
         LaboratoryOptocouplerLegacySnapshotVerification.report_id == report.id
     ).limit(1))
