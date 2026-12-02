@@ -6,6 +6,18 @@ class ManagementReviewActionCreate(BaseModel):
     description: str = Field(min_length=10,max_length=4000)
     owner_id: int
     due_at: datetime
+
+    @field_validator("action_code", "description", mode="before")
+    @classmethod
+    def trim_required_text(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("due_at")
+    @classmethod
+    def require_timezone(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("Management review action due_at must include a timezone")
+        return value
 class ManagementReviewActionUpdate(BaseModel):
     status: str = Field(pattern="^(in_progress|completed|cancelled)$")
     completion_evidence: str = Field(min_length=10,max_length=4000)
