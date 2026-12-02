@@ -259,6 +259,22 @@ class SampleRetentionPlan(Base):
             "revision",
             unique=True,
         ),
+        Index(
+            "uq_sample_retention_plan_active_target",
+            "sample_id",
+            func.coalesce(column("aliquot_id"), 0),
+            unique=True,
+            sqlite_where=text("status = 'active'"),
+            postgresql_where=text("status = 'active'"),
+        ),
+        Index(
+            "uq_sample_retention_plan_draft_target",
+            "sample_id",
+            func.coalesce(column("aliquot_id"), 0),
+            unique=True,
+            sqlite_where=text("status = 'draft'"),
+            postgresql_where=text("status = 'draft'"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
