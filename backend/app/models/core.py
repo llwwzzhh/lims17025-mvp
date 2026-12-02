@@ -239,12 +239,12 @@ class SampleAliquot(Base):
     __tablename__ = "sample_aliquots"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    sample_id: Mapped[int] = mapped_column(ForeignKey("samples.id"), index=True)
+    sample_id: Mapped[int] = mapped_column(ForeignKey("samples.id", ondelete="RESTRICT"), index=True)
     aliquot_code: Mapped[str] = mapped_column(String(100), unique=True, index=True)
     quantity: Mapped[int] = mapped_column(Integer)
     unit: Mapped[str] = mapped_column(String(20), default="pcs")
     purpose: Mapped[str] = mapped_column(String(240))
-    preparation_method_document_id: Mapped[int] = mapped_column(ForeignKey("controlled_documents.id"))
+    preparation_method_document_id: Mapped[int] = mapped_column(ForeignKey("controlled_documents.id", ondelete="RESTRICT"))
     preparation_method_version: Mapped[str] = mapped_column(String(40))
     preparation_condition: Mapped[str] = mapped_column(Text)
     storage_location: Mapped[str] = mapped_column(String(200))
@@ -286,8 +286,8 @@ class SampleRetentionPlan(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    sample_id: Mapped[int] = mapped_column(ForeignKey("samples.id"), index=True)
-    aliquot_id: Mapped[int | None] = mapped_column(ForeignKey("sample_aliquots.id"), index=True)
+    sample_id: Mapped[int] = mapped_column(ForeignKey("samples.id", ondelete="RESTRICT"), index=True)
+    aliquot_id: Mapped[int | None] = mapped_column(ForeignKey("sample_aliquots.id", ondelete="RESTRICT"), index=True)
     revision: Mapped[int] = mapped_column(Integer)
     retention_until: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     storage_location: Mapped[str] = mapped_column(String(200))
@@ -317,8 +317,8 @@ class SampleDisposition(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    sample_id: Mapped[int] = mapped_column(ForeignKey("samples.id"), index=True)
-    aliquot_id: Mapped[int | None] = mapped_column(ForeignKey("sample_aliquots.id"), index=True)
+    sample_id: Mapped[int] = mapped_column(ForeignKey("samples.id", ondelete="RESTRICT"), index=True)
+    aliquot_id: Mapped[int | None] = mapped_column(ForeignKey("sample_aliquots.id", ondelete="RESTRICT"), index=True)
     action: Mapped[str] = mapped_column(String(30))
     reason: Mapped[str] = mapped_column(Text)
     customer_authorization_reference: Mapped[str] = mapped_column(String(500))
@@ -345,8 +345,8 @@ class EquipmentCalibrationImpactAssessment(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    equipment_id: Mapped[int] = mapped_column(ForeignKey("equipment.id"), index=True)
-    calibration_id: Mapped[int] = mapped_column(ForeignKey("equipment_calibrations.id"), index=True)
+    equipment_id: Mapped[int] = mapped_column(ForeignKey("equipment.id", ondelete="RESTRICT"), index=True)
+    calibration_id: Mapped[int] = mapped_column(ForeignKey("equipment_calibrations.id", ondelete="RESTRICT"), index=True)
     candidate_test_record_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     affected_report_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     assessment_rationale: Mapped[str] = mapped_column(Text)
