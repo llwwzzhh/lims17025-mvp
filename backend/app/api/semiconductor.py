@@ -446,12 +446,17 @@ async def start_test_run(run_id: int, actor: Annotated[User, Depends(require_per
 
 @router.post("/test-runs/{run_id}/results", status_code=201)
 async def add_test_result(run_id: int, payload: ICTestResultCreate, actor: Annotated[User, Depends(require_permission("ic.execute"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    run = await db.get(ICTestRun, run_id)
+    run = await db.scalar(select(ICTestRun).where(ICTestRun.id == run_id).with_for_update())
     if run is None:
         raise HTTPException(404, "Test run not found")
     if run.status != "in_progress":
         raise HTTPException(409, "Results can only be recorded for an in-progress test run")
-    run_lot = await db.get(ICLot, run.lot_id)
+    program = await db.get(ICTestProgram, run.program_id)
+    method = await db.get(ControlledDocument, program.method_document_id) if program else None
+    if program is None or program.status != "active" or method is None or method.status != "active" or method.current_version != program.method_version:
+        raise HTTPException(409, "Active test program and current controlled method version are required to record results")
+    await require_current_authorization(db, user_id=actor.id, test_type=program.test_stage, method_code=method.document_code)
+    run_lot = await db.scalar(select(ICLot).where(ICLot.id == run.lot_id).with_for_update())
     if run_lot is None or run_lot.status == "hold":
         raise HTTPException(409, "The lot is on quality hold; no additional test results can be recorded")
     existing = await db.scalar(select(ICTestResult).where(
@@ -476,14 +481,21 @@ async def add_test_result(run_id: int, payload: ICTestResultCreate, actor: Annot
 
 @router.post("/test-runs/{run_id}/complete")
 async def complete_test_run(run_id: int, actor: Annotated[User, Depends(require_permission("ic.execute"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    run = await db.get(ICTestRun, run_id)
+    run = await db.scalar(select(ICTestRun).where(ICTestRun.id == run_id).with_for_update())
     if run is None:
         raise HTTPException(404, "Test run not found")
     if run.status != "in_progress":
         raise HTTPException(409, "Only in-progress test runs can be completed")
+    program = await db.get(ICTestProgram, run.program_id)
+    method = await db.get(ControlledDocument, program.method_document_id) if program else None
+    if program is None or program.status != "active" or method is None or method.status != "active" or method.current_version != program.method_version:
+        raise HTTPException(409, "Active test program and current controlled method version are required to complete the run")
+    await require_current_authorization(db, user_id=actor.id, test_type=program.test_stage, method_code=method.document_code)
     if run.tested_quantity <= 0:
         raise HTTPException(409, "At least one unit result is required before completion")
-    lot = await db.get(ICLot, run.lot_id)
+    lot = await db.scalar(select(ICLot).where(ICLot.id == run.lot_id).with_for_update())
+    if lot is None:
+        raise HTTPException(404, "Lot not found")
     if lot.status == "hold":
         raise HTTPException(409, "The lot was placed on quality hold during testing; resolve the hold before completing the run")
     run.yield_percent = round(run.pass_quantity * 100.0 / run.tested_quantity, 4)
