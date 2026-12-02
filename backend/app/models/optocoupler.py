@@ -1,6 +1,7 @@
 """Optocoupler-specific product specifications and test observations."""
 from datetime import datetime, timezone
 
+from sqlalchemy import event, inspect
 from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, JSON, LargeBinary, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -157,7 +158,7 @@ class LaboratoryOptocouplerReport(Base):
     content: Mapped[dict] = mapped_column(JSON, nullable=False)
     revision_reason: Mapped[str | None] = mapped_column(Text)
     recall_reason: Mapped[str | None] = mapped_column(Text)
-    supersedes_report_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_optocoupler_reports.id"))
+    supersedes_report_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_optocoupler_reports.id", ondelete="RESTRICT"))
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     technical_reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     technical_reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -171,7 +172,7 @@ class LaboratoryOptocouplerReportDelivery(Base):
     __tablename__ = "laboratory_optocoupler_report_deliveries"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    report_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_reports.id"), index=True)
+    report_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_reports.id", ondelete="RESTRICT"), index=True)
     channel: Mapped[str] = mapped_column(String(20))
     recipient_name: Mapped[str] = mapped_column(String(200))
     recipient_email: Mapped[str | None] = mapped_column(String(320))
@@ -179,7 +180,7 @@ class LaboratoryOptocouplerReportDelivery(Base):
     evidence_reference: Mapped[str] = mapped_column(String(1000))
     notes: Mapped[str | None] = mapped_column(String(2000))
     delivered_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
-    replaces_delivery_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_optocoupler_report_deliveries.id"), nullable=True, unique=True)
+    replaces_delivery_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_optocoupler_report_deliveries.id", ondelete="RESTRICT"), nullable=True, unique=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -189,9 +190,9 @@ class LaboratoryOptocouplerDataCorrection(Base):
     __table_args__ = (UniqueConstraint("report_id", "test_record_id", name="uq_lab_opto_correction_report_record"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    report_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_reports.id"), index=True)
+    report_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_reports.id", ondelete="RESTRICT"), index=True)
     complaint_id: Mapped[int] = mapped_column(ForeignKey("laboratory_complaints.id"), index=True)
-    test_record_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_test_records.id"), index=True)
+    test_record_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_test_records.id", ondelete="RESTRICT"), index=True)
     previous_values: Mapped[dict] = mapped_column(JSON, nullable=False)
     corrected_values: Mapped[dict] = mapped_column(JSON, nullable=False)
     reason: Mapped[str] = mapped_column(Text)
@@ -217,10 +218,10 @@ class LaboratoryOptocouplerReportNotice(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    original_report_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_reports.id"), index=True)
-    replacement_report_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_optocoupler_reports.id"), index=True, nullable=True)
-    original_delivery_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_report_deliveries.id"))
-    replacement_delivery_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_optocoupler_report_deliveries.id"), index=True, nullable=True)
+    original_report_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_reports.id", ondelete="RESTRICT"), index=True)
+    replacement_report_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_optocoupler_reports.id", ondelete="RESTRICT"), index=True, nullable=True)
+    original_delivery_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_report_deliveries.id", ondelete="RESTRICT"))
+    replacement_delivery_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_optocoupler_report_deliveries.id", ondelete="RESTRICT"), index=True, nullable=True)
     notice_type: Mapped[str] = mapped_column(String(20), default="superseded")
     channel: Mapped[str] = mapped_column(String(20))
     recipient_name: Mapped[str] = mapped_column(String(200))
@@ -260,8 +261,8 @@ class LaboratoryOptocouplerRetest(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    original_test_record_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_test_records.id"), index=True)
-    retest_test_record_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_test_records.id"), index=True)
+    original_test_record_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_test_records.id", ondelete="RESTRICT"), index=True)
+    retest_test_record_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_test_records.id", ondelete="RESTRICT"), index=True)
     reason: Mapped[str] = mapped_column(String(1000))
     initiated_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -309,7 +310,7 @@ class LaboratoryOptocouplerImportBatch(Base):
     source_headers: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     template_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_optocoupler_import_templates.id"), nullable=True, index=True)
     template_snapshot: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
-    retest_of_record_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_optocoupler_test_records.id"), nullable=True, index=True)
+    retest_of_record_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_optocoupler_test_records.id", ondelete="RESTRICT"), nullable=True, index=True)
     retest_reason: Mapped[str | None] = mapped_column(String(1000))
     sample_id: Mapped[int] = mapped_column(ForeignKey("samples.id"), index=True)
     product_id: Mapped[int] = mapped_column(ForeignKey("ic_products.id"), index=True)
@@ -326,3 +327,22 @@ class LaboratoryOptocouplerImportBatch(Base):
     imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     committed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     committed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+def _block_opto_history_mutation(mapper, connection, target):
+    raise ValueError(f"{type(target).__name__} is append-only and cannot be updated")
+
+
+def _block_opto_history_delete(mapper, connection, target):
+    raise ValueError(f"{type(target).__name__} is append-only and cannot be deleted")
+
+
+for _immutable_opto_model in (
+    ICOptocouplerRetest,
+    ICOptocouplerReport,
+    LaboratoryOptocouplerReportDelivery,
+    LaboratoryOptocouplerReportNotice,
+    LaboratoryOptocouplerRetest,
+):
+    event.listen(_immutable_opto_model, "before_update", _block_opto_history_mutation)
+    event.listen(_immutable_opto_model, "before_delete", _block_opto_history_delete)
