@@ -48,6 +48,33 @@ def upgrade() -> None:
         ["sample_id", sa.text("COALESCE(aliquot_id, 0)"), "revision"],
         unique=True,
     )
+    for status, index_name in (
+        ("active", "uq_sample_retention_plan_active_target"),
+        ("draft", "uq_sample_retention_plan_draft_target"),
+    ):
+        duplicates = bind.execute(sa.text(
+            "SELECT sample_id, COALESCE(aliquot_id, 0) AS target_id, COUNT(*) AS row_count "
+            "FROM sample_retention_plans WHERE status = :status "
+            "GROUP BY sample_id, COALESCE(aliquot_id, 0) HAVING COUNT(*) > 1"
+        ), {"status": status}).all()
+        if duplicates:
+            details = ", ".join(
+                f"sample_id={row.sample_id}, target={row.target_id} ({row.row_count} rows)"
+                for row in duplicates
+            )
+            raise RuntimeError(
+                f"Cannot enforce one {status} retention plan per target; "
+                f"reconcile duplicates first: {details}"
+            )
+        op.create_index(
+            index_name,
+            "sample_retention_plans",
+            ["sample_id", sa.text("COALESCE(aliquot_id, 0)")],
+            unique=True,
+            sqlite_where=sa.text(f"status = '{status}'"),
+            postgresql_where=sa.text(f"status = '{status}'"),
+        )
+
     op.create_index(
         "uq_sample_disposition_open_target",
         "sample_dispositions",
@@ -60,4 +87,6 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_index("uq_sample_disposition_open_target", table_name="sample_dispositions")
+    op.drop_index("uq_sample_retention_plan_draft_target", table_name="sample_retention_plans")
+    op.drop_index("uq_sample_retention_plan_active_target", table_name="sample_retention_plans")
     op.drop_index("uq_sample_retention_plan_target_revision", table_name="sample_retention_plans")
