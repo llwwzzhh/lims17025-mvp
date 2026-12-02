@@ -432,12 +432,15 @@ async def list_raw_data(_: Annotated[User, Depends(require_permission("data.read
 
 @router.post("/raw-data/{record_id}/corrections", response_model=DataCorrectionView, status_code=201)
 async def correct_raw_data(record_id: int, payload: DataCorrectionCreate, actor: Annotated[User, Depends(require_permission("data.correct"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    candidate = await db.get(RawDataRecord, record_id)
+    if candidate is None:
+        raise HTTPException(404, "Raw data record not found")
+    task = await db.scalar(_locked_task_query(candidate.task_id))
+    if task is None:
+        raise HTTPException(409, "Parent task no longer exists")
     record = await db.scalar(_locked_raw_data_query(record_id))
     if record is None:
         raise HTTPException(404, "Raw data record not found")
-    task = await db.scalar(_locked_task_query(record.task_id))
-    if task is None:
-        raise HTTPException(409, "Parent task no longer exists")
     template = await db.get(TestTemplate, task.template_id)
     if template is None or not template.is_active or template.method_document_id is None:
         raise HTTPException(409, "An active test template linked to a controlled method is required")
