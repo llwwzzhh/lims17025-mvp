@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 from datetime import datetime, timezone
 
-from sqlalchemy.dialects import sqlite
+from sqlalchemy.dialects import postgresql, sqlite
 
 from fastapi import HTTPException
 
@@ -10,6 +10,8 @@ from app.models.core import EquipmentCalibrationImpactAssessment
 
 from app.api.equipment import (
     _calibration_impact_query,
+    _locked_calibration_impact_query,
+    _locked_calibration_impact_reports_query,
     _reports_referencing_test_records,
     _validate_impact_assessment_review,
     _validate_calibration_impact_nc_link,
@@ -69,6 +71,17 @@ class EquipmentCalibrationImpactQueryTests(unittest.TestCase):
         self.assertIn("equipment_id = 7", sql)
         self.assertIn("measured_at <=", sql)
         self.assertNotIn("measured_at >=", sql)
+
+    def test_calibration_impact_freezes_test_observations_and_issued_reports(self):
+        end = datetime(2026, 3, 1, tzinfo=timezone.utc)
+        statements = [
+            (_locked_calibration_impact_query(equipment_id=7, start_at=None, end_at=end), "laboratory_optocoupler_test_records"),
+            (_locked_calibration_impact_reports_query({3, 4}), "laboratory_optocoupler_reports"),
+        ]
+        for statement, table_name in statements:
+            sql = str(statement.compile(dialect=postgresql.dialect())).lower()
+            self.assertIn("for update", sql)
+            self.assertIn(table_name, sql)
 
     def test_calibration_impact_nc_link_requires_review_and_open_nc(self):
         with self.assertRaises(HTTPException) as pending:
