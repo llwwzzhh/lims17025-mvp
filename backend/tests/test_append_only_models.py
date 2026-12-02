@@ -307,3 +307,43 @@ class SemiconductorEvidenceProtectionTests(unittest.TestCase):
         batch.template_snapshot["mapping"]["voltage"] = "changed"
         with self.assertRaisesRegex(ValueError, "source evidence is immutable"):
             _guard_import_batch_update(None, None, batch)
+
+    def test_reliability_and_package_report_source_links_restrict_deletion(self):
+        from app.models.semiconductor_quality import (
+            ICReliabilityReport,
+            ICPackageInspectionReport,
+        )
+        checks = (
+            (ICReliabilityReport, "study_id"),
+            (ICReliabilityReport, "supersedes_report_id"),
+            (ICPackageInspectionReport, "lot_id"),
+            (ICPackageInspectionReport, "supersedes_report_id"),
+        )
+        for model, column_name in checks:
+            with self.subTest(model=model.__name__, column=column_name):
+                foreign_key = next(
+                    fk for fk in model.__table__.foreign_keys
+                    if fk.parent.name == column_name
+                )
+                self.assertEqual(foreign_key.ondelete, "RESTRICT")
+
+    def test_customer_report_and_correction_source_links_restrict_deletion(self):
+        from app.models.optocoupler import (
+            ICOptocouplerReport,
+            LaboratoryOptocouplerReport,
+            LaboratoryOptocouplerDataCorrection,
+        )
+        checks = (
+            (ICOptocouplerReport, "product_id"),
+            (ICOptocouplerReport, "lot_id"),
+            (LaboratoryOptocouplerReport, "sample_id"),
+            (LaboratoryOptocouplerReport, "product_id"),
+            (LaboratoryOptocouplerDataCorrection, "complaint_id"),
+        )
+        for model, column_name in checks:
+            with self.subTest(model=model.__name__, column=column_name):
+                foreign_key = next(
+                    fk for fk in model.__table__.foreign_keys
+                    if fk.parent.name == column_name
+                )
+                self.assertEqual(foreign_key.ondelete, "RESTRICT")
