@@ -619,7 +619,7 @@ async def calibration_impact_assessment_candidates(
     equipment = await db.get(Equipment, equipment_id)
     if equipment is None:
         raise HTTPException(404, "Equipment not found")
-    calibration = await db.get(EquipmentCalibration, calibration_id)
+    calibration = await db.get(EquipmentCalibration, calibration_id, with_for_update=True)
     if calibration is None or calibration.equipment_id != equipment_id:
         raise HTTPException(404, "Calibration record not found for this equipment")
     if calibration.result == "pass":
@@ -799,12 +799,13 @@ async def create_calibration_impact_assessment(
         )
         .order_by(EquipmentCalibration.calibrated_at.desc(), EquipmentCalibration.id.desc())
         .limit(1)
+        .with_for_update()
     )
     rows = (await db.execute(_calibration_impact_query(
         equipment_id=equipment_id,
         start_at=previous_pass.calibrated_at if previous_pass else None,
         end_at=calibration.calibrated_at,
-    ))).all()
+    ).with_for_update())).all()
     test_record_ids = sorted({row.LaboratoryOptocouplerTestRecord.id for row in rows})
     sample_ids = {row.LaboratoryOptocouplerTestRecord.sample_id for row in rows}
     report_ids = []
@@ -813,7 +814,7 @@ async def create_calibration_impact_assessment(
             select(LaboratoryOptocouplerReport).where(
                 LaboratoryOptocouplerReport.sample_id.in_(sample_ids),
                 LaboratoryOptocouplerReport.status.in_(["approved", "superseded"]),
-            )
+            ).order_by(LaboratoryOptocouplerReport.id).with_for_update()
         )).all())
         report_ids = sorted(
             item["report_id"]
