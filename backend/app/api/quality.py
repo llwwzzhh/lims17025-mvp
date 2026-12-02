@@ -523,11 +523,13 @@ async def create_report(payload: ReportCreate, actor: Annotated[User, Depends(re
         raise HTTPException(409, "Report sample and contract customer references do not match")
     method = await db.scalar(_locked_report_source_query(ControlledDocument, template.method_document_id)) if template.method_document_id else None
     method_version = task.method_version or template.method_version
+    if method is None or not method_version:
+        raise HTTPException(409, "Report creation requires a controlled method and exact method version")
     method_version_record = await db.scalar(
         _locked_report_method_version_query(method.id, method_version)
-    ) if method is not None and method_version else None
-    if method is not None and method_version and method_version_record is None:
-        raise HTTPException(409, "The exact controlled method version used by the task is missing")
+    )
+    if method_version_record is None or method_version_record.status not in {"approved", "superseded"}:
+        raise HTTPException(409, "The exact approved controlled method version used by the task is missing")
     equipment = await db.scalar(_locked_report_source_query(Equipment, task.equipment_id)) if task.equipment_id else None
     calibrations: list[Any] = []
     checks: list[Any] = []
