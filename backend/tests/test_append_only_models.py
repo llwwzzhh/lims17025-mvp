@@ -1,6 +1,6 @@
 import unittest
 
-from app.models.core import DocumentVersion, SampleEvent, _block_sample_event_delete, _block_sample_event_update
+from app.models.core import DocumentVersion, SampleEvent, EquipmentCalibration, EquipmentCheck, EquipmentMaintenance, _block_sample_event_delete, _block_sample_event_update, _block_equipment_evidence_update, _block_equipment_evidence_delete
 from app.models.identity import AuditLog
 from app.models.quality import CAPADueDateExtension, CAPAEvidenceLink, DataCorrection, NonconformityEvent, NonconformityEvidence, RawDataRecord, WorkflowReview, _block_append_only_delete, _block_append_only_update, _block_capa_extension_mutation
 from app.models.identity import _block_audit_log_delete, _block_audit_log_mutation
@@ -11,6 +11,13 @@ from app.models.audit_finding_links import AuditFindingNonconformityLink, _block
 
 
 class AppendOnlyModelGuardTests(unittest.TestCase):
+    def test_equipment_calibration_check_and_maintenance_are_append_only(self):
+        for item in (EquipmentCalibration(), EquipmentCheck(), EquipmentMaintenance()):
+            with self.assertRaisesRegex(ValueError, "append-only"):
+                _block_equipment_evidence_update(None, None, item)
+            with self.assertRaisesRegex(ValueError, "cannot be deleted"):
+                _block_equipment_evidence_delete(None, None, item)
+
     def test_raw_data_and_correction_updates_are_rejected(self):
         for item in (RawDataRecord(), DataCorrection()):
             with self.assertRaisesRegex(ValueError, "append-only"):
