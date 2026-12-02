@@ -604,5 +604,18 @@ class SampleAndCalibrationWorkflowProtectionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "cannot be deleted"):
             _block_sample_workflow_delete(None, None, link)
 
+
+class CalibrationRestrictionNoticeUniquenessTests(unittest.TestCase):
+    def test_one_notice_per_restriction_and_original_delivery_is_database_enforced(self):
+        from app.models.core import EquipmentCalibrationReportRestrictionNotice
+
+        unique_constraints = {
+            tuple(column.name for column in constraint.columns)
+            for constraint in EquipmentCalibrationReportRestrictionNotice.__table__.constraints
+            if constraint.__class__.__name__ == "UniqueConstraint"
+        }
+        self.assertIn(("restriction_id", "original_delivery_id"), unique_constraints)
+
+
 if __name__ == "__main__":
     unittest.main()
