@@ -112,7 +112,7 @@ async def list_technical_scopes(_: Annotated[User, Depends(require_permission("l
 
 @router.post("/technical-scopes/{scope_id}/approve", response_model=TechnicalScopeView)
 async def approve_technical_scope(scope_id: int, actor: Annotated[User, Depends(require_permission("laboratory.scope.approve"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    item = await db.get(LaboratoryTechnicalScope, scope_id)
+    item = await db.scalar(_locked_technical_scope_query(scope_id))
     if item is None:
         raise HTTPException(404, "Technical scope not found")
     _validate_scope_approval(status=item.status, created_by=item.created_by, actor_id=actor.id)
