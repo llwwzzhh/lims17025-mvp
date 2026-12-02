@@ -6,6 +6,7 @@ from fastapi import HTTPException
 
 from app.api.quality import (
     _check_capa_approval,
+    _locked_capa_actions_for_nonconformity_query,
     _check_capa_closure,
     _check_capa_implementation,
     _check_capa_verification,
@@ -190,3 +191,16 @@ def test_capa_escalation_review_payload_requires_assessment_and_action_plan():
         action_plan="暂停相关样品后续处理并完成复核，形成独立证据记录",
     )
     assert payload.risk_level == "high"
+
+
+def test_capa_closure_query_locks_complete_action_state_and_follow_up_links():
+    from sqlalchemy.dialects import postgresql
+
+    sql = str(_locked_capa_actions_for_nonconformity_query(42).compile(
+        dialect=postgresql.dialect()
+    )).lower()
+    assert "for update" in sql
+    assert "capa_actions.nonconformity_id" in sql
+    assert "capa_actions.status" in sql
+    assert "capa_actions.supersedes_action_id" in sql
+    assert "order by capa_actions.id" in sql
