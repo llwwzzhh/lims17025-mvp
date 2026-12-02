@@ -77,6 +77,22 @@ def check_correction_review(*, status: str, requested_by: int, complaint_created
         raise HTTPException(403, "Correction reviewer must be independent of requester, complaint registrar, investigator and response reviewer")
 
 
+def check_correction_source_consistency(*, complaint_report_id: int | None, complaint_sample_id: int | None,
+                                        complaint_customer_id: int, report_id: int, report_sample_id: int,
+                                        report_customer_id: int | None, record_sample_id: int,
+                                        record_in_snapshot: bool) -> None:
+    if (
+        complaint_report_id != report_id
+        or complaint_sample_id != report_sample_id
+        or (report_customer_id is not None and complaint_customer_id != report_customer_id)
+    ):
+        raise HTTPException(422, "Complaint must refer to this report, customer and sample")
+    if record_sample_id != report_sample_id:
+        raise HTTPException(422, "Correction record must belong to the report sample")
+    if not record_in_snapshot:
+        raise HTTPException(422, "The original test record is not part of this report snapshot")
+
+
 @router.post("", status_code=201)
 async def request_result_correction(
     payload: CorrectionCreate,
@@ -99,12 +115,14 @@ async def request_result_correction(
     if report.status != "approved":
         raise HTTPException(409, "Corrections can only be requested for a currently approved report")
     report_customer_id = (report.content or {}).get("customer", {}).get("id")
-    if (
-        complaint.laboratory_report_id != report.id
-        or complaint.sample_id != report.sample_id
-        or (report_customer_id is not None and complaint.customer_id != report_customer_id)
-    ):
-        raise HTTPException(422, "Complaint must refer to this report, customer and sample")
+    snapshot_rows = (report.content or {}).get("observations", [])
+    snapshot = next((row for row in snapshot_rows if row.get("record_id") == record.id), None)
+    check_correction_source_consistency(
+        complaint_report_id=complaint.laboratory_report_id, complaint_sample_id=complaint.sample_id,
+        complaint_customer_id=complaint.customer_id, report_id=report.id, report_sample_id=report.sample_id,
+        report_customer_id=report_customer_id, record_sample_id=record.sample_id,
+        record_in_snapshot=snapshot is not None,
+    )
     if complaint.status not in {"response_approved", "response_sent", "closed"}:
         raise HTTPException(409, "Complaint investigation and independent response review must be completed first")
     delivered = await db.scalar(select(LaboratoryOptocouplerReportDelivery.id).where(
@@ -112,12 +130,6 @@ async def request_result_correction(
     ).limit(1))
     if delivered is None:
         raise HTTPException(409, "The report must have documented customer delivery")
-    if record.sample_id != report.sample_id:
-        raise HTTPException(422, "Correction record must belong to the report sample")
-    snapshot_rows = (report.content or {}).get("observations", [])
-    snapshot = next((row for row in snapshot_rows if row.get("record_id") == record.id), None)
-    if snapshot is None:
-        raise HTTPException(422, "The original test record is not part of this report snapshot")
     existing = await db.scalar(select(LaboratoryOptocouplerDataCorrection.id).where(
         LaboratoryOptocouplerDataCorrection.report_id == report.id,
         LaboratoryOptocouplerDataCorrection.test_record_id == record.id,
@@ -186,13 +198,14 @@ async def review_result_correction(
     ).with_for_update())
     if report is None or record is None or report.status != "approved":
         raise HTTPException(409, "The source report and original measurement must remain available and approved")
-    if complaint.laboratory_report_id != report.id or complaint.sample_id != report.sample_id:
-        raise HTTPException(409, "The linked complaint no longer matches the source report")
-    if record.sample_id != report.sample_id:
-        raise HTTPException(409, "The original measurement no longer matches the source report sample")
     snapshot_rows = (report.content or {}).get("observations", [])
-    if not any(row.get("record_id") == record.id for row in snapshot_rows):
-        raise HTTPException(409, "The original measurement is no longer present in the immutable report snapshot")
+    check_correction_source_consistency(
+        complaint_report_id=complaint.laboratory_report_id, complaint_sample_id=complaint.sample_id,
+        complaint_customer_id=complaint.customer_id, report_id=report.id, report_sample_id=report.sample_id,
+        report_customer_id=(report.content or {}).get("customer", {}).get("id"),
+        record_sample_id=record.sample_id,
+        record_in_snapshot=any(row.get("record_id") == record.id for row in snapshot_rows),
+    )
     item.status = payload.decision
     item.reviewed_by = actor.id
     item.reviewed_at = datetime.now(timezone.utc)
