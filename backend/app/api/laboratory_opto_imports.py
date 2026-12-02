@@ -40,6 +40,11 @@ from app.models.semiconductor import ICProduct
 router = APIRouter(prefix="/api/laboratory/optocoupler-tests/imports", tags=["independent laboratory test-system file imports"])
 
 
+def _locked_import_sample_query(sample_id: int):
+    """Serialize import validation and result insertion for a customer sample."""
+    return select(Sample).where(Sample.id == sample_id).with_for_update()
+
+
 def _locked_import_batch_query(batch_id: int):
     """Serialize confirmation of a single immutable source-file import batch."""
     return select(LaboratoryOptocouplerImportBatch).where(
@@ -342,7 +347,7 @@ def _map_export_rows(headers: list[str], rows: list[list[Any]], mapping: dict[st
 
 
 async def _validate_batch_context(db: AsyncSession, batch: LaboratoryOptocouplerImportBatch, actor: User):
-    sample = await db.scalar(select(Sample).where(Sample.id == batch.sample_id).with_for_update())
+    sample = await db.scalar(_locked_import_sample_query(batch.sample_id))
     product = await db.get(ICProduct, batch.product_id)
     if sample is None or product is None:
         raise HTTPException(404, "客户样品或实验室产品目录不存在")
