@@ -53,9 +53,12 @@ class WorkflowReview(Base):
 
 class Report(Base):
     __tablename__ = "reports"
+    __table_args__ = (
+        UniqueConstraint("report_code", "version", name="uq_reports_report_code_version"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    report_code: Mapped[str] = mapped_column(String(80), unique=True, index=True)
+    report_code: Mapped[str] = mapped_column(String(80), nullable=False)
     task_id: Mapped[int] = mapped_column(ForeignKey("test_tasks.id"), index=True)
     version: Mapped[int] = mapped_column(Integer, default=1)
     status: Mapped[str] = mapped_column(String(30), default="draft", index=True)
@@ -65,6 +68,27 @@ class Report(Base):
     approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+def _protect_report_snapshot_update(mapper, connection, target) -> None:
+    state = inspect(target)
+    changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
+    if not changed:
+        return
+    allowed = {"status", "approved_by", "approved_at"}
+    status_history = state.attrs.status.history
+    if (
+        changed.issubset(allowed)
+        and status_history.deleted == ["draft"]
+        and status_history.added == ["approved"]
+        and target.approved_by is not None
+        and target.approved_at is not None
+    ):
+        return
+    raise ValueError("Report content and identity are immutable; create a new report revision instead")
+
+
+event.listen(Report, "before_update", _protect_report_snapshot_update)
 
 
 class Nonconformity(Base):
