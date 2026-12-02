@@ -1,0 +1,128 @@
+import { useEffect, useState } from 'react';
+import { api, type Equipment, label } from './api';
+
+type Assessment = { id:number; equipment_id:number; calibration_id:number; candidate_test_record_ids:number[]; affected_report_ids:number[]; assessment_rationale:string; evidence_reference:string; status:string; disposition:string|null; review_notes:string|null; created_at:string };
+type ReportAction = { id:number; assessment_id:number; report_id:number; report_code:string; report_version:number; report_status:string; action_type:string; status:string; rationale:string; evidence_reference:string|null; replacement_report_id:number|null };
+type RetestWork = { id:number; report_action_id:number; report_id:number; original_test_record_id:number; assigned_to:number; reason:string; status:string; retest_test_record_id:number|null; import_batch_id:number|null; review_notes:string|null };
+type Restriction = { id:number; report_action_id:number; report_id:number; restriction_scope:string; reason:string; effective_at:string; expires_at:string|null; status:string; created_by:number; approved_by:number|null; approval_notes:string|null; release_reason:string|null };
+type Props = { token:string; equipment:Equipment[]; canManage:boolean; canApprove:boolean; canExecute:boolean };
+const dispositions = ['no_action','revise','withdraw','restrict','retest'];
+const actionTypes = ['no_action','revise','withdraw','restrict','retest'];
+
+export default function CalibrationImpactWorkspace({token,equipment,canManage,canApprove,canExecute}:Props) {
+  const [equipmentId,setEquipmentId]=useState('');
+  const [assessments,setAssessments]=useState<Assessment[]>([]);
+  const [assessmentId,setAssessmentId]=useState('');
+  const [actions,setActions]=useState<ReportAction[]>([]);
+  const [retests,setRetests]=useState<RetestWork[]>([]);
+  const [restrictions,setRestrictions]=useState<Restriction[]>([]);
+  const [busy,setBusy]=useState(false); const [error,setError]=useState('');
+  const [restrictionFilter,setRestrictionFilter]=useState('pending');
+  async function loadAssessments(id=equipmentId) {
+    if(!id){setAssessments([]);return;}
+    const rows=await api<Assessment[]>(`/api/equipment/${id}/calibration-impact-assessments`,token);
+    setAssessments(rows);
+    if(!rows.some(x=>String(x.id)===assessmentId)) setAssessmentId(rows[0]?String(rows[0].id):'');
+  }
+  async function loadDetails(id=assessmentId) {
+    if(!id){setActions([]);setRetests([]);return;}
+    const [a,r]=await Promise.all([
+      api<{actions:ReportAction[]}>(`/api/equipment/calibration-impact-assessments/${id}/report-actions`,token),
+      api<RetestWork[]>(`/api/equipment/calibration-impact-assessments/${id}/retest-work-items`,token),
+    ]);
+    setActions(a.actions);setRetests(r);
+  }
+  async function loadRestrictions(status=restrictionFilter) {
+    const rows=await api<Restriction[]>(`/api/equipment/calibration-report-restrictions?status=${status}`,token);
+    setRestrictions(rows);
+  }
+  async function run(task:()=>Promise<unknown>,message:string) {
+    setBusy(true);setError('');
+    try{await task();await Promise.all([loadAssessments(),loadDetails(),loadRestrictions()]);setError(message);}
+    catch(e){setError(e instanceof Error?e.message:'操作失败');}
+    finally{setBusy(false);}
+  }
+  useEffect(()=>{if(!equipmentId){setAssessments([]);setAssessmentId('');return;}loadAssessments(equipmentId).catch(e=>setError(e.message));},[equipmentId,token]);
+  useEffect(()=>{loadDetails().catch(e=>setError(e.message));},[assessmentId,token]);
+  useEffect(()=>{loadRestrictions().catch(e=>setError(e.message));},[restrictionFilter,token]);
+  const selected=assessments.find(x=>String(x.id)===assessmentId);
+  async function reviewAssessment(a:Assessment){
+    const disposition=window.prompt('评估结论：'+dispositions.join(' / '),'no_action');
+    if(!disposition||!dispositions.includes(disposition))return;
+    const notes=window.prompt('技术评审意见（说明测量影响、风险与证据）');
+    if(!notes||notes.trim().length<10)return;
+    await run(()=>api(`/api/equipment/calibration-impact-assessments/${a.id}/review`,token,{method:'POST',body:JSON.stringify({disposition,review_notes:notes.trim()})}),'校准影响评估已提交独立评审。');
+  }
+  async function addAction(){
+    if(!selected)return;
+    const reportId=window.prompt('受影响报告 ID（来自评估记录中的 affected_report_ids）');
+    const actionType=window.prompt('处置类型：'+actionTypes.join(' / '),'no_action');
+    const rationale=window.prompt('处置理由（至少10字）');
+    if(!reportId||!actionType||!actionTypes.includes(actionType)||!rationale||rationale.trim().length<10)return;
+    await run(()=>api(`/api/equipment/calibration-impact-assessments/${selected.id}/report-actions`,token,{method:'POST',body:JSON.stringify({report_id:Number(reportId),action_type:actionType,rationale:rationale.trim()})}),'报告处置任务已建立。');
+  }
+  async function completeAction(a:ReportAction){
+    const evidence=window.prompt('完成证据引用（至少3字）');
+    if(!evidence||evidence.trim().length<3)return;
+    const replacement=a.action_type==='revise'?window.prompt('已批准替代报告 ID'):null;
+    if(a.action_type==='revise'&&!replacement)return;
+    await run(()=>api(`/api/equipment/calibration-impact-report-actions/${a.id}/complete`,token,{method:'POST',body:JSON.stringify({evidence_reference:evidence.trim(),replacement_report_id:replacement?Number(replacement):null})}),'处置完成请求已提交；请核对客户交付及通知闭环条件。');
+  }
+  async function createRestriction(a:ReportAction){
+    const scope=window.prompt('限制范围（明确禁止/允许的用途）');
+    const reason=window.prompt('限制原因（至少10字）');
+    const effective=window.prompt('生效时间（ISO格式，例如 2026-12-03T09:00:00+08:00）');
+    if(!scope||!reason||reason.trim().length<10||!effective)return;
+    await run(()=>api(`/api/equipment/calibration-impact-report-actions/${a.id}/restriction`,token,{method:'POST',body:JSON.stringify({restriction_scope:scope,reason,effective_at:effective})}),'报告限制提案已建立，等待独立批准。');
+  }
+  async function approveRestriction(r:Restriction){
+    const notes=window.prompt('独立批准意见');
+    if(!notes)return;
+    await run(()=>api(`/api/equipment/calibration-report-restrictions/${r.id}/approve`,token,{method:'POST',body:JSON.stringify({approval_notes:notes})}),'报告限制已提交批准。');
+  }
+  async function releaseRestriction(r:Restriction){
+    const reason=window.prompt('解除限制原因（至少10字）');
+    const evidence=window.prompt('解除证据引用');
+    if(!reason||reason.trim().length<10||!evidence)return;
+    await run(()=>api(`/api/equipment/calibration-report-restrictions/${r.id}/release`,token,{method:'POST',body:JSON.stringify({release_reason:reason,release_evidence:evidence})}),'解除限制申请已提交。');
+  }
+  async function createRetest(a:ReportAction){
+    const record=window.prompt('原始失败测试记录 ID（需属于该评估）');
+    const assignee=window.prompt('复测执行人用户 ID');
+    const reason=window.prompt('复测要求与条件');
+    if(!record||!assignee||!reason)return;
+    await run(()=>api(`/api/equipment/calibration-impact-report-actions/${a.id}/retest-work-items`,token,{method:'POST',body:JSON.stringify({original_test_record_id:Number(record),assigned_to:Number(assignee),reason})}),'复测工作项已分配。');
+  }
+  async function attachRetest(w:RetestWork){
+    const batch=window.prompt('复测测试系统导入批次 ID');
+    if(!batch)return;
+    await run(()=>api(`/api/equipment/calibration-retest-work-items/${w.id}/attach-result?import_batch_id=${Number(batch)}`,token,{method:'POST'}),'复测导入结果已关联，等待独立审核。');
+  }
+  async function reviewRetest(w:RetestWork){
+    const notes=window.prompt('复测结果独立技术审核意见');
+    if(!notes)return;
+    await run(()=>api(`/api/equipment/calibration-retest-work-items/${w.id}/review`,token,{method:'POST',body:JSON.stringify({review_notes:notes})}),'复测结果已提交独立审核。');
+  }
+  return <div className="opto-workspace">
+    <section className="panel opto-form">
+      <div className="panel-head"><div><h2>设备校准影响评估</h2><p>追溯校准异常时间窗内的测试记录、客户报告与后续处置</p></div></div>
+      <label>选择设备<select value={equipmentId} onChange={e=>setEquipmentId(e.target.value)}><option value="">请选择设备</option>{equipment.map(x=><option key={x.id} value={x.id}>{x.equipment_code} · {x.name}</option>)}</select></label>
+      <label>影响评估<select value={assessmentId} onChange={e=>setAssessmentId(e.target.value)}><option value="">请选择评估</option>{assessments.map(x=><option key={x.id} value={x.id}>评估 #{x.id} · {label(x.status)} · 校准 #{x.calibration_id}</option>)}</select></label>
+      {selected&&<div className="stats-grid opto-stats"><article className="stat-card"><p>候选测试记录</p><strong>{selected.candidate_test_record_ids.length}</strong></article><article className="stat-card"><p>受影响报告</p><strong>{selected.affected_report_ids.length}</strong></article><article className="stat-card"><p>评估状态</p><strong>{label(selected.status)}</strong></article><article className="stat-card"><p>处置结论</p><strong>{selected.disposition?label(selected.disposition):'待评审'}</strong></article></div>}
+      {selected&&<p className="muted">评估依据：{selected.assessment_rationale}；证据：{selected.evidence_reference}</p>}
+      {selected&&canManage&&selected.status==='pending'&&<button className="primary" disabled={busy} onClick={()=>reviewAssessment(selected)}>独立评审评估</button>}
+      {selected&&canManage&&selected.status==='reviewed'&&<button className="primary" disabled={busy} onClick={addAction}>＋ 建立报告处置任务</button>}
+    </section>
+    <section className="panel opto-form"><div className="panel-head"><div><h2>报告处置任务</h2><p>修订、撤回、限制使用、复测或无需处置</p></div></div>
+      <div className="table-wrap"><table><thead><tr><th>报告</th><th>处置</th><th>状态</th><th>操作</th></tr></thead><tbody>{actions.map(a=><tr key={a.id}><td>{a.report_code} v{a.report_version} (#{a.report_id})</td><td>{label(a.action_type)}</td><td>{label(a.status)}</td><td>{a.status==='planned'&&<>{a.action_type==='restrict'&&canManage&&<button className="secondary" onClick={()=>createRestriction(a)}>拟定限制</button>}{a.action_type==='retest'&&canManage&&<button className="secondary" onClick={()=>createRetest(a)}>分配复测</button>}<button className="secondary" onClick={()=>completeAction(a)}>完成处置</button></>}</td></tr>)}</tbody></table>{!actions.length&&<div className="empty-state">选择评估后显示报告处置任务</div>}</div>
+    </section>
+    <section className="panel opto-form"><div className="panel-head"><div><h2>复测工作项</h2><p>由指定人员导入测试系统结果，再由独立人员审核</p></div></div>
+      <div className="table-wrap"><table><thead><tr><th>工作项</th><th>原始记录</th><th>执行人</th><th>状态</th><th>操作</th></tr></thead><tbody>{retests.map(w=><tr key={w.id}><td>#{w.id}</td><td>#{w.original_test_record_id}</td><td>用户 #{w.assigned_to}</td><td>{label(w.status)}</td><td>{w.status==='assigned'&&canExecute&&<button className="secondary" onClick={()=>attachRetest(w)}>关联导入批次</button>}{w.status==='result_imported'&&canApprove&&<button className="secondary" onClick={()=>reviewRetest(w)}>独立审核</button>}</td></tr>)}</tbody></table>{!retests.length&&<div className="empty-state">暂无复测工作项</div>}</div>
+    </section>
+    <section className="panel opto-form"><div className="panel-head"><div><h2>报告使用限制</h2><p>提案、独立批准与解除均保留记录</p></div><select value={restrictionFilter} onChange={e=>setRestrictionFilter(e.target.value)}><option value="pending">待批准</option><option value="active">生效中</option><option value="released">已解除</option></select></div>
+      <div className="table-wrap"><table><thead><tr><th>报告 ID</th><th>限制范围</th><th>状态</th><th>原因</th><th>操作</th></tr></thead><tbody>{restrictions.map(r=><tr key={r.id}><td>#{r.report_id}</td><td>{r.restriction_scope}</td><td>{label(r.status)}</td><td>{r.reason}</td><td>{r.status==='pending'&&canApprove&&<button className="secondary" onClick={()=>approveRestriction(r)}>独立批准</button>}{r.status==='active'&&canApprove&&<button className="secondary" onClick={()=>releaseRestriction(r)}>解除限制</button>}</td></tr>)}</tbody></table>{!restrictions.length&&<div className="empty-state">当前筛选条件下没有限制记录</div>}</div>
+    </section>
+    {error&&<div className="error-banner" role="status">{error}<button onClick={()=>setError('')}>关闭</button></div>}
+    {busy&&<div className="loading">正在提交并刷新工作台…</div>}
+  </div>;
+}
