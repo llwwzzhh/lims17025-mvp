@@ -346,5 +346,130 @@ class SemiconductorEvidenceProtectionTests(unittest.TestCase):
                 )
                 self.assertEqual(foreign_key.ondelete, "RESTRICT")
 
+
+class SampleAndCalibrationWorkflowProtectionTests(unittest.TestCase):
+    def test_sample_aliquot_allows_only_approval_and_disposition_transitions(self):
+        from sqlalchemy.orm.attributes import set_committed_value
+        from app.models.core import SampleAliquot, _guard_sample_aliquot_update
+        item = SampleAliquot()
+        set_committed_value(item, "status", "draft")
+        item.status = "available"
+        item.approved_by = 8
+        item.approved_at = None
+        _guard_sample_aliquot_update(None, None, item)
+
+        returned = SampleAliquot()
+        set_committed_value(returned, "status", "available")
+        returned.status = "returned"
+        _guard_sample_aliquot_update(None, None, returned)
+
+        altered = SampleAliquot()
+        altered.purpose = "changed after approval"
+        with self.assertRaisesRegex(ValueError, "controlled history"):
+            _guard_sample_aliquot_update(None, None, altered)
+
+        invalid = SampleAliquot()
+        set_committed_value(invalid, "status", "returned")
+        invalid.status = "available"
+        with self.assertRaisesRegex(ValueError, "invalid status transition"):
+            _guard_sample_aliquot_update(None, None, invalid)
+
+    def test_retention_plan_allows_activation_and_supersession_only(self):
+        from sqlalchemy.orm.attributes import set_committed_value
+        from app.models.core import SampleRetentionPlan, _guard_sample_retention_plan_update
+        item = SampleRetentionPlan()
+        set_committed_value(item, "status", "draft")
+        item.status = "active"
+        item.approved_by = 8
+        _guard_sample_retention_plan_update(None, None, item)
+
+        previous = SampleRetentionPlan()
+        set_committed_value(previous, "status", "active")
+        previous.status = "superseded"
+        _guard_sample_retention_plan_update(None, None, previous)
+
+        tampered = SampleRetentionPlan()
+        tampered.storage_conditions = "changed"
+        with self.assertRaisesRegex(ValueError, "controlled history"):
+            _guard_sample_retention_plan_update(None, None, tampered)
+
+        invalid = SampleRetentionPlan()
+        set_committed_value(invalid, "status", "active")
+        invalid.status = "draft"
+        with self.assertRaisesRegex(ValueError, "invalid status transition"):
+            _guard_sample_retention_plan_update(None, None, invalid)
+
+    def test_disposition_allows_request_approval_and_completion_only(self):
+        from sqlalchemy.orm.attributes import set_committed_value
+        from app.models.core import SampleDisposition, _guard_sample_disposition_update
+        item = SampleDisposition()
+        set_committed_value(item, "status", "requested")
+        item.status = "approved"
+        item.approved_by = 8
+        _guard_sample_disposition_update(None, None, item)
+
+        completed = SampleDisposition()
+        set_committed_value(completed, "status", "approved")
+        completed.status = "completed"
+        completed.completed_by = 9
+        completed.completion_evidence = "signed handover"
+        _guard_sample_disposition_update(None, None, completed)
+
+        tampered = SampleDisposition()
+        tampered.reason = "rewritten reason"
+        with self.assertRaisesRegex(ValueError, "controlled history"):
+            _guard_sample_disposition_update(None, None, tampered)
+
+        invalid = SampleDisposition()
+        set_committed_value(invalid, "status", "completed")
+        invalid.status = "approved"
+        with self.assertRaisesRegex(ValueError, "invalid status transition"):
+            _guard_sample_disposition_update(None, None, invalid)
+
+    def test_calibration_impact_assessment_and_report_action_are_controlled(self):
+        from sqlalchemy.orm.attributes import set_committed_value
+        from app.models.core import (
+            EquipmentCalibrationImpactAssessment,
+            EquipmentCalibrationImpactReportAction,
+            _guard_calibration_impact_assessment_update,
+            _guard_calibration_impact_report_action_update,
+        )
+        assessment = EquipmentCalibrationImpactAssessment()
+        set_committed_value(assessment, "status", "pending")
+        assessment.status = "reviewed"
+        assessment.disposition = "no_impact"
+        assessment.reviewed_by = 8
+        _guard_calibration_impact_assessment_update(None, None, assessment)
+
+        assessment.candidate_test_record_ids = [999]
+        with self.assertRaisesRegex(ValueError, "controlled history"):
+            _guard_calibration_impact_assessment_update(None, None, assessment)
+
+        action = EquipmentCalibrationImpactReportAction()
+        set_committed_value(action, "status", "planned")
+        action.status = "completed"
+        action.evidence_reference = "controlled evidence ref"
+        action.completed_by = 9
+        _guard_calibration_impact_report_action_update(None, None, action)
+
+        action.rationale = "rewritten rationale"
+        with self.assertRaisesRegex(ValueError, "controlled history"):
+            _guard_calibration_impact_report_action_update(None, None, action)
+
+    def test_sample_and_calibration_workflow_history_cannot_be_deleted(self):
+        from app.models.core import (
+            SampleAliquot, SampleRetentionPlan, SampleDisposition,
+            EquipmentCalibrationImpactAssessment, EquipmentCalibrationImpactReportAction,
+            _block_sample_workflow_delete,
+        )
+        for model in (
+            SampleAliquot, SampleRetentionPlan, SampleDisposition,
+            EquipmentCalibrationImpactAssessment, EquipmentCalibrationImpactReportAction,
+        ):
+            with self.subTest(model=model.__name__):
+                with self.assertRaisesRegex(ValueError, "cannot be deleted"):
+                    _block_sample_workflow_delete(None, None, model())
+
+
 if __name__ == "__main__":
     unittest.main()
