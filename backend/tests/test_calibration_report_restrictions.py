@@ -50,20 +50,23 @@ class CalibrationReportRestrictionWorkflowTests(unittest.TestCase):
             status="active", report_matches=True, channel="email", recipient_email="qa@example.com",
             sent_at=now - timedelta(minutes=1), now=now, expires_at=now + timedelta(days=1),
         )
-        cases = [
-            {"status": "pending", "report_matches": True, "channel": "portal", "recipient_email": None},
-            {"status": "active", "report_matches": False, "channel": "portal", "recipient_email": None},
-            {"status": "active", "report_matches": True, "channel": "email", "recipient_email": None},
-            {"status": "active", "report_matches": True, "channel": "portal", "recipient_email": None},
+        invalid_cases = [
+            ({"status": "pending", "report_matches": True, "channel": "portal", "recipient_email": None,
+              "sent_at": now, "now": now, "expires_at": now + timedelta(days=1)}, 409),
+            ({"status": "active", "report_matches": False, "channel": "portal", "recipient_email": None,
+              "sent_at": now, "now": now, "expires_at": now + timedelta(days=1)}, 422),
+            ({"status": "active", "report_matches": True, "channel": "email", "recipient_email": None,
+              "sent_at": now, "now": now, "expires_at": now + timedelta(days=1)}, 422),
+            ({"status": "active", "report_matches": True, "channel": "portal", "recipient_email": None,
+              "sent_at": now, "now": now, "expires_at": now - timedelta(seconds=1)}, 409),
+            ({"status": "active", "report_matches": True, "channel": "portal", "recipient_email": None,
+              "sent_at": now + timedelta(minutes=1), "now": now, "expires_at": now + timedelta(days=1)}, 422),
         ]
-        for case in cases:
-            with self.subTest(case=case):
-                expires = now - timedelta(seconds=1) if case["channel"] == "portal" and case["report_matches"] else now + timedelta(days=1)
-                with self.assertRaises(HTTPException):
-                    _validate_restriction_notice_recording(
-                        **case, sent_at=now + timedelta(minutes=1) if case["channel"] == "portal" and case["report_matches"] else now,
-                        now=now, expires_at=expires,
-                    )
+        for args, expected_status in invalid_cases:
+            with self.subTest(args=args):
+                with self.assertRaises(HTTPException) as error:
+                    _validate_restriction_notice_recording(**args)
+                self.assertEqual(error.exception.status_code, expected_status)
 
     def test_customer_acknowledgement_must_be_unique_and_after_notice(self):
         now = datetime.now(timezone.utc)
