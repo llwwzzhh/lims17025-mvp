@@ -166,6 +166,21 @@ def _build_report_source_snapshot(
     }
 
 
+def _verify_report_source_snapshot(content: dict[str, Any]) -> bool:
+    snapshot = content.get("source_snapshot")
+    digest = content.get("source_snapshot_sha256")
+    if snapshot is None and digest is None:
+        return False
+    if not isinstance(snapshot, dict) or not isinstance(digest, str):
+        raise HTTPException(409, "Report source snapshot is incomplete")
+    actual = hashlib.sha256(json.dumps(
+        snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str
+    ).encode("utf-8")).hexdigest()
+    if actual != digest:
+        raise HTTPException(409, "Report source snapshot integrity verification failed")
+    return True
+
+
 def _locked_nonconformity_query(nc_id: int):
     return select(Nonconformity).where(Nonconformity.id == nc_id).with_for_update()
 
@@ -551,10 +566,11 @@ async def approve_report(report_id: int, actor: Annotated[User, Depends(require_
         raise HTTPException(409, "Only draft reports can be approved")
     if item.created_by == actor.id:
         raise HTTPException(403, "Report author cannot approve their own report")
+    snapshot_verified = _verify_report_source_snapshot(item.content or {})
     item.status = "approved"
     item.approved_by = actor.id
     item.approved_at = datetime.now(timezone.utc)
-    await write_audit(db, actor_user_id=actor.id, action="report.approve", entity_type="report", entity_id=str(item.id), details={"version": item.version})
+    await write_audit(db, actor_user_id=actor.id, action="report.approve", entity_type="report", entity_id=str(item.id), details={"version": item.version, "source_snapshot_verified": snapshot_verified})
     await db.commit()
     await db.refresh(item)
     return item
@@ -571,7 +587,15 @@ async def revise_report(report_id: int, payload: ReportRevisionCreate, actor: An
     latest = series[-1] if series else original
     if original.status != "approved" or latest.id != original.id:
         raise HTTPException(409, "Only the latest approved report revision can be revised")
-    item = Report(report_code=original.report_code, task_id=original.task_id, version=latest.version + 1, status="draft", content=payload.content, revision_reason=payload.revision_reason, created_by=actor.id)
+    if "source_snapshot" in payload.content or "source_snapshot_sha256" in payload.content:
+        raise HTTPException(422, "Report source snapshots are inherited from the approved source report")
+    snapshot_verified = _verify_report_source_snapshot(original.content or {})
+    revision_content = dict(payload.content)
+    if snapshot_verified:
+        revision_content["source_snapshot"] = original.content["source_snapshot"]
+        revision_content["source_snapshot_sha256"] = original.content["source_snapshot_sha256"]
+        revision_content["source_snapshot_parent_report_id"] = original.id
+    item = Report(report_code=original.report_code, task_id=original.task_id, version=latest.version + 1, status="draft", content=revision_content, revision_reason=payload.revision_reason, created_by=actor.id)
     db.add(item)
     await db.flush()
     await write_audit(db, actor_user_id=actor.id, action="report.revision.create", entity_type="report", entity_id=str(item.id), details={"previous_report_id": original.id, "version": item.version, "reason": payload.revision_reason})
