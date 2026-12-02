@@ -2,7 +2,7 @@ import unittest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from app.api.laboratory_opto_corrections import CorrectionCreate, CorrectionReview, check_correction_review
+from app.api.laboratory_opto_corrections import CorrectionCreate, CorrectionReview, check_correction_review, check_correction_source_consistency
 
 
 class OptocouplerDataCorrectionTests(unittest.TestCase):
@@ -43,6 +43,33 @@ class OptocouplerDataCorrectionTests(unittest.TestCase):
         self.assertEqual(CorrectionReview(decision="approved", notes="Verified original instrument log").decision, "approved")
         with self.assertRaises(ValidationError):
             CorrectionReview(decision="approve", notes="Verified")
+
+
+    def test_correction_source_requires_matching_report_customer_sample_and_snapshot(self):
+        valid = dict(
+            complaint_report_id=7, complaint_sample_id=8, complaint_customer_id=9,
+            report_id=7, report_sample_id=8, report_customer_id=9,
+            record_sample_id=8, record_in_snapshot=True,
+        )
+        check_correction_source_consistency(**valid)
+        for changed in (
+            {"complaint_report_id": 70},
+            {"complaint_sample_id": 80},
+            {"complaint_customer_id": 90},
+            {"record_sample_id": 80},
+            {"record_in_snapshot": False},
+        ):
+            with self.subTest(changed=changed):
+                with self.assertRaises(HTTPException) as ctx:
+                    check_correction_source_consistency(**(valid | changed))
+                self.assertEqual(ctx.exception.status_code, 422)
+
+    def test_legacy_report_without_customer_snapshot_id_remains_checkable(self):
+        check_correction_source_consistency(
+            complaint_report_id=7, complaint_sample_id=8, complaint_customer_id=9,
+            report_id=7, report_sample_id=8, report_customer_id=None,
+            record_sample_id=8, record_in_snapshot=True,
+        )
 
 
 if __name__ == "__main__":
