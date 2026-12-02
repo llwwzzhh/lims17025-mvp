@@ -506,5 +506,41 @@ class SampleAndCalibrationWorkflowProtectionTests(unittest.TestCase):
                 )
                 self.assertEqual(foreign_key.ondelete, "RESTRICT")
 
+
+    def test_calibration_retest_work_item_has_only_controlled_transitions(self):
+        from sqlalchemy.orm.attributes import set_committed_value
+        from app.models.optocoupler import (
+            EquipmentCalibrationRetestWorkItem,
+            _guard_calibration_retest_work_item_update,
+            _block_calibration_retest_work_item_delete,
+        )
+        item = EquipmentCalibrationRetestWorkItem()
+        set_committed_value(item, "status", "assigned")
+        item.status = "result_imported"
+        item.retest_test_record_id = 12
+        item.import_batch_id = 13
+        _guard_calibration_retest_work_item_update(None, None, item)
+
+        reviewed = EquipmentCalibrationRetestWorkItem()
+        set_committed_value(reviewed, "status", "result_imported")
+        reviewed.status = "reviewed"
+        reviewed.reviewed_by = 14
+        reviewed.review_notes = "Independent review"
+        _guard_calibration_retest_work_item_update(None, None, reviewed)
+
+        tampered = EquipmentCalibrationRetestWorkItem()
+        tampered.reason = "rewritten retest reason"
+        with self.assertRaisesRegex(ValueError, "history can only change"):
+            _guard_calibration_retest_work_item_update(None, None, tampered)
+
+        invalid = EquipmentCalibrationRetestWorkItem()
+        set_committed_value(invalid, "status", "reviewed")
+        invalid.status = "assigned"
+        with self.assertRaisesRegex(ValueError, "invalid status transition"):
+            _guard_calibration_retest_work_item_update(None, None, invalid)
+
+        with self.assertRaisesRegex(ValueError, "cannot be deleted"):
+            _block_calibration_retest_work_item_delete(None, None, item)
+
 if __name__ == "__main__":
     unittest.main()
