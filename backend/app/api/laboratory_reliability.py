@@ -299,6 +299,18 @@ class ReliabilityObservationCreate(BaseModel):
         return value
 
 
+def _validate_reliability_specimen_quantity(received_quantity: int, study_quantity: int, required_quantity: int) -> None:
+    if required_quantity < 0:
+        raise HTTPException(409, "已批准规格中的可靠性试验样品数量要求无效")
+    if study_quantity > received_quantity:
+        raise HTTPException(409, "可靠性试验样品数量超过客户实际送检数量")
+    if required_quantity and study_quantity < required_quantity:
+        raise HTTPException(
+            409,
+            f"可靠性试验计划样品数量（{study_quantity}）低于批准规格要求（{required_quantity}）",
+        )
+
+
 def _as_utc(value: datetime | None) -> datetime | None:
     if value is not None and value.tzinfo is None:
         return value.replace(tzinfo=timezone.utc)
@@ -443,9 +455,11 @@ async def create_laboratory_reliability_study(
     spec = await db.scalar(select(ICOptocouplerSpecification).where(ICOptocouplerSpecification.product_id == product.id, ICOptocouplerSpecification.specification_revision == payload.specification_revision, ICOptocouplerSpecification.status == "approved"))
     if spec is None:
         raise HTTPException(409, "必须选择已批准的光电耦合器规格版本")
+    _validate_reliability_specimen_quantity(sample.quantity, payload.sample_quantity, spec.required_sample_quantity)
     method = await db.get(ControlledDocument, payload.method_document_id)
     if method is None or method.status != "active" or method.current_version != payload.method_version:
         raise HTTPException(409, "必须选择版本完全匹配的有效受控试验方法")
+    await require_current_authorization(db, user_id=actor.id, test_type="reliability", method_code=method.document_code)
     equipment = await db.get(Equipment, payload.equipment_id)
     now = datetime.now(timezone.utc)
     due = _as_utc(equipment.calibration_due_at) if equipment else None
