@@ -35,10 +35,10 @@ The frontend is a React/TypeScript operational dashboard. Use `docker compose ex
 
 ```bash
 cd frontend && npm install && npm test && npm run build
-cd ../backend && pip install -r requirements.txt && python -m compileall -q app
+cd ../backend && pip install -r requirements-dev.txt && python -m compileall -q app migrations && pytest -q
 ```
 
-Current tests are a small initial smoke-test foundation. Backend integration tests, CI, durable raw-file storage, report rendering, backup/restore drills, production security hardening, and full intended-use validation are still required. Do not treat this development MVP as a validated production LIMS.
+The backend suite contains unit and workflow-validation tests and is run with pytest in CI. Run Alembic upgrades against a disposable PostgreSQL database before deployment. Full integration and concurrency testing with representative laboratory data, backup/restore drills, production security hardening, report-rendering verification, and complete intended-use validation are still required. Do not treat this development MVP as a validated production LIMS.
 
 
 ## IC optocoupler laboratory workflow
