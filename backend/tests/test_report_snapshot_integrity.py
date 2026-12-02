@@ -12,6 +12,7 @@ from app.api.quality import (
     _build_report_source_snapshot,
     _locked_report_source_query,
     _locked_report_method_version_query,
+    _latest_technical_review_query,
     _verify_report_source_snapshot,
 )
 from app.models.core import DocumentVersion, Sample
@@ -111,3 +112,12 @@ class GenericReportSnapshotTests(unittest.TestCase):
         self.assertIn("DOCUMENT_VERSIONS", sql)
         self.assertIn("DOCUMENT_ID", sql)
         self.assertIn("VERSION", sql)
+
+    def test_latest_technical_review_query_locks_latest_decision_without_filtering_accepted(self):
+        sql = str(_latest_technical_review_query(22).compile(
+            dialect=postgresql.dialect()
+        )).upper()
+        self.assertIn("FOR UPDATE", sql)
+        self.assertIn("WORKFLOW_REVIEWS", sql)
+        self.assertIn("ORDER BY", sql)
+        self.assertNotIn("DECISION =", sql)
