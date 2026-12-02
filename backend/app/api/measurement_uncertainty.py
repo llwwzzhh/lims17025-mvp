@@ -26,7 +26,7 @@ async def list_assessments(_:Annotated[User,Depends(require_permission("laborato
  return list((await db.scalars(select(MeasurementUncertaintyAssessment).order_by(MeasurementUncertaintyAssessment.created_at.desc()).limit(500))).all())
 @router.post("/{assessment_id}/review",response_model=UncertaintyView)
 async def review_assessment(assessment_id:int,payload:UncertaintyReview,actor:Annotated[User,Depends(require_permission("laboratory.uncertainty.review"))],db:Annotated[AsyncSession,Depends(get_db)]):
- item=await db.get(MeasurementUncertaintyAssessment,assessment_id)
+ item=await db.get(MeasurementUncertaintyAssessment,assessment_id,with_for_update=True)
  if item is None:raise HTTPException(404,"Assessment not found")
  if item.status!="draft":raise HTTPException(409,"Only draft uncertainty assessments can be reviewed")
  if actor.id==item.created_by:raise HTTPException(403,"Author cannot independently approve own uncertainty assessment")
