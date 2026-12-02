@@ -3,10 +3,26 @@ import hashlib
 from fastapi import HTTPException
 from types import SimpleNamespace
 
-from app.api.laboratory_opto_reports import (build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance, _report_content_digest, _verify_report_snapshot, _verify_delivery_artifact_integrity, _locked_report_query, check_legacy_snapshot_verification, check_legacy_delivery_artifact_verification)
+from app.api.laboratory_opto_reports import (build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance, _report_content_digest, _verify_report_snapshot, _verify_delivery_artifact_integrity, _locked_report_query, _locked_report_snapshot_source_query, check_legacy_snapshot_verification, check_legacy_delivery_artifact_verification)
 
 
 class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
+    def test_report_snapshot_provenance_sources_use_row_locks(self):
+        from sqlalchemy.dialects import postgresql
+        from app.models.core import ControlledDocument
+        from app.models.laboratory_opto_imports import LaboratoryOptocouplerImportBatch
+
+        method_sql = str(_locked_report_snapshot_source_query(
+            ControlledDocument, 7
+        ).compile(dialect=postgresql.dialect())).upper()
+        batch_sql = str(_locked_report_snapshot_source_query(
+            LaboratoryOptocouplerImportBatch, 8
+        ).compile(dialect=postgresql.dialect())).upper()
+        self.assertIn("FOR UPDATE", method_sql)
+        self.assertIn("CONTROLLED_DOCUMENTS", method_sql)
+        self.assertIn("FOR UPDATE", batch_sql)
+        self.assertIn("LABORATORY_OPTOCOUPLER_IMPORT_BATCHES", batch_sql)
+
     def test_report_lifecycle_query_uses_database_row_lock(self):
         from sqlalchemy.dialects import postgresql
 
