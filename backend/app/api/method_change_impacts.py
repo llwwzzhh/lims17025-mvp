@@ -7,7 +7,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
-from app.models.core import ControlledDocument,DocumentVersion,Report,TestTask,TestTemplate
+from app.models.core import ControlledDocument,DocumentVersion,TestTask,TestTemplate
+from app.models.quality import Report
 from app.models.identity import User
 from app.models.method_validation import MethodValidation
 from app.models.method_change_impact import MethodChangeImpactAssessment,MethodChangeImpactEvent
