@@ -4,6 +4,7 @@ from pydantic import ValidationError
 
 from app.api.core import _validate_sample_disposition_approval, _validate_sample_disposition_completion
 from app.schemas_core import SampleDispositionCreate, SampleDispositionComplete
+from app.models.core import SampleDisposition
 
 
 class SampleDispositionTests(unittest.TestCase):
@@ -58,3 +59,22 @@ class SampleDispositionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class SampleDispositionDatabaseConstraintTests(unittest.TestCase):
+    def test_only_one_open_disposition_per_sample_or_aliquot_is_enforced(self):
+        index = next(
+            item for item in SampleDisposition.__table__.indexes
+            if item.name == "uq_sample_disposition_open_target"
+        )
+        self.assertTrue(index.unique)
+        self.assertEqual(
+            str(index.dialect_options["sqlite"]["where"]),
+            "status IN ('requested', 'approved')",
+        )
+        self.assertEqual(
+            str(index.dialect_options["postgresql"]["where"]),
+            "status IN ('requested', 'approved')",
+        )
+        self.assertEqual(len(index.expressions), 2)
