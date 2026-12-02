@@ -295,6 +295,19 @@ def _validate_restriction_notice_recording(
         raise HTTPException(422, "The original recipient has no email address; use portal or physical notice evidence")
 
 
+
+def _validate_restriction_release_customer_notices(
+    *, original_delivery_ids: set[int], notified_delivery_ids: set[int],
+) -> None:
+    missing = original_delivery_ids - notified_delivery_ids
+    if missing:
+        raise HTTPException(
+            409,
+            "Before releasing a report restriction, record a customer notice for every original delivery; missing delivery IDs: "
+            + ", ".join(str(item) for item in sorted(missing)),
+        )
+
+
 def _validate_restriction_notice_acknowledgement(
     *, already_acknowledged: bool, sent_at: datetime, acknowledged_at: datetime, now: datetime,
 ) -> None:
@@ -1222,6 +1235,19 @@ async def release_calibration_report_restriction(
     _validate_report_restriction_release(
         status=item.status, created_by=item.created_by,
         approved_by=item.approved_by, actor_id=actor.id,
+    )
+    original_delivery_ids = set((await db.scalars(
+        select(LaboratoryOptocouplerReportDelivery.id).where(
+            LaboratoryOptocouplerReportDelivery.report_id == item.report_id
+        )
+    )).all())
+    notified_delivery_ids = set((await db.scalars(
+        select(EquipmentCalibrationReportRestrictionNotice.original_delivery_id).where(
+            EquipmentCalibrationReportRestrictionNotice.restriction_id == item.id
+        )
+    )).all())
+    _validate_restriction_release_customer_notices(
+        original_delivery_ids=original_delivery_ids, notified_delivery_ids=notified_delivery_ids,
     )
     item.status = "released"
     item.released_by = actor.id
