@@ -79,13 +79,13 @@ class UncertaintyCreate(BaseModel):
                     raise ValueError("Distribution input_value and divisor must be numeric")
                 if not isfinite(raw_value) or not isfinite(divisor) or divisor <= 0:
                     raise ValueError("Distribution input_value must be finite and divisor must be positive and finite")
+                expected_divisors = {"rectangular": sqrt(3), "triangular": sqrt(6), "u_shaped": sqrt(2)}
+                if distribution in expected_divisors and abs(divisor - expected_divisors[distribution]) > 1e-6:
+                    raise ValueError("Divisor does not match the selected probability distribution")
                 expected_standard = abs(raw_value) / divisor
                 conversion_tolerance = max(1e-12, expected_standard * 1e-6)
                 if abs(standard_uncertainty - expected_standard) > conversion_tolerance:
                     raise ValueError("Standard uncertainty must equal absolute input_value divided by distribution divisor")
-                expected_divisors = {"rectangular": sqrt(3), "triangular": sqrt(6), "u_shaped": sqrt(2)}
-                if distribution in expected_divisors and abs(divisor - expected_divisors[distribution]) > 1e-6:
-                    raise ValueError("Divisor does not match the selected probability distribution")
             source = str(item["source"]).strip()
             if source in components_by_source:
                 raise ValueError("Budget component source names must be unique")
