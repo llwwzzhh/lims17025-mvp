@@ -78,6 +78,23 @@ class IndependentLaboratoryOptocouplerTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             LaboratoryOptocouplerTestCreate(**self.base_payload(raw_readings=[1.0] * 101))
 
+    def test_nested_test_conditions_reject_non_finite_values(self):
+        for invalid in (
+            {"led_forward_current_ma": 10, "collector_emitter_voltage_v": 5,
+             "ambient_temperature_c": 25, "instrument": {"range": float("nan")}},
+            {"led_forward_current_ma": 10, "collector_emitter_voltage_v": 5,
+             "ambient_temperature_c": 25, "extra": [1, {"offset": float("inf")}]},
+        ):
+            with self.assertRaises(ValidationError):
+                LaboratoryOptocouplerTestCreate(**self.base_payload(test_conditions=invalid))
+
+    def test_nested_test_conditions_reject_non_json_values(self):
+        with self.assertRaises(ValidationError):
+            LaboratoryOptocouplerTestCreate(**self.base_payload(test_conditions={
+                "led_forward_current_ma": 10, "collector_emitter_voltage_v": 5,
+                "ambient_temperature_c": 25, "instrument": object(),
+            }))
+
 
 if __name__ == "__main__":
     unittest.main()
