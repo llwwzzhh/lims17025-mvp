@@ -1,4 +1,5 @@
 import unittest
+from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
 
@@ -7,6 +8,8 @@ from app.api.equipment import (
     _validate_calibration_report_action,
     _validate_report_restriction_approval,
     _validate_report_restriction_release,
+    _validate_restriction_notice_acknowledgement,
+    _validate_restriction_notice_recording,
 )
 
 
@@ -40,6 +43,45 @@ class CalibrationReportRestrictionWorkflowTests(unittest.TestCase):
                 action_type="restrict", report_is_candidate=False, already_exists=False,
             )
         self.assertEqual(not_candidate.exception.status_code, 422)
+
+    def test_customer_notice_requires_active_restriction_and_matching_original_delivery(self):
+        now = datetime.now(timezone.utc)
+        _validate_restriction_notice_recording(
+            status="active", report_matches=True, channel="email", recipient_email="qa@example.com",
+            sent_at=now - timedelta(minutes=1), now=now, expires_at=now + timedelta(days=1),
+        )
+        cases = [
+            {"status": "pending", "report_matches": True, "channel": "portal", "recipient_email": None},
+            {"status": "active", "report_matches": False, "channel": "portal", "recipient_email": None},
+            {"status": "active", "report_matches": True, "channel": "email", "recipient_email": None},
+            {"status": "active", "report_matches": True, "channel": "portal", "recipient_email": None},
+        ]
+        for case in cases:
+            with self.subTest(case=case):
+                expires = now - timedelta(seconds=1) if case["channel"] == "portal" and case["report_matches"] else now + timedelta(days=1)
+                with self.assertRaises(HTTPException):
+                    _validate_restriction_notice_recording(
+                        **case, sent_at=now + timedelta(minutes=1) if case["channel"] == "portal" and case["report_matches"] else now,
+                        now=now, expires_at=expires,
+                    )
+
+    def test_customer_acknowledgement_must_be_unique_and_after_notice(self):
+        now = datetime.now(timezone.utc)
+        sent = now - timedelta(days=1)
+        _validate_restriction_notice_acknowledgement(
+            already_acknowledged=False, sent_at=sent,
+            acknowledged_at=now - timedelta(minutes=1), now=now,
+        )
+        with self.assertRaises(HTTPException) as duplicate:
+            _validate_restriction_notice_acknowledgement(
+                already_acknowledged=True, sent_at=sent, acknowledged_at=now, now=now,
+            )
+        self.assertEqual(duplicate.exception.status_code, 409)
+        with self.assertRaises(HTTPException) as before_delivery:
+            _validate_restriction_notice_acknowledgement(
+                already_acknowledged=False, sent_at=sent, acknowledged_at=sent - timedelta(seconds=1), now=now,
+            )
+        self.assertEqual(before_delivery.exception.status_code, 422)
 
     def test_only_pending_restriction_can_be_approved(self):
         with self.assertRaises(HTTPException) as wrong_status:
