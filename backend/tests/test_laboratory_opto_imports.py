@@ -13,6 +13,7 @@ from app.api.laboratory_opto_imports import (
     _read_export_file,
     _validate_import_rows,
     _validate_template_mapping,
+    _verified_source_content,
 )
 
 
@@ -137,6 +138,18 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
             _parse_raw_readings("1.0,not-a-number")
         with self.assertRaises(ValueError):
             _parse_raw_readings("1.0,nan")
+
+    def test_original_source_download_integrity_accepts_matching_digest(self):
+        import hashlib
+        from fastapi import HTTPException
+        source = b"unit_identifier,parameter_code,measured_value,unit\\nU001,VCE,1.4,V\\n"
+        self.assertEqual(_verified_source_content(source, hashlib.sha256(source).hexdigest()), source)
+
+    def test_original_source_download_blocks_tampered_bytes(self):
+        from fastapi import HTTPException
+        with self.assertRaises(HTTPException) as ctx:
+            _verified_source_content(b"tampered", "0" * 64)
+        self.assertEqual(ctx.exception.status_code, 409)
 
     def test_unsupported_extension_is_rejected(self):
         from fastapi import HTTPException
