@@ -282,6 +282,11 @@ def _locked_report_query(report_id: int):
     ).with_for_update()
 
 
+def _locked_report_snapshot_source_query(model: Any, source_id: int):
+    """Lock mutable provenance rows while a report snapshot is assembled."""
+    return select(model).where(model.id == source_id).with_for_update()
+
+
 async def _locked_report_or_404(db: AsyncSession, report_id: int) -> LaboratoryOptocouplerReport:
     item = await db.scalar(_locked_report_query(report_id))
     if item is None:
@@ -527,7 +532,7 @@ async def create_report(
     contract = await db.scalar(select(Contract).where(
         Contract.id == sample.contract_id
     ).with_for_update())
-    customer = await db.scalar(select(Customer).where(Customer.id == sample.customer_id).with_for_update())
+    customer = await db.scalar(_locked_report_snapshot_source_query(Customer, sample.customer_id))
     if contract is None or customer is None or contract.customer_id != customer.id or contract.review_status != "accepted":
         raise HTTPException(409, "An accepted customer contract is required before report preparation")
 
@@ -543,7 +548,7 @@ async def create_report(
     revisions = {row.specification_revision for row in records}
     if len(product_ids) != 1 or len(revisions) != 1:
         raise HTTPException(409, "A report can only contain records for one product and one specification revision")
-    product = await db.scalar(select(ICProduct).where(ICProduct.id == records[0].product_id).with_for_update())
+    product = await db.scalar(_locked_report_snapshot_source_query(ICProduct, records[0].product_id))
     if product is None:
         raise HTTPException(409, "The product referenced by test records no longer exists")
     if await db.scalar(select(LaboratoryOptocouplerReport.id).where(
@@ -553,9 +558,9 @@ async def create_report(
 
     observations = []
     for row in records:
-        method = await db.scalar(select(ControlledDocument).where(ControlledDocument.id == row.method_document_id).with_for_update())
-        equipment = await db.scalar(select(Equipment).where(Equipment.id == row.equipment_id).with_for_update())
-        import_batch = await db.scalar(select(LaboratoryOptocouplerImportBatch).where(LaboratoryOptocouplerImportBatch.id == row.import_batch_id).with_for_update()) if row.import_batch_id else None
+        method = await db.scalar(_locked_report_snapshot_source_query(ControlledDocument, row.method_document_id))
+        equipment = await db.scalar(_locked_report_snapshot_source_query(Equipment, row.equipment_id))
+        import_batch = await db.scalar(_locked_report_snapshot_source_query(LaboratoryOptocouplerImportBatch, row.import_batch_id)) if row.import_batch_id else None
         retest_link = await db.scalar(select(LaboratoryOptocouplerRetest).where(LaboratoryOptocouplerRetest.retest_test_record_id == row.id).with_for_update())
         _validate_report_record_provenance(
             record=row, sample_id=sample.id, product_id=product.id,
