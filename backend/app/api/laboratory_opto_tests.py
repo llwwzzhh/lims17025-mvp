@@ -35,6 +35,17 @@ def _normalize_trend_window(since: datetime | None, until: datetime | None) -> t
     return start, end
 
 
+def _validate_specimen_quantity(received_quantity: int, required_quantity: int) -> None:
+    """Ensure the independently received sample can satisfy the approved method/specimen plan."""
+    if required_quantity < 0:
+        raise HTTPException(409, "Approved specification contains an invalid required sample quantity")
+    if received_quantity < required_quantity:
+        raise HTTPException(
+            409,
+            f"Received sample quantity ({received_quantity}) is below the approved specification requirement ({required_quantity})",
+        )
+
+
 def _authorization_test_type(parameter_code: str, requested_test_type: str | None = None) -> str:
     """Resolve the competence scope for this observation; explicit workflow scope wins."""
     allowed = {"final", "reliability", "fa", "electrical", "package", "other"}
@@ -237,13 +248,7 @@ async def create_laboratory_optocoupler_test(
     ))
     if spec is None or spec.status != "approved":
         raise HTTPException(409, "An approved product specification revision is required")
-    if spec.required_sample_quantity < 0:
-        raise HTTPException(409, "Approved specification contains an invalid required sample quantity")
-    if spec.required_sample_quantity and sample.quantity < spec.required_sample_quantity:
-        raise HTTPException(
-            409,
-            f"Received sample quantity ({sample.quantity}) is below the approved specification requirement ({spec.required_sample_quantity})",
-        )
+    _validate_specimen_quantity(sample.quantity, spec.required_sample_quantity)
     limit = spec.acceptance_limits.get(payload.parameter_code)
     if not isinstance(limit, dict) or not isinstance(limit.get("unit"), str):
         raise HTTPException(422, "No structured approved acceptance limit exists for this parameter")
