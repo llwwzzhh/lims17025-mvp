@@ -2276,21 +2276,27 @@ function FailureAnalysisWorkspace({token,nonconformities,canManage,initialNcId,u
   const [form,setForm]=useState({analysis_method:'electrical_characterization',failure_mode:'',observed_evidence:'',root_cause_hypothesis:'',hypothesis_verification:'',conclusion:'',evidence_ids:[] as number[]});
   const [reviewNotes,setReviewNotes]=useState<Record<number,string>>({});
   const [reviewDecision,setReviewDecision]=useState<Record<number,string>>({});
+  const [capaActions,setCapaActions]=useState<CAPAActionRow[]>([]);
+  const [selectedCapaId,setSelectedCapaId]=useState('');
+  const [capaLinkNote,setCapaLinkNote]=useState('');
   const selected=nonconformities.find(x=>String(x.id)===ncId);
   const eligible=nonconformities.filter(x=>x.optocoupler_test_record_id||x.laboratory_optocoupler_test_record_id||x.laboratory_reliability_observation_id);
   async function load(){
     if(!ncId){setEvents([]);setEvidence([]);return;}
-    const [ev,files]=await Promise.all([
+    const [ev,files,actions]=await Promise.all([
       api<FailureAnalysisEvent[]>('/api/nonconformities/'+ncId+'/events',token),
       api<FailureEvidenceOption[]>('/api/nonconformities/'+ncId+'/evidence',token),
+      api<CAPAActionRow[]>('/api/nonconformities/'+ncId+'/capa-actions',token),
     ]);
-    setEvents(ev);setEvidence(files);
+    setEvents(ev);setEvidence(files);setCapaActions(actions);
+    if(!selectedCapaId&&actions.length)setSelectedCapaId(String(actions.find(x=>['proposed','approved','implemented'].includes(x.status))?.id??''));
   }
   useEffect(()=>{if(initialNcId)setNcId(initialNcId)},[initialNcId]);
-  useEffect(()=>{let live=true;if(!ncId){setEvents([]);setEvidence([]);return()=>{live=false}}Promise.all([
+  useEffect(()=>{let live=true;if(!ncId){setEvents([]);setEvidence([]);setCapaActions([]);setSelectedCapaId('');return()=>{live=false}}Promise.all([
     api<FailureAnalysisEvent[]>('/api/nonconformities/'+ncId+'/events',token),
     api<FailureEvidenceOption[]>('/api/nonconformities/'+ncId+'/evidence',token),
-  ]).then(([ev,files])=>{if(live){setEvents(ev);setEvidence(files)}}).catch(e=>{if(live)setError(e instanceof Error?e.message:'FA 记录加载失败')});return()=>{live=false}},[token,ncId]);
+    api<CAPAActionRow[]>('/api/nonconformities/'+ncId+'/capa-actions',token),
+  ]).then(([ev,files,actions])=>{if(live){setEvents(ev);setEvidence(files);setCapaActions(actions);setSelectedCapaId(String(actions.find(x=>['proposed','approved','implemented'].includes(x.status))?.id??''))}}).catch(e=>{if(live)setError(e instanceof Error?e.message:'FA 记录加载失败')});return()=>{live=false}},[token,ncId]);
   const submissions=events.filter(x=>x.event_type==='structured_failure_analysis_submitted');
   const reviews=events.filter(x=>x.event_type==='structured_failure_analysis_reviewed');
   async function submit(e:React.FormEvent){
@@ -2300,6 +2306,15 @@ function FailureAnalysisWorkspace({token,nonconformities,canManage,initialNcId,u
       setForm({analysis_method:'electrical_characterization',failure_mode:'',observed_evidence:'',root_cause_hypothesis:'',hypothesis_verification:'',conclusion:'',evidence_ids:[]});
       await load();setError('结构化 FA 分析记录已追加，历史记录未覆盖。');
     }catch(e){setError(e instanceof Error?e.message:'提交 FA 分析失败')}finally{setBusy(false)}
+  }
+  async function linkLatestAnalysisToCapa(){
+    const latest=submissions[submissions.length-1];
+    if(!latest||!selectedCapaId||capaLinkNote.trim().length<10){setError('请选择有效 CAPA，并填写至少10字的关联说明');return}
+    const accepted=reviews.some(r=>Number(r.details?.source_event_id)===latest.id&&r.details?.decision==='accepted');
+    if(!accepted){setError('最新 FA 分析尚未获得独立接受，不能关联 CAPA');return}
+    setBusy(true);setError('');
+    try{await api('/api/capa-actions/'+selectedCapaId+'/failure-analysis-links',token,{method:'POST',body:JSON.stringify({source_event_id:latest.id,note:capaLinkNote.trim()})});setCapaLinkNote('');await load();setError('已将最新且审核接受的 FA 结论关联到 CAPA 时间线。')}
+    catch(e){setError(e instanceof Error?e.message:'FA 与 CAPA 关联失败')}finally{setBusy(false)}
   }
   async function review(eventId:number){
     const notes=reviewNotes[eventId]??'';const decision=reviewDecision[eventId]??'accepted';
@@ -2347,5 +2362,15 @@ function FailureAnalysisWorkspace({token,nonconformities,canManage,initialNcId,u
       </section>
     })}
     {!submissions.length&&<p className="muted">该不符合项尚无结构化失效分析记录。</p>}
+    {submissions.length>0&&<section className="panel">
+      <h3>关联已接受的 FA 结论到 CAPA</h3>
+      <p className="muted">仅允许关联最新一份且已由独立审核人接受的结构化分析；关联记录写入不符合项追加时间线。</p>
+      <div className="form-grid">
+        <label>CAPA 措施<select value={selectedCapaId} onChange={e=>setSelectedCapaId(e.target.value)}><option value="">请选择有效 CAPA</option>{capaActions.filter(x=>['proposed','approved','implemented'].includes(x.status)).map(x=><option key={x.id} value={x.id}>#{x.id} · {x.description.slice(0,70)} · {x.status}</option>)}</select></label>
+        <label className="wide">关联说明<input value={capaLinkNote} onChange={e=>setCapaLinkNote(e.target.value)} placeholder="说明该 FA 结论如何支持 CAPA 根因调查（至少10字）"/></label>
+        <div className="wide"><button className="primary" disabled={busy||!canManage||!selectedCapaId||!submissions.length||!reviews.some(r=>Number(r.details?.source_event_id)===submissions[submissions.length-1].id&&r.details?.decision==='accepted')} onClick={()=>void linkLatestAnalysisToCapa()}>关联最新已接受 FA 结论</button></div>
+      </div>
+      <DataTable columns={['关联时间','CAPA','FA 记录','失效模式','关联说明','操作人']} rows={events.filter(x=>x.event_type==='capa_failure_analysis_linked').map(x=>[new Date(x.created_at).toLocaleString(),String(x.details.action_id??''),String(x.details.source_event_id??''),String(x.details.failure_mode??''),String(x.details.note??''),String(x.actor_id)])} empty="尚无 FA 与 CAPA 关联记录"/>
+    </section>}
   </article>;
 }
