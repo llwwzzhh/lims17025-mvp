@@ -13,6 +13,7 @@ from app.api.equipment import (
     _validate_calibration_impact_nc_link,
     _validate_calibration_report_action,
     _validate_replacement_report,
+    _validate_report_action_customer_closure,
 )
 
 
@@ -89,6 +90,34 @@ class EquipmentCalibrationImpactQueryTests(unittest.TestCase):
             _validate_calibration_report_action(assessment_status="reviewed", disposition="report_revision", action_type="revise", report_is_candidate=False, already_exists=False)
         self.assertEqual(not_candidate.exception.status_code, 422)
         _validate_calibration_report_action(assessment_status="reviewed", disposition="report_revision", action_type="revise", report_is_candidate=True, already_exists=False)
+
+    def test_report_revision_cannot_close_before_customer_delivery_and_notice(self):
+        with self.assertRaises(HTTPException) as missing_delivery:
+            _validate_report_action_customer_closure(
+                action_type="revise", original_delivery_count=2,
+                replacement_delivery_count=1, customer_notice_count=1,
+            )
+        self.assertEqual(missing_delivery.exception.status_code, 409)
+        with self.assertRaises(HTTPException) as missing_notice:
+            _validate_report_action_customer_closure(
+                action_type="revise", original_delivery_count=2,
+                replacement_delivery_count=2, customer_notice_count=1,
+            )
+        self.assertEqual(missing_notice.exception.status_code, 409)
+        _validate_report_action_customer_closure(
+            action_type="revise", original_delivery_count=2,
+            replacement_delivery_count=2, customer_notice_count=2,
+        )
+
+    def test_withdraw_restrict_and_retest_cannot_be_closed_as_generic_evidence(self):
+        for action_type in ("withdraw", "restrict", "retest", "no_action"):
+            with self.subTest(action_type=action_type):
+                with self.assertRaises(HTTPException) as blocked:
+                    _validate_report_action_customer_closure(
+                        action_type=action_type, original_delivery_count=0,
+                        replacement_delivery_count=0, customer_notice_count=0,
+                    )
+                self.assertEqual(blocked.exception.status_code, 409)
 
     def test_replacement_report_must_supersede_same_sample_and_be_approved(self):
         original = SimpleNamespace(id=10, sample_id=7)
