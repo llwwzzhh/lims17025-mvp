@@ -526,7 +526,7 @@ async def start_laboratory_reliability_study(
     actor: Annotated[User, Depends(require_permission("laboratory.reliability.execute"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    study = await db.get(LaboratoryReliabilityStudy, study_id)
+    study = await db.scalar(select(LaboratoryReliabilityStudy).where(LaboratoryReliabilityStudy.id == study_id).with_for_update())
     if study is None or study.status != "planned":
         raise HTTPException(409, "只有计划状态的可靠性试验可以启动")
     await _validate_study_context(db, study, actor)
@@ -695,7 +695,7 @@ async def add_laboratory_reliability_observation(
     actor: Annotated[User, Depends(require_permission("laboratory.reliability.execute"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    study = await db.get(LaboratoryReliabilityStudy, study_id)
+    study = await db.scalar(select(LaboratoryReliabilityStudy).where(LaboratoryReliabilityStudy.id == study_id).with_for_update())
     if study is None or study.status != "in_progress":
         raise HTTPException(409, "只有进行中的可靠性试验可以记录观察结果")
     await _validate_study_context(db, study, actor)
