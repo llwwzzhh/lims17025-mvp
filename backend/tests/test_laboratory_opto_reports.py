@@ -36,7 +36,20 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
             id=21, status="committed", sample_id=4, product_id=8,
             equipment_id=12, method_document_id=15, method_version="B",
             specification_revision="C", raw_file_data=raw_file, sha256=digest,
+            parsed_rows=[{
+                "source_row": 7, "valid": True, "unit_identifier": "U1",
+                "parameter_code": "CTR", "measured_value": 125.0, "unit": "%",
+                "raw_readings": [124.8, 125.1], "test_conditions": {"ambient_temperature_c": 25},
+                "source_verdict": "pass", "measurement_time_basis": "source_export",
+            }],
         )
+        record.unit_identifier = "U1"
+        record.parameter_code = "CTR"
+        record.measured_value = 125.0
+        record.unit = "%"
+        record.raw_readings = [124.8, 125.1]
+        record.test_conditions = {"ambient_temperature_c": 25}
+        record.source_verdict = "pass"
         _validate_report_record_provenance(
             record=record, sample_id=4, product_id=8,
             method=SimpleNamespace(id=15), equipment=SimpleNamespace(id=12), import_batch=batch,
@@ -49,6 +62,14 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
             )
         self.assertEqual(ctx.exception.status_code, 409)
         batch.product_id = 8
+        batch.parsed_rows[0]["measured_value"] = 126.0
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_report_record_provenance(
+                record=record, sample_id=4, product_id=8,
+                method=SimpleNamespace(id=15), equipment=SimpleNamespace(id=12), import_batch=batch,
+            )
+        self.assertEqual(ctx.exception.status_code, 409)
+        batch.parsed_rows[0]["measured_value"] = 125.0
         batch.raw_file_data = b"tampered export"
         with self.assertRaises(HTTPException) as ctx:
             _validate_report_record_provenance(
