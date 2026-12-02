@@ -2,6 +2,7 @@
 
 from datetime import datetime, timezone, timedelta
 import hashlib
+import json
 import os
 import uuid
 from pathlib import Path
@@ -16,7 +17,7 @@ from app.core.audit import write_audit
 from app.core.config import settings
 from app.core.security import require_permission
 from app.db import get_db
-from app.models.core import ControlledDocument, Sample, TestTask, TestTemplate
+from app.models.core import Contract, ControlledDocument, Customer, Equipment, EquipmentCalibration, EquipmentCheck, EquipmentMaintenance, Sample, TestTask, TestTemplate
 from app.api.personnel import require_current_authorization
 from app.models.identity import AuditLog, Role, User
 from app.models.quality import CAPAAction, DataCorrection, Nonconformity, NonconformityEvent, NonconformityEvidence, CAPADueDateExtension, CAPAEvidenceLink, CAPAReminder, RawDataRecord, Report, SystemValidationRecord, WorkflowReview
@@ -53,6 +54,116 @@ def _locked_quality_method_query(document_id: int):
     return select(ControlledDocument).where(
         ControlledDocument.id == document_id
     ).with_for_update()
+
+
+def _locked_report_source_query(model: Any, source_id: int):
+    return select(model).where(model.id == source_id).with_for_update()
+
+
+def _snapshot_time(value: datetime | None) -> str | None:
+    return value.isoformat() if value is not None else None
+
+
+def _build_report_source_snapshot(
+    *,
+    generated_at: datetime,
+    task: Any,
+    sample: Any,
+    contract: Any,
+    customer: Any,
+    template: Any,
+    method: Any,
+    equipment: Any,
+    calibrations: list[Any],
+    checks: list[Any],
+    maintenances: list[Any],
+    raw_records: list[Any],
+    reviews: list[Any],
+) -> dict[str, Any]:
+    def calibration_view(row: Any) -> dict[str, Any]:
+        return {
+            "certificate_number": row.certificate_number,
+            "calibrated_at": _snapshot_time(row.calibrated_at),
+            "valid_until": _snapshot_time(row.valid_until),
+            "result": row.result,
+            "certificate_reference": row.certificate_reference,
+            "recorded_by": row.recorded_by,
+        }
+
+    def check_view(row: Any) -> dict[str, Any]:
+        return {
+            "check_type": row.check_type,
+            "checked_at": _snapshot_time(row.checked_at),
+            "result": row.result,
+            "observations": row.observations,
+            "performed_by": row.performed_by,
+            "reviewed_by": row.reviewed_by,
+        }
+
+    def maintenance_view(row: Any) -> dict[str, Any]:
+        return {
+            "maintenance_type": row.maintenance_type,
+            "description": row.description,
+            "performed_at": _snapshot_time(row.performed_at),
+            "next_due_at": _snapshot_time(row.next_due_at),
+            "performed_by": row.performed_by,
+        }
+
+    return {
+        "schema_version": 1,
+        "generated_at": _snapshot_time(generated_at),
+        "task": {
+            "id": task.id, "task_code": task.task_code, "status": task.status,
+            "method_version": task.method_version, "equipment_id": task.equipment_id,
+            "assigned_to": task.assigned_to, "created_by": task.created_by,
+            "completed_at": _snapshot_time(task.completed_at),
+        },
+        "customer": {"id": customer.id, "customer_code": customer.customer_code, "name": customer.name},
+        "contract": {
+            "id": contract.id, "contract_code": contract.contract_code, "scope": contract.scope,
+            "review_status": contract.review_status, "review_notes": contract.review_notes,
+            "review_checklist": dict(contract.review_checklist or {}),
+            "reviewed_by": contract.reviewed_by, "reviewed_at": _snapshot_time(contract.reviewed_at),
+        },
+        "sample": {
+            "id": sample.id, "sample_code": sample.sample_code, "model": sample.model,
+            "manufacturer": sample.manufacturer, "lot_number": sample.lot_number,
+            "serial_number": sample.serial_number, "quantity": sample.quantity,
+            "receipt_status": sample.receipt_status, "condition_on_receipt": sample.condition_on_receipt,
+            "current_location": sample.current_location, "status": sample.status,
+            "received_at": _snapshot_time(sample.received_at),
+        },
+        "template": {
+            "id": template.id, "template_code": template.template_code, "name": template.name,
+            "test_type": template.test_type, "method_document_id": template.method_document_id,
+            "method_version": template.method_version, "parameters": dict(template.parameters or {}),
+            "acceptance_criteria": dict(template.acceptance_criteria or {}),
+        },
+        "method": None if method is None else {
+            "id": method.id, "document_code": method.document_code, "title": method.title,
+            "status": method.status, "current_version": method.current_version,
+        },
+        "equipment": None if equipment is None else {
+            "id": equipment.id, "equipment_code": equipment.equipment_code, "name": equipment.name,
+            "model": equipment.model, "serial_number": equipment.serial_number,
+            "status": equipment.status, "location": equipment.location,
+            "calibration_due_at": _snapshot_time(equipment.calibration_due_at),
+            "maintenance_due_at": _snapshot_time(equipment.maintenance_due_at),
+            "calibrations": [calibration_view(row) for row in calibrations],
+            "checks": [check_view(row) for row in checks],
+            "maintenance": [maintenance_view(row) for row in maintenances],
+        },
+        "raw_data": [{
+            "id": row.id, "record_type": row.record_type, "values": dict(row.values or {}),
+            "source_filename": row.source_filename, "source_sha256": row.source_sha256,
+            "recorded_by": row.recorded_by, "recorded_at": _snapshot_time(row.recorded_at),
+        } for row in raw_records],
+        "technical_reviews": [{
+            "id": row.id, "stage": row.stage, "decision": row.decision,
+            "comments": row.comments, "reviewer_id": row.reviewer_id,
+            "reviewed_at": _snapshot_time(row.reviewed_at),
+        } for row in reviews],
+    }
 
 
 def _locked_nonconformity_query(nc_id: int):
