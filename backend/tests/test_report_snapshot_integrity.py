@@ -13,6 +13,7 @@ from app.api.quality import (
     _locked_report_source_query,
     _locked_report_method_version_query,
     _latest_technical_review_query,
+    _require_report_source_snapshot,
     _verify_report_source_snapshot,
 )
 from app.models.core import DocumentVersion, Sample
@@ -96,6 +97,8 @@ class GenericReportSnapshotTests(unittest.TestCase):
 
     def test_legacy_reports_are_explicitly_identified_as_unverified(self):
         self.assertFalse(_verify_report_source_snapshot({"legacy_content": True}))
+        with self.assertRaises(HTTPException):
+            _require_report_source_snapshot({"legacy_content": True})
 
     def test_report_source_rows_are_locked_while_snapshot_is_created(self):
         sql = str(_locked_report_source_query(Sample, 22).compile(
