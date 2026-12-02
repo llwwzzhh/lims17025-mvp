@@ -46,7 +46,7 @@ async def list_change_impacts(_:Annotated[User,Depends(require_permission("labor
  return list((await db.scalars(q)).all())
 @router.post("/{assessment_id}/review",response_model=MethodChangeImpactView)
 async def review_change_impact(assessment_id:int,payload:MethodChangeImpactReview,actor:Annotated[User,Depends(require_permission("laboratory.methods.review"))],db:Annotated[AsyncSession,Depends(get_db)]):
- item=await db.get(MethodChangeImpactAssessment,assessment_id)
+ item=await db.get(MethodChangeImpactAssessment,assessment_id,with_for_update=True)
  if item is None:raise HTTPException(404,"Method change impact assessment not found")
  if item.status!="pending":raise HTTPException(409,"Only pending method change assessments can be reviewed")
  if actor.id==item.created_by:raise HTTPException(403,"Assessment author cannot independently approve the change impact")
