@@ -160,6 +160,22 @@ def _block_append_only_delete(mapper, connection, target) -> None:
     raise ValueError(f"{type(target).__name__} is append-only and cannot be deleted")
 
 
+def _block_capa_extension_mutation(mapper, connection, target) -> None:
+    state = inspect(target)
+    changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
+    allowed = {"status", "reviewed_by", "reviewed_at", "review_notes"}
+    status_history = state.attrs.status.history
+    if (
+        changed
+        and changed.issubset(allowed)
+        and status_history.deleted == ["pending"]
+        and len(status_history.added) == 1
+        and status_history.added[0] in {"approved", "rejected"}
+    ):
+        return
+    raise ValueError("CAPADueDateExtension permits only one pending-to-final review transition")
+
+
 class NonconformityEvent(Base):
     """Append-only timeline of nonconformity investigation and CAPA workflow events."""
     __tablename__ = "nonconformity_events"
@@ -242,6 +258,13 @@ class CAPAEvidenceLink(Base):
 
 
 # Enforce append-only semantics for critical laboratory and quality evidence at ORM flush time.
-for _append_only_model in (RawDataRecord, DataCorrection, NonconformityEvent, NonconformityEvidence):
+for _append_only_model in (
+    RawDataRecord, DataCorrection, WorkflowReview, NonconformityEvent,
+    NonconformityEvidence, CAPAEvidenceLink,
+):
     event.listen(_append_only_model, "before_update", _block_append_only_update)
     event.listen(_append_only_model, "before_delete", _block_append_only_delete)
+
+# A CAPA extension request may be reviewed exactly once; request details stay immutable.
+event.listen(CAPADueDateExtension, "before_update", _block_capa_extension_mutation)
+event.listen(CAPADueDateExtension, "before_delete", _block_append_only_delete)
