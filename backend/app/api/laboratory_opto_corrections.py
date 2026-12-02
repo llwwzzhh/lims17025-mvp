@@ -83,15 +83,28 @@ async def request_result_correction(
     actor: Annotated[User, Depends(require_permission("reports.create"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    report = await db.get(LaboratoryOptocouplerReport, payload.report_id)
-    complaint = await db.get(LaboratoryComplaint, payload.complaint_id)
-    record = await db.get(LaboratoryOptocouplerTestRecord, payload.test_record_id)
+    # Lock all business anchors so concurrent requests cannot create a correction
+    # against a report/complaint/measurement that changes during validation.
+    report = await db.scalar(select(LaboratoryOptocouplerReport).where(
+        LaboratoryOptocouplerReport.id == payload.report_id
+    ).with_for_update())
+    complaint = await db.scalar(select(LaboratoryComplaint).where(
+        LaboratoryComplaint.id == payload.complaint_id
+    ).with_for_update())
+    record = await db.scalar(select(LaboratoryOptocouplerTestRecord).where(
+        LaboratoryOptocouplerTestRecord.id == payload.test_record_id
+    ).with_for_update())
     if report is None or complaint is None or record is None:
         raise HTTPException(404, "Report, complaint or original test record not found")
     if report.status != "approved":
         raise HTTPException(409, "Corrections can only be requested for a currently approved report")
-    if complaint.laboratory_report_id != report.id or complaint.sample_id != report.sample_id:
-        raise HTTPException(422, "Complaint must refer to this report and its sample")
+    report_customer_id = (report.content or {}).get("customer", {}).get("id")
+    if (
+        complaint.laboratory_report_id != report.id
+        or complaint.sample_id != report.sample_id
+        or (report_customer_id is not None and complaint.customer_id != report_customer_id)
+    ):
+        raise HTTPException(422, "Complaint must refer to this report, customer and sample")
     if complaint.status not in {"response_approved", "response_sent", "closed"}:
         raise HTTPException(409, "Complaint investigation and independent response review must be completed first")
     delivered = await db.scalar(select(LaboratoryOptocouplerReportDelivery.id).where(
@@ -150,10 +163,14 @@ async def review_result_correction(
     actor: Annotated[User, Depends(require_permission("laboratory.complaints.review"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    item = await db.get(LaboratoryOptocouplerDataCorrection, correction_id)
+    item = await db.scalar(select(LaboratoryOptocouplerDataCorrection).where(
+        LaboratoryOptocouplerDataCorrection.id == correction_id
+    ).with_for_update())
     if item is None:
         raise HTTPException(404, "Correction request not found")
-    complaint = await db.get(LaboratoryComplaint, item.complaint_id)
+    complaint = await db.scalar(select(LaboratoryComplaint).where(
+        LaboratoryComplaint.id == item.complaint_id
+    ).with_for_update())
     if complaint is None:
         raise HTTPException(404, "Linked complaint not found")
     check_correction_review(
@@ -161,10 +178,21 @@ async def review_result_correction(
         complaint_created_by=complaint.created_by, assigned_to=complaint.assigned_to,
         response_reviewed_by=complaint.response_reviewed_by, actor_id=actor.id,
     )
-    report = await db.get(LaboratoryOptocouplerReport, item.report_id)
-    record = await db.get(LaboratoryOptocouplerTestRecord, item.test_record_id)
+    report = await db.scalar(select(LaboratoryOptocouplerReport).where(
+        LaboratoryOptocouplerReport.id == item.report_id
+    ).with_for_update())
+    record = await db.scalar(select(LaboratoryOptocouplerTestRecord).where(
+        LaboratoryOptocouplerTestRecord.id == item.test_record_id
+    ).with_for_update())
     if report is None or record is None or report.status != "approved":
         raise HTTPException(409, "The source report and original measurement must remain available and approved")
+    if complaint.laboratory_report_id != report.id or complaint.sample_id != report.sample_id:
+        raise HTTPException(409, "The linked complaint no longer matches the source report")
+    if record.sample_id != report.sample_id:
+        raise HTTPException(409, "The original measurement no longer matches the source report sample")
+    snapshot_rows = (report.content or {}).get("observations", [])
+    if not any(row.get("record_id") == record.id for row in snapshot_rows):
+        raise HTTPException(409, "The original measurement is no longer present in the immutable report snapshot")
     item.status = payload.decision
     item.reviewed_by = actor.id
     item.reviewed_at = datetime.now(timezone.utc)
