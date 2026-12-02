@@ -556,6 +556,13 @@ async def create_report(payload: ReportCreate, actor: Annotated[User, Depends(re
         select(WorkflowReview).where(WorkflowReview.task_id == task.id)
         .order_by(WorkflowReview.reviewed_at, WorkflowReview.id).with_for_update()
     )).all())
+    accepted_technical_reviews = [
+        row for row in reviews if row.stage == "technical" and row.decision == "accepted"
+    ]
+    if not accepted_technical_reviews:
+        raise HTTPException(409, "A recorded accepted technical review is required before report creation")
+    if accepted_technical_reviews[-1].reviewer_id == actor.id:
+        raise HTTPException(403, "The technical reviewer cannot create the same task's report")
     generated_at = datetime.now(timezone.utc)
     snapshot = _build_report_source_snapshot(
         generated_at=generated_at, task=task, sample=sample, contract=contract,
@@ -592,6 +599,17 @@ async def approve_report(report_id: int, actor: Annotated[User, Depends(require_
         raise HTTPException(409, "Only draft reports can be approved")
     if item.created_by == actor.id:
         raise HTTPException(403, "Report author cannot approve their own report")
+    technical_review = await db.scalar(
+        select(WorkflowReview).where(
+            WorkflowReview.task_id == item.task_id,
+            WorkflowReview.stage == "technical",
+            WorkflowReview.decision == "accepted",
+        ).order_by(WorkflowReview.reviewed_at.desc(), WorkflowReview.id.desc())
+    )
+    if technical_review is None:
+        raise HTTPException(409, "An accepted technical review is required for report approval")
+    if technical_review.reviewer_id == actor.id:
+        raise HTTPException(403, "The technical reviewer cannot approve the report they reviewed")
     snapshot_verified = _verify_report_source_snapshot(item.content or {})
     item.status = "approved"
     item.approved_by = actor.id
