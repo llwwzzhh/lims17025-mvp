@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -249,6 +249,17 @@ class SampleAliquot(Base):
 
 class SampleRetentionPlan(Base):
     __tablename__ = "sample_retention_plans"
+    __table_args__ = (
+        # NULL aliquot_id represents the whole sample; coalesce makes it a
+        # real uniqueness key instead of relying on NULL-distinct semantics.
+        Index(
+            "uq_sample_retention_plan_target_revision",
+            "sample_id",
+            func.coalesce(aliquot_id, 0),
+            "revision",
+            unique=True,
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     sample_id: Mapped[int] = mapped_column(ForeignKey("samples.id"), index=True)
@@ -268,6 +279,18 @@ class SampleRetentionPlan(Base):
 
 class SampleDisposition(Base):
     __tablename__ = "sample_dispositions"
+    __table_args__ = (
+        # Only one pending/approved disposition may exist for a whole sample
+        # or a specific aliquot. Completed/rejected history remains unlimited.
+        Index(
+            "uq_sample_disposition_open_target",
+            "sample_id",
+            func.coalesce(aliquot_id, 0),
+            unique=True,
+            sqlite_where=__import__("sqlalchemy").text("status IN ('requested', 'approved')"),
+            postgresql_where=__import__("sqlalchemy").text("status IN ('requested', 'approved')"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     sample_id: Mapped[int] = mapped_column(ForeignKey("samples.id"), index=True)
