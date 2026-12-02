@@ -1,7 +1,7 @@
 import unittest
 from pydantic import ValidationError
 from sqlalchemy.dialects import sqlite
-from app.api.laboratory_opto_tests import LaboratoryOptocouplerTestCreate, _classify_opto_failure, _normalize_trend_window, _repeated_failure_query
+from app.api.laboratory_opto_tests import LaboratoryOptocouplerTestCreate, _classify_opto_failure, _authorization_test_type, _normalize_trend_window, _repeated_failure_query
 
 
 class IndependentLaboratoryOptocouplerTests(unittest.TestCase):
@@ -111,6 +111,20 @@ class IndependentLaboratoryOptocouplerTests(unittest.TestCase):
         end = datetime(2026, 1, 1, 3, 0, tzinfo=timezone.utc)
         with self.assertRaises(HTTPException) as raised:
             _normalize_trend_window(start, end)
+        self.assertEqual(raised.exception.status_code, 422)
+
+    def test_personnel_authorization_scope_matches_laboratory_test_domain(self):
+        self.assertEqual(_authorization_test_type("CTR"), "electrical")
+        self.assertEqual(_authorization_test_type("OPERATING_TEMPERATURE"), "reliability")
+        self.assertEqual(_authorization_test_type("PACKAGE_DIMENSION"), "package")
+        self.assertEqual(_authorization_test_type("VISUAL"), "final")
+        self.assertEqual(_authorization_test_type("UNKNOWN_PARAMETER"), "other")
+        self.assertEqual(_authorization_test_type("CTR", "fa"), "fa")
+
+    def test_personnel_authorization_scope_rejects_unsupported_domain(self):
+        from fastapi import HTTPException
+        with self.assertRaises(HTTPException) as raised:
+            _authorization_test_type("CTR", "manufacturing")
         self.assertEqual(raised.exception.status_code, 422)
 
 
