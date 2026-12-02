@@ -24,23 +24,23 @@ from app.schemas_core import (
 router = APIRouter(prefix="/api", tags=["core workflow"])
 
 def _locked_contract_query(contract_id: int):
-    return _locked_contract_query(contract_id)
+    return select(Contract).where(Contract.id == contract_id).with_for_update()
 
 
 def _locked_sample_query(sample_id: int):
-    return _locked_sample_query(sample_id)
+    return select(Sample).where(Sample.id == sample_id).with_for_update()
 
 
 def _locked_task_query(task_id: int):
-    return _locked_task_query(task_id)
+    return select(TestTask).where(TestTask.id == task_id).with_for_update()
 
 
 def _locked_document_query(document_id: int):
-    return _locked_document_query(document_id)
+    return select(ControlledDocument).where(ControlledDocument.id == document_id).with_for_update()
 
 
 def _locked_equipment_query(equipment_id: int):
-    return _locked_equipment_query(equipment_id)
+    return select(Equipment).where(Equipment.id == equipment_id).with_for_update()
 
 
 
