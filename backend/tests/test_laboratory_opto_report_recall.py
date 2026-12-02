@@ -26,11 +26,20 @@ class LaboratoryOptocouplerReportRecallTests(unittest.TestCase):
                     )
                 self.assertEqual(blocked.exception.status_code, 403)
 
+    def test_recall_requires_a_recorded_customer_delivery(self):
+        with self.assertRaises(HTTPException) as blocked:
+            check_report_recall(
+                status="approved", created_by=1, technical_reviewer_id=2,
+                approver_id=3, actor_id=4, reason="Incorrect result issued",
+                has_delivery=False,
+            )
+        self.assertEqual(blocked.exception.status_code, 409)
+
     def test_recall_reason_must_be_specific(self):
         with self.assertRaises(HTTPException) as blocked:
             check_report_recall(
                 status="approved", created_by=1, technical_reviewer_id=2,
-                approver_id=3, actor_id=4, reason="bad",
+                approver_id=3, actor_id=4, reason="bad", has_delivery=True,
             )
         self.assertEqual(blocked.exception.status_code, 422)
         check_report_recall(
