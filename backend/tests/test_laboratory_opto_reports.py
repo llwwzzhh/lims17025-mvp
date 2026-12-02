@@ -3,10 +3,18 @@ import hashlib
 from fastapi import HTTPException
 from types import SimpleNamespace
 
-from app.api.laboratory_opto_reports import (build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance, _report_content_digest, _verify_report_snapshot, _verify_delivery_artifact_integrity, check_legacy_snapshot_verification, check_legacy_delivery_artifact_verification)
+from app.api.laboratory_opto_reports import (build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance, _report_content_digest, _verify_report_snapshot, _verify_delivery_artifact_integrity, _locked_report_query, check_legacy_snapshot_verification, check_legacy_delivery_artifact_verification)
 
 
 class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
+    def test_report_lifecycle_query_uses_database_row_lock(self):
+        from sqlalchemy.dialects import postgresql
+
+        statement = _locked_report_query(42)
+        sql = str(statement.compile(dialect=postgresql.dialect())).upper()
+        self.assertIn("FOR UPDATE", sql)
+        self.assertIn("LABORATORY_OPTOCOUPLER_REPORTS", sql)
+
     def test_manual_report_record_requires_method_equipment_and_consistent_source_basis(self):
         record = SimpleNamespace(
             id=31, sample_id=4, product_id=8, equipment_id=12,
