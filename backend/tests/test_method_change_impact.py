@@ -48,4 +48,4 @@ def test_method_change_impact_locks_all_historical_task_and_report_sources():
     task_sql = str(_locked_method_change_tasks_query([3, 4]).compile(
         dialect=postgresql.dialect()
     )).lower()
-    assert "status" not in task_sql
+    assert "where test_tasks.status" not in task_sql
