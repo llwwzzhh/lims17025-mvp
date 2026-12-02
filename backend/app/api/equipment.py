@@ -725,6 +725,59 @@ async def list_calibration_impact_nonconformities(
     )).all())
 
 
+@router.get("/calibration-impact-assessments/{assessment_id}/report-actions")
+async def list_calibration_impact_report_actions(
+    assessment_id: int,
+    _: Annotated[User, Depends(require_permission("equipment.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    """Return a traceable action register, including outstanding customer/report dispositions."""
+    assessment = await db.get(EquipmentCalibrationImpactAssessment, assessment_id)
+    if assessment is None:
+        raise HTTPException(404, "Calibration impact assessment not found")
+    rows = (await db.execute(
+        select(EquipmentCalibrationImpactReportAction, LaboratoryOptocouplerReport)
+        .join(
+            LaboratoryOptocouplerReport,
+            LaboratoryOptocouplerReport.id == EquipmentCalibrationImpactReportAction.report_id,
+        )
+        .where(EquipmentCalibrationImpactReportAction.assessment_id == assessment_id)
+        .order_by(
+            EquipmentCalibrationImpactReportAction.created_at,
+            EquipmentCalibrationImpactReportAction.id,
+        )
+    )).all()
+    actions = []
+    for action, report in rows:
+        actions.append({
+            "id": action.id,
+            "assessment_id": action.assessment_id,
+            "report_id": action.report_id,
+            "report_code": report.report_code,
+            "report_version": report.version,
+            "report_status": report.status,
+            "action_type": action.action_type,
+            "status": action.status,
+            "rationale": action.rationale,
+            "evidence_reference": action.evidence_reference,
+            "replacement_report_id": action.replacement_report_id,
+            "created_by": action.created_by,
+            "created_at": action.created_at,
+            "completed_by": action.completed_by,
+            "completed_at": action.completed_at,
+        })
+    return {
+        "assessment_id": assessment.id,
+        "assessment_status": assessment.status,
+        "disposition": assessment.disposition,
+        "candidate_report_count": len(assessment.affected_report_ids or []),
+        "action_count": len(actions),
+        "completed_count": sum(1 for item in actions if item["status"] == "completed"),
+        "outstanding_count": sum(1 for item in actions if item["status"] != "completed"),
+        "actions": actions,
+    }
+
+
 @router.post("/calibration-impact-assessments/{assessment_id}/report-actions", status_code=201)
 async def create_calibration_impact_report_action(
     assessment_id: int,
