@@ -130,7 +130,6 @@ class OptocouplerHistoryProtectionTests(unittest.TestCase):
             _block_opto_history_mutation,
         )
         for model in (
-            ICOptocouplerReport,
             ICOptocouplerRetest,
             LaboratoryOptocouplerReportDelivery,
             LaboratoryOptocouplerReportNotice,
@@ -142,6 +141,16 @@ class OptocouplerHistoryProtectionTests(unittest.TestCase):
                     _block_opto_history_mutation(None, None, item)
                 with self.assertRaisesRegex(ValueError, "append-only"):
                     _block_opto_history_delete(None, None, item)
+
+        from app.models.optocoupler import _guard_ic_opto_report_update
+        snapshot = ICOptocouplerReport()
+        snapshot.status = "approved"
+        _guard_ic_opto_report_update(None, None, snapshot)
+        snapshot.content = {"tampered": True}
+        with self.assertRaisesRegex(ValueError, "snapshot is immutable"):
+            _guard_ic_opto_report_update(None, None, snapshot)
+        with self.assertRaisesRegex(ValueError, "append-only"):
+            _block_opto_history_delete(None, None, ICOptocouplerReport())
 
     def test_report_history_foreign_keys_use_restrict(self):
         from app.models.optocoupler import (
