@@ -26,6 +26,8 @@ class UncertaintyCreate(BaseModel):
 
         variance_sum = 0.0
         welch_satterthwaite_denominator = 0.0
+        components_by_source = {}
+        correlated_components = False
         required = {"source", "distribution", "sensitivity_coefficient", "standard_uncertainty"}
         for item in self.budget_components:
             if not required.issubset(item):
@@ -63,7 +65,25 @@ class UncertaintyCreate(BaseModel):
                 expected_divisors = {"rectangular": sqrt(3), "triangular": sqrt(6), "u_shaped": sqrt(2)}
                 if distribution in expected_divisors and abs(divisor - expected_divisors[distribution]) > 1e-6:
                     raise ValueError("Divisor does not match the selected probability distribution")
+            source = str(item["source"]).strip()
+            if source in components_by_source:
+                raise ValueError("Budget component source names must be unique")
+            correlations = item.get("correlations", {})
+            if not isinstance(correlations, dict):
+                raise ValueError("Component correlations must be an object keyed by other component source")
+            for other_source, rho in correlations.items():
+                if str(other_source).strip() == source:
+                    raise ValueError("A component cannot be correlated with itself")
+                try:
+                    rho = float(rho)
+                except (TypeError, ValueError):
+                    raise ValueError("Correlation coefficients must be numeric")
+                if not isfinite(rho) or rho < -1 or rho > 1:
+                    raise ValueError("Correlation coefficients must be between -1 and 1")
+                if rho != 0:
+                    correlated_components = True
             contribution = coefficient * standard_uncertainty
+            components_by_source[source] = {"contribution": contribution, "correlations": correlations}
             variance_sum += contribution ** 2
             degrees_of_freedom = item.get("degrees_of_freedom")
             if degrees_of_freedom is not None:
@@ -75,6 +95,23 @@ class UncertaintyCreate(BaseModel):
                     raise ValueError("Degrees of freedom must be a positive finite number")
                 welch_satterthwaite_denominator += contribution ** 4 / degrees_of_freedom
 
+        source_names = set(components_by_source)
+        for source, component in components_by_source.items():
+            for other_source, rho in component["correlations"].items():
+                other_source = str(other_source).strip()
+                if other_source not in source_names:
+                    raise ValueError("Correlation references an unknown budget component source")
+                other_correlations = components_by_source[other_source]["correlations"]
+                reverse = other_correlations.get(source)
+                if reverse is None or abs(float(reverse) - float(rho)) > 1e-9:
+                    raise ValueError("Component correlations must be declared symmetrically with matching coefficients")
+                if source < other_source:
+                    variance_sum += 2 * float(rho) * component["contribution"] * components_by_source[other_source]["contribution"]
+        if variance_sum < -1e-12:
+            raise ValueError("Correlation matrix produces a negative combined variance")
+        variance_sum = max(0.0, variance_sum)
+        if correlated_components:
+            welch_satterthwaite_denominator = 0.0
         calculated = sqrt(variance_sum)
         tolerance = max(1e-12, calculated * 1e-6)
         if abs(self.combined_standard_uncertainty - calculated) > tolerance:
