@@ -48,7 +48,7 @@ class LaboratoryComplaintEvent(Base):
     __tablename__ = "laboratory_complaint_events"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    complaint_id: Mapped[int] = mapped_column(ForeignKey("laboratory_complaints.id", ondelete="CASCADE"), index=True)
+    complaint_id: Mapped[int] = mapped_column(ForeignKey("laboratory_complaints.id", ondelete="RESTRICT"), index=True)
     action: Mapped[str] = mapped_column(String(40))
     from_status: Mapped[str | None] = mapped_column(String(30))
     to_status: Mapped[str] = mapped_column(String(30))
@@ -68,3 +68,19 @@ class LaboratoryComplaintNonconformity(Base):
     linkage_reason: Mapped[str] = mapped_column(Text)
     linked_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     linked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+# Complaint workflow events are the permanent audit trail for each complaint cycle.
+from sqlalchemy import event
+
+
+def _block_complaint_event_mutation(mapper, connection, target):
+    raise ValueError("Laboratory complaint events are append-only and cannot be modified")
+
+
+def _block_complaint_event_delete(mapper, connection, target):
+    raise ValueError("Laboratory complaint events are append-only and cannot be deleted")
+
+
+event.listen(LaboratoryComplaintEvent, "before_update", _block_complaint_event_mutation)
+event.listen(LaboratoryComplaintEvent, "before_delete", _block_complaint_event_delete)
