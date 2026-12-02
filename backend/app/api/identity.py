@@ -3,13 +3,13 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import create_access_token, current_user, hash_password, require_permission, verify_password
 from app.db import get_db
 from app.models.identity import AuditLog, Role, User
-from app.schemas import LoginRequest, TokenView, UserCreate, UserView
+from app.schemas import LoginRequest, TokenView, UserCreate, UserView, UserUpdate, RoleView
 
 router = APIRouter(prefix="/api", tags=["identity"])
 
@@ -24,6 +24,15 @@ def user_view(user: User) -> UserView:
         roles=[role.key for role in user.roles],
         permissions=permissions,
     )
+
+
+def _validate_user_admin_change(*, target_user_id: int, actor_user_id: int, current_is_active: bool, next_is_active: bool | None, current_is_admin: bool, next_is_admin: bool, active_admin_count: int) -> None:
+    if target_user_id == actor_user_id and next_is_active is False:
+        raise HTTPException(409, "Administrators cannot deactivate their own account")
+    if current_is_admin and not next_is_admin and current_is_active and active_admin_count <= 1:
+        raise HTTPException(409, "The last active administrator cannot be demoted")
+    if current_is_admin and next_is_active is False and active_admin_count <= 1:
+        raise HTTPException(409, "The last active administrator cannot be deactivated")
 
 
 @router.post("/auth/token", response_model=TokenView)
@@ -69,3 +78,66 @@ async def list_users(
 ) -> list[UserView]:
     users = await db.scalars(select(User).order_by(User.id))
     return [user_view(user) for user in users]
+
+
+@router.get("/roles", response_model=list[RoleView])
+async def list_roles(
+    _: Annotated[User, Depends(require_permission("users.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> list[RoleView]:
+    roles = await db.scalars(select(Role).order_by(Role.key))
+    return [RoleView(id=role.id, key=role.key, name=role.name, permissions=role.permissions or []) for role in roles]
+
+
+@router.patch("/users/{user_id}", response_model=UserView)
+async def update_user(
+    user_id: int,
+    payload: UserUpdate,
+    actor: Annotated[User, Depends(require_permission("users.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> UserView:
+    if not payload.model_fields_set:
+        raise HTTPException(422, "At least one user field must be supplied")
+    user = await db.scalar(select(User).where(User.id == user_id).with_for_update())
+    if user is None:
+        raise HTTPException(404, "User not found")
+    old_roles = {role.key for role in user.roles}
+    new_roles = old_roles
+    if payload.role_keys is not None:
+        if len(payload.role_keys) != len(set(payload.role_keys)):
+            raise HTTPException(422, "Duplicate role keys are not allowed")
+        roles = list((await db.scalars(select(Role).where(Role.key.in_(payload.role_keys)))).all()) if payload.role_keys else []
+        if len(roles) != len(payload.role_keys):
+            raise HTTPException(422, "One or more role keys are unknown")
+        new_roles = {role.key for role in roles}
+    is_admin_before = "admin" in old_roles
+    is_admin_after = "admin" in new_roles
+    active_admin_count = await db.scalar(
+        select(func.count(func.distinct(User.id))).join(User.roles).where(User.is_active.is_(True), Role.key == "admin")
+    ) or 0
+    _validate_user_admin_change(
+        target_user_id=user.id, actor_user_id=actor.id,
+        current_is_active=user.is_active,
+        next_is_active=payload.is_active,
+        current_is_admin=is_admin_before,
+        next_is_admin=is_admin_after,
+        active_admin_count=active_admin_count,
+    )
+    if payload.full_name is not None:
+        if not payload.full_name.strip():
+            raise HTTPException(422, "Full name cannot be blank")
+        user.full_name = payload.full_name.strip()
+    if payload.is_active is not None:
+        user.is_active = payload.is_active
+    if payload.role_keys is not None:
+        user.roles = roles
+    await db.flush()
+    db.add(AuditLog(
+        actor_user_id=actor.id, action="user.update", entity_type="user", entity_id=str(user.id),
+        details={"full_name": {"before": None, "after": user.full_name} if payload.full_name is not None else None,
+            "is_active": {"before": not user.is_active if payload.is_active is not None else None, "after": user.is_active} if payload.is_active is not None else None,
+            "roles": {"before": sorted(old_roles), "after": sorted(new_roles)} if payload.role_keys is not None else None},
+    ))
+    await db.commit()
+    await db.refresh(user)
+    return user_view(user)
