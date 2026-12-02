@@ -13,6 +13,25 @@ from app.models.method_validation import MethodValidation
 from app.models.method_change_impact import MethodChangeImpactAssessment,MethodChangeImpactEvent
 from app.schemas_method_change_impact import MethodChangeImpactCreate,MethodChangeImpactReview,MethodChangeImpactView
 router=APIRouter(prefix="/api/method-change-impacts",tags=["controlled method change control"])
+
+def _locked_method_change_templates_query(document_id: int, from_version: str):
+ return select(TestTemplate).where(
+  TestTemplate.method_document_id==document_id,
+  TestTemplate.method_version==from_version,
+ ).order_by(TestTemplate.id).with_for_update()
+
+
+def _locked_method_change_tasks_query(template_ids: list[int]):
+ return select(TestTask).where(
+  TestTask.template_id.in_(template_ids)
+ ).order_by(TestTask.id).with_for_update()
+
+
+def _locked_method_change_reports_query(task_ids: list[int]):
+ return select(Report).where(
+  Report.task_id.in_(task_ids)
+ ).order_by(Report.id).with_for_update()
+
 @router.post("",response_model=MethodChangeImpactView,status_code=201)
 async def create_change_impact(payload:MethodChangeImpactCreate,actor:Annotated[User,Depends(require_permission("laboratory.methods.manage"))],db:Annotated[AsyncSession,Depends(get_db)]):
  doc=await db.scalar(select(ControlledDocument).where(ControlledDocument.id==payload.method_document_id).with_for_update())
@@ -24,14 +43,14 @@ async def create_change_impact(payload:MethodChangeImpactCreate,actor:Annotated[
  if await db.scalar(select(MethodChangeImpactAssessment.id).where(MethodChangeImpactAssessment.change_code==payload.change_code)):raise HTTPException(409,"Change code already exists")
  existing=await db.scalar(select(MethodChangeImpactAssessment.id).where(MethodChangeImpactAssessment.method_document_id==doc.id,MethodChangeImpactAssessment.from_version==payload.from_version,MethodChangeImpactAssessment.to_version==payload.to_version))
  if existing is not None:raise HTTPException(409,"An impact assessment already exists for this method version transition")
- templates=list((await db.scalars(select(TestTemplate).where(TestTemplate.method_document_id==doc.id,TestTemplate.method_version==payload.from_version).order_by(TestTemplate.id).with_for_update())).all())
+ templates=list((await db.scalars(_locked_method_change_templates_query(doc.id,payload.from_version))).all())
  template_ids=sorted(t.id for t in templates)
  tasks=[]
  if template_ids:
-  tasks=list((await db.scalars(select(TestTask).where(TestTask.template_id.in_(template_ids)).order_by(TestTask.id).with_for_update())).all())
+  tasks=list((await db.scalars(_locked_method_change_tasks_query(template_ids))).all())
  task_ids=sorted(t.id for t in tasks)
  reports=[]
- if task_ids:reports=list((await db.scalars(select(Report).where(Report.task_id.in_(task_ids)).order_by(Report.id).with_for_update())).all())
+ if task_ids:reports=list((await db.scalars(_locked_method_change_reports_query(task_ids))).all())
  item=MethodChangeImpactAssessment(change_code=payload.change_code,method_document_id=doc.id,from_version=payload.from_version,to_version=payload.to_version,change_summary=payload.change_summary,technical_change_details=payload.technical_change_details,impact_evaluation=payload.impact_evaluation,evidence_references=payload.evidence_references,affected_template_ids=template_ids,affected_task_ids=task_ids,affected_report_ids=sorted(r.id for r in reports),status="pending",created_by=actor.id)
  db.add(item);await db.flush()
  db.add(MethodChangeImpactEvent(assessment_id=item.id,event_type="impact_assessment_created",details={"document_code":doc.document_code,"from_version":payload.from_version,"to_version":payload.to_version,"affected_template_ids":template_ids,"affected_task_ids":task_ids,"affected_report_ids":sorted(r.id for r in reports)},actor_id=actor.id))
