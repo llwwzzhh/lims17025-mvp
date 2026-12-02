@@ -11,9 +11,10 @@ from sqlalchemy.dialects import postgresql
 from app.api.quality import (
     _build_report_source_snapshot,
     _locked_report_source_query,
+    _locked_report_method_version_query,
     _verify_report_source_snapshot,
 )
-from app.models.core import Sample
+from app.models.core import DocumentVersion, Sample
 
 
 class GenericReportSnapshotTests(unittest.TestCase):
@@ -101,3 +102,12 @@ class GenericReportSnapshotTests(unittest.TestCase):
         )).upper()
         self.assertIn("FOR UPDATE", sql)
         self.assertIn("SAMPLES", sql)
+
+    def test_exact_method_version_is_locked_for_report_snapshot(self):
+        sql = str(_locked_report_method_version_query(9, "M2").compile(
+            dialect=postgresql.dialect()
+        )).upper()
+        self.assertIn("FOR UPDATE", sql)
+        self.assertIn("DOCUMENT_VERSIONS", sql)
+        self.assertIn("DOCUMENT_ID", sql)
+        self.assertIn("VERSION", sql)
