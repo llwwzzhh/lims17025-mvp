@@ -2,7 +2,7 @@ import unittest
 
 from app.models.core import SampleEvent, _block_sample_event_delete, _block_sample_event_update
 from app.models.identity import AuditLog
-from app.models.quality import DataCorrection, NonconformityEvent, NonconformityEvidence, RawDataRecord, _block_append_only_delete, _block_append_only_update
+from app.models.quality import CAPADueDateExtension, CAPAEvidenceLink, DataCorrection, NonconformityEvent, NonconformityEvidence, RawDataRecord, WorkflowReview, _block_append_only_delete, _block_append_only_update, _block_capa_extension_mutation
 from app.models.identity import _block_audit_log_delete, _block_audit_log_mutation
 
 
@@ -45,6 +45,32 @@ class AppendOnlyModelGuardTests(unittest.TestCase):
             _block_sample_event_update(None, None, item)
         with self.assertRaisesRegex(ValueError, "cannot be deleted"):
             _block_sample_event_delete(None, None, item)
+
+
+    def test_workflow_review_and_capa_evidence_link_are_immutable(self):
+        for item in (WorkflowReview(), CAPAEvidenceLink()):
+            with self.subTest(model=type(item).__name__):
+                with self.assertRaisesRegex(ValueError, "append-only"):
+                    _block_append_only_update(None, None, item)
+                with self.assertRaisesRegex(ValueError, "cannot be deleted"):
+                    _block_append_only_delete(None, None, item)
+
+    def test_capa_extension_allows_only_one_pending_to_final_review(self):
+        item = CAPADueDateExtension(status="pending")
+        item.status = "approved"
+        item.reviewed_by = 9
+        item.review_notes = "Reviewed independently"
+        _block_capa_extension_mutation(None, None, item)
+
+    def test_capa_extension_request_fields_cannot_be_changed(self):
+        item = CAPADueDateExtension(status="pending")
+        item.reason = "altered request"
+        with self.assertRaisesRegex(ValueError, "only one pending-to-final"):
+            _block_capa_extension_mutation(None, None, item)
+
+    def test_capa_extension_cannot_be_deleted(self):
+        with self.assertRaisesRegex(ValueError, "cannot be deleted"):
+            _block_append_only_delete(None, None, CAPADueDateExtension())
 
 
 if __name__ == "__main__":
