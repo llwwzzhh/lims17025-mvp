@@ -336,6 +336,26 @@ def _validate_report_record_provenance(*, record, sample_id: int, product_id: in
         raise HTTPException(409, f"Import batch #{import_batch.id} source-file integrity verification failed")
     if record.measurement_time_basis not in {"source_export", "import_time_fallback"}:
         raise HTTPException(409, f"Test record #{record.id} has an invalid imported measurement-time basis")
+    source_row = next(
+        (item for item in (import_batch.parsed_rows or [])
+         if isinstance(item, dict) and item.get("source_row") == record.source_file_row),
+        None,
+    )
+    if source_row is None or not source_row.get("valid"):
+        raise HTTPException(409, f"Test record #{record.id} cannot be matched to a valid parsed source-file row")
+    expected_row_values = (
+        ("unit identifier", source_row.get("unit_identifier"), record.unit_identifier),
+        ("parameter", source_row.get("parameter_code"), record.parameter_code),
+        ("measured value", source_row.get("measured_value"), record.measured_value),
+        ("unit", source_row.get("unit"), record.unit),
+        ("raw readings", source_row.get("raw_readings") or [], record.raw_readings or []),
+        ("test conditions", source_row.get("test_conditions") or {}, record.test_conditions or {}),
+        ("source verdict", source_row.get("source_verdict"), record.source_verdict),
+        ("measurement time basis", source_row.get("measurement_time_basis"), record.measurement_time_basis),
+    )
+    for label, source_value, record_value in expected_row_values:
+        if source_value != record_value:
+            raise HTTPException(409, f"Test record #{record.id} {label} does not match its immutable import-batch row")
 
 
 @router.post("", status_code=201)
