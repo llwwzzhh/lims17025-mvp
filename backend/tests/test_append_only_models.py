@@ -1,6 +1,6 @@
 import unittest
 
-from app.models.core import SampleEvent, _block_sample_event_delete, _block_sample_event_update
+from app.models.core import DocumentVersion, SampleEvent, _block_sample_event_delete, _block_sample_event_update
 from app.models.identity import AuditLog
 from app.models.quality import CAPADueDateExtension, CAPAEvidenceLink, DataCorrection, NonconformityEvent, NonconformityEvidence, RawDataRecord, WorkflowReview, _block_append_only_delete, _block_append_only_update, _block_capa_extension_mutation
 from app.models.identity import _block_audit_log_delete, _block_audit_log_mutation
@@ -54,6 +54,14 @@ class AppendOnlyModelGuardTests(unittest.TestCase):
             _block_sample_event_update(None, None, item)
         with self.assertRaisesRegex(ValueError, "cannot be deleted"):
             _block_sample_event_delete(None, None, item)
+
+
+    def test_document_version_foreign_key_restricts_parent_deletion(self):
+        foreign_key = next(
+            fk for fk in DocumentVersion.__table__.foreign_keys
+            if fk.parent.name == "document_id"
+        )
+        self.assertEqual(foreign_key.ondelete, "RESTRICT")
 
 
     def test_sample_event_foreign_key_restricts_parent_sample_deletion(self):
