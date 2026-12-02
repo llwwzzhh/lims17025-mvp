@@ -9,9 +9,10 @@ import MethodChangeImpactWorkspace from './MethodChangeImpactWorkspace';
 import MeasurementUncertaintyWorkspace from './MeasurementUncertaintyWorkspace';
 import EnvironmentalConditionsWorkspace from './EnvironmentalConditionsWorkspace';
 import DocumentReadingWorkspace from './DocumentReadingWorkspace';
+import CalibrationImpactWorkspace from './CalibrationImpactWorkspace';
 import { api, type Contract, type Customer, type Equipment, type Nonconformity, type RawData, type Report, type Sample, type Task, type Template, type User, type SampleCustodyTransfer, type SampleCustodian, type SampleAliquot, type SamplePreparationMethod, type SampleRetentionPlan, type SampleDisposition, type LaboratoryTechnicalScope, type LaboratoryComplaint, type LaboratoryComplaintEvent, type LaboratoryOptocouplerTestRecord, type LabOptoCorrection, label } from './api';
 
-type Section = 'overview' | 'customers' | 'contracts' | 'samples' | 'tasks' | 'equipment' | 'reports' | 'quality' | 'impartiality' | 'confidentiality' | 'scope' | 'complaints' | 'sampleOptoTests' | 'reliability' | 'optocouplers' | 'personnel' | 'qualityManagement' | 'qualityObjectives' | 'laboratoryRisk' | 'methodValidation' | 'measurementUncertainty' | 'environmentalConditions' | 'documentReading' | 'methodChangeImpact';
+type Section = 'overview' | 'customers' | 'contracts' | 'samples' | 'tasks' | 'equipment' | 'reports' | 'quality' | 'impartiality' | 'confidentiality' | 'scope' | 'complaints' | 'sampleOptoTests' | 'reliability' | 'optocouplers' | 'personnel' | 'qualityManagement' | 'qualityObjectives' | 'laboratoryRisk' | 'methodValidation' | 'measurementUncertainty' | 'environmentalConditions' | 'documentReading' | 'methodChangeImpact' | 'calibrationImpact';
 type LoginResponse = { access_token: string; token_type: string };
 type NonconformityEventRow = { id: number; event_type: string; details: Record<string, unknown>; actor_id: number; created_at: string };
 type CAPAActionRow = { id:number; nonconformity_id:number; action_type:string; description:string; owner_id:number; due_at:string; status:string; proposed_by:number };
@@ -29,6 +30,7 @@ const sections: { key: Section; title: string; permission?: string }[] = [
   { key: 'samples', title: '样品', permission: 'samples.read' },
   { key: 'tasks', title: '试验任务', permission: 'tasks.read' },
   { key: 'equipment', title: '设备', permission: 'equipment.read' },
+  { key: 'calibrationImpact', title: '设备校准影响处置', permission: 'equipment.read' },
   { key: 'personnel', title: '人员能力与授权', permission: 'personnel.read' },
   { key: 'qualityManagement', title: '内部审核与管理评审', permission: 'laboratory.audit.read' },
   { key: 'qualityObjectives', title: '质量目标与 KPI', permission: 'laboratory.quality_objectives.read' },
@@ -341,6 +343,7 @@ function App() {
         {section === 'measurementUncertainty' && <MeasurementUncertaintyWorkspace token={token} canManage={can('laboratory.uncertainty.manage')} canReview={can('laboratory.uncertainty.review')} />}
         {section === 'environmentalConditions' && <EnvironmentalConditionsWorkspace token={token} canManage={can('laboratory.environment.manage')} canReview={can('laboratory.environment.review')} />}
         {section === 'documentReading' && <DocumentReadingWorkspace token={token} canManage={can('documents.manage')} />}
+        {section === 'calibrationImpact' && <CalibrationImpactWorkspace token={token} equipment={equipment} canManage={can('equipment.manage')} canApprove={can('reports.approve')} canExecute={can('laboratory.opto_tests.execute')} />}
         {section === 'equipment' && <DataTable columns={['设备编号', '设备名称', '状态', '校准到期']} rows={equipment.map(x => [x.equipment_code, x.name, label(x.status), x.calibration_due_at ? new Date(x.calibration_due_at).toLocaleDateString() : '未设置'])} empty="暂无设备" />}
         {section === 'reports' && <DataTable columns={['报告编号', '任务 ID', '版本', '状态', '创建时间']} rows={reports.map(x => [x.report_code, String(x.task_id), `v${x.version}`, label(x.status), new Date(x.created_at).toLocaleDateString()])} empty="暂无报告" />}
         {section === 'impartiality' && <ImpartialityWorkspace token={token} canManage={can('laboratory.impartiality.manage')} canReview={can('laboratory.impartiality.review')} />}
