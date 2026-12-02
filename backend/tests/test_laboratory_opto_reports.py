@@ -3,7 +3,7 @@ import hashlib
 from fastapi import HTTPException
 from types import SimpleNamespace
 
-from app.api.laboratory_opto_reports import (build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance, _report_content_digest, _verify_report_snapshot, _verify_delivery_artifact_integrity, check_legacy_snapshot_verification)
+from app.api.laboratory_opto_reports import (build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance, _report_content_digest, _verify_report_snapshot, _verify_delivery_artifact_integrity, check_legacy_snapshot_verification, check_legacy_delivery_artifact_verification)
 
 
 class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
@@ -163,6 +163,25 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as ctx:
             check_legacy_snapshot_verification(**{**args, "verification_notes":"too short"})
         self.assertEqual(ctx.exception.status_code, 422)
+
+    def test_legacy_delivery_pdf_requires_valid_pdf_and_independent_verifier(self):
+        pdf = b"%PDF-1.7\\narchived customer copy\\n%%EOF"
+        args = dict(delivery_report_id=7, report_id=7, delivered_by=20, report_created_by=21,
+            technical_reviewer_id=22, approved_by=23, actor_id=24, content_type="application/pdf",
+            filename="issued.pdf", pdf_content=pdf, evidence_reference="EMAIL-ARCHIVE-2025-09",
+            verification_notes="Compared archived issued PDF against original email and controlled report evidence.")
+        self.assertEqual(check_legacy_delivery_artifact_verification(**args), hashlib.sha256(pdf).hexdigest())
+        for actor in (20, 21, 22, 23):
+            with self.subTest(actor=actor):
+                with self.assertRaises(HTTPException) as ctx:
+                    check_legacy_delivery_artifact_verification(**{**args, "actor_id": actor})
+                self.assertEqual(ctx.exception.status_code, 403)
+        for changes, expected in (({"pdf_content": b"not a PDF"}, 422), ({"content_type": "text/plain"}, 415),
+            ({"delivery_report_id": 8}, 422), ({"pdf_content": b"%PDF-1.7"}, 422)):
+            with self.subTest(changes=changes):
+                with self.assertRaises(HTTPException) as ctx:
+                    check_legacy_delivery_artifact_verification(**{**args, **changes})
+                self.assertEqual(ctx.exception.status_code, expected)
 
     def test_retained_delivery_pdf_must_match_report_snapshot_and_file_digest(self):
         report = SimpleNamespace(id=17, content={"observations": [{"measured_value": 12.5}]})
