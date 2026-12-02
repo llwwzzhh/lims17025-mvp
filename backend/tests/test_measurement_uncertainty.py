@@ -60,3 +60,24 @@ def test_negative_standard_uncertainty_is_rejected():
 
 def test_review_requires_independent_review_conclusion_text():
     UncertaintyReview(status="approved", conclusion="Budget and calculation were independently reviewed against the stated method.")
+
+
+def test_effective_degrees_of_freedom_uses_welch_satterthwaite():
+    payload = valid_payload()
+    payload["budget_components"][0]["degrees_of_freedom"] = 50
+    payload["budget_components"][1]["degrees_of_freedom"] = 20
+    assessment = UncertaintyCreate(**payload)
+    expected = 3.0 ** 4 / ((2.0 ** 4 / 50.0) + ((2.23606797749979) ** 4 / 20.0))
+    assert assessment.effective_degrees_of_freedom == pytest.approx(expected)
+
+
+def test_effective_degrees_of_freedom_is_none_when_no_finite_component_degrees_are_given():
+    assessment = UncertaintyCreate(**valid_payload())
+    assert assessment.effective_degrees_of_freedom is None
+
+
+def test_nonpositive_degrees_of_freedom_is_rejected():
+    payload = valid_payload()
+    payload["budget_components"][0]["degrees_of_freedom"] = 0
+    with pytest.raises(ValidationError, match="Degrees of freedom"):
+        UncertaintyCreate(**payload)
