@@ -140,24 +140,34 @@ def _verify_report_snapshot(report: LaboratoryOptocouplerReport) -> str:
     return actual
 
 
+def _verify_delivery_artifact_integrity(
+    artifact: LaboratoryOptocouplerReportArtifact,
+    report: LaboratoryOptocouplerReport,
+) -> LaboratoryOptocouplerReportArtifact:
+    snapshot_digest = _verify_report_snapshot(report)
+    actual_pdf_digest = hashlib.sha256(artifact.pdf_content).hexdigest()
+    if (
+        artifact.report_id != report.id
+        or not hmac.compare_digest(artifact.snapshot_sha256, snapshot_digest)
+        or not hmac.compare_digest(artifact.pdf_sha256, actual_pdf_digest)
+    ):
+        raise HTTPException(409, "The retained delivery PDF failed snapshot or file-integrity verification")
+    return artifact
+
+
 async def _verified_delivery_artifact(
     db: AsyncSession,
     delivery: LaboratoryOptocouplerReportDelivery,
     report: LaboratoryOptocouplerReport,
 ) -> LaboratoryOptocouplerReportArtifact:
+    if delivery.report_id != report.id:
+        raise HTTPException(422, "The delivery does not belong to the referenced report")
     artifact = await db.scalar(select(LaboratoryOptocouplerReportArtifact).where(
         LaboratoryOptocouplerReportArtifact.delivery_id == delivery.id
     ).with_for_update())
     if artifact is None:
         raise HTTPException(409, "The historical delivery has no retained original PDF artifact")
-    snapshot_digest = _verify_report_snapshot(report)
-    actual_pdf_digest = hashlib.sha256(artifact.pdf_content).hexdigest()
-    if (
-        not hmac.compare_digest(artifact.snapshot_sha256, snapshot_digest)
-        or not hmac.compare_digest(artifact.pdf_sha256, actual_pdf_digest)
-    ):
-        raise HTTPException(409, "The retained delivery PDF failed snapshot or file-integrity verification")
-    return artifact
+    return _verify_delivery_artifact_integrity(artifact, report)
 
 
 def check_technical_review(*, status: str, created_by: int, actor_id: int) -> None:
