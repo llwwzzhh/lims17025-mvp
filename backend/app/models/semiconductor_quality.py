@@ -38,7 +38,7 @@ class ICReliabilityObservation(Base):
     __tablename__ = "ic_reliability_observations"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    study_id: Mapped[int] = mapped_column(ForeignKey("ic_reliability_studies.id", ondelete="CASCADE"), index=True)
+    study_id: Mapped[int] = mapped_column(ForeignKey("ic_reliability_studies.id", ondelete="RESTRICT"), index=True)
     observation_time_hours: Mapped[float] = mapped_column(Float)
     unit_identifier: Mapped[str] = mapped_column(String(120), index=True)
     result: Mapped[str] = mapped_column(String(20), index=True)
@@ -157,7 +157,7 @@ class ICFailureAnalysisEvidence(Base):
     __tablename__ = "ic_failure_analysis_evidence"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    case_id: Mapped[int] = mapped_column(ForeignKey("ic_failure_analysis_cases.id", ondelete="CASCADE"), index=True)
+    case_id: Mapped[int] = mapped_column(ForeignKey("ic_failure_analysis_cases.id", ondelete="RESTRICT"), index=True)
     document_version_id: Mapped[int | None] = mapped_column(ForeignKey("document_versions.id"), index=True)
     raw_data_record_id: Mapped[int | None] = mapped_column(ForeignKey("raw_data_records.id"), index=True)
     reliability_observation_id: Mapped[int | None] = mapped_column(ForeignKey("ic_reliability_observations.id"), index=True)
