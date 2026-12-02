@@ -301,7 +301,6 @@ async def export_approved_report_pdf(
         headers={"Content-Disposition": f'attachment; filename="{item.report_code}-v{item.version}.pdf"'},
     )
 
-@router.post("", status_code=201)
 def _validate_report_record_provenance(*, record, sample_id: int, product_id: int, method, equipment, import_batch) -> None:
     """Reject report observations whose source links are absent or inconsistent."""
     if record.sample_id != sample_id or record.product_id != product_id:
@@ -339,6 +338,7 @@ def _validate_report_record_provenance(*, record, sample_id: int, product_id: in
         raise HTTPException(409, f"Test record #{record.id} has an invalid imported measurement-time basis")
 
 
+@router.post("", status_code=201)
 async def create_report(
     payload: ReportCreate,
     actor: Annotated[User, Depends(require_permission("reports.create"))],
