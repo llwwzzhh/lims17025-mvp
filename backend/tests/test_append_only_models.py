@@ -39,6 +39,15 @@ class AppendOnlyModelGuardTests(unittest.TestCase):
             _block_audit_log_delete(None, None, item)
 
 
+
+    def test_audit_log_actor_foreign_key_restricts_user_deletion(self):
+        foreign_key = next(
+            fk for fk in AuditLog.__table__.foreign_keys
+            if fk.parent.name == "actor_user_id"
+        )
+        self.assertEqual(foreign_key.ondelete, "RESTRICT")
+
+
     def test_sample_timeline_events_cannot_be_updated_or_deleted(self):
         item = SampleEvent()
         with self.assertRaisesRegex(ValueError, "append-only"):
