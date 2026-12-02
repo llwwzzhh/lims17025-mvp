@@ -9,6 +9,7 @@ from app.api.equipment import (
     _validate_report_restriction_approval,
     _validate_report_restriction_release,
     _validate_restriction_notice_acknowledgement,
+    _validate_restriction_release_customer_notices,
     _validate_restriction_notice_recording,
 )
 
@@ -67,6 +68,16 @@ class CalibrationReportRestrictionWorkflowTests(unittest.TestCase):
                 with self.assertRaises(HTTPException) as error:
                     _validate_restriction_notice_recording(**args)
                 self.assertEqual(error.exception.status_code, expected_status)
+
+    def test_restriction_cannot_be_released_before_notifying_every_original_recipient(self):
+        _validate_restriction_release_customer_notices(
+            original_delivery_ids={10, 11}, notified_delivery_ids={10, 11, 11},
+        )
+        with self.assertRaises(HTTPException) as missing:
+            _validate_restriction_release_customer_notices(
+                original_delivery_ids={10, 11}, notified_delivery_ids={10},
+            )
+        self.assertEqual(missing.exception.status_code, 409)
 
     def test_customer_acknowledgement_must_be_unique_and_after_notice(self):
         now = datetime.now(timezone.utc)
