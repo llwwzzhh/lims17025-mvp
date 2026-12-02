@@ -856,7 +856,7 @@ async def create_failure_case(payload: FailureCaseCreate, actor: Annotated[User,
 
 @router.patch("/failure-cases/{case_id}")
 async def update_failure_case(case_id: int, payload: FailureCaseUpdate, actor: Annotated[User, Depends(require_permission("ic.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    item = await db.get(ICFailureAnalysisCase, case_id)
+    item = await db.scalar(select(ICFailureAnalysisCase).where(ICFailureAnalysisCase.id == case_id).with_for_update())
     if item is None:
         raise HTTPException(404, "Failure case not found")
     if item.status == "closed":
@@ -874,7 +874,7 @@ async def update_failure_case(case_id: int, payload: FailureCaseUpdate, actor: A
 
 @router.post("/failure-cases/{case_id}/close")
 async def close_failure_case(case_id: int, actor: Annotated[User, Depends(require_permission("ic.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    item = await db.get(ICFailureAnalysisCase, case_id)
+    item = await db.scalar(select(ICFailureAnalysisCase).where(ICFailureAnalysisCase.id == case_id).with_for_update())
     if item is None:
         raise HTTPException(404, "Failure case not found")
     linked_count = await db.scalar(select(func.count(ICFailureAnalysisEvidence.id)).where(ICFailureAnalysisEvidence.case_id == item.id))
@@ -927,7 +927,7 @@ class FailureCaseEvidenceCreate(BaseModel):
 
 @router.post("/failure-cases/{case_id}/evidence", status_code=201)
 async def link_failure_case_evidence(case_id: int, payload: FailureCaseEvidenceCreate, actor: Annotated[User, Depends(require_permission("ic.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    case = await db.get(ICFailureAnalysisCase, case_id)
+    case = await db.scalar(select(ICFailureAnalysisCase).where(ICFailureAnalysisCase.id == case_id).with_for_update())
     if case is None:
         raise HTTPException(404, "Failure case not found")
     if case.status == "closed":
@@ -1026,7 +1026,7 @@ async def upload_failure_case_attachment(
     actor: User = Depends(require_permission("ic.manage")),
     db: AsyncSession = Depends(get_db),
 ):
-    case = await db.get(ICFailureAnalysisCase, case_id)
+    case = await db.scalar(select(ICFailureAnalysisCase).where(ICFailureAnalysisCase.id == case_id).with_for_update())
     if case is None:
         raise HTTPException(404, "Failure case not found")
     if case.status == "closed":
