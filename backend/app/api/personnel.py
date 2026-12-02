@@ -30,6 +30,21 @@ def _latest_competence_assessment_query(*, user_id: int, test_type: str, method_
         .with_for_update()
     )
 
+def _overlapping_active_authorization_query(*, user_id: int, test_type: str, method_code: str, valid_from: datetime, valid_until: datetime | None):
+    """Find an active authorization whose effective period overlaps the proposed period."""
+    conditions = [
+        PersonnelAuthorization.user_id == user_id,
+        PersonnelAuthorization.test_type == test_type,
+        PersonnelAuthorization.method_code == method_code,
+        PersonnelAuthorization.status == "active",
+        PersonnelAuthorization.valid_from < valid_until if valid_until is not None else True,
+        (PersonnelAuthorization.valid_until.is_(None) | (PersonnelAuthorization.valid_until > valid_from)),
+    ]
+    return select(PersonnelAuthorization).where(*conditions).order_by(
+        PersonnelAuthorization.valid_from, PersonnelAuthorization.id
+    ).with_for_update()
+
+
 async def require_current_authorization(db: AsyncSession, *, user_id: int, test_type: str, method_code: str, at: datetime | None = None) -> PersonnelAuthorization:
     """Return a matching, currently effective authorization or raise 403."""
     now = at or datetime.now(timezone.utc)
@@ -78,6 +93,18 @@ async def create_authorization(
         raise HTTPException(404, "User not found")
     if not target.is_active:
         raise HTTPException(409, "Cannot authorize an inactive user")
+    if target.id == actor.id:
+        raise HTTPException(403, "A person cannot issue their own method authorization")
+    valid_from = payload.valid_from if payload.valid_from.tzinfo else payload.valid_from.replace(tzinfo=timezone.utc)
+    valid_until = payload.valid_until
+    if valid_until is not None and valid_until.tzinfo is None:
+        valid_until = valid_until.replace(tzinfo=timezone.utc)
+    overlapping = await db.scalar(_overlapping_active_authorization_query(
+        user_id=payload.user_id, test_type=payload.test_type, method_code=payload.method_code,
+        valid_from=valid_from, valid_until=valid_until,
+    ))
+    if overlapping is not None:
+        raise HTTPException(409, "An active authorization already overlaps this person, test type, method and effective period")
     latest_assessment = await db.scalar(
         _latest_competence_assessment_query(
             user_id=payload.user_id, test_type=payload.test_type, method_code=payload.method_code
@@ -92,7 +119,6 @@ async def create_authorization(
     review_due = latest_assessment.review_due_at
     if review_due is not None and review_due.tzinfo is None:
         review_due = review_due.replace(tzinfo=timezone.utc)
-    valid_from = payload.valid_from if payload.valid_from.tzinfo else payload.valid_from.replace(tzinfo=timezone.utc)
     if assessed_at > now or assessed_at > valid_from or (review_due is not None and (review_due < now or valid_from >= review_due)):
         raise HTTPException(409, "The latest competence assessment must be current and precede the authorization effective period")
     item = PersonnelAuthorization(**payload.model_dump(), authorized_by=actor.id)
