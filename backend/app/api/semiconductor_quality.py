@@ -322,7 +322,7 @@ async def start_reliability_study(study_id: int, actor: Annotated[User, Depends(
         raise HTTPException(404, "Reliability study not found")
     if item.status != "planned":
         raise HTTPException(409, "Only planned studies can be started")
-    lot = await db.get(ICLot, item.lot_id)
+    lot = await db.scalar(select(ICLot).where(ICLot.id == item.lot_id).with_for_update())
     if lot is None or lot.status in {"hold", "released", "scrapped"}:
         raise HTTPException(409, "Reliability study cannot start for a missing, held, released or scrapped lot")
     method = await _active_method(db, item.method_document_id, item.method_version)
