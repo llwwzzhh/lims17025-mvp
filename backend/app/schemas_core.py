@@ -303,6 +303,15 @@ class SampleRetentionReleaseRequest(BaseModel):
         return value.strip() if isinstance(value, str) else value
 
 
+class SampleRetentionReleaseRejection(BaseModel):
+    reason: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def trim_release_rejection_reason(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
 class SampleRetentionReleaseApproval(BaseModel):
     evidence_reference: str = Field(min_length=1, max_length=1000)
 
