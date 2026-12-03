@@ -19,7 +19,7 @@ from app.schemas_core import (
     ContractCreate, ContractReview, ContractView, CustomerCreate, CustomerView,
     DocumentCreate, DocumentVersionCreate, DocumentVersionView, DocumentView,
     EquipmentCreate, EquipmentStatusUpdate, EquipmentView, SampleCreate,
-    SampleEventCreate, SampleEventView, SampleReceiptInspectionCreate, SampleReceiptInspectionView, SampleCustodyTransferCreate, SampleCustodyTransferDecision, SampleCustodyTransferView, SampleCustodianView, SampleAliquotCreate, SampleAliquotView, SamplePreparationMethodView, SampleRetentionPlanCreate, SampleRetentionPlanView, SampleRetentionReleaseRequest, SampleRetentionReleaseApproval, SampleDispositionCreate, SampleDispositionComplete, SampleDispositionView, SampleView, TaskCreate, TaskView,
+    SampleEventCreate, SampleEventView, SampleReceiptInspectionCreate, SampleReceiptInspectionView, SampleCustodyTransferCreate, SampleCustodyTransferDecision, SampleCustodyTransferView, SampleCustodianView, SampleAliquotCreate, SampleAliquotView, SamplePreparationMethodView, SampleRetentionPlanCreate, SampleRetentionPlanView, SampleRetentionReleaseRequest, SampleRetentionReleaseApproval, SampleRetentionReleaseRejection, SampleDispositionCreate, SampleDispositionComplete, SampleDispositionView, SampleView, TaskCreate, TaskView,
     TemplateCreate, TemplateView,
 )
 
@@ -840,6 +840,13 @@ async def request_sample_retention_release(
     return item
 
 
+def _validate_retention_release_rejection(*, status: str, created_by: int, approved_by: int | None, release_requested_by: int | None, actor_id: int) -> None:
+    if status != "release_requested":
+        raise HTTPException(409, "Only release-requested retention plans can be rejected")
+    if actor_id in {created_by, approved_by, release_requested_by}:
+        raise HTTPException(403, "Retention release rejection must be independent of plan author, original approver and release requester")
+
+
 @router.post("/samples/{sample_id}/retention-plans/{plan_id}/approve-release", response_model=SampleRetentionPlanView)
 async def approve_sample_retention_release(
     sample_id: int,
@@ -876,6 +883,39 @@ async def approve_sample_retention_release(
         db, actor_user_id=actor.id, action="sample.retention_plan.release",
         entity_type="sample_retention_plan", entity_id=str(item.id),
         details={"sample_id": sample.id, "aliquot_id": item.aliquot_id, "release_requested_by": item.release_requested_by, "release_approval_evidence": payload.evidence_reference},
+    )
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.post("/samples/{sample_id}/retention-plans/{plan_id}/reject-release", response_model=SampleRetentionPlanView)
+async def reject_sample_retention_release(
+    sample_id: int,
+    plan_id: int,
+    payload: SampleRetentionReleaseRejection,
+    actor: Annotated[User, Depends(require_permission("samples.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    sample = await db.scalar(_locked_sample_query(sample_id))
+    item = await db.scalar(select(SampleRetentionPlan).where(SampleRetentionPlan.id == plan_id).with_for_update())
+    if sample is None or item is None or item.sample_id != sample_id:
+        raise HTTPException(404, "Sample retention plan not found")
+    _validate_retention_release_rejection(
+        status=item.status, created_by=item.created_by, approved_by=item.approved_by,
+        release_requested_by=item.release_requested_by, actor_id=actor.id,
+    )
+    item.status = "active"
+    db.add(SampleEvent(
+        sample_id=sample.id, event_type="retention_release_rejected",
+        location=item.storage_location,
+        notes=f"Retention plan #{item.id} release rejected; reason={payload.reason}; prior request reason={item.release_request_reason}; request evidence={item.release_request_evidence}",
+        actor_user_id=actor.id,
+    ))
+    await write_audit(
+        db, actor_user_id=actor.id, action="sample.retention_plan.reject_release",
+        entity_type="sample_retention_plan", entity_id=str(item.id),
+        details={"sample_id": sample.id, "aliquot_id": item.aliquot_id, "release_requested_by": item.release_requested_by, "rejection_reason": payload.reason},
     )
     await db.commit()
     await db.refresh(item)
