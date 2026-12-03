@@ -2,7 +2,7 @@ import pytest
 from datetime import date, datetime, timezone, timedelta
 from fastapi import HTTPException
 
-from app.api.external_test_results import validate_external_result_hash, validate_external_result_review, classify_external_task_deadline, validate_external_result_nonconformity_task
+from app.api.external_test_results import validate_external_result_hash, validate_external_result_review, classify_external_task_deadline, validate_external_result_nonconformity_task, validate_external_report_upload
 from app.api.quality import _validate_external_report_ready
 
 
@@ -42,7 +42,7 @@ def test_outsourced_report_requires_approved_current_provider_and_accepted_exter
     _validate_external_report_ready(
         provider_id=7, provider_status="approved", evaluation_result="acceptable",
         next_review_date=date(2027, 1, 1),
-        submission_exists=True, review_decision="accepted",
+        submission_exists=True, review_decision="accepted", file_attached=True,
         today=date(2026, 12, 3),
     )
     invalid = [
@@ -74,3 +74,30 @@ def test_external_result_nonconformity_must_belong_to_same_task():
         with pytest.raises(HTTPException) as exc:
             validate_external_result_nonconformity_task(submission_task_id=12, nonconformity_task_id=task_id)
         assert exc.value.status_code == 409
+
+
+
+def test_external_report_upload_requires_matching_server_sha256_and_safe_file_type():
+    digest = "b" * 64
+    assert validate_external_report_upload(
+        file_name="supplier-report.pdf", size_bytes=1024,
+        actual_sha256=digest, expected_sha256=digest.upper(),
+    ) == "supplier-report.pdf"
+    for values, expected_status in [
+        ({"file_name": "../report.exe", "size_bytes": 12, "actual_sha256": digest, "expected_sha256": digest}, 415),
+        ({"file_name": "report.pdf", "size_bytes": 0, "actual_sha256": digest, "expected_sha256": digest}, 422),
+        ({"file_name": "report.pdf", "size_bytes": 12, "actual_sha256": "c" * 64, "expected_sha256": digest}, 409),
+    ]:
+        with pytest.raises(HTTPException) as exc:
+            validate_external_report_upload(**values)
+        assert exc.value.status_code == expected_status
+
+
+def test_outsourced_report_cannot_be_created_without_uploaded_binary():
+    with pytest.raises(HTTPException) as exc:
+        _validate_external_report_ready(
+            provider_id=7, provider_status="approved", evaluation_result="acceptable",
+            next_review_date=date(2027, 1, 1), submission_exists=True,
+            review_decision="accepted", file_attached=False, today=date(2026, 12, 4),
+        )
+    assert exc.value.status_code == 409
