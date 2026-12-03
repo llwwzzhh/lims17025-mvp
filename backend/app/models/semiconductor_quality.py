@@ -243,6 +243,24 @@ def _guard_reliability_report_update(mapper, connection, target):
         )
 
 
+def _guard_package_report_update(mapper, connection, target):
+    """Keep the approved report snapshot immutable while allowing its approval trail to advance."""
+    allowed = {
+        "status",
+        "technical_reviewed_by",
+        "technical_reviewed_at",
+        "approved_by",
+        "approved_at",
+    }
+    changed = {attribute.key for attribute in inspect(target).attrs if attribute.history.has_changes()}
+    forbidden = changed - allowed
+    if forbidden:
+        raise ValueError(
+            "ICPackageInspectionReport snapshot is immutable; cannot change: "
+            + ", ".join(sorted(forbidden))
+        )
+
+
 for _immutable_semiconductor_model in (
     ICReliabilityObservation,
     ICElectricalMeasurement,
@@ -256,5 +274,5 @@ for _immutable_semiconductor_model in (
 
 event.listen(ICReliabilityReport, "before_update", _guard_reliability_report_update)
 event.listen(ICReliabilityReport, "before_delete", _block_semiconductor_evidence_delete)
-event.listen(ICPackageInspectionReport, "before_update", _block_semiconductor_evidence_mutation)
+event.listen(ICPackageInspectionReport, "before_update", _guard_package_report_update)
 event.listen(ICPackageInspectionReport, "before_delete", _block_semiconductor_evidence_delete)
