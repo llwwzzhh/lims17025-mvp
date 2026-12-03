@@ -5,7 +5,8 @@ from pydantic import ValidationError
 from fastapi import HTTPException
 
 from app.schemas_core import SampleRetentionPlanCreate
-from app.models.core import SampleRetentionPlan
+from app.models.core import SampleRetentionPlan, _guard_sample_retention_plan_update
+from sqlalchemy.orm.attributes import set_committed_value
 from app.api.core import (
     _validate_no_open_test_tasks,
     _validate_whole_sample_retention_eligibility,
@@ -92,6 +93,67 @@ class SampleRetentionDatabaseConstraintTests(unittest.TestCase):
             self.assertTrue(index.unique)
             self.assertEqual(str(index.dialect_options["sqlite"]["where"]), predicate)
             self.assertEqual(str(index.dialect_options["postgresql"]["where"]), predicate)
+
+
+class SampleRetentionTransitionGuardTests(unittest.TestCase):
+    def plan_with_committed_state(self, status, **values):
+        plan = SampleRetentionPlan()
+        defaults = {
+            "status": status,
+            "release_requested_by": None,
+            "release_requested_at": None,
+            "release_request_reason": None,
+            "release_request_evidence": None,
+            "released_by": None,
+            "released_at": None,
+            "release_approval_evidence": None,
+            "storage_location": "ESD Cabinet A",
+        }
+        defaults.update(values)
+        for field, value in defaults.items():
+            set_committed_value(plan, field, value)
+        return plan
+
+    def test_release_request_transition_allows_only_request_evidence_fields(self):
+        plan = self.plan_with_committed_state("active")
+        plan.status = "release_requested"
+        plan.release_requested_by = 12
+        plan.release_requested_at = datetime.now(timezone.utc)
+        plan.release_request_reason = "Retention period expired"
+        plan.release_request_evidence = "evidence://release-request"
+        _guard_sample_retention_plan_update(None, None, plan)
+
+    def test_release_approval_transition_allows_only_approval_evidence_fields(self):
+        plan = self.plan_with_committed_state("release_requested")
+        plan.status = "released"
+        plan.released_by = 13
+        plan.released_at = datetime.now(timezone.utc)
+        plan.release_approval_evidence = "evidence://independent-approval"
+        _guard_sample_retention_plan_update(None, None, plan)
+
+    def test_release_rejection_restores_active_without_rewriting_request(self):
+        plan = self.plan_with_committed_state(
+            "release_requested",
+            release_requested_by=12,
+            release_request_reason="Expired",
+            release_request_evidence="evidence://request",
+        )
+        plan.status = "active"
+        _guard_sample_retention_plan_update(None, None, plan)
+
+    def test_release_transition_cannot_rewrite_retention_terms(self):
+        plan = self.plan_with_committed_state("release_requested")
+        plan.status = "released"
+        plan.released_by = 13
+        plan.storage_location = "Uncontrolled desk"
+        with self.assertRaisesRegex(ValueError, "cannot change"):
+            _guard_sample_retention_plan_update(None, None, plan)
+
+    def test_release_metadata_cannot_be_changed_without_status_transition(self):
+        plan = self.plan_with_committed_state("active")
+        plan.release_request_reason = "Bypass workflow"
+        with self.assertRaisesRegex(ValueError, "invalid status transition"):
+            _guard_sample_retention_plan_update(None, None, plan)
 
 
 if __name__ == "__main__":
