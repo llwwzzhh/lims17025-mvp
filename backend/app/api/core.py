@@ -812,7 +812,6 @@ async def _validate_sample_aliquot_method(db: AsyncSession, document_id: int, ve
     return document
 
 
-@router.post("/samples/{sample_id}/aliquots", response_model=SampleAliquotView, status_code=201)
 def _validate_aliquot_quantity_capacity(*, sample_quantity: int, allocated_quantity: int, requested_quantity: int) -> None:
     remaining = sample_quantity - allocated_quantity
     if requested_quantity > remaining:
@@ -822,6 +821,7 @@ def _validate_aliquot_quantity_capacity(*, sample_quantity: int, allocated_quant
         )
 
 
+@router.post("/samples/{sample_id}/aliquots", response_model=SampleAliquotView, status_code=201)
 async def create_sample_aliquot(
     sample_id: int,
     payload: SampleAliquotCreate,
