@@ -580,6 +580,18 @@ if __name__ == "__main__":
 
 
 
+class ReliabilityTimepointNormalizationTests(unittest.TestCase):
+    def test_near_equal_submitted_timepoint_normalizes_to_exact_plan_value(self):
+        planned = [0.0, 24.0, 168.0, 500.0]
+        self.assertEqual(_match_planned_reliability_timepoint(planned, 24.0000005), 24.0)
+        self.assertEqual(_match_planned_reliability_timepoint(planned, 167.9999995), 168.0)
+
+    def test_unplanned_or_out_of_tolerance_timepoint_is_rejected(self):
+        planned = [0.0, 24.0, 168.0]
+        self.assertIsNone(_match_planned_reliability_timepoint(planned, 24.000002))
+        self.assertIsNone(_match_planned_reliability_timepoint(planned, 72.0))
+
+
 class ReliabilityDispositionGateTests(unittest.IsolatedAsyncioTestCase):
     async def test_whole_sample_disposition_blocks_whole_sample_reliability(self):
         class FakeDB:
