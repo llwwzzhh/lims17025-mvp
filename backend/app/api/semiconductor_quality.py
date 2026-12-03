@@ -1325,6 +1325,8 @@ async def download_reliability_report_pdf(
     story = [
         Paragraph("半导体产品可靠性试验报告", title_style),
         Paragraph(f"报告编号：{escape(item.report_code)}　版本：v{item.version}　状态：已批准", body_style),
+        Paragraph(f"快照 SHA-256：{escape(item.content['snapshot_sha256'])}", body_style),
+        Paragraph(f"快照采集时间：{escape(str(item.content.get('captured_at', '')))}", body_style),
         Paragraph(f"修订原因：{escape(item.revision_reason or '初始版本')}", body_style),
         Spacer(1, 4*mm), Paragraph("一、试验信息", heading_style),
     ]
@@ -1360,7 +1362,7 @@ async def download_reliability_report_pdf(
     filename = f"{item.report_code}-v{item.version}.pdf"
     await write_audit(db, actor_user_id=actor.id, action="ic.reliability.report.export_pdf",
                       entity_type="ic_reliability_report", entity_id=str(item.id),
-                      details={"filename": filename})
+                      details={"filename": filename, "snapshot_sha256": item.content["snapshot_sha256"]})
     await db.commit()
     return Response(
         content=buffer.getvalue(), media_type="application/pdf",
@@ -1647,6 +1649,8 @@ async def download_package_inspection_report_pdf(
     doc = SimpleDocTemplate(buffer, pagesize=landscape(A4), rightMargin=10*mm, leftMargin=10*mm, topMargin=10*mm, bottomMargin=10*mm)
     story = [Paragraph("光电耦合器封装检查报告", title),
         Paragraph(f"报告编号：{escape(item.report_code)}　版本：v{item.version}　批次：{escape(str(data.get('lot', {}).get('lot_number', '')))}", body),
+        Paragraph(f"快照 SHA-256：{escape(item.content['snapshot_sha256'])}", body),
+        Paragraph(f"快照采集时间：{escape(str(data.get('captured_at', '')))}", body),
         Spacer(1, 4*mm), Paragraph("一、产品与批次信息", heading)]
     product, lot, summary = data.get("product", {}), data.get("lot", {}), data.get("summary", {})
     info = [["产品型号", product.get("product_code", ""), "产品名称", product.get("product_name", "")],
@@ -1682,7 +1686,8 @@ async def download_package_inspection_report_pdf(
     doc.build(story)
     await write_audit(db, actor_user_id=actor.id, action="ic.package.report.pdf_export",
         entity_type="ic_package_inspection_report", entity_id=str(item.id),
-        details={"report_code": item.report_code, "version": item.version})
+        details={"report_code": item.report_code, "version": item.version,
+            "snapshot_sha256": item.content["snapshot_sha256"]})
     await db.commit()
     return Response(content=buffer.getvalue(), media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{item.report_code}-v{item.version}.pdf"'})
