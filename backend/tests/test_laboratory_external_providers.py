@@ -30,6 +30,7 @@ class ExternalProviderControlTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as same_actor:
             _validate_provider_approval(status="pending", created_by=4, actor_id=4, latest_result="acceptable")
         self.assertEqual(same_actor.exception.status_code, 403)
+        _validate_provider_approval(status="suspended", created_by=4, actor_id=5, latest_result="acceptable")
         for status, result in (("approved", "acceptable"), ("pending", "conditional"), ("pending", None)):
             with self.subTest(status=status, result=result), self.assertRaises(HTTPException):
                 _validate_provider_approval(status=status, created_by=4, actor_id=5, latest_result=result)
