@@ -381,10 +381,12 @@ def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
             f'{item.get("scope_code", "")} / R{item.get("revision", "")}'
             for item in assessment.get("matched_scopes", [])
         ) or "未匹配有效内部能力范围"
-        scope_rows.append([Paragraph(escape(str(assessment.get("record_id", "")), body_style),
-            Paragraph(escape(str(assessment.get("test_stage", "")), body_style),
-            Paragraph(escape("已匹配" if assessment.get("covered") else "未匹配", body_style),
-            Paragraph(escape(names), body_style)])
+        scope_rows.append([
+            Paragraph(escape(str(assessment.get("record_id", ""))), body_style),
+            Paragraph(escape(str(assessment.get("test_stage", ""))), body_style),
+            Paragraph(escape("已匹配" if assessment.get("covered") else "未匹配"), body_style),
+            Paragraph(escape(names), body_style),
+        ])
     scope_table = Table(scope_rows, colWidths=[25*mm, 30*mm, 35*mm, 105*mm], repeatRows=1)
     scope_table.setStyle(TableStyle([
         ("GRID", (0,0), (-1,-1), 0.35, colors.grey),
