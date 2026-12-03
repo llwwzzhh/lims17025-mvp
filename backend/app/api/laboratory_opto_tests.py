@@ -283,7 +283,7 @@ async def create_laboratory_optocoupler_test(
         verdict = "fail"
     item = LaboratoryOptocouplerTestRecord(
         sample_id=sample.id, product_id=product.id, unit_identifier=payload.unit_identifier,
-        parameter_code=payload.parameter_code, measured_value=payload.measured_value, raw_readings=payload.raw_readings, unit=payload.unit,
+        parameter_code=payload.parameter_code, test_stage=authorization_test_type, measured_value=payload.measured_value, raw_readings=payload.raw_readings, unit=payload.unit,
         lower_limit=lower, upper_limit=upper, verdict=verdict, failure_category=_classify_opto_failure(payload.parameter_code) if verdict == "fail" else "none", test_conditions=payload.test_conditions,
         equipment_id=equipment.id, method_document_id=method.id, method_version=payload.method_version,
         specification_revision=spec.specification_revision, recorded_by=actor.id,
