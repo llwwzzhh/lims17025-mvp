@@ -44,6 +44,19 @@ class SampleCustodyTransferSchemaTests(unittest.TestCase):
             SampleCustodyTransferDecision(
                 decision="rejected", received_condition="Seal broken",
             )
+        with self.assertRaises(ValidationError):
+            SampleCustodyTransferDecision(
+                decision="rejected", received_condition="Seal broken",
+                decision_notes="   ",
+            )
+
+    def test_accepted_handover_trims_received_condition_and_allows_optional_notes(self):
+        payload = SampleCustodyTransferDecision(
+            decision="accepted", received_condition="  Seal intact  ",
+            decision_notes="   ",
+        )
+        self.assertEqual(payload.received_condition, "Seal intact")
+        self.assertEqual(payload.decision_notes, "")
 
     def test_accepted_handover_requires_received_condition(self):
         with self.assertRaises(ValidationError):
