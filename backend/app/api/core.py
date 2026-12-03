@@ -1475,6 +1475,10 @@ async def create_task(payload: TaskCreate, actor: Annotated[User, Depends(requir
     await _ensure_no_whole_sample_lifecycle_reservation(db, sample.id)
     await _ensure_no_open_reliability_studies(db, sample.id)
     await _ensure_no_untracked_aliquot_allocation(db, sample.id)
+    if payload.external_due_at is not None and payload.external_provider_id is None:
+        raise HTTPException(422, "An external delivery deadline can only be set for an outsourced task")
+    if payload.external_due_at is not None and payload.external_due_at.tzinfo is None:
+        payload.external_due_at = payload.external_due_at.replace(tzinfo=timezone.utc)
     if payload.external_provider_id is not None:
         provider = await db.scalar(select(LaboratoryExternalProvider).where(LaboratoryExternalProvider.id == payload.external_provider_id).with_for_update())
         if provider is None:
