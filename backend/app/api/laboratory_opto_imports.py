@@ -51,6 +51,23 @@ def _locked_import_batch_query(batch_id: int):
         LaboratoryOptocouplerImportBatch.id == batch_id
     ).with_for_update()
 
+def _locked_import_equipment_query(equipment_id: int):
+    """Prevent equipment availability/calibration changes during final import validation."""
+    return select(Equipment).where(Equipment.id == equipment_id).with_for_update()
+
+
+def _locked_import_method_query(method_id: int):
+    """Prevent controlled-method revision/status changes during final import validation."""
+    return select(ControlledDocument).where(ControlledDocument.id == method_id).with_for_update()
+
+
+def _locked_import_specification_query(product_id: int, revision: str):
+    """Keep the approved acceptance-limit revision stable through result insertion."""
+    return select(ICOptocouplerSpecification).where(
+        ICOptocouplerSpecification.product_id == product_id,
+        ICOptocouplerSpecification.specification_revision == revision,
+    ).with_for_update()
+
 MAX_FILE_SIZE = 20 * 1024 * 1024
 MAX_ROWS = 5000
 MAX_COLUMNS = 200
@@ -376,11 +393,11 @@ async def _validate_batch_context(db: AsyncSession, batch: LaboratoryOptocoupler
         raise HTTPException(409, "客户合同必须处于已接受状态")
     if "opto" not in product.device_family.casefold() or sample.model.strip().casefold() not in {product.product_code.strip().casefold(), product.product_name.strip().casefold()}:
         raise HTTPException(422, "产品目录与客户样品型号不匹配，或不是光电耦合器")
-    method = await db.get(ControlledDocument, batch.method_document_id)
+    method = await db.scalar(_locked_import_method_query(batch.method_document_id))
     if method is None or method.status != "active" or method.current_version != batch.method_version:
         raise HTTPException(409, "检测方法必须为有效受控文件且版本完全匹配")
     await require_current_authorization(db, user_id=actor.id, test_type="electrical", method_code=method.document_code)
-    equipment = await db.get(Equipment, batch.equipment_id)
+    equipment = await db.scalar(_locked_import_equipment_query(batch.equipment_id))
     now = datetime.now(timezone.utc)
     due = equipment.calibration_due_at if equipment else None
     maintenance = equipment.maintenance_due_at if equipment else None
@@ -390,10 +407,7 @@ async def _validate_batch_context(db: AsyncSession, batch: LaboratoryOptocoupler
         maintenance = maintenance.replace(tzinfo=timezone.utc)
     if equipment is None or equipment.status != "available" or due is None or due < now or (maintenance and maintenance < now):
         raise HTTPException(409, "检测设备必须可用、校准有效且在维护周期内")
-    spec = await db.scalar(select(ICOptocouplerSpecification).where(
-        ICOptocouplerSpecification.product_id == product.id,
-        ICOptocouplerSpecification.specification_revision == batch.specification_revision,
-    ))
+    spec = await db.scalar(_locked_import_specification_query(product.id, batch.specification_revision))
     if spec is None or spec.status != "approved":
         raise HTTPException(409, "必须选择已批准的产品规格版本")
     return sample, product, method, equipment, spec
