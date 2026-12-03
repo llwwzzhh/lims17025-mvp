@@ -308,6 +308,35 @@ def _validate_no_open_reliability_studies(statuses: list[str]) -> None:
         )
 
 
+def _validate_no_active_retention_for_disposition(has_active_retention: bool) -> None:
+    if has_active_retention:
+        raise HTTPException(409, "样品或目标分样仍处于受控留样期限内，不能退还或销毁")
+
+
+async def _ensure_no_active_retention_for_disposition(
+    db: AsyncSession, sample_id: int, aliquot_id: int | None
+) -> None:
+    active_statuses = ["draft", "active"]
+    if aliquot_id is None:
+        plan_id = await db.scalar(select(SampleRetentionPlan.id).where(
+            SampleRetentionPlan.sample_id == sample_id,
+            SampleRetentionPlan.status.in_(active_statuses),
+        ).limit(1))
+    else:
+        whole_plan_id = await db.scalar(select(SampleRetentionPlan.id).where(
+            SampleRetentionPlan.sample_id == sample_id,
+            SampleRetentionPlan.aliquot_id.is_(None),
+            SampleRetentionPlan.status.in_(active_statuses),
+        ).limit(1))
+        target_plan_id = await db.scalar(select(SampleRetentionPlan.id).where(
+            SampleRetentionPlan.sample_id == sample_id,
+            SampleRetentionPlan.aliquot_id == aliquot_id,
+            SampleRetentionPlan.status.in_(active_statuses),
+        ).limit(1))
+        plan_id = whole_plan_id or target_plan_id
+    _validate_no_active_retention_for_disposition(plan_id is not None)
+
+
 async def _ensure_no_open_sample_tasks(db: AsyncSession, sample_id: int) -> None:
     open_task = await db.scalar(select(TestTask.id).where(
         TestTask.sample_id == sample_id,
@@ -350,13 +379,6 @@ async def create_sample_disposition(
     if sample.receipt_status != "accepted" or sample.status in {"rejected", "quarantined", "destroyed", "returned"}:
         raise HTTPException(409, "Only accepted samples still held by the laboratory can be disposed or returned")
     await _ensure_no_open_sample_tasks(db, sample.id)
-    if payload.aliquot_id is None:
-        open_study = await db.scalar(select(LaboratoryReliabilityStudy.id).where(
-            LaboratoryReliabilityStudy.sample_id == sample.id,
-            LaboratoryReliabilityStudy.status.in_(["planned", "in_progress", "paused"]),
-        ).limit(1))
-        if open_study is not None:
-            raise HTTPException(409, "母样品仍有未完成的可靠性试验，不能建立整体留样计划")
     if payload.aliquot_id is not None:
         aliquot = await db.get(SampleAliquot, payload.aliquot_id)
         if aliquot is None or aliquot.sample_id != sample.id or aliquot.status != "available":
@@ -374,6 +396,7 @@ async def create_sample_disposition(
         ).limit(1))
         if open_task is not None:
             raise HTTPException(409, "The sample has an open test task and cannot be disposed")
+    await _ensure_no_active_retention_for_disposition(db, sample.id, payload.aliquot_id)
     if payload.witness_user_id is not None:
         witness = await db.get(User, payload.witness_user_id)
         if witness is None or not witness.is_active or witness.id == actor.id:
@@ -413,13 +436,7 @@ async def approve_sample_disposition(
     if sample.receipt_status != "accepted" or sample.status in {"rejected", "quarantined", "destroyed", "returned"}:
         raise HTTPException(409, "Parent sample is no longer eligible for disposition")
     await _ensure_no_open_sample_tasks(db, sample.id)
-    if item.aliquot_id is None:
-        open_study = await db.scalar(select(LaboratoryReliabilityStudy.id).where(
-            LaboratoryReliabilityStudy.sample_id == sample.id,
-            LaboratoryReliabilityStudy.status.in_(["planned", "in_progress", "paused"]),
-        ).limit(1))
-        if open_study is not None:
-            raise HTTPException(409, "母样品仍有未完成的可靠性试验，不能批准整体留样计划")
+    await _ensure_no_active_retention_for_disposition(db, sample.id, item.aliquot_id)
     if item.aliquot_id is not None:
         aliquot = await db.get(SampleAliquot, item.aliquot_id)
         if aliquot is None or aliquot.status != "available":
@@ -463,6 +480,7 @@ async def complete_sample_disposition(
             raise HTTPException(409, "Destruction witness must remain active at completion")
     outcome = "returned" if item.action == "return_to_customer" else "destroyed"
     await _ensure_no_open_sample_tasks(db, sample.id)
+    await _ensure_no_active_retention_for_disposition(db, sample.id, item.aliquot_id)
     if item.aliquot_id is not None:
         aliquot = await db.get(SampleAliquot, item.aliquot_id)
         if aliquot is None or aliquot.sample_id != sample.id or aliquot.status != "available":
