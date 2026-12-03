@@ -800,7 +800,7 @@ async def create_calibration_impact_assessment(
         raise HTTPException(409, "A passing calibration does not require an adverse calibration impact assessment")
     existing = await db.scalar(select(EquipmentCalibrationImpactAssessment.id).where(
         EquipmentCalibrationImpactAssessment.calibration_id == calibration_id
-    ))
+    ).with_for_update())
     if existing is not None:
         raise HTTPException(409, "An impact assessment already exists for this calibration")
 
@@ -861,9 +861,16 @@ async def review_calibration_impact_assessment(
     actor: Annotated[User, Depends(require_permission("equipment.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    item = await db.get(EquipmentCalibrationImpactAssessment, assessment_id, with_for_update=True)
-    if item is None:
+    candidate = await db.get(EquipmentCalibrationImpactAssessment, assessment_id)
+    if candidate is None:
         raise HTTPException(404, "Calibration impact assessment not found")
+    equipment = await db.get(Equipment, candidate.equipment_id, with_for_update=True)
+    calibration = await db.get(EquipmentCalibration, candidate.calibration_id, with_for_update=True)
+    if equipment is None or calibration is None or calibration.equipment_id != equipment.id:
+        raise HTTPException(409, "Assessment equipment or calibration source is no longer valid")
+    item = await db.get(EquipmentCalibrationImpactAssessment, assessment_id, with_for_update=True)
+    if item is None or item.calibration_id != calibration.id:
+        raise HTTPException(409, "Calibration impact assessment relationship changed during review")
     _validate_impact_assessment_review(status=item.status, created_by=item.created_by, actor_id=actor.id)
     item.disposition = payload.disposition
     item.review_notes = payload.review_notes
@@ -1013,12 +1020,17 @@ async def create_calibration_impact_report_action(
     actor: Annotated[User, Depends(require_permission("equipment.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    assessment = await db.get(EquipmentCalibrationImpactAssessment, assessment_id, with_for_update=True)
-    if assessment is None:
+    candidate = await db.get(EquipmentCalibrationImpactAssessment, assessment_id)
+    if candidate is None:
         raise HTTPException(404, "Calibration impact assessment not found")
+    assessment = await db.get(EquipmentCalibrationImpactAssessment, assessment_id, with_for_update=True)
+    if assessment is None or assessment.calibration_id != candidate.calibration_id:
+        raise HTTPException(409, "Calibration impact assessment changed while preparing report action")
     report = await db.get(LaboratoryOptocouplerReport, payload.report_id, with_for_update=True)
     if report is None:
         raise HTTPException(404, "Affected report not found")
+    if report.status not in {"approved", "superseded"}:
+        raise HTTPException(409, "Only an issued report can receive a calibration impact action")
     existing = await db.scalar(select(EquipmentCalibrationImpactReportAction.id).where(
         EquipmentCalibrationImpactReportAction.assessment_id == assessment_id,
         EquipmentCalibrationImpactReportAction.report_id == payload.report_id,
@@ -1054,9 +1066,15 @@ async def complete_calibration_impact_report_action(
     actor: Annotated[User, Depends(require_permission("equipment.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    item = await db.get(EquipmentCalibrationImpactReportAction, action_id, with_for_update=True)
-    if item is None:
+    candidate = await db.get(EquipmentCalibrationImpactReportAction, action_id)
+    if candidate is None:
         raise HTTPException(404, "Report disposition action not found")
+    assessment = await db.get(EquipmentCalibrationImpactAssessment, candidate.assessment_id, with_for_update=True)
+    if assessment is None or assessment.status != "reviewed":
+        raise HTTPException(409, "A reviewed calibration impact assessment is required to complete report actions")
+    item = await db.get(EquipmentCalibrationImpactReportAction, action_id, with_for_update=True)
+    if item is None or item.assessment_id != assessment.id:
+        raise HTTPException(409, "Report action relationship changed during completion")
     if item.status != "planned":
         raise HTTPException(409, "Only planned report actions can be completed")
     report = await db.get(LaboratoryOptocouplerReport, item.report_id, with_for_update=True)
