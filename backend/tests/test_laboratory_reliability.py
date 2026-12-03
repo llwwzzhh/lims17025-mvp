@@ -9,6 +9,7 @@ from app.api.laboratory_reliability import (
     IMPORT_FIELDS,
     ReliabilityStudyCreate,
     _validate_reliability_specimen_quantity,
+    _validate_reliability_completion_observations,
     _validate_reliability_sample_allocation,
     _validate_reliability_aliquot_allocation,
     _validate_reliability_unaliquoted_allocation,
@@ -218,6 +219,25 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as context:
             _build_reliability_report_pdf(report)
         self.assertEqual(context.exception.status_code, 409)
+
+    def test_reliability_completion_rejects_unplanned_extra_timepoints(self):
+        observations = [
+            SimpleNamespace(unit_identifier="U001", observation_time_hours=0),
+            SimpleNamespace(unit_identifier="U001", observation_time_hours=168),
+            SimpleNamespace(unit_identifier="U001", observation_time_hours=336),
+        ]
+        with self.assertRaises(HTTPException) as extra:
+            _validate_reliability_completion_observations(observations, 1, [0, 168])
+        self.assertEqual(extra.exception.status_code, 409)
+
+    def test_reliability_completion_accepts_exact_planned_unit_timepoint_matrix(self):
+        observations = [
+            SimpleNamespace(unit_identifier="U001", observation_time_hours=0),
+            SimpleNamespace(unit_identifier="U001", observation_time_hours=168),
+            SimpleNamespace(unit_identifier="U002", observation_time_hours=0),
+            SimpleNamespace(unit_identifier="U002", observation_time_hours=168),
+        ]
+        _validate_reliability_completion_observations(observations, 2, [0, 168])
 
     def test_reliability_report_snapshot_checks_counts_ids_and_source_traceability(self):
         content = {
