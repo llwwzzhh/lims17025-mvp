@@ -2,7 +2,7 @@ import pytest
 from datetime import date, datetime, timezone, timedelta
 from fastapi import HTTPException
 
-from app.api.external_test_results import validate_external_result_hash, validate_external_result_review, classify_external_task_deadline, validate_external_result_nonconformity_task, validate_external_report_upload
+from app.api.external_test_results import validate_external_result_hash, validate_external_result_review, classify_external_task_deadline, validate_external_result_nonconformity_task, validate_external_report_upload, validate_external_result_nc_creation
 from app.api.quality import _validate_external_report_ready
 
 
@@ -99,5 +99,40 @@ def test_outsourced_report_cannot_be_created_without_uploaded_binary():
             provider_id=7, provider_status="approved", evaluation_result="acceptable",
             next_review_date=date(2027, 1, 1), submission_exists=True,
             review_decision="accepted", file_attached=False, today=date(2026, 12, 4),
+        )
+    assert exc.value.status_code == 409
+
+
+
+def test_external_provider_nc_requires_rejected_independent_report_review():
+    validate_external_result_nc_creation(
+        review_decision="rejected", risk_level="medium",
+        risk_assessment=None, due_at=None,
+    )
+    for decision in (None, "accepted"):
+        with pytest.raises(HTTPException) as exc:
+            validate_external_result_nc_creation(
+                review_decision=decision, risk_level="medium",
+                risk_assessment=None, due_at=None,
+            )
+        assert exc.value.status_code == 409
+
+
+def test_high_risk_external_provider_nc_requires_due_date_and_risk_assessment():
+    for risk, assessment, due_at in [
+        ("high", None, datetime.now(timezone.utc) + timedelta(days=5)),
+        ("critical", "supplier quality concern", None),
+        ("high", "supplier quality concern", None),
+    ]:
+        with pytest.raises(HTTPException) as exc:
+            validate_external_result_nc_creation(
+                review_decision="rejected", risk_level=risk,
+                risk_assessment=assessment, due_at=due_at,
+            )
+        assert exc.value.status_code == 422
+    with pytest.raises(HTTPException) as exc:
+        validate_external_result_nc_creation(
+            review_decision="medium", risk_level="low",
+            risk_assessment=None, due_at=datetime(2026, 12, 10),
         )
     assert exc.value.status_code == 409
