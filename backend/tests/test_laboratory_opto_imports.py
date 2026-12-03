@@ -16,6 +16,7 @@ from app.api.laboratory_opto_imports import (
     _validate_import_rows,
     _validate_template_mapping,
     _verified_source_content,
+    _verify_import_batch_integrity,
 )
 
 
@@ -166,6 +167,39 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
             _parse_raw_readings("1.0,not-a-number")
         with self.assertRaises(ValueError):
             _parse_raw_readings("1.0,nan")
+
+    def test_import_commit_integrity_rechecks_original_bytes_and_preview_rows(self):
+        import hashlib
+        from fastapi import HTTPException
+
+        source = b"immutable original export"
+        digest = hashlib.sha256(source).hexdigest()
+        batch = SimpleNamespace(
+            raw_file_data=source, sha256=digest,
+            parsed_rows=[
+                {"source_row": 2, "valid": True},
+                {"source_row": 3, "valid": False},
+            ],
+            row_count=2, valid_count=1, invalid_count=1,
+        )
+        _verify_import_batch_integrity(batch)
+
+        batch.raw_file_data = b"tampered export"
+        with self.assertRaises(HTTPException) as ctx:
+            _verify_import_batch_integrity(batch)
+        self.assertEqual(ctx.exception.status_code, 409)
+
+        batch.raw_file_data = source
+        batch.valid_count = 2
+        with self.assertRaises(HTTPException) as ctx:
+            _verify_import_batch_integrity(batch)
+        self.assertEqual(ctx.exception.status_code, 409)
+
+        batch.valid_count = 1
+        batch.parsed_rows[1]["source_row"] = 2
+        with self.assertRaises(HTTPException) as ctx:
+            _verify_import_batch_integrity(batch)
+        self.assertEqual(ctx.exception.status_code, 409)
 
     def test_original_source_download_integrity_accepts_matching_digest(self):
         import hashlib
