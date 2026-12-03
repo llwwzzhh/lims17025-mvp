@@ -151,6 +151,7 @@ class TestTask(Base):
     sample_id: Mapped[int] = mapped_column(ForeignKey("samples.id"), index=True)
     template_id: Mapped[int] = mapped_column(ForeignKey("test_templates.id"))
     equipment_id: Mapped[int | None] = mapped_column(ForeignKey("equipment.id"))
+    external_provider_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_external_providers.id", ondelete="RESTRICT"), index=True)
     method_version: Mapped[str | None] = mapped_column(String(40))
     status: Mapped[str] = mapped_column(String(30), default="planned", index=True)
     assigned_to: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
