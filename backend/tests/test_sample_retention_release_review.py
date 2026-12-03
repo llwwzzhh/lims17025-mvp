@@ -27,6 +27,9 @@ class SampleRetentionReleaseReviewTests(unittest.TestCase):
         with self.assertRaises(HTTPException):
             self.request(status="release_requested")
 
+    def test_naive_database_deadline_is_interpreted_as_utc(self):
+        self.request(retention_until=(self.now - timedelta(seconds=1)).replace(tzinfo=None))
+
     def test_plan_author_and_original_approver_cannot_request_release(self):
         for actor_id in (10, 11):
             with self.subTest(actor_id=actor_id):
