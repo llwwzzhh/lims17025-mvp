@@ -781,7 +781,10 @@ async def list_sample_retention_due(
 def _validate_retention_release_request(*, status: str, retention_until: datetime, now: datetime, created_by: int, approved_by: int | None, actor_id: int) -> None:
     if status != "active":
         raise HTTPException(409, "Only active retention plans can enter the release review workflow")
-    if retention_until > now:
+    deadline = retention_until
+    if deadline.tzinfo is None or deadline.utcoffset() is None:
+        deadline = deadline.replace(tzinfo=timezone.utc)
+    if deadline > now:
         raise HTTPException(409, "Retention period has not expired; early release requires a separately approved retention-plan revision")
     if actor_id in {created_by, approved_by}:
         raise HTTPException(403, "Retention plan author or approver cannot request its release")
