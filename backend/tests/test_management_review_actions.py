@@ -40,3 +40,18 @@ def test_management_review_action_code_is_unique():
         index.unique and "action_code" in index.columns
         for index in ManagementReviewAction.__table__.indexes
     )
+
+
+def test_overdue_management_review_action_query_excludes_closed_actions_and_orders_by_due_date():
+    from datetime import datetime, timezone
+    from sqlalchemy.dialects import postgresql
+    from app.api.management_review_actions import _overdue_management_review_actions_query
+
+    now = datetime(2026, 12, 3, tzinfo=timezone.utc)
+    sql = str(_overdue_management_review_actions_query(now).compile(
+        dialect=postgresql.dialect()
+    )).lower()
+    assert "management_review_actions.status in" in sql
+    assert "management_review_actions.due_at <" in sql
+    assert "order by management_review_actions.due_at asc, management_review_actions.id asc" in sql
+    assert "limit" in sql
