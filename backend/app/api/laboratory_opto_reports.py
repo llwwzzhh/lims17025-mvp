@@ -534,6 +534,33 @@ def _validate_report_record_provenance(*, record, sample_id: int, product_id: in
         raise HTTPException(409, f"Test record #{record.id} source timestamp basis is inconsistent with its import row")
 
 
+def _validate_report_retest_link(*, retest_record, original_record, retest_link) -> None:
+    """Ensure a report's retest history points to the exact failed source observation."""
+    if retest_link is None:
+        return
+    if original_record is None:
+        raise HTTPException(409, "The original failed observation is missing from the report sample")
+    if retest_link.original_test_record_id != original_record.id or retest_link.retest_test_record_id != retest_record.id:
+        raise HTTPException(409, "The retest relationship does not match the report observation identifiers")
+    if original_record.verdict != "fail":
+        raise HTTPException(409, "A retest report link must reference an original failed observation")
+    identity_fields = ("sample_id", "product_id", "unit_identifier", "parameter_code", "specification_revision")
+    if any(getattr(original_record, field) != getattr(retest_record, field) for field in identity_fields):
+        raise HTTPException(409, "The original and retest observations must retain the same sample, product, unit, parameter and specification")
+    if not isinstance(retest_link.reason, str) or len(retest_link.reason.strip()) < 10:
+        raise HTTPException(409, "The retest report link is missing its documented reason")
+    original_time = original_record.measured_at
+    retest_time = retest_record.measured_at
+    if original_time is None or retest_time is None:
+        raise HTTPException(409, "The original and retest observations must both have measurement timestamps")
+    if original_time.tzinfo is None:
+        original_time = original_time.replace(tzinfo=timezone.utc)
+    if retest_time.tzinfo is None:
+        retest_time = retest_time.replace(tzinfo=timezone.utc)
+    if retest_time.astimezone(timezone.utc) < original_time.astimezone(timezone.utc):
+        raise HTTPException(409, "The retest measurement timestamp cannot precede the original failed observation")
+
+
 @router.post("", status_code=201)
 async def create_report(
     payload: ReportCreate,
@@ -573,11 +600,16 @@ async def create_report(
         raise HTTPException(409, "Report code already exists; use a new report code")
 
     observations = []
+    records_by_id = {item.id: item for item in records}
     for row in records:
         method = await db.scalar(_locked_report_snapshot_source_query(ControlledDocument, row.method_document_id))
         equipment = await db.scalar(_locked_report_snapshot_source_query(Equipment, row.equipment_id))
         import_batch = await db.scalar(_locked_report_snapshot_source_query(LaboratoryOptocouplerImportBatch, row.import_batch_id)) if row.import_batch_id else None
         retest_link = await db.scalar(select(LaboratoryOptocouplerRetest).where(LaboratoryOptocouplerRetest.retest_test_record_id == row.id).with_for_update())
+        original_retest_record = records_by_id.get(retest_link.original_test_record_id) if retest_link else None
+        _validate_report_retest_link(
+            retest_record=row, original_record=original_retest_record, retest_link=retest_link,
+        )
         _validate_report_record_provenance(
             record=row, sample_id=sample.id, product_id=product.id,
             method=method, equipment=equipment, import_batch=import_batch,
