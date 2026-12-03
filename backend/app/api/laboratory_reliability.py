@@ -29,7 +29,7 @@ from app.api.personnel import require_current_authorization
 from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
-from app.models.core import Contract, ControlledDocument, Equipment, Sample, SampleAliquot, SampleRetentionPlan, SampleCustodyTransfer
+from app.models.core import Contract, ControlledDocument, Equipment, Sample, SampleAliquot, SampleRetentionPlan, SampleCustodyTransfer, SampleDisposition
 from app.models.identity import User
 from app.models.optocoupler import ICOptocouplerSpecification
 from app.models.quality import Nonconformity
@@ -62,6 +62,24 @@ async def _ensure_no_pending_sample_custody_transfer(db: AsyncSession, sample_id
         SampleCustodyTransfer.status == "pending",
     ).limit(1))
     _validate_no_pending_sample_custody_transfer(pending is not None)
+
+
+async def _ensure_no_open_sample_disposition(
+    db: AsyncSession, sample_id: int, aliquot_id: int | None
+) -> None:
+    query = select(SampleDisposition.id).where(
+        SampleDisposition.sample_id == sample_id,
+        SampleDisposition.status.in_(["requested", "approved"]),
+    )
+    if aliquot_id is None:
+        query = query.where(SampleDisposition.aliquot_id.is_(None))
+    else:
+        query = query.where(
+            (SampleDisposition.aliquot_id.is_(None))
+            | (SampleDisposition.aliquot_id == aliquot_id)
+        )
+    if await db.scalar(query.limit(1)) is not None:
+        raise HTTPException(409, "样品或目标分样已有待处理的退还/销毁申请，不能建立或继续可靠性试验")
 
 
 def _finite_tree(value: Any, path: str = "measurements") -> None:
@@ -406,6 +424,7 @@ async def _validate_study_context(db: AsyncSession, study: LaboratoryReliability
     if sample.receipt_status != "accepted" or sample.status not in {"accepted_for_testing", "in_testing"}:
         raise HTTPException(409, "客户样品必须已完成独立验收且允许检测")
     await _ensure_no_pending_sample_custody_transfer(db, sample.id)
+    await _ensure_no_open_sample_disposition(db, sample.id, payload.aliquot_id)
     whole_sample_retention = await db.scalar(select(SampleRetentionPlan.id).where(
         SampleRetentionPlan.sample_id == sample.id,
         SampleRetentionPlan.aliquot_id.is_(None),
