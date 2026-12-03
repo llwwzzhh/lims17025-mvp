@@ -31,3 +31,16 @@ def test_risk_review_requires_bounded_residual_score_and_evidence():
     with pytest.raises(ValidationError):
         RiskOpportunityReview(status="effective", residual_likelihood=0, residual_impact=2,
             effectiveness_evidence="Evidence text long enough.")
+
+
+def test_risk_opportunity_event_is_append_only():
+    from app.models.laboratory_risk import (
+        LaboratoryRiskOpportunityEvent,
+        _block_risk_opportunity_event_delete,
+        _block_risk_opportunity_event_mutation,
+    )
+    event = LaboratoryRiskOpportunityEvent()
+    with pytest.raises(ValueError, match="append-only"):
+        _block_risk_opportunity_event_mutation(None, None, event)
+    with pytest.raises(ValueError, match="append-only"):
+        _block_risk_opportunity_event_delete(None, None, event)
