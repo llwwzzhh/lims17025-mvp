@@ -340,6 +340,9 @@ class SampleDisposition(Base):
     completed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     completion_evidence: Mapped[str | None] = mapped_column(String(1000))
+    rejected_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    rejected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    rejection_reason: Mapped[str | None] = mapped_column(Text)
 
 
 class EquipmentCalibrationImpactAssessment(Base):
@@ -537,6 +540,9 @@ def _guard_sample_disposition_update(mapper, connection, target):
             ("requested", "approved"): {"status", "approved_by", "approved_at"},
             ("approved", "completed"): {
                 "status", "completed_by", "completed_at", "completion_evidence",
+            },
+            ("requested", "rejected"): {
+                "status", "rejected_by", "rejected_at", "rejection_reason",
             },
         },
         label="SampleDisposition",
