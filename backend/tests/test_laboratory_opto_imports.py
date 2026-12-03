@@ -172,15 +172,18 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
         import hashlib
         from fastapi import HTTPException
 
-        source = b"immutable original export"
+        source = b"unit_identifier,parameter_code,measured_value,unit\\nU001,VCE,1.4,V\\n"
         digest = hashlib.sha256(source).hexdigest()
+        headers, raw_rows = _read_export_file("source.csv", source)
+        parsed = _map_export_rows(headers, raw_rows, {})
+        parsed[0]["valid"] = True
         batch = SimpleNamespace(
-            raw_file_data=source, sha256=digest,
-            parsed_rows=[
-                {"source_row": 2, "valid": True},
-                {"source_row": 3, "valid": False},
-            ],
-            row_count=2, valid_count=1, invalid_count=1,
+            original_filename="source.csv", raw_file_data=source, sha256=digest,
+            source_headers=headers, column_mapping={"unit_identifier": "unit_identifier",
+                "parameter_code": "parameter_code", "measured_value": "measured_value", "unit": "unit",
+                "raw_readings": "raw_readings", "test_conditions": "test_conditions",
+                "source_verdict": "verdict"},
+            parsed_rows=parsed, row_count=1, valid_count=1, invalid_count=0,
         )
         _verify_import_batch_integrity(batch)
 
@@ -190,13 +193,19 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
         self.assertEqual(ctx.exception.status_code, 409)
 
         batch.raw_file_data = source
-        batch.valid_count = 2
+        batch.parsed_rows[0]["measured_value"] = 99.0
+        with self.assertRaises(HTTPException) as ctx:
+            _verify_import_batch_integrity(batch)
+        self.assertEqual(ctx.exception.status_code, 409)
+
+        batch.parsed_rows[0]["measured_value"] = 1.4
+        batch.valid_count = 0
         with self.assertRaises(HTTPException) as ctx:
             _verify_import_batch_integrity(batch)
         self.assertEqual(ctx.exception.status_code, 409)
 
         batch.valid_count = 1
-        batch.parsed_rows[1]["source_row"] = 2
+        batch.parsed_rows[0]["source_row"] = 1
         with self.assertRaises(HTTPException) as ctx:
             _verify_import_batch_integrity(batch)
         self.assertEqual(ctx.exception.status_code, 409)
