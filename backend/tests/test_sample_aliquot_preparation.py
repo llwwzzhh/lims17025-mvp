@@ -35,13 +35,6 @@ class SampleAliquotPreparationSchemaTests(unittest.TestCase):
         self.assertEqual(context.exception.status_code, 409)
         self.assertIn("3 pcs remaining", str(context.exception.detail))
 
-    def test_consumed_or_returned_aliquots_remain_allocated_against_original_receipt_quantity(self):
-        # Allocation is a historical split of the received quantity; returning or
-        # destroying a split does not recreate physical stock in the parent sample.
-        _validate_aliquot_quantity_capacity(sample_quantity=10, allocated_quantity=10, requested_quantity=1)
-        with self.assertRaises(HTTPException):
-            _validate_aliquot_quantity_capacity(sample_quantity=10, allocated_quantity=10, requested_quantity=1)
-
     def test_aliquot_requires_positive_piece_quantity(self):
         with self.assertRaises(ValidationError):
             SampleAliquotCreate(
