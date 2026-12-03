@@ -108,6 +108,7 @@ export type SampleDisposition = {
   customer_recipient_name?: string | null; witness_user_id?: number | null; status: string;
   requested_by: number; requested_at: string; approved_by?: number | null; approved_at?: string | null;
   completed_by?: number | null; completed_at?: string | null; completion_evidence?: string | null;
+  rejected_by?: number | null; rejected_at?: string | null; rejection_reason?: string | null;
 };
 
 
