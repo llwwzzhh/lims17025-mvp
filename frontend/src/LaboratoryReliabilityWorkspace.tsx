@@ -80,7 +80,13 @@ export default function LaboratoryReliabilityWorkspace({token,canManage,canManag
     if(!sampleId){setAllocations(null);setAliquotId('');return;}
     setAllocations(null);setAliquotId('');
     api<SampleAllocations>('/api/laboratory/reliability/samples/'+sampleId+'/allocations',token)
-      .then(setAllocations)
+      .then(data=>{
+        setAllocations(data);
+        const first=data.aliquots.find(x=>x.available_quantity>0);
+        const available=data.unaliquoted_available_quantity>0?data.unaliquoted_available_quantity:(first?.available_quantity??0);
+        if(data.unaliquoted_available_quantity<=0&&first)setAliquotId(String(first.id));
+        setQuantity(String(Math.max(1,Math.min(3,available||1))));
+      })
       .catch(e=>{setAllocations(null);setError(e instanceof Error?e.message:'读取样品分样占用情况失败');});
   },[token,sampleId]);
   useEffect(()=>{
