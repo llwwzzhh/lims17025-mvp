@@ -23,7 +23,7 @@ from app.models.identity import AuditLog, Role, User
 from app.models.quality import CAPAAction, DataCorrection, Nonconformity, NonconformityEvent, NonconformityEvidence, CAPADueDateExtension, CAPAEvidenceLink, CAPAReminder, RawDataRecord, Report, SystemValidationRecord, WorkflowReview
 from app.models.laboratory_reliability import LaboratoryReliabilityObservationCorrection
 from app.models.laboratory_external_providers import LaboratoryExternalProvider, LaboratoryExternalProviderEvaluation
-from app.models.external_test_results import ExternalTestResultSubmission, ExternalTestResultReview
+from app.models.external_test_results import ExternalTestResultSubmission, ExternalTestResultReview, ExternalTestResultFile
 from app.schemas_quality import (
     AuditView, CAPAActionApproval, CAPAActionCreate, CAPAActionImplementation, CAPAActionVerification, CAPAActionView, CAPADueDateExtensionCreate, CAPADueDateExtensionReview, CAPADueDateExtensionView, CAPAEvidenceLinkCreate, CAPAEvidenceLinkView, CAPAReminderView, CAPAEscalationReviewCreate, FailureAnalysisRecordCreate, FailureAnalysisReviewCreate, FailureAnalysisCapaLinkCreate, DataCorrectionCreate, DataCorrectionView, NonconformityCreate,
     NonconformityEffectivenessVerification, NonconformityReopen, NonconformityUpdate, NonconformityView, RawDataCreate, RawDataView,
@@ -34,7 +34,7 @@ from app.schemas_quality import (
 router = APIRouter(prefix="/api", tags=["records and quality"])
 
 
-def _validate_external_report_ready(*, provider_id: int | None, provider_status: str | None = None, evaluation_result: str | None = None, next_review_date=None, submission_exists: bool = False, review_decision: str | None = None, today=None) -> None:
+def _validate_external_report_ready(*, provider_id: int | None, provider_status: str | None = None, evaluation_result: str | None = None, next_review_date=None, submission_exists: bool = False, review_decision: str | None = None, file_attached: bool = False, today=None) -> None:
     if provider_id is None:
         return
     if provider_status != "approved" or evaluation_result != "acceptable":
@@ -43,6 +43,8 @@ def _validate_external_report_ready(*, provider_id: int | None, provider_status:
         raise HTTPException(409, "External provider evaluation is overdue")
     if not submission_exists or review_decision != "accepted":
         raise HTTPException(409, "An externally submitted report must be independently accepted before laboratory report creation")
+    if not file_attached:
+        raise HTTPException(409, "The external report binary must be uploaded and its SHA-256 verified before laboratory report creation")
 
 
 def _locked_task_query(task_id: int):
@@ -665,6 +667,9 @@ async def create_report(payload: ReportCreate, actor: Annotated[User, Depends(re
         latest_external_review = await db.scalar(select(ExternalTestResultReview).where(
             ExternalTestResultReview.submission_id == latest_submission.id
         ).order_by(ExternalTestResultReview.reviewed_at.desc(), ExternalTestResultReview.id.desc()).limit(1)) if latest_submission else None
+        external_file = await db.scalar(select(ExternalTestResultFile).where(
+            ExternalTestResultFile.submission_id == latest_submission.id
+        )) if latest_submission else None
         _validate_external_report_ready(
             provider_id=task.external_provider_id,
             provider_status=provider.status if provider else None,
@@ -672,6 +677,7 @@ async def create_report(payload: ReportCreate, actor: Annotated[User, Depends(re
             next_review_date=latest_evaluation.next_review_date if latest_evaluation else None,
             submission_exists=latest_submission is not None,
             review_decision=latest_external_review.decision if latest_external_review else None,
+            file_attached=external_file is not None,
         )
         external_result_snapshot = {
             "provider_id": provider.id,
@@ -684,6 +690,7 @@ async def create_report(payload: ReportCreate, actor: Annotated[User, Depends(re
             "archive_reference": latest_submission.archive_reference,
             "file_name": latest_submission.file_name,
             "file_sha256": latest_submission.file_sha256,
+            "file_storage": {"file_id": external_file.id, "file_name": external_file.file_name, "size_bytes": external_file.size_bytes, "sha256": external_file.sha256, "uploaded_at": external_file.uploaded_at},
             "result_summary": latest_submission.result_summary,
             "received_by": latest_submission.received_by,
             "received_at": latest_submission.received_at,
