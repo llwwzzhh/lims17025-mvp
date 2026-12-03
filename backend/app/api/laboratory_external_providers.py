@@ -4,7 +4,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import select
+from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import write_audit
@@ -12,6 +12,9 @@ from app.core.security import require_permission
 from app.db import get_db
 from app.models.identity import User
 from app.models.laboratory_external_providers import LaboratoryExternalProvider, LaboratoryExternalProviderEvaluation
+from app.models.core import TestTask
+from app.models.external_test_results import ExternalTestResultSubmission, ExternalTestResultReview
+from app.models.quality import Nonconformity, CAPAAction
 
 router = APIRouter(prefix="/api/laboratory", tags=["external provider control"])
 
@@ -324,3 +327,109 @@ async def list_external_provider_evaluation_alerts(
     priority = {"overdue": 0, "no_review_date": 1, "due_soon": 2}
     alerts.sort(key=lambda item: (priority[item["alert"]], item["next_review_date"] or ""))
     return alerts
+
+
+def calculate_provider_quality_score(*, rejected_reports: int, overdue_deliveries: int,
+                                     linked_nonconformities: int, overdue_capa_actions: int,
+                                     failed_capa_verifications: int) -> dict:
+    """Transparent advisory score; each penalty is capped to avoid unbounded deductions."""
+    penalties = {
+        "rejected_reports": min(max(rejected_reports, 0) * 10, 40),
+        "overdue_deliveries": min(max(overdue_deliveries, 0) * 5, 30),
+        "linked_nonconformities": min(max(linked_nonconformities, 0) * 4, 20),
+        "overdue_capa_actions": min(max(overdue_capa_actions, 0) * 5, 20),
+        "failed_capa_verifications": min(max(failed_capa_verifications, 0) * 15, 30),
+    }
+    score = max(0, 100 - sum(penalties.values()))
+    grade = "high" if score < 60 else "medium" if score < 80 else "low"
+    return {"score": score, "risk_grade": grade, "penalties": penalties,
+            "is_advisory": True}
+
+
+@router.get("/external-providers/quality-performance")
+async def list_external_provider_quality_performance(
+    _: Annotated[User, Depends(require_permission("laboratory.providers.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    """Derived supplier-quality indicators; scores are advisory and never auto-suspend providers."""
+    providers = list((await db.scalars(
+        select(LaboratoryExternalProvider).order_by(LaboratoryExternalProvider.provider_name).limit(1000)
+    )).all())
+    if not providers:
+        return {"formula": "100 minus capped penalties: rejected report 10 (max 40), overdue delivery 5 (max 30), linked NC 4 (max 20), overdue CAPA 5 (max 20), failed CAPA verification 15 (max 30)", "items": []}
+    ids = [p.id for p in providers]
+    now = datetime.now(timezone.utc)
+    task_rows = (await db.execute(
+        select(TestTask.external_provider_id, func.count(TestTask.id))
+        .where(TestTask.external_provider_id.in_(ids))
+        .group_by(TestTask.external_provider_id)
+    )).all()
+    overdue_rows = (await db.execute(
+        select(TestTask.external_provider_id, func.count(TestTask.id))
+        .where(TestTask.external_provider_id.in_(ids), TestTask.external_due_at.is_not(None),
+               TestTask.external_due_at < now, TestTask.status.notin_({"completed", "cancelled"}))
+        .group_by(TestTask.external_provider_id)
+    )).all()
+    rejected_rows = (await db.execute(
+        select(ExternalTestResultSubmission.provider_id, func.count(ExternalTestResultSubmission.id))
+        .join(ExternalTestResultReview, ExternalTestResultReview.submission_id == ExternalTestResultSubmission.id)
+        .where(ExternalTestResultSubmission.provider_id.in_(ids), ExternalTestResultReview.decision == "rejected")
+        .group_by(ExternalTestResultSubmission.provider_id)
+    )).all()
+    nc_rows = (await db.execute(
+        select(TestTask.external_provider_id, func.count(Nonconformity.id))
+        .join(Nonconformity, Nonconformity.task_id == TestTask.id)
+        .where(TestTask.external_provider_id.in_(ids))
+        .group_by(TestTask.external_provider_id)
+    )).all()
+    capa_rows = (await db.execute(
+        select(TestTask.external_provider_id, func.count(CAPAAction.id))
+        .join(Nonconformity, Nonconformity.task_id == TestTask.id)
+        .join(CAPAAction, CAPAAction.nonconformity_id == Nonconformity.id)
+        .where(TestTask.external_provider_id.in_(ids), CAPAAction.status.in_({"approved", "implemented"}),
+               CAPAAction.due_at < now)
+        .group_by(TestTask.external_provider_id)
+    )).all()
+    failed_rows = (await db.execute(
+        select(TestTask.external_provider_id, func.count(CAPAAction.id))
+        .join(Nonconformity, Nonconformity.task_id == TestTask.id)
+        .join(CAPAAction, CAPAAction.nonconformity_id == Nonconformity.id)
+        .where(TestTask.external_provider_id.in_(ids),
+               CAPAAction.verification_outcome.in_({"failed", "ineffective"}))
+        .group_by(TestTask.external_provider_id)
+    )).all()
+    to_map = lambda rows: {key: value for key, value in rows}
+    tasks, overdue, rejected = map(to_map, (task_rows, overdue_rows, rejected_rows))
+    ncs, capas, failed = map(to_map, (nc_rows, capa_rows, failed_rows))
+    items = []
+    for provider in providers:
+        metrics = {
+            "outsourced_tasks": tasks.get(provider.id, 0),
+            "overdue_deliveries": overdue.get(provider.id, 0),
+            "rejected_reports": rejected.get(provider.id, 0),
+            "linked_nonconformities": ncs.get(provider.id, 0),
+            "overdue_capa_actions": capas.get(provider.id, 0),
+            "failed_capa_verifications": failed.get(provider.id, 0),
+        }
+        assessment = calculate_provider_quality_score(
+            rejected_reports=metrics["rejected_reports"],
+            overdue_deliveries=metrics["overdue_deliveries"],
+            linked_nonconformities=metrics["linked_nonconformities"],
+            overdue_capa_actions=metrics["overdue_capa_actions"],
+            failed_capa_verifications=metrics["failed_capa_verifications"],
+        )
+        items.append({
+            "provider_id": provider.id, "provider_code": provider.provider_code,
+            "provider_name": provider.provider_name, "provider_status": provider.status,
+            **metrics, **assessment,
+            "recommendation": ("quality_review_required" if assessment["risk_grade"] == "high"
+                               else "monitor" if assessment["risk_grade"] == "medium"
+                               else "normal_monitoring"),
+        })
+    items.sort(key=lambda item: (item["score"], item["provider_name"]))
+    return {
+        "formula": "100 minus capped penalties: rejected report 10 (max 40), overdue delivery 5 (max 30), linked NC 4 (max 20), overdue CAPA 5 (max 20), failed CAPA verification 15 (max 30)",
+        "score_is_advisory": True,
+        "automatic_suspension": False,
+        "items": items,
+    }
