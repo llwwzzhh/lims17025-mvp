@@ -1,5 +1,6 @@
 """Independent laboratory technical scope and capability register."""
 from datetime import datetime, timezone
+import math
 from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -48,10 +49,21 @@ class TechnicalScopeCreate(BaseModel):
     def trim_text(cls, value):
         return value.strip() if isinstance(value, str) else value
 
+    @field_validator("range_min", "range_max")
+    @classmethod
+    def validate_finite_range_bound(cls, value):
+        if value is not None and (isinstance(value, bool) or not math.isfinite(value)):
+            raise ValueError("range bounds must be finite numbers")
+        return value
+
     @model_validator(mode="after")
     def validate_range(self):
+        if self.range_min is None and self.range_max is None:
+            raise ValueError("at least one technical range boundary is required")
         if self.range_min is not None and self.range_max is not None and self.range_min > self.range_max:
             raise ValueError("range_min cannot exceed range_max")
+        if self.test_stage not in {"final", "reliability", "fa", "electrical", "package", "other"}:
+            raise ValueError("test_stage must be a supported laboratory test category")
         for name in ("scope_code", "product_family", "test_stage", "test_item", "parameter_code", "method_version", "unit", "facility", "decision_rule", "change_reason"):
             if not getattr(self, name):
                 raise ValueError(f"{name} cannot be blank")
