@@ -1,4 +1,6 @@
 import unittest
+from datetime import datetime, timezone
+from sqlalchemy.orm.attributes import set_committed_value
 from fastapi import HTTPException
 from pydantic import ValidationError
 
@@ -8,7 +10,7 @@ from app.api.core import (
     _validate_no_open_reliability_studies, _validate_no_active_retention_for_disposition,
 )
 from app.schemas_core import SampleDispositionCreate, SampleDispositionComplete
-from app.models.core import SampleDisposition
+from app.models.core import SampleDisposition, _guard_sample_disposition_update
 
 
 class SampleDispositionTests(unittest.TestCase):
@@ -107,6 +109,30 @@ class SampleDispositionTests(unittest.TestCase):
         )
 
 
+
+
+class SampleDispositionTransitionGuardTests(unittest.TestCase):
+    def test_requested_to_rejected_is_a_controlled_transition(self):
+        item = SampleDisposition(status="requested", rejected_by=None, rejected_at=None, rejection_reason=None)
+        set_committed_value(item, "status", "requested")
+        set_committed_value(item, "rejected_by", None)
+        set_committed_value(item, "rejected_at", None)
+        set_committed_value(item, "rejection_reason", None)
+        item.status = "rejected"
+        item.rejected_by = 8
+        item.rejected_at = datetime.now(timezone.utc)
+        item.rejection_reason = "Customer authorization withdrawn"
+        _guard_sample_disposition_update(None, None, item)
+
+    def test_rejected_disposition_reason_cannot_be_rewritten(self):
+        item = SampleDisposition(status="rejected", rejected_by=8, rejected_at=datetime.now(timezone.utc), rejection_reason="Original reason")
+        set_committed_value(item, "status", "rejected")
+        set_committed_value(item, "rejected_by", 8)
+        set_committed_value(item, "rejected_at", item.rejected_at)
+        set_committed_value(item, "rejection_reason", "Original reason")
+        item.rejection_reason = "Altered reason"
+        with self.assertRaisesRegex(ValueError, "controlled history fields"):
+            _guard_sample_disposition_update(None, None, item)
 
 
 class SampleDispositionDatabaseConstraintTests(unittest.TestCase):
