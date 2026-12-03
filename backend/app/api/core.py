@@ -19,7 +19,7 @@ from app.schemas_core import (
     ContractCreate, ContractReview, ContractView, CustomerCreate, CustomerView,
     DocumentCreate, DocumentVersionCreate, DocumentVersionView, DocumentView,
     EquipmentCreate, EquipmentStatusUpdate, EquipmentView, SampleCreate,
-    SampleEventCreate, SampleEventView, SampleReceiptInspectionCreate, SampleReceiptInspectionView, SampleCustodyTransferCreate, SampleCustodyTransferDecision, SampleCustodyTransferView, SampleCustodianView, SampleAliquotCreate, SampleAliquotView, SamplePreparationMethodView, SampleRetentionPlanCreate, SampleRetentionPlanView, SampleDispositionCreate, SampleDispositionComplete, SampleDispositionView, SampleView, TaskCreate, TaskView,
+    SampleEventCreate, SampleEventView, SampleReceiptInspectionCreate, SampleReceiptInspectionView, SampleCustodyTransferCreate, SampleCustodyTransferDecision, SampleCustodyTransferView, SampleCustodianView, SampleAliquotCreate, SampleAliquotView, SamplePreparationMethodView, SampleRetentionPlanCreate, SampleRetentionPlanView, SampleRetentionReleaseRequest, SampleRetentionReleaseApproval, SampleDispositionCreate, SampleDispositionComplete, SampleDispositionView, SampleView, TaskCreate, TaskView,
     TemplateCreate, TemplateView,
 )
 
@@ -359,7 +359,7 @@ async def _ensure_no_open_disposition_for_retention(
 async def _ensure_no_active_retention_for_disposition(
     db: AsyncSession, sample_id: int, aliquot_id: int | None
 ) -> None:
-    active_statuses = ["draft", "active"]
+    active_statuses = ["draft", "active", "release_requested"]
     if aliquot_id is None:
         plan_id = await db.scalar(select(SampleRetentionPlan.id).where(
             SampleRetentionPlan.sample_id == sample_id,
@@ -628,7 +628,7 @@ async def create_sample_retention_plan(
         whole_sample_plan = await db.scalar(select(SampleRetentionPlan.id).where(
             SampleRetentionPlan.sample_id == sample.id,
             SampleRetentionPlan.aliquot_id.is_(None),
-            SampleRetentionPlan.status.in_(["draft", "active"]),
+            SampleRetentionPlan.status.in_(["draft", "active", "release_requested"]),
         ).limit(1))
         _validate_aliquot_retention_eligibility(whole_sample_plan is not None)
     if payload.aliquot_id is not None:
@@ -704,7 +704,7 @@ async def approve_sample_retention_plan(
         whole_sample_plan = await db.scalar(select(SampleRetentionPlan.id).where(
             SampleRetentionPlan.sample_id == sample.id,
             SampleRetentionPlan.aliquot_id.is_(None),
-            SampleRetentionPlan.status.in_(["draft", "active"]),
+            SampleRetentionPlan.status.in_(["draft", "active", "release_requested"]),
         ).limit(1))
         if whole_sample_plan is not None:
             raise HTTPException(409, "Whole-sample retention already reserves this sample")
@@ -773,6 +773,108 @@ async def list_sample_retention_due(
             SampleRetentionPlan.retention_until <= cutoff,
         ).order_by(SampleRetentionPlan.retention_until)
     )).all())
+
+
+
+def _validate_retention_release_request(*, status: str, retention_until: datetime, now: datetime, created_by: int, approved_by: int | None, actor_id: int) -> None:
+    if status != "active":
+        raise HTTPException(409, "Only active retention plans can enter the release review workflow")
+    if retention_until > now:
+        raise HTTPException(409, "Retention period has not expired; early release requires a separately approved retention-plan revision")
+    if actor_id in {created_by, approved_by}:
+        raise HTTPException(403, "Retention plan author or approver cannot request its release")
+
+
+def _validate_retention_release_approval(*, status: str, created_by: int, approved_by: int | None, release_requested_by: int | None, actor_id: int) -> None:
+    if status != "release_requested":
+        raise HTTPException(409, "Only release-requested retention plans can be released")
+    if actor_id in {created_by, approved_by, release_requested_by}:
+        raise HTTPException(403, "Retention release approval must be independent of plan author, original approver and release requester")
+
+
+@router.post("/samples/{sample_id}/retention-plans/{plan_id}/request-release", response_model=SampleRetentionPlanView)
+async def request_sample_retention_release(
+    sample_id: int,
+    plan_id: int,
+    payload: SampleRetentionReleaseRequest,
+    actor: Annotated[User, Depends(require_permission("samples.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    sample = await db.scalar(_locked_sample_query(sample_id))
+    item = await db.scalar(select(SampleRetentionPlan).where(SampleRetentionPlan.id == plan_id).with_for_update())
+    if sample is None or item is None or item.sample_id != sample_id:
+        raise HTTPException(404, "Sample retention plan not found")
+    now = datetime.now(timezone.utc)
+    _validate_retention_release_request(
+        status=item.status, retention_until=item.retention_until, now=now,
+        created_by=item.created_by, approved_by=item.approved_by, actor_id=actor.id,
+    )
+    await _ensure_no_pending_custody_transfer(db, sample.id)
+    if item.aliquot_id is not None:
+        aliquot = await db.get(SampleAliquot, item.aliquot_id)
+        if aliquot is None or aliquot.sample_id != sample.id or aliquot.status != "available":
+            raise HTTPException(409, "Retention target aliquot is no longer in laboratory custody")
+    item.status = "release_requested"
+    item.release_requested_by = actor.id
+    item.release_requested_at = now
+    item.release_request_reason = payload.reason
+    item.release_request_evidence = payload.evidence_reference
+    db.add(SampleEvent(
+        sample_id=sample.id, event_type="retention_release_requested",
+        location=item.storage_location,
+        notes=f"Retention plan #{item.id} release requested after expiry; reason={payload.reason}; evidence={payload.evidence_reference}",
+        actor_user_id=actor.id,
+    ))
+    await write_audit(
+        db, actor_user_id=actor.id, action="sample.retention_plan.request_release",
+        entity_type="sample_retention_plan", entity_id=str(item.id),
+        details={"sample_id": sample.id, "aliquot_id": item.aliquot_id, "reason": payload.reason, "evidence_reference": payload.evidence_reference},
+    )
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.post("/samples/{sample_id}/retention-plans/{plan_id}/approve-release", response_model=SampleRetentionPlanView)
+async def approve_sample_retention_release(
+    sample_id: int,
+    plan_id: int,
+    payload: SampleRetentionReleaseApproval,
+    actor: Annotated[User, Depends(require_permission("samples.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    sample = await db.scalar(_locked_sample_query(sample_id))
+    item = await db.scalar(select(SampleRetentionPlan).where(SampleRetentionPlan.id == plan_id).with_for_update())
+    if sample is None or item is None or item.sample_id != sample_id:
+        raise HTTPException(404, "Sample retention plan not found")
+    _validate_retention_release_approval(
+        status=item.status, created_by=item.created_by, approved_by=item.approved_by,
+        release_requested_by=item.release_requested_by, actor_id=actor.id,
+    )
+    await _ensure_no_pending_custody_transfer(db, sample.id)
+    if item.aliquot_id is not None:
+        aliquot = await db.get(SampleAliquot, item.aliquot_id)
+        if aliquot is None or aliquot.sample_id != sample.id or aliquot.status != "available":
+            raise HTTPException(409, "Retention target aliquot is no longer in laboratory custody")
+    now = datetime.now(timezone.utc)
+    item.status = "released"
+    item.released_by = actor.id
+    item.released_at = now
+    item.release_approval_evidence = payload.evidence_reference
+    db.add(SampleEvent(
+        sample_id=sample.id, event_type="retention_released",
+        location=item.storage_location,
+        notes=f"Retention plan #{item.id} release approved; request reason={item.release_request_reason}; request evidence={item.release_request_evidence}; approval evidence={payload.evidence_reference}",
+        actor_user_id=actor.id,
+    ))
+    await write_audit(
+        db, actor_user_id=actor.id, action="sample.retention_plan.release",
+        entity_type="sample_retention_plan", entity_id=str(item.id),
+        details={"sample_id": sample.id, "aliquot_id": item.aliquot_id, "release_requested_by": item.release_requested_by, "release_approval_evidence": payload.evidence_reference},
+    )
+    await db.commit()
+    await db.refresh(item)
+    return item
 
 
 @router.get("/sample-preparation-methods", response_model=list[SamplePreparationMethodView])
