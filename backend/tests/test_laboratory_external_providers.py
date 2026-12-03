@@ -8,6 +8,7 @@ from app.api.laboratory_external_providers import (
     ExternalProviderCreate,
     _provider_evaluation_alert,
     calculate_provider_quality_score,
+    _classify_provider_recurrence,
 )
 from app.models.laboratory_external_providers import LaboratoryExternalProviderEvaluation, _block_provider_evaluation_mutation
 
@@ -83,6 +84,11 @@ class ExternalProviderControlTests(unittest.TestCase):
             linked_nonconformities=99, overdue_capa_actions=99, failed_capa_verifications=99)
         self.assertEqual(capped["score"], 0)
         self.assertEqual(capped["risk_grade"], "high")
+
+    def test_supplier_recurrence_classification(self):
+        self.assertEqual(_classify_provider_recurrence(1), "isolated")
+        self.assertEqual(_classify_provider_recurrence(2), "recurring")
+        self.assertEqual(_classify_provider_recurrence(4), "repeated")
 
     def test_provider_evaluation_is_append_only(self):
         item = LaboratoryExternalProviderEvaluation(
