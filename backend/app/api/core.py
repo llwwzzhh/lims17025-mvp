@@ -380,6 +380,24 @@ async def _ensure_no_active_retention_for_disposition(
     _validate_no_active_retention_for_disposition(plan_id is not None)
 
 
+def _validate_no_open_test_tasks(open_task_count: int) -> None:
+    if open_task_count < 0:
+        raise HTTPException(409, "Open test task count is invalid")
+    if open_task_count:
+        raise HTTPException(
+            409,
+            "An open ordinary test task is linked to the parent sample; complete or cancel it before changing aliquot or retention allocation",
+        )
+
+
+async def _ensure_no_open_test_tasks(db: AsyncSession, sample_id: int) -> None:
+    open_task_count = int(await db.scalar(select(func.count(TestTask.id)).where(
+        TestTask.sample_id == sample_id,
+        TestTask.status.in_(["planned", "in_progress"]),
+    )) or 0)
+    _validate_no_open_test_tasks(open_task_count)
+
+
 async def _ensure_no_open_sample_tasks(db: AsyncSession, sample_id: int) -> None:
     open_task = await db.scalar(select(TestTask.id).where(
         TestTask.sample_id == sample_id,
@@ -589,6 +607,7 @@ async def create_sample_retention_plan(
         raise HTTPException(409, "Only accepted samples can have an active retention plan")
     await _ensure_no_pending_custody_transfer(db, sample.id)
     await _ensure_no_open_disposition_for_retention(db, sample.id, payload.aliquot_id)
+    await _ensure_no_open_test_tasks(db, sample.id)
     now = datetime.now(timezone.utc)
     if payload.retention_until <= now:
         raise HTTPException(422, "Retention deadline must be in the future")
@@ -663,6 +682,7 @@ async def approve_sample_retention_plan(
         raise HTTPException(409, "Parent sample is no longer eligible for retention")
     await _ensure_no_pending_custody_transfer(db, sample.id)
     await _ensure_no_open_disposition_for_retention(db, sample.id, item.aliquot_id)
+    await _ensure_no_open_test_tasks(db, sample.id)
     if item.created_by == actor.id:
         raise HTTPException(403, "The retention plan author cannot approve their own plan")
     if item.retention_until <= datetime.now(timezone.utc):
@@ -853,6 +873,7 @@ async def create_sample_aliquot(
         raise HTTPException(409, "Only accepted samples can be prepared into aliquots")
     await _ensure_no_pending_custody_transfer(db, sample.id)
     await _ensure_no_whole_sample_lifecycle_reservation(db, sample.id)
+    await _ensure_no_open_test_tasks(db, sample.id)
     if await db.scalar(select(SampleAliquot.id).where(SampleAliquot.aliquot_code == payload.aliquot_code)):
         raise HTTPException(409, "Aliquot code already exists")
     await _validate_sample_aliquot_method(db, payload.preparation_method_document_id, payload.preparation_method_version)
@@ -905,6 +926,7 @@ async def approve_sample_aliquot(
         raise HTTPException(409, "Parent sample is not eligible for aliquot approval")
     await _ensure_no_pending_custody_transfer(db, sample.id)
     await _ensure_no_whole_sample_lifecycle_reservation(db, sample.id)
+    await _ensure_no_open_test_tasks(db, sample.id)
     await _validate_sample_aliquot_method(db, item.preparation_method_document_id, item.preparation_method_version)
     item.status = "available"
     item.approved_by = actor.id
