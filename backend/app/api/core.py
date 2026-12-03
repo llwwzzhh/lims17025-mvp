@@ -37,6 +37,23 @@ def _locked_sample_aliquot_query(aliquot_id: int):
     return select(SampleAliquot).where(SampleAliquot.id == aliquot_id).with_for_update()
 
 
+def _validate_whole_sample_retention_eligibility(
+    active_aliquot_count: int, open_reliability_study_count: int
+) -> None:
+    if active_aliquot_count < 0 or open_reliability_study_count < 0:
+        raise HTTPException(409, "Sample inventory allocation data is invalid")
+    if active_aliquot_count:
+        raise HTTPException(
+            409,
+            "Whole-sample retention cannot be approved while prepared aliquots remain separately allocated",
+        )
+    if open_reliability_study_count:
+        raise HTTPException(
+            409,
+            "Whole-sample retention cannot be approved while reliability studies are still open",
+        )
+
+
 def _locked_task_query(task_id: int):
     return select(TestTask).where(TestTask.id == task_id).with_for_update()
 
@@ -328,6 +345,16 @@ async def create_sample_disposition(
     if sample.receipt_status != "accepted" or sample.status in {"rejected", "quarantined", "destroyed", "returned"}:
         raise HTTPException(409, "Only accepted samples still held by the laboratory can be disposed or returned")
     await _ensure_no_open_sample_tasks(db, sample.id)
+    if payload.aliquot_id is None:
+        active_aliquot_count = int(await db.scalar(select(func.count(SampleAliquot.id)).where(
+            SampleAliquot.sample_id == sample.id,
+            SampleAliquot.status.notin_(["returned", "disposed"]),
+        )) or 0)
+        open_study_count = int(await db.scalar(select(func.count(LaboratoryReliabilityStudy.id)).where(
+            LaboratoryReliabilityStudy.sample_id == sample.id,
+            LaboratoryReliabilityStudy.status.in_(["planned", "in_progress", "paused"]),
+        )) or 0)
+        _validate_whole_sample_retention_eligibility(active_aliquot_count, open_study_count)
     if payload.aliquot_id is not None:
         aliquot = await db.get(SampleAliquot, payload.aliquot_id)
         if aliquot is None or aliquot.sample_id != sample.id or aliquot.status != "available":
@@ -384,6 +411,16 @@ async def approve_sample_disposition(
     if sample.receipt_status != "accepted" or sample.status in {"rejected", "quarantined", "destroyed", "returned"}:
         raise HTTPException(409, "Parent sample is no longer eligible for disposition")
     await _ensure_no_open_sample_tasks(db, sample.id)
+    if item.aliquot_id is None:
+        active_aliquot_count = int(await db.scalar(select(func.count(SampleAliquot.id)).where(
+            SampleAliquot.sample_id == sample.id,
+            SampleAliquot.status.notin_(["returned", "disposed"]),
+        )) or 0)
+        open_study_count = int(await db.scalar(select(func.count(LaboratoryReliabilityStudy.id)).where(
+            LaboratoryReliabilityStudy.sample_id == sample.id,
+            LaboratoryReliabilityStudy.status.in_(["planned", "in_progress", "paused"]),
+        )) or 0)
+        _validate_whole_sample_retention_eligibility(active_aliquot_count, open_study_count)
     if item.aliquot_id is not None:
         aliquot = await db.get(SampleAliquot, item.aliquot_id)
         if aliquot is None or aliquot.status != "available":
