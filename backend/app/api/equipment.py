@@ -1435,7 +1435,7 @@ async def create_calibration_retest_work_item(
     assessment = await db.get(EquipmentCalibrationImpactAssessment, candidate.assessment_id, with_for_update=True)
     if assessment is None or assessment.status != "reviewed":
         raise HTTPException(409, "A reviewed calibration impact assessment is required before assigning a retest")
-    action = await db.get(EquipmentCalibrationImpactReportAction, action_id, with_for_update=True)
+    action = await db.scalar(_locked_calibration_report_action_query(action_id))
     if action is None or action.assessment_id != assessment.id:
         raise HTTPException(409, "Retest action relationship changed during assignment")
     if action.action_type != "retest" or action.status != "planned":
@@ -1545,7 +1545,7 @@ async def review_calibration_retest_result(
     assessment = await db.get(EquipmentCalibrationImpactAssessment, candidate.assessment_id, with_for_update=True)
     if assessment is None or assessment.status != "reviewed":
         raise HTTPException(409, "Retest review requires a reviewed calibration impact assessment")
-    work = await db.get(EquipmentCalibrationRetestWorkItem, work_item_id, with_for_update=True)
+    work = await db.scalar(_locked_calibration_retest_work_item_query(work_item_id))
     if work is None or work.assessment_id != assessment.id:
         raise HTTPException(409, "Retest work relationship changed during review")
     if work.retest_test_record_id is None:
