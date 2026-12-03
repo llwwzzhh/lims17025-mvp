@@ -1411,19 +1411,24 @@ async def create_calibration_retest_work_item(
     actor: Annotated[User, Depends(require_permission("equipment.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    action = await db.get(EquipmentCalibrationImpactReportAction, action_id, with_for_update=True)
-    if action is None:
+    candidate = await db.get(EquipmentCalibrationImpactReportAction, action_id)
+    if candidate is None:
         raise HTTPException(404, "Report disposition action not found")
+    assessment = await db.get(EquipmentCalibrationImpactAssessment, candidate.assessment_id, with_for_update=True)
+    if assessment is None or assessment.status != "reviewed":
+        raise HTTPException(409, "A reviewed calibration impact assessment is required before assigning a retest")
+    action = await db.get(EquipmentCalibrationImpactReportAction, action_id, with_for_update=True)
+    if action is None or action.assessment_id != assessment.id:
+        raise HTTPException(409, "Retest action relationship changed during assignment")
     if action.action_type != "retest" or action.status != "planned":
         raise HTTPException(409, "A retest work item requires a planned retest action")
     if await db.scalar(select(EquipmentCalibrationRetestWorkItem.id).where(
         EquipmentCalibrationRetestWorkItem.report_action_id == action.id
     )) is not None:
         raise HTTPException(409, "A retest work item already exists for this action")
-    assessment = await db.get(EquipmentCalibrationImpactAssessment, action.assessment_id)
-    report = await db.get(LaboratoryOptocouplerReport, action.report_id)
-    original = await db.get(LaboratoryOptocouplerTestRecord, payload.original_test_record_id)
-    assignee = await db.get(User, payload.assigned_to)
+    report = await db.get(LaboratoryOptocouplerReport, action.report_id, with_for_update=True)
+    original = await db.get(LaboratoryOptocouplerTestRecord, payload.original_test_record_id, with_for_update=True)
+    assignee = await db.get(User, payload.assigned_to, with_for_update=True)
     if assessment is None or report is None or original is None or assignee is None or not assignee.is_active:
         raise HTTPException(404, "Assessment, report, original test record, or active assignee not found")
     if payload.original_test_record_id not in (assessment.candidate_test_record_ids or []):
@@ -1460,17 +1465,23 @@ async def attach_calibration_retest_result(
     actor: Annotated[User, Depends(require_permission("laboratory.opto_tests.execute"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    work = await db.get(EquipmentCalibrationRetestWorkItem, work_item_id, with_for_update=True)
-    if work is None:
+    candidate = await db.get(EquipmentCalibrationRetestWorkItem, work_item_id)
+    if candidate is None:
         raise HTTPException(404, "Retest work item not found")
+    assessment = await db.get(EquipmentCalibrationImpactAssessment, candidate.assessment_id, with_for_update=True)
+    if assessment is None or assessment.status != "reviewed":
+        raise HTTPException(409, "Retest work requires a reviewed calibration impact assessment")
+    work = await db.get(EquipmentCalibrationRetestWorkItem, work_item_id, with_for_update=True)
+    if work is None or work.assessment_id != assessment.id:
+        raise HTTPException(409, "Retest work relationship changed while attaching result")
     if work.status != "assigned" or work.retest_test_record_id is not None:
         raise HTTPException(409, "Only an assigned retest work item without a result can accept a result")
     if actor.id != work.assigned_to:
         raise HTTPException(403, "Only the assigned testing person may attach the retest result")
-    batch = await db.get(LaboratoryOptocouplerImportBatch, import_batch_id)
+    batch = await db.get(LaboratoryOptocouplerImportBatch, import_batch_id, with_for_update=True)
     if batch is None or batch.status != "committed" or batch.imported_by != actor.id:
         raise HTTPException(409, "A committed source-file import created by the assigned tester is required")
-    original = await db.get(LaboratoryOptocouplerTestRecord, work.original_test_record_id)
+    original = await db.get(LaboratoryOptocouplerTestRecord, work.original_test_record_id, with_for_update=True)
     if batch.retest_of_record_id != original.id:
         raise HTTPException(409, "The committed import batch does not reference this original failed result")
     link = await db.scalar(
@@ -1487,7 +1498,7 @@ async def attach_calibration_retest_result(
     )
     if link is None:
         raise HTTPException(409, "The committed source batch has no matching immutable original-to-retest relationship")
-    result = await db.get(LaboratoryOptocouplerTestRecord, link.retest_test_record_id)
+    result = await db.get(LaboratoryOptocouplerTestRecord, link.retest_test_record_id, with_for_update=True)
     if result is None or result.import_batch_id != batch.id or result.recorded_by != actor.id:
         raise HTTPException(409, "The retest result does not match the assigned tester's committed source batch")
     work.retest_test_record_id = result.id
@@ -1510,12 +1521,18 @@ async def review_calibration_retest_result(
     actor: Annotated[User, Depends(require_permission("reports.approve"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    work = await db.get(EquipmentCalibrationRetestWorkItem, work_item_id, with_for_update=True)
-    if work is None:
+    candidate = await db.get(EquipmentCalibrationRetestWorkItem, work_item_id)
+    if candidate is None:
         raise HTTPException(404, "Retest work item not found")
+    assessment = await db.get(EquipmentCalibrationImpactAssessment, candidate.assessment_id, with_for_update=True)
+    if assessment is None or assessment.status != "reviewed":
+        raise HTTPException(409, "Retest review requires a reviewed calibration impact assessment")
+    work = await db.get(EquipmentCalibrationRetestWorkItem, work_item_id, with_for_update=True)
+    if work is None or work.assessment_id != assessment.id:
+        raise HTTPException(409, "Retest work relationship changed during review")
     if work.retest_test_record_id is None:
         raise HTTPException(409, "Retest result is missing")
-    result = await db.get(LaboratoryOptocouplerTestRecord, work.retest_test_record_id)
+    result = await db.get(LaboratoryOptocouplerTestRecord, work.retest_test_record_id, with_for_update=True)
     if result is None:
         raise HTTPException(409, "Retest result is missing")
     _validate_calibration_retest_review(
