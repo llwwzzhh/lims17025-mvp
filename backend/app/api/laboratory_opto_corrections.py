@@ -71,6 +71,11 @@ class CorrectionReview(BaseModel):
 
 
 
+def check_correction_complaint_status(status: str) -> None:
+    if status not in {"response_approved", "response_sent", "closed"}:
+        raise HTTPException(409, "Complaint investigation and independent response review must remain completed")
+
+
 def check_correction_review(*, status: str, requested_by: int, complaint_created_by: int,
                             assigned_to: int | None, response_reviewed_by: int | None,
                             actor_id: int) -> None:
@@ -150,8 +155,7 @@ async def request_result_correction(
         report_customer_id=report_customer_id, record_sample_id=record.sample_id,
         record_in_snapshot=snapshot is not None,
     )
-    if complaint.status not in {"response_approved", "response_sent", "closed"}:
-        raise HTTPException(409, "Complaint investigation and independent response review must be completed first")
+    check_correction_complaint_status(complaint.status)
     delivered = await db.scalar(select(LaboratoryOptocouplerReportDelivery.id).where(
         LaboratoryOptocouplerReportDelivery.report_id == report.id
     ).limit(1))
@@ -216,6 +220,7 @@ async def review_result_correction(
     ).with_for_update())
     if complaint is None:
         raise HTTPException(404, "Linked complaint not found")
+    check_correction_complaint_status(complaint.status)
     check_correction_review(
         status=item.status, requested_by=item.requested_by,
         complaint_created_by=complaint.created_by, assigned_to=complaint.assigned_to,
@@ -229,6 +234,11 @@ async def review_result_correction(
     ).with_for_update())
     if report is None or record is None or report.status != "approved":
         raise HTTPException(409, "The source report and original measurement must remain available and approved")
+    delivery_id = await db.scalar(select(LaboratoryOptocouplerReportDelivery.id).where(
+        LaboratoryOptocouplerReportDelivery.report_id == report.id
+    ).with_for_update().limit(1))
+    if delivery_id is None:
+        raise HTTPException(409, "The approved report must retain documented customer delivery during correction review")
     snapshot_rows = (report.content or {}).get("observations", [])
     check_correction_source_consistency(
         complaint_report_id=complaint.laboratory_report_id, complaint_sample_id=complaint.sample_id,
