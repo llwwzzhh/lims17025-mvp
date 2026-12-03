@@ -1583,11 +1583,11 @@ async def review_capa_escalation(
     cutoff = datetime.now(timezone.utc) - timedelta(days=3)
     if _normalize_capa_datetime(action.due_at) > cutoff:
         raise HTTPException(409, "CAPA has not yet reached the 3-day escalation threshold")
-    existing = await db.scalar(select(NonconformityEvent.id).where(
+    existing_reviews = list((await db.scalars(select(NonconformityEvent).where(
         NonconformityEvent.nonconformity_id == action.nonconformity_id,
         NonconformityEvent.event_type == "capa_escalation_reviewed",
-    ).limit(1))
-    if existing is not None:
+    ).order_by(NonconformityEvent.created_at, NonconformityEvent.id).with_for_update())).all())
+    if any((row.details or {}).get("action_id") == action.id for row in existing_reviews):
         raise HTTPException(409, "This CAPA escalation has already been reviewed; submit a follow-up through the NC timeline")
     details = {"action_id": action.id, "review_status": "reviewed", "risk_level": payload.risk_level,
         "assessment": payload.assessment, "action_plan": payload.action_plan,
