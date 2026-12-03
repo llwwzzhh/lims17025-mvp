@@ -29,7 +29,7 @@ from app.api.personnel import require_current_authorization
 from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
-from app.models.core import Contract, ControlledDocument, Equipment, Sample, SampleAliquot, SampleRetentionPlan
+from app.models.core import Contract, ControlledDocument, Equipment, Sample, SampleAliquot, SampleRetentionPlan, SampleCustodyTransfer
 from app.models.identity import User
 from app.models.optocoupler import ICOptocouplerSpecification
 from app.models.quality import Nonconformity
@@ -49,6 +49,19 @@ router = APIRouter(prefix="/api/laboratory/reliability", tags=["independent labo
 TEST_TYPES = {"high_temperature_storage", "high_temperature_operating", "temperature_cycle", "thermal_shock", "damp_heat", "humidity_bias", "life_test", "other"}
 IMPORT_FIELDS = {"unit_identifier", "observation_time_hours", "result", "measurements", "notes", "observed_at"}
 MAX_ROWS = 5000
+
+
+def _validate_no_pending_sample_custody_transfer(has_pending_transfer: bool) -> None:
+    if has_pending_transfer:
+        raise HTTPException(409, "样品正在等待接收人确认交接，不能启动或继续可靠性试验")
+
+
+async def _ensure_no_pending_sample_custody_transfer(db: AsyncSession, sample_id: int) -> None:
+    pending = await db.scalar(select(SampleCustodyTransfer.id).where(
+        SampleCustodyTransfer.sample_id == sample_id,
+        SampleCustodyTransfer.status == "pending",
+    ).limit(1))
+    _validate_no_pending_sample_custody_transfer(pending is not None)
 
 
 def _finite_tree(value: Any, path: str = "measurements") -> None:
@@ -392,6 +405,7 @@ async def _validate_study_context(db: AsyncSession, study: LaboratoryReliability
         raise HTTPException(404, "客户样品或实验室产品目录不存在")
     if sample.receipt_status != "accepted" or sample.status not in {"accepted_for_testing", "in_testing"}:
         raise HTTPException(409, "客户样品必须已完成独立验收且允许检测")
+    await _ensure_no_pending_sample_custody_transfer(db, sample.id)
     whole_sample_retention = await db.scalar(select(SampleRetentionPlan.id).where(
         SampleRetentionPlan.sample_id == sample.id,
         SampleRetentionPlan.aliquot_id.is_(None),
@@ -548,6 +562,7 @@ async def create_laboratory_reliability_study(
         raise HTTPException(404, "客户样品或实验室产品目录不存在")
     if sample.receipt_status != "accepted" or sample.status not in {"accepted_for_testing", "in_testing"}:
         raise HTTPException(409, "只有已独立验收的客户样品可以建立可靠性试验")
+    await _ensure_no_pending_sample_custody_transfer(db, sample.id)
     whole_sample_retention = await db.scalar(select(SampleRetentionPlan.id).where(
         SampleRetentionPlan.sample_id == sample.id,
         SampleRetentionPlan.aliquot_id.is_(None),
