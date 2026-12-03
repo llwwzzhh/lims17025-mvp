@@ -49,10 +49,23 @@ def _locked_quality_report_query(report_model: Any, report_id: int):
     return select(report_model).where(report_model.id == report_id).with_for_update()
 
 
+def _canonical_ic_report_snapshot(content: dict[str, Any]) -> str:
+    """Serialize only strict JSON values so unsupported objects cannot be silently stringified."""
+    payload = {key: value for key, value in content.items() if key != "snapshot_sha256"}
+    try:
+        return json.dumps(
+            payload, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False,
+        )
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            409, "Report snapshot contains values that are not valid canonical JSON"
+        ) from exc
+
+
 def _seal_ic_report_snapshot(content: dict[str, Any]) -> str:
     """Embed a canonical digest in an IC report snapshot before it is persisted."""
-    payload = {key: value for key, value in content.items() if key != "snapshot_sha256"}
-    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str, allow_nan=False)
+    canonical = _canonical_ic_report_snapshot(content)
     digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     content["snapshot_sha256"] = digest
     return digest
@@ -63,8 +76,7 @@ def _verify_ic_report_snapshot(content: dict[str, Any]) -> str:
     stored = content.get("snapshot_sha256")
     if not isinstance(stored, str) or len(stored) != 64 or any(ch not in "0123456789abcdef" for ch in stored):
         raise HTTPException(409, "Report snapshot has no valid integrity seal; review, approval and PDF export are blocked")
-    payload = {key: value for key, value in content.items() if key != "snapshot_sha256"}
-    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str, allow_nan=False)
+    canonical = _canonical_ic_report_snapshot(content)
     actual = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     if stored != actual:
         raise HTTPException(409, "Report snapshot integrity verification failed; review, approval and PDF export are blocked")
