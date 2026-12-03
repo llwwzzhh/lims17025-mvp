@@ -37,3 +37,26 @@ class QualityObjectiveSchemaTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_quality_objective_measurements_are_append_only():
+    from app.models.quality_objectives import (
+        QualityObjectiveMeasurement,
+        _block_quality_objective_measurement_delete,
+        _block_quality_objective_measurement_mutation,
+    )
+
+    measurement=QualityObjectiveMeasurement()
+    with pytest.raises(ValueError,match="append-only"):
+        _block_quality_objective_measurement_mutation(None,None,measurement)
+    with pytest.raises(ValueError,match="append-only"):
+        _block_quality_objective_measurement_delete(None,None,measurement)
+
+
+def test_quality_objective_measurement_period_is_serialized_by_parent_lock():
+    from sqlalchemy.dialects import postgresql
+    from app.api.quality_objectives import _locked_quality_objective_query
+
+    sql=str(_locked_quality_objective_query(11).compile(dialect=postgresql.dialect())).lower()
+    assert "for update" in sql
+    assert "quality_objectives.id" in sql
