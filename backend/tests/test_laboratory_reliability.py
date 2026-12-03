@@ -35,6 +35,7 @@ from app.api.laboratory_reliability import (
     _locked_reliability_report_query,
     _locked_reliability_report_series_query,
     _validate_no_pending_sample_custody_transfer,
+    _ensure_no_open_sample_disposition,
 )
 
 
@@ -558,3 +559,22 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class ReliabilityDispositionGateTests(unittest.IsolatedAsyncioTestCase):
+    async def test_whole_sample_disposition_blocks_whole_sample_reliability(self):
+        class FakeDB:
+            async def scalar(self, query):
+                return 123
+
+        with self.assertRaises(HTTPException) as context:
+            await _ensure_no_open_sample_disposition(FakeDB(), 1, None)
+        self.assertEqual(context.exception.status_code, 409)
+
+    async def test_no_open_disposition_allows_reliability(self):
+        class FakeDB:
+            async def scalar(self, query):
+                return None
+
+        await _ensure_no_open_sample_disposition(FakeDB(), 1, 7)
