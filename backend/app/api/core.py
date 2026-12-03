@@ -495,6 +495,13 @@ async def create_sample_retention_plan(
         aliquot = await db.get(SampleAliquot, payload.aliquot_id)
         if aliquot is None or aliquot.sample_id != sample.id or aliquot.status != "available":
             raise HTTPException(422, "Retention target aliquot must belong to this sample and remain in laboratory custody")
+        open_study = await db.scalar(select(LaboratoryReliabilityStudy.id).where(
+            LaboratoryReliabilityStudy.sample_id == sample.id,
+            LaboratoryReliabilityStudy.aliquot_id == aliquot.id,
+            LaboratoryReliabilityStudy.status.in_(["planned", "in_progress", "paused"]),
+        ).limit(1))
+        if open_study is not None:
+            raise HTTPException(409, "该分样已被未完成的可靠性试验占用，不能同时建立留样计划")
     existing = list((await db.scalars(select(SampleRetentionPlan).where(
         SampleRetentionPlan.sample_id == sample.id,
         SampleRetentionPlan.aliquot_id == payload.aliquot_id,
@@ -544,6 +551,13 @@ async def approve_sample_retention_plan(
         aliquot = await db.get(SampleAliquot, item.aliquot_id)
         if aliquot is None or aliquot.status != "available":
             raise HTTPException(409, "Aliquot is no longer eligible for retention")
+        open_study = await db.scalar(select(LaboratoryReliabilityStudy.id).where(
+            LaboratoryReliabilityStudy.sample_id == sample.id,
+            LaboratoryReliabilityStudy.aliquot_id == aliquot.id,
+            LaboratoryReliabilityStudy.status.in_(["planned", "in_progress", "paused"]),
+        ).limit(1))
+        if open_study is not None:
+            raise HTTPException(409, "该分样已被未完成的可靠性试验占用，不能批准留样计划")
     active_plans = list((await db.scalars(select(SampleRetentionPlan).where(
         SampleRetentionPlan.sample_id == sample.id,
         SampleRetentionPlan.aliquot_id == item.aliquot_id,
