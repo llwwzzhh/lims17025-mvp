@@ -8,9 +8,34 @@ from app.api.core import (
     _validate_sample_disposition_approval, _validate_sample_disposition_completion,
     _validate_sample_disposition_parent_eligibility, _validate_sample_disposition_rejection,
     _validate_no_open_reliability_studies, _validate_no_active_retention_for_disposition,
+    _ensure_no_overlapping_open_disposition,
 )
 from app.schemas_core import SampleDispositionCreate, SampleDispositionComplete
 from app.models.core import SampleDisposition, _guard_sample_disposition_update
+
+
+class SampleDispositionOverlapQueryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_whole_sample_disposition_query_covers_every_open_aliquot_request(self):
+        class Result:
+            async def scalar(self, query):
+                return 41
+        with self.assertRaises(HTTPException) as context:
+            await _ensure_no_overlapping_open_disposition(Result(), 5, None)
+        self.assertEqual(context.exception.status_code, 409)
+
+    async def test_aliquot_disposition_query_rejects_whole_sample_conflict(self):
+        class Result:
+            async def scalar(self, query):
+                return 42
+        with self.assertRaises(HTTPException) as context:
+            await _ensure_no_overlapping_open_disposition(Result(), 5, 9)
+        self.assertEqual(context.exception.status_code, 409)
+
+    async def test_sibling_aliquot_disposition_can_proceed_without_conflict(self):
+        class Result:
+            async def scalar(self, query):
+                return None
+        self.assertIsNone(await _ensure_no_overlapping_open_disposition(Result(), 5, 10))
 
 
 class SampleDispositionTests(unittest.TestCase):
