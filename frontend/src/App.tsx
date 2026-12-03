@@ -429,7 +429,7 @@ function App() {
         </div>}
       </section>
     </main>
-    {modal && <CreateModal section={modal} token={token} customers={customers} contracts={contracts} samples={samples} templates={templates} onClose={() => setModal(null)} onCreated={() => { setModal(null); setRefresh(x => x + 1); }} />}
+    {modal && <CreateModal section={modal} token={token} customers={customers} contracts={contracts} samples={samples} templates={templates} externalProviders={externalProviders} onClose={() => setModal(null)} onCreated={() => { setModal(null); setRefresh(x => x + 1); }} />}
   </div>;
 }
 
@@ -438,8 +438,8 @@ function DataTable({ columns, rows, empty }: { columns: string[]; rows: (string 
   return <div className="table-wrap"><table><thead><tr>{columns.map(c => <th key={c}>{c}</th>)}</tr></thead><tbody>{rows.map((row, i) => <tr key={i}>{row.map((cell, j) => <td key={j}>{j === 3 && typeof cell === 'string' && ['待评审', '进行中', '开放', '已批准', '已通过'].includes(cell) ? <span className="status-chip">{cell}</span> : cell}</td>)}</tr>)}</tbody></table></div>;
 }
 
-type CreateModalProps = { section: Section; token: string; customers: Customer[]; contracts: Contract[]; samples: Sample[]; templates: Template[]; onClose: () => void; onCreated: () => void };
-function CreateModal({ section, token, customers, contracts, samples, templates, onClose, onCreated }: CreateModalProps) {
+type CreateModalProps = { section: Section; token: string; customers: Customer[]; contracts: Contract[]; samples: Sample[]; templates: Template[]; externalProviders: ExternalProvider[]; onClose: () => void; onCreated: () => void };
+function CreateModal({ section, token, customers, contracts, samples, templates, externalProviders, onClose, onCreated }: CreateModalProps) {
   const [values, setValues] = useState<Record<string, string>>({}); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
   const fields: Record<string, { key: string; label: string; type?: string; required?: boolean; options?: { value: string; label: string }[] }[]> = {
     customers: [{ key: 'customer_code', label: '客户编号', required: true }, { key: 'name', label: '客户名称', required: true }, { key: 'contact_name', label: '联系人' }, { key: 'email', label: '邮箱', type: 'email' }, { key: 'phone', label: '电话' }, { key: 'address', label: '地址' }],
