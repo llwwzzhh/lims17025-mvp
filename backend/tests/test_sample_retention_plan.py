@@ -5,7 +5,10 @@ from fastapi import HTTPException
 
 from app.schemas_core import SampleRetentionPlanCreate
 from app.models.core import SampleRetentionPlan
-from app.api.core import _validate_whole_sample_retention_eligibility
+from app.api.core import (
+    _validate_whole_sample_retention_eligibility,
+    _validate_aliquot_retention_eligibility,
+)
 
 
 class SampleRetentionPlanSchemaTests(unittest.TestCase):
@@ -15,6 +18,11 @@ class SampleRetentionPlanSchemaTests(unittest.TestCase):
             _validate_whole_sample_retention_eligibility(1, 0)
         with self.assertRaises(HTTPException):
             _validate_whole_sample_retention_eligibility(0, 1)
+
+    def test_aliquot_retention_rejects_an_existing_whole_sample_reservation(self):
+        _validate_aliquot_retention_eligibility(False)
+        with self.assertRaises(HTTPException):
+            _validate_aliquot_retention_eligibility(True)
 
     def valid(self, **overrides):
         data = {
