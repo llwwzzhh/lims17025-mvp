@@ -219,6 +219,15 @@ class SampleDispositionCreate(BaseModel):
         return self
 
 
+class SampleDispositionReject(BaseModel):
+    reason: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def trim_rejection_reason(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
 class SampleDispositionComplete(BaseModel):
     completion_evidence: str = Field(min_length=1, max_length=1000)
 
@@ -246,6 +255,9 @@ class SampleDispositionView(ORMModel):
     completed_by: int | None
     completed_at: datetime | None
     completion_evidence: str | None
+    rejected_by: int | None
+    rejected_at: datetime | None
+    rejection_reason: str | None
 
 
 class SampleRetentionPlanCreate(BaseModel):
