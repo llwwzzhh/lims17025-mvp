@@ -392,6 +392,13 @@ async def _validate_study_context(db: AsyncSession, study: LaboratoryReliability
         raise HTTPException(404, "客户样品或实验室产品目录不存在")
     if sample.receipt_status != "accepted" or sample.status not in {"accepted_for_testing", "in_testing"}:
         raise HTTPException(409, "客户样品必须已完成独立验收且允许检测")
+    whole_sample_retention = await db.scalar(select(SampleRetentionPlan.id).where(
+        SampleRetentionPlan.sample_id == sample.id,
+        SampleRetentionPlan.aliquot_id.is_(None),
+        SampleRetentionPlan.status.in_(["draft", "active"]),
+    ).limit(1))
+    if whole_sample_retention is not None:
+        raise HTTPException(409, "母样品已进入整体留样流程，不能启动或恢复可靠性试验")
     contract = await db.scalar(select(Contract).where(Contract.id == sample.contract_id).with_for_update())
     if contract is None or contract.customer_id != sample.customer_id or contract.review_status != "accepted":
         raise HTTPException(409, "客户合同必须保持已接受状态")
@@ -541,6 +548,13 @@ async def create_laboratory_reliability_study(
         raise HTTPException(404, "客户样品或实验室产品目录不存在")
     if sample.receipt_status != "accepted" or sample.status not in {"accepted_for_testing", "in_testing"}:
         raise HTTPException(409, "只有已独立验收的客户样品可以建立可靠性试验")
+    whole_sample_retention = await db.scalar(select(SampleRetentionPlan.id).where(
+        SampleRetentionPlan.sample_id == sample.id,
+        SampleRetentionPlan.aliquot_id.is_(None),
+        SampleRetentionPlan.status.in_(["draft", "active"]),
+    ).limit(1))
+    if whole_sample_retention is not None:
+        raise HTTPException(409, "母样品已有整体留样计划，不能再分配给可靠性试验")
     contract = await db.get(Contract, sample.contract_id)
     if contract is None or contract.customer_id != sample.customer_id or contract.review_status != "accepted":
         raise HTTPException(409, "客户样品必须关联有效且已接受的客户合同")
