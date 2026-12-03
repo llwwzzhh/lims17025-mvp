@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
 from app.core.security import require_permission
@@ -30,14 +31,18 @@ def _target_met(operator: str, target: float, measured: float) -> bool:
 
 @router.post("", response_model=QualityObjectiveView, status_code=201)
 async def create_objective(payload: QualityObjectiveCreate, actor: Annotated[User, Depends(require_permission("laboratory.quality_objectives.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    owner = await db.get(User, payload.owner_id)
+    owner = await db.get(User, payload.owner_id, with_for_update=True)
     if owner is None or not owner.is_active:
         raise HTTPException(422, "Quality objective owner must be an active user")
     if await db.scalar(select(QualityObjective.id).where(QualityObjective.objective_code == payload.objective_code)):
         raise HTTPException(409, "Quality objective code already exists")
     item = QualityObjective(**payload.model_dump(), created_by=actor.id)
     db.add(item)
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(409, "Quality objective code already exists") from exc
     await write_audit(db, actor_user_id=actor.id, action="quality.objective.create", entity_type="quality_objective", entity_id=str(item.id), details={"objective_code": item.objective_code, "metric_name": item.metric_name})
     await db.commit()
     await db.refresh(item)
