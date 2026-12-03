@@ -648,6 +648,8 @@ async def create_sample_retention_plan(
     ).order_by(SampleRetentionPlan.revision.desc()))).all())
     if any(row.status == "draft" for row in existing):
         raise HTTPException(409, "A retention plan revision is already awaiting approval")
+    if any(row.status == "release_requested" for row in existing):
+        raise HTTPException(409, "A retention release review is pending; complete or reject that review before creating another revision")
     revision = max((row.revision for row in existing), default=0) + 1
     item = SampleRetentionPlan(
         sample_id=sample.id, revision=revision, status="draft", created_by=actor.id,
@@ -940,7 +942,7 @@ async def _ensure_no_whole_sample_lifecycle_reservation(db: AsyncSession, sample
     retention_id = await db.scalar(select(SampleRetentionPlan.id).where(
         SampleRetentionPlan.sample_id == sample_id,
         SampleRetentionPlan.aliquot_id.is_(None),
-        SampleRetentionPlan.status.in_(["draft", "active"]),
+        SampleRetentionPlan.status.in_(["draft", "active", "release_requested"]),
     ).limit(1))
     disposition_id = await db.scalar(select(SampleDisposition.id).where(
         SampleDisposition.sample_id == sample_id,
