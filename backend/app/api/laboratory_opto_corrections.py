@@ -1,5 +1,8 @@
 """Controlled correction workflow for published optocoupler laboratory results."""
 from datetime import datetime, timezone
+import hashlib
+import hmac
+import json
 import math
 from typing import Annotated
 
@@ -77,6 +80,19 @@ def check_correction_review(*, status: str, requested_by: int, complaint_created
         raise HTTPException(403, "Correction reviewer must be independent of requester, complaint registrar, investigator and response reviewer")
 
 
+def check_report_snapshot_integrity(content: dict) -> str:
+    stored = content.get("snapshot_sha256")
+    payload = {key: value for key, value in content.items() if key != "snapshot_sha256"}
+    try:
+        canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(409, "The report snapshot cannot be canonically verified") from exc
+    actual = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    if not isinstance(stored, str) or not hmac.compare_digest(stored, actual):
+        raise HTTPException(409, "The approved report snapshot failed integrity verification")
+    return actual
+
+
 def check_correction_snapshot_values(*, previous_values: dict, corrected_values: dict, snapshot_row: dict) -> None:
     original = {"measured_value": snapshot_row.get("measured_value"), "verdict": snapshot_row.get("verdict")}
     if previous_values != original:
@@ -123,7 +139,9 @@ async def request_result_correction(
         raise HTTPException(404, "Report, complaint or original test record not found")
     if report.status != "approved":
         raise HTTPException(409, "Corrections can only be requested for a currently approved report")
+    check_report_snapshot_integrity(report.content or {})
     report_customer_id = (report.content or {}).get("customer", {}).get("id")
+    check_report_snapshot_integrity(report.content or {})
     snapshot_rows = (report.content or {}).get("observations", [])
     snapshot = next((row for row in snapshot_rows if row.get("record_id") == record.id), None)
     check_correction_source_consistency(
