@@ -9,6 +9,7 @@ from app.api.core import (
     _validate_whole_sample_retention_eligibility,
     _validate_aliquot_retention_eligibility,
     _validate_no_pending_custody_transfer,
+    _validate_no_open_disposition_for_retention,
 )
 
 
@@ -17,6 +18,12 @@ class SampleRetentionPlanSchemaTests(unittest.TestCase):
         _validate_no_pending_custody_transfer(False)
         with self.assertRaises(HTTPException) as context:
             _validate_no_pending_custody_transfer(True)
+        self.assertEqual(context.exception.status_code, 409)
+
+    def test_open_disposition_blocks_retention_plan_creation_and_approval(self):
+        _validate_no_open_disposition_for_retention(False)
+        with self.assertRaises(HTTPException) as context:
+            _validate_no_open_disposition_for_retention(True)
         self.assertEqual(context.exception.status_code, 409)
 
     def test_whole_sample_retention_rejects_unresolved_aliquots_or_reliability_studies(self):
