@@ -41,6 +41,7 @@ from app.api.laboratory_reliability import (
     _validate_no_open_ordinary_test_tasks,
     _ensure_no_open_sample_disposition,
     _match_planned_reliability_timepoint,
+    _validate_reliability_import_preview_integrity,
 )
 
 
@@ -622,3 +623,39 @@ class OrdinaryTaskReliabilityGateTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as context:
             _validate_no_open_ordinary_test_tasks(-1)
         self.assertEqual(context.exception.status_code, 409)
+
+
+class ReliabilityImportPreviewIntegrityTests(unittest.TestCase):
+    def _batch(self):
+        import hashlib
+        from app.api.laboratory_reliability import _read_export_file
+
+        raw = b"unit_identifier,observation_time_hours,result\\nU001,24.0000005,PASS\\n"
+        headers, rows = _read_export_file("reliability.csv", raw)
+        parsed = _parse_reliability_rows(headers, rows, {})
+        parsed[0]["observation_time_hours"] = 24.0
+        batch = SimpleNamespace(
+            raw_file_data=raw, file_size=len(raw), sha256=hashlib.sha256(raw).hexdigest(),
+            original_filename="reliability.csv", source_headers=headers,
+            column_mapping={}, parsed_rows=parsed, row_count=1,
+        )
+        return batch
+
+    def test_preview_data_must_match_reparsed_original_file(self):
+        batch = self._batch()
+        _validate_reliability_import_preview_integrity(batch, [0.0, 24.0])
+
+    def test_modified_preview_measurement_is_rejected(self):
+        batch = self._batch()
+        batch.parsed_rows[0]["result"] = "fail"
+        with self.assertRaises(HTTPException) as context:
+            _validate_reliability_import_preview_integrity(batch, [0.0, 24.0])
+        self.assertEqual(context.exception.status_code, 409)
+
+    def test_modified_original_file_is_rejected(self):
+        batch = self._batch()
+        batch.raw_file_data += b" "
+        with self.assertRaises(HTTPException) as context:
+            _validate_reliability_import_preview_integrity(batch, [0.0, 24.0])
+        self.assertEqual(context.exception.status_code, 409)
+
