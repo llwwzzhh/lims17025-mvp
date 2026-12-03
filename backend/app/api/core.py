@@ -330,6 +330,27 @@ def _validate_no_active_retention_for_disposition(has_active_retention: bool) ->
         raise HTTPException(409, "样品或目标分样仍处于受控留样期限内，不能退还或销毁")
 
 
+def _validate_no_open_disposition_for_retention(has_open_disposition: bool) -> None:
+    if has_open_disposition:
+        raise HTTPException(409, "An open return or destruction request already reserves this sample or aliquot")
+
+
+async def _ensure_no_open_disposition_for_retention(
+    db: AsyncSession, sample_id: int, aliquot_id: int | None
+) -> None:
+    query = select(SampleDisposition.id).where(
+        SampleDisposition.sample_id == sample_id,
+        SampleDisposition.status.in_(["requested", "approved"]),
+    )
+    if aliquot_id is not None:
+        query = query.where(
+            (SampleDisposition.aliquot_id.is_(None))
+            | (SampleDisposition.aliquot_id == aliquot_id)
+        )
+    open_disposition_id = await db.scalar(query.limit(1))
+    _validate_no_open_disposition_for_retention(open_disposition_id is not None)
+
+
 async def _ensure_no_active_retention_for_disposition(
     db: AsyncSession, sample_id: int, aliquot_id: int | None
 ) -> None:
@@ -562,6 +583,7 @@ async def create_sample_retention_plan(
     if sample.receipt_status != "accepted" or sample.status in {"rejected", "quarantined", "destroyed", "returned"}:
         raise HTTPException(409, "Only accepted samples can have an active retention plan")
     await _ensure_no_pending_custody_transfer(db, sample.id)
+    await _ensure_no_open_disposition_for_retention(db, sample.id, payload.aliquot_id)
     now = datetime.now(timezone.utc)
     if payload.retention_until <= now:
         raise HTTPException(422, "Retention deadline must be in the future")
@@ -635,6 +657,7 @@ async def approve_sample_retention_plan(
     if sample.receipt_status != "accepted" or sample.status in {"rejected", "quarantined", "destroyed", "returned"}:
         raise HTTPException(409, "Parent sample is no longer eligible for retention")
     await _ensure_no_pending_custody_transfer(db, sample.id)
+    await _ensure_no_open_disposition_for_retention(db, sample.id, item.aliquot_id)
     if item.created_by == actor.id:
         raise HTTPException(403, "The retention plan author cannot approve their own plan")
     if item.retention_until <= datetime.now(timezone.utc):
