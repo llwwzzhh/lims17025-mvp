@@ -65,3 +65,20 @@ class ExternalTaskDeliveryDeadlineEvent(Base):
 
 event.listen(ExternalTaskDeliveryDeadlineEvent, "before_update", _immutable_external_result)
 event.listen(ExternalTaskDeliveryDeadlineEvent, "before_delete", _immutable_external_result)
+
+
+class ExternalTestResultNonconformityLink(Base):
+    """Immutable link from an outsourced report submission to a laboratory NC."""
+    __tablename__ = "external_test_result_nonconformity_links"
+    __table_args__ = (UniqueConstraint("submission_id", "nonconformity_id", name="uq_external_result_nonconformity_link"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    submission_id: Mapped[int] = mapped_column(ForeignKey("external_test_result_submissions.id", ondelete="RESTRICT"), index=True)
+    nonconformity_id: Mapped[int] = mapped_column(ForeignKey("nonconformities.id", ondelete="RESTRICT"), index=True)
+    rationale: Mapped[str] = mapped_column(Text)
+    linked_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    linked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+event.listen(ExternalTestResultNonconformityLink, "before_update", _immutable_external_result)
+event.listen(ExternalTestResultNonconformityLink, "before_delete", _immutable_external_result)
