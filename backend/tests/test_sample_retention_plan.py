@@ -8,10 +8,17 @@ from app.models.core import SampleRetentionPlan
 from app.api.core import (
     _validate_whole_sample_retention_eligibility,
     _validate_aliquot_retention_eligibility,
+    _validate_no_pending_custody_transfer,
 )
 
 
 class SampleRetentionPlanSchemaTests(unittest.TestCase):
+    def test_pending_custody_transfer_blocks_retention_plan_changes(self):
+        _validate_no_pending_custody_transfer(False)
+        with self.assertRaises(HTTPException) as context:
+            _validate_no_pending_custody_transfer(True)
+        self.assertEqual(context.exception.status_code, 409)
+
     def test_whole_sample_retention_rejects_unresolved_aliquots_or_reliability_studies(self):
         _validate_whole_sample_retention_eligibility(0, 0)
         with self.assertRaises(HTTPException):
