@@ -1169,17 +1169,18 @@ async def commit_laboratory_reliability_import(
         ).where(LaboratoryReliabilityObservation.study_id == study.id))).all()
     }
     for row in batch.parsed_rows:
-        key = (row["unit_identifier"], row["observation_time_hours"])
-        if key in existing_keys:
-            raise HTTPException(409, "预览后该单颗样品时间点已被其他记录占用，请重新预览")
-        existing_keys.add(key)
         matched_timepoint = _match_planned_reliability_timepoint(
             study.planned_observation_hours, row["observation_time_hours"]
         )
         if matched_timepoint is None:
             raise HTTPException(409, "批次中的观察时间点已不符合当前试验计划")
-        # Re-normalize at commit as a final guard against stale or altered preview data.
+        # Normalize before duplicate detection so near-equal values cannot collide
+        # only after the database uniqueness constraint is reached.
         row["observation_time_hours"] = matched_timepoint
+        key = (row["unit_identifier"], matched_timepoint)
+        if key in existing_keys:
+            raise HTTPException(409, "预览后该单颗样品时间点已被其他记录占用，请重新预览")
+        existing_keys.add(key)
     now = datetime.now(timezone.utc)
     for row in batch.parsed_rows:
         observed_at = datetime.fromisoformat(row["observed_at"]) if row.get("observed_at") else now
