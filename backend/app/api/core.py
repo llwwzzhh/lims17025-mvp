@@ -811,7 +811,7 @@ def _validate_no_untracked_aliquot_allocation(active_aliquot_count: int) -> None
         )
 
 
-def _validate_no_open_reliability_studies(open_study_count: int) -> None:
+def _validate_no_open_reliability_studies_for_task(open_study_count: int) -> None:
     if open_study_count < 0:
         raise HTTPException(409, "Open reliability study count is invalid")
     if open_study_count:
@@ -823,7 +823,7 @@ async def _ensure_no_open_reliability_studies(db: AsyncSession, sample_id: int) 
         LaboratoryReliabilityStudy.sample_id == sample_id,
         LaboratoryReliabilityStudy.status.in_(["planned", "in_progress", "paused"]),
     )) or 0)
-    _validate_no_open_reliability_studies(open_study_count)
+    _validate_no_open_reliability_studies_for_task(open_study_count)
 
 
 async def _ensure_no_untracked_aliquot_allocation(db: AsyncSession, sample_id: int) -> None:
