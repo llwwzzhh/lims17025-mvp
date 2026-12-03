@@ -506,6 +506,9 @@ async def download_external_test_result_file(
     path = (storage_root / item.storage_key).resolve()
     if path.parent != storage_root.resolve() or not path.is_file():
         raise HTTPException(410, "The archived external report file is unavailable")
+    actual_digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    if actual_digest != item.sha256 or path.stat().st_size != item.size_bytes:
+        raise HTTPException(410, "The archived external report failed its integrity check")
     await write_audit(db, actor_user_id=actor.id, action="laboratory.external_test_result.file_download",
         entity_type="external_test_result_file", entity_id=str(item.id),
         details={"submission_id": submission_id, "sha256": item.sha256})
