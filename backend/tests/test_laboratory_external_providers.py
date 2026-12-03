@@ -52,6 +52,9 @@ class ExternalProviderControlTests(unittest.TestCase):
                 _validate_provider_approval(status=status, created_by=4, actor_id=5, latest_result=result, next_review_date=date(2027, 1, 1))
         with self.assertRaises(HTTPException):
             _validate_provider_approval(status="pending", created_by=4, actor_id=5, latest_result="acceptable", next_review_date=None)
+        with self.assertRaises(HTTPException) as overdue_review:
+            _validate_provider_approval(status="pending", created_by=4, actor_id=5, latest_result="acceptable", next_review_date=date(2026, 12, 3), today=date(2026, 12, 4))
+        self.assertEqual(overdue_review.exception.status_code, 409)
 
     def test_evaluation_payload_requires_next_review_date(self):
         with self.assertRaises(Exception):
