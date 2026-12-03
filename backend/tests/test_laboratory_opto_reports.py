@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from fastapi import HTTPException
 from types import SimpleNamespace
 
-from app.api.laboratory_opto_reports import (build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance, _report_content_digest, _verify_report_snapshot, _verify_delivery_artifact_integrity, _locked_report_query, _locked_report_snapshot_source_query, check_legacy_snapshot_verification, check_legacy_delivery_artifact_verification, check_replacement_delivery, check_supersession_notice, check_notice_recipient, check_report_business_identity)
+from app.api.laboratory_opto_reports import (build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance, _report_content_digest, _verify_report_snapshot, _verify_delivery_artifact_integrity, _locked_report_query, _locked_report_snapshot_source_query, check_legacy_snapshot_verification, check_legacy_delivery_artifact_verification, check_replacement_delivery, check_supersession_notice, check_notice_recipient, check_report_business_identity, calculate_corrected_verdict)
 
 
 class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
@@ -265,6 +265,20 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
             evidence_reference="PORTAL-ACK-001",
         )
         self.assertEqual(payload.channel, "portal")
+
+    def test_corrected_verdict_requires_valid_snapshot_acceptance_limits(self):
+        self.assertEqual(calculate_corrected_verdict(measured_value=5, lower_limit=5, upper_limit=10), "pass")
+        self.assertEqual(calculate_corrected_verdict(measured_value=10, lower_limit=5, upper_limit=10), "pass")
+        self.assertEqual(calculate_corrected_verdict(measured_value=4.9, lower_limit=5, upper_limit=10), "fail")
+        self.assertEqual(calculate_corrected_verdict(measured_value=10.1, lower_limit=5, upper_limit=10), "fail")
+        self.assertEqual(calculate_corrected_verdict(measured_value=5, lower_limit=5, upper_limit=None), "pass")
+        for measured, lower, upper in (
+            (5, None, None), (5, 10, 5), (5, float("nan"), 10),
+            (5, 1, float("inf")), (float("nan"), 1, 10), (True, 1, 10),
+        ):
+            with self.subTest(measured=measured, lower=lower, upper=upper):
+                with self.assertRaises(HTTPException):
+                    calculate_corrected_verdict(measured_value=measured, lower_limit=lower, upper_limit=upper)
 
     def test_replacement_delivery_must_match_exact_predecessor_and_recipient(self):
         valid = dict(
