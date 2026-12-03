@@ -8,6 +8,9 @@ from app.api.laboratory_opto_imports import (
     _map_export_rows,
     _locked_import_batch_query,
     _locked_import_sample_query,
+    _locked_import_equipment_query,
+    _locked_import_method_query,
+    _locked_import_specification_query,
     _parse_conditions,
     _parse_raw_readings,
     _parse_source_timestamp,
@@ -28,6 +31,23 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
         sql = str(statement.compile(dialect=postgresql.dialect())).upper()
         self.assertIn("FOR UPDATE", sql)
         self.assertIn("LABORATORY_OPTOCOUPLER_IMPORT_BATCHES", sql)
+
+    def test_import_context_locks_equipment_method_and_approved_specification(self):
+        from sqlalchemy.dialects import postgresql
+        statements = (
+            _locked_import_equipment_query(3),
+            _locked_import_method_query(4),
+            _locked_import_specification_query(2, "R1"),
+        )
+        expected_tables = (
+            "EQUIPMENT",
+            "CONTROLLED_DOCUMENTS",
+            "IC_OPTOCOUPLER_SPECIFICATIONS",
+        )
+        for statement, table in zip(statements, expected_tables, strict=True):
+            sql = str(statement.compile(dialect=postgresql.dialect())).upper()
+            self.assertIn("FOR UPDATE", sql)
+            self.assertIn(table, sql)
 
     def test_import_context_locks_customer_sample(self):
         from sqlalchemy.dialects import postgresql
