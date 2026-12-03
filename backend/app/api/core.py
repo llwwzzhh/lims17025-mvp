@@ -518,6 +518,14 @@ async def create_sample_retention_plan(
             LaboratoryReliabilityStudy.status.in_(["planned", "in_progress", "paused"]),
         )) or 0)
         _validate_whole_sample_retention_eligibility(active_aliquot_count, open_study_count)
+    else:
+        whole_sample_plan = await db.scalar(select(SampleRetentionPlan.id).where(
+            SampleRetentionPlan.sample_id == sample.id,
+            SampleRetentionPlan.aliquot_id.is_(None),
+            SampleRetentionPlan.status.in_(["draft", "active"]),
+        ).limit(1))
+        if whole_sample_plan is not None:
+            raise HTTPException(409, "Whole-sample retention already reserves this sample")
     if payload.aliquot_id is not None:
         aliquot = await db.get(SampleAliquot, payload.aliquot_id)
         if aliquot is None or aliquot.sample_id != sample.id or aliquot.status != "available":
@@ -584,6 +592,14 @@ async def approve_sample_retention_plan(
             LaboratoryReliabilityStudy.status.in_(["planned", "in_progress", "paused"]),
         )) or 0)
         _validate_whole_sample_retention_eligibility(active_aliquot_count, open_study_count)
+    else:
+        whole_sample_plan = await db.scalar(select(SampleRetentionPlan.id).where(
+            SampleRetentionPlan.sample_id == sample.id,
+            SampleRetentionPlan.aliquot_id.is_(None),
+            SampleRetentionPlan.status.in_(["draft", "active"]),
+        ).limit(1))
+        if whole_sample_plan is not None:
+            raise HTTPException(409, "Whole-sample retention already reserves this sample")
     if item.aliquot_id is not None:
         aliquot = await db.get(SampleAliquot, item.aliquot_id)
         if aliquot is None or aliquot.status != "available":
