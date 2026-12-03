@@ -48,3 +48,20 @@ event.listen(ExternalTestResultSubmission, "before_update", _immutable_external_
 event.listen(ExternalTestResultSubmission, "before_delete", _immutable_external_result)
 event.listen(ExternalTestResultReview, "before_update", _immutable_external_result)
 event.listen(ExternalTestResultReview, "before_delete", _immutable_external_result)
+
+
+class ExternalTaskDeliveryDeadlineEvent(Base):
+    """Append-only history of outsourced task delivery deadline changes."""
+    __tablename__ = "external_task_delivery_deadline_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    task_id: Mapped[int] = mapped_column(ForeignKey("test_tasks.id", ondelete="RESTRICT"), index=True)
+    previous_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    new_due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    change_reason: Mapped[str] = mapped_column(Text)
+    changed_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+event.listen(ExternalTaskDeliveryDeadlineEvent, "before_update", _immutable_external_result)
+event.listen(ExternalTaskDeliveryDeadlineEvent, "before_delete", _immutable_external_result)
