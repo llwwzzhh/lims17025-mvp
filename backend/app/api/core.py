@@ -99,7 +99,9 @@ def _validate_external_provider_for_task(provider_status: str | None, latest_res
         raise HTTPException(409, "External test provider must be currently approved before task creation or execution")
     if provider_status is not None and latest_result != "acceptable":
         raise HTTPException(409, "External test provider must have a current acceptable evaluation")
-    if provider_status is not None and next_review_date is not None and next_review_date < (today or datetime.now(timezone.utc).date()):
+    if provider_status is not None and next_review_date is None:
+        raise HTTPException(409, "External test provider evaluation must include a next review date before task creation or execution")
+    if provider_status is not None and next_review_date < (today or datetime.now(timezone.utc).date()):
         raise HTTPException(409, "External test provider evaluation is overdue; re-evaluation is required")
 
 
