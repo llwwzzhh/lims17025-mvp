@@ -222,9 +222,9 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
 
     def test_reliability_completion_rejects_unplanned_extra_timepoints(self):
         observations = [
-            SimpleNamespace(unit_identifier="U001", observation_time_hours=0),
-            SimpleNamespace(unit_identifier="U001", observation_time_hours=168),
-            SimpleNamespace(unit_identifier="U001", observation_time_hours=336),
+            SimpleNamespace(unit_identifier="U001", observation_time_hours=0, result="pass"),
+            SimpleNamespace(unit_identifier="U001", observation_time_hours=168, result="pass"),
+            SimpleNamespace(unit_identifier="U001", observation_time_hours=336, result="pass"),
         ]
         with self.assertRaises(HTTPException) as extra:
             _validate_reliability_completion_observations(observations, 1, [0, 168])
@@ -232,10 +232,10 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
 
     def test_reliability_completion_accepts_exact_planned_unit_timepoint_matrix(self):
         observations = [
-            SimpleNamespace(unit_identifier="U001", observation_time_hours=0),
-            SimpleNamespace(unit_identifier="U001", observation_time_hours=168),
-            SimpleNamespace(unit_identifier="U002", observation_time_hours=0),
-            SimpleNamespace(unit_identifier="U002", observation_time_hours=168),
+            SimpleNamespace(unit_identifier="U001", observation_time_hours=0, result="pass"),
+            SimpleNamespace(unit_identifier="U001", observation_time_hours=168, result="pass"),
+            SimpleNamespace(unit_identifier="U002", observation_time_hours=0, result="pass"),
+            SimpleNamespace(unit_identifier="U002", observation_time_hours=168, result="pass"),
         ]
         _validate_reliability_completion_observations(observations, 2, [0, 168])
 
