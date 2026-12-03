@@ -38,11 +38,22 @@ export default function ExternalResultsWorkspace({token,tasks,canSubmit,canRevie
   useEffect(()=>{let live=true;if(taskId)api<DeadlineEvent[]>(`/api/laboratory/tasks/${taskId}/external-deadline-history`,token).then(v=>{if(live)setDeadlineHistory(v);}).catch(()=>{if(live)setDeadlineHistory([]);});else setDeadlineHistory([]);return()=>{live=false;};},[token,taskId]);
   useEffect(()=>{let live=true;api<DeadlineAlert[]>('/api/laboratory/external-task-delivery-alerts',token).then(v=>{if(live)setDeadlineAlerts(v);}).catch(()=>{if(live)setDeadlineAlerts([]);});return()=>{live=false;};},[token,tasks.length]);
   async function run(action:()=>Promise<unknown>,message:string){setBusy(true);setError('');try{await action();await load();setError(message);}catch(e){setError(e instanceof Error?e.message:'操作失败');}finally{setBusy(false);}}
+  async function submitDeadline(event:{preventDefault:()=>void}) {
+    event.preventDefault();
+    await run(
+      () => api<DeadlineEvent>(`/api/laboratory/tasks/${taskId}/external-deadline`, token, {
+        method: 'PUT',
+        body: JSON.stringify({due_at: new Date(deadline).toISOString(), reason: deadlineReason}),
+      }),
+      '委外交付期限已更新。',
+    );
+    setDeadlineReason('');
+  }
   return <article className="panel wide">
     <div className="panel-head"><div><h2>委外检测报告接收与审核</h2><p>报告原件应先存入受控档案库，再登记归档位置和 SHA-256；接收人不得审核本人接收的报告。</p></div><button className="secondary" onClick={()=>void load()}>刷新</button></div>
     {error&&<p role="status" className="error-banner">{error}</p>}
     <label>委外任务<select value={taskId} onChange={e=>setTaskId(e.target.value)}><option value="">请选择任务</option>{externalTasks.map(t=><option key={t.id} value={t.id}>{t.task_code} · {t.status}</option>)}</select></label>
-    {canManageDeadline&&taskId&&<form className="form-grid" onSubmit={e=>{e.preventDefault();void run(()=>api<DeadlineEvent>(`/api/laboratory/tasks/${taskId}/external-deadline`,token,{method:'PUT',body:JSON.stringify({due_at:new Date(deadline).toISOString(),reason:deadlineReason})}),'委外交付期限已更新。');setDeadlineReason('');}}>
+    {canManageDeadline&&taskId&&<form className="form-grid" onSubmit={submitDeadline}>
       <label>委外交付截止时间<input required type="datetime-local" value={deadline} onChange={e=>setDeadline(e.target.value)}/></label>
       <label>调整原因<input required minLength={5} value={deadlineReason} onChange={e=>setDeadlineReason(e.target.value)}/></label>
       <div className="wide"><button className="primary" disabled={busy||!deadline}>保存交付期限</button></div>
