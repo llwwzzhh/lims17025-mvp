@@ -29,7 +29,7 @@ from app.api.personnel import require_current_authorization
 from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
-from app.models.core import Contract, ControlledDocument, Equipment, Sample, SampleAliquot, SampleRetentionPlan, SampleCustodyTransfer, SampleDisposition
+from app.models.core import Contract, ControlledDocument, Equipment, Sample, SampleAliquot, SampleRetentionPlan, SampleCustodyTransfer, SampleDisposition, TestTask
 from app.models.identity import User
 from app.models.optocoupler import ICOptocouplerSpecification
 from app.models.quality import Nonconformity
@@ -54,6 +54,21 @@ MAX_ROWS = 5000
 def _validate_no_pending_sample_custody_transfer(has_pending_transfer: bool) -> None:
     if has_pending_transfer:
         raise HTTPException(409, "样品正在等待接收人确认交接，不能启动或继续可靠性试验")
+
+
+def _validate_no_open_ordinary_test_tasks(open_task_count: int) -> None:
+    if open_task_count < 0:
+        raise HTTPException(409, "Open ordinary test task count is invalid")
+    if open_task_count:
+        raise HTTPException(409, "Ordinary test tasks are still open for this sample; reliability testing cannot overlap them")
+
+
+async def _ensure_no_open_ordinary_test_tasks(db: AsyncSession, sample_id: int) -> None:
+    open_task_count = int(await db.scalar(select(func.count(TestTask.id)).where(
+        TestTask.sample_id == sample_id,
+        TestTask.status.in_(["planned", "in_progress"]),
+    )) or 0)
+    _validate_no_open_ordinary_test_tasks(open_task_count)
 
 
 async def _ensure_no_pending_sample_custody_transfer(db: AsyncSession, sample_id: int) -> None:
@@ -425,6 +440,7 @@ async def _validate_study_context(db: AsyncSession, study: LaboratoryReliability
         raise HTTPException(409, "客户样品必须已完成独立验收且允许检测")
     await _ensure_no_pending_sample_custody_transfer(db, sample.id)
     await _ensure_no_open_sample_disposition(db, sample.id, study.aliquot_id)
+    await _ensure_no_open_ordinary_test_tasks(db, sample.id)
     whole_sample_retention = await db.scalar(select(SampleRetentionPlan.id).where(
         SampleRetentionPlan.sample_id == sample.id,
         SampleRetentionPlan.aliquot_id.is_(None),
@@ -583,6 +599,7 @@ async def create_laboratory_reliability_study(
         raise HTTPException(409, "只有已独立验收的客户样品可以建立可靠性试验")
     await _ensure_no_pending_sample_custody_transfer(db, sample.id)
     await _ensure_no_open_sample_disposition(db, sample.id, payload.aliquot_id)
+    await _ensure_no_open_ordinary_test_tasks(db, sample.id)
     whole_sample_retention = await db.scalar(select(SampleRetentionPlan.id).where(
         SampleRetentionPlan.sample_id == sample.id,
         SampleRetentionPlan.aliquot_id.is_(None),
