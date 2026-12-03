@@ -41,6 +41,11 @@ def _locked_sample_custody_transfer_query(transfer_id: int):
     return select(SampleCustodyTransfer).where(SampleCustodyTransfer.id == transfer_id).with_for_update()
 
 
+def _validate_custody_transfer_source(current_location: str | None, from_location: str) -> None:
+    if current_location and current_location.strip().casefold() != from_location.strip().casefold():
+        raise HTTPException(409, "Transfer source does not match the sample's recorded current location")
+
+
 def _validate_no_pending_custody_transfer(has_pending_transfer: bool) -> None:
     if has_pending_transfer:
         raise HTTPException(409, "A sample custody transfer is awaiting recipient confirmation")
@@ -935,8 +940,10 @@ async def create_sample_custody_transfer(
     ).limit(1))
     if pending is not None:
         raise HTTPException(409, "A custody transfer is already awaiting confirmation")
-    if sample.current_location and sample.current_location.casefold() != payload.from_location.casefold():
-        raise HTTPException(409, "Transfer source does not match the sample's recorded current location")
+    _validate_custody_transfer_source(sample.current_location, payload.from_location)
+    if not sample.current_location:
+        # The first documented handover establishes the initial physical location.
+        sample.current_location = payload.from_location
     item = SampleCustodyTransfer(
         sample_id=sample.id,
         sender_user_id=actor.id,
@@ -980,8 +987,7 @@ async def confirm_sample_custody_transfer(
     if item.sender_user_id == actor.id:
         raise HTTPException(403, "The sender cannot confirm their own custody transfer")
     if payload.decision == "accepted":
-        if sample.current_location and sample.current_location.casefold() != item.from_location.casefold():
-            raise HTTPException(409, "Sample location changed after dispatch; reconcile custody before accepting")
+        _validate_custody_transfer_source(sample.current_location, item.from_location)
         item.status = "accepted"
         sample.current_location = item.to_location
         event_type = "custody_transfer_accepted"
