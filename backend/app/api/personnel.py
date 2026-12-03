@@ -30,6 +30,19 @@ def _latest_competence_assessment_query(*, user_id: int, test_type: str, method_
         .with_for_update()
     )
 
+def _current_authorizations_query(*, user_id: int, test_type: str, method_code: str, at: datetime):
+    """Lock effective authorizations in a deterministic order for controlled-work checks."""
+    return select(PersonnelAuthorization).where(
+        PersonnelAuthorization.user_id == user_id,
+        PersonnelAuthorization.test_type == test_type,
+        PersonnelAuthorization.method_code == method_code,
+        PersonnelAuthorization.status == "active",
+        PersonnelAuthorization.valid_from <= at,
+    ).order_by(
+        PersonnelAuthorization.valid_from.desc(), PersonnelAuthorization.id.desc()
+    ).with_for_update()
+
+
 def _overlapping_active_authorization_query(*, user_id: int, test_type: str, method_code: str, valid_from: datetime, valid_until: datetime | None):
     """Find an active authorization whose effective period overlaps the proposed period."""
     conditions = [
@@ -53,13 +66,9 @@ async def require_current_authorization(db: AsyncSession, *, user_id: int, test_
         raise HTTPException(status_code=403, detail="Inactive or missing personnel cannot perform controlled laboratory work")
     now = at or datetime.now(timezone.utc)
     rows = await db.scalars(
-        select(PersonnelAuthorization).where(
-            PersonnelAuthorization.user_id == user_id,
-            PersonnelAuthorization.test_type == test_type,
-            PersonnelAuthorization.method_code == method_code,
-            PersonnelAuthorization.status == "active",
-            PersonnelAuthorization.valid_from <= now,
-        ).order_by(PersonnelAuthorization.valid_from.desc()).with_for_update()
+        _current_authorizations_query(
+            user_id=user_id, test_type=test_type, method_code=method_code, at=now
+        )
     )
     for authorization in rows:
         valid_until = authorization.valid_until
@@ -79,7 +88,10 @@ async def require_current_authorization(db: AsyncSession, *, user_id: int, test_
         review_due = latest_assessment.review_due_at
         if review_due is not None and review_due.tzinfo is None:
             review_due = review_due.replace(tzinfo=timezone.utc)
-        if assessed_at > now or (review_due is not None and review_due <= now):
+        valid_from = authorization.valid_from
+        if valid_from.tzinfo is None:
+            valid_from = valid_from.replace(tzinfo=timezone.utc)
+        if assessed_at > now or assessed_at > valid_from or (review_due is not None and review_due <= now):
             continue
         return authorization
     raise HTTPException(status_code=403, detail="No current authorization supported by a current competent assessment")
