@@ -77,6 +77,15 @@ def check_correction_review(*, status: str, requested_by: int, complaint_created
         raise HTTPException(403, "Correction reviewer must be independent of requester, complaint registrar, investigator and response reviewer")
 
 
+def check_correction_snapshot_values(*, previous_values: dict, corrected_values: dict, snapshot_row: dict) -> None:
+    original = {"measured_value": snapshot_row.get("measured_value"), "verdict": snapshot_row.get("verdict")}
+    if previous_values != original:
+        raise HTTPException(409, "The correction request no longer matches the immutable original report observation")
+    corrected_value = corrected_values.get("measured_value")
+    if isinstance(corrected_value, bool) or not isinstance(corrected_value, (int, float)) or not math.isfinite(corrected_value):
+        raise HTTPException(409, "The proposed corrected measurement is not a finite numeric value")
+
+
 def check_correction_source_consistency(*, complaint_report_id: int | None, complaint_sample_id: int | None,
                                         complaint_customer_id: int, report_id: int, report_sample_id: int,
                                         report_customer_id: int | None, record_sample_id: int,
@@ -136,6 +145,10 @@ async def request_result_correction(
     ))
     if existing is not None:
         raise HTTPException(409, "A correction request already exists for this report observation")
+    check_correction_snapshot_values(
+        previous_values={"measured_value": snapshot.get("measured_value"), "verdict": snapshot.get("verdict")},
+        corrected_values={"measured_value": payload.corrected_measured_value}, snapshot_row=snapshot,
+    )
     item = LaboratoryOptocouplerDataCorrection(
         report_id=report.id, complaint_id=complaint.id, test_record_id=record.id,
         previous_values={"measured_value": snapshot.get("measured_value"), "verdict": snapshot.get("verdict")},
@@ -205,6 +218,13 @@ async def review_result_correction(
         report_customer_id=(report.content or {}).get("customer", {}).get("id"),
         record_sample_id=record.sample_id,
         record_in_snapshot=any(row.get("record_id") == record.id for row in snapshot_rows),
+    )
+    current_snapshot = next((row for row in snapshot_rows if row.get("record_id") == record.id), None)
+    if current_snapshot is None:
+        raise HTTPException(409, "The original test record is no longer present in the report snapshot")
+    check_correction_snapshot_values(
+        previous_values=item.previous_values, corrected_values=item.corrected_values,
+        snapshot_row=current_snapshot,
     )
     item.status = payload.decision
     item.reviewed_by = actor.id
