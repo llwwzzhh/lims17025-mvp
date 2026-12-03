@@ -212,6 +212,11 @@ def _invalidate_corrected_scope_assessment(content: dict[str, Any], corrected_re
     )
 
 
+def _has_pending_scope_reassessment(content: dict[str, Any]) -> bool:
+    assessment = (content or {}).get("technical_scope_assessment") or {}
+    return any(row.get("reassessment_required") for row in assessment.get("observations", []))
+
+
 def _report_content_digest(content: dict[str, Any]) -> str:
     payload = {key: value for key, value in content.items() if key != "snapshot_sha256"}
     canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
@@ -864,8 +869,7 @@ async def approve_report(
         raise HTTPException(404, "Optocoupler laboratory report not found")
     check_approval(status=item.status, created_by=item.created_by, technical_reviewer_id=item.technical_reviewed_by, actor_id=actor.id)
     _verify_report_snapshot(item)
-    assessment = (item.content or {}).get("technical_scope_assessment") or {}
-    if any(row.get("reassessment_required") for row in assessment.get("observations", [])):
+    if _has_pending_scope_reassessment(item.content or {}):
         raise HTTPException(409, "A corrected observation requires a fresh internal technical-scope assessment before report approval")
     item.status = "approved"
     item.approved_by = actor.id
