@@ -4,6 +4,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.exc import IntegrityError
 from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
@@ -26,7 +27,11 @@ async def create_record(payload: RiskOpportunityCreate, actor: Annotated[User, D
         raise HTTPException(409, "风险/机遇编号已存在")
     item = LaboratoryRiskOpportunity(**payload.model_dump(), created_by=actor.id)
     db.add(item)
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(409, "风险/机遇编号已存在") from exc
     await write_audit(db, actor_user_id=actor.id, action="laboratory.risk_opportunity.create", entity_type="laboratory_risk_opportunity", entity_id=str(item.id), details={"code": item.record_code, "type": item.record_type, "score": item.likelihood * item.impact})
     await db.commit()
     await db.refresh(item)
