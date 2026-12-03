@@ -1,5 +1,5 @@
 """Approved external-provider control and re-evaluation workflow."""
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timezone, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -433,3 +433,62 @@ async def list_external_provider_quality_performance(
         "automatic_suspension": False,
         "items": items,
     }
+
+
+def _classify_provider_recurrence(occurrences: int) -> str:
+    if occurrences >= 4:
+        return "repeated"
+    if occurrences >= 2:
+        return "recurring"
+    return "isolated"
+
+
+@router.get("/external-providers/recurrence-analysis")
+async def list_external_provider_recurrence_analysis(
+    _: Annotated[User, Depends(require_permission("laboratory.providers.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    days: int = 365,
+):
+    """Identify repeated supplier NC patterns from linked tasks; never auto-suspend suppliers."""
+    if days < 30 or days > 1825:
+        raise HTTPException(422, "days must be between 30 and 1825")
+    providers = list((await db.scalars(
+        select(LaboratoryExternalProvider).order_by(LaboratoryExternalProvider.provider_name).limit(1000)
+    )).all())
+    if not providers:
+        return {"window_days": days, "items": []}
+    provider_by_id = {item.id: item for item in providers}
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+    rows = (await db.execute(
+        select(
+            TestTask.external_provider_id,
+            func.lower(func.trim(Nonconformity.title)).label("normalized_title"),
+            func.count(Nonconformity.id).label("occurrences"),
+            func.min(Nonconformity.created_at).label("first_seen"),
+            func.max(Nonconformity.created_at).label("last_seen"),
+        )
+        .join(Nonconformity, Nonconformity.task_id == TestTask.id)
+        .where(TestTask.external_provider_id.in_(list(provider_by_id)),
+               Nonconformity.created_at >= cutoff)
+        .group_by(TestTask.external_provider_id, func.lower(func.trim(Nonconformity.title)))
+        .having(func.count(Nonconformity.id) >= 2)
+        .order_by(func.count(Nonconformity.id).desc(), TestTask.external_provider_id)
+    )).all()
+    items = []
+    for row in rows:
+        provider = provider_by_id.get(row.external_provider_id)
+        if provider is None:
+            continue
+        items.append({
+            "provider_id": provider.id,
+            "provider_code": provider.provider_code,
+            "provider_name": provider.provider_name,
+            "provider_status": provider.status,
+            "recurrence_pattern": row.normalized_title,
+            "occurrences": row.occurrences,
+            "classification": _classify_provider_recurrence(row.occurrences),
+            "first_seen": row.first_seen.isoformat() if row.first_seen else None,
+            "last_seen": row.last_seen.isoformat() if row.last_seen else None,
+            "management_action": "supplier_quality_review" if row.occurrences >= 4 else "investigate_root_cause",
+        })
+    return {"window_days": days, "items": items}
