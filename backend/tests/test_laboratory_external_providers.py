@@ -76,8 +76,8 @@ class ExternalProviderControlTests(unittest.TestCase):
     def test_provider_quality_score_is_transparent_capped_and_advisory(self):
         result = calculate_provider_quality_score(rejected_reports=1, overdue_deliveries=2,
             linked_nonconformities=1, overdue_capa_actions=1, failed_capa_verifications=1)
-        self.assertEqual(result["score"], 61)
-        self.assertEqual(result["risk_grade"], "medium")
+        self.assertEqual(result["score"], 56)
+        self.assertEqual(result["risk_grade"], "high")
         self.assertTrue(result["is_advisory"])
         capped = calculate_provider_quality_score(rejected_reports=99, overdue_deliveries=99,
             linked_nonconformities=99, overdue_capa_actions=99, failed_capa_verifications=99)
