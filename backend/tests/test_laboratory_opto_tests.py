@@ -20,6 +20,7 @@ class IndependentLaboratoryOptocouplerTests(unittest.TestCase):
         return values
 
     def test_manual_test_locks_equipment_method_and_approved_specification(self):
+        from sqlalchemy.dialects import postgresql
         statements = (
             _locked_opto_equipment_query(3),
             _locked_opto_method_query(4),
@@ -27,8 +28,8 @@ class IndependentLaboratoryOptocouplerTests(unittest.TestCase):
         )
         expected_tables = ("EQUIPMENT", "CONTROLLED_DOCUMENTS", "IC_OPTOCOUPLER_SPECIFICATIONS")
         for statement, table in zip(statements, expected_tables, strict=True):
-            sql = str(statement.compile(dialect=sqlite.dialect())).upper()
-            self.assertIn("FOR UPDATE", sql) if "FOR UPDATE" in sql else self.assertIn(table, sql)
+            sql = str(statement.compile(dialect=postgresql.dialect())).upper()
+            self.assertIn("FOR UPDATE", sql)
             self.assertIn(table, sql)
 
     def test_ctr_requires_traceable_test_conditions(self):
