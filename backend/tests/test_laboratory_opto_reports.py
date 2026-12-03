@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from fastapi import HTTPException
 from types import SimpleNamespace
 
-from app.api.laboratory_opto_reports import (build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance, _report_content_digest, _verify_report_snapshot, _verify_delivery_artifact_integrity, _locked_report_query, _locked_report_snapshot_source_query, check_legacy_snapshot_verification, check_legacy_delivery_artifact_verification, check_replacement_delivery, check_supersession_notice, check_notice_recipient, check_report_business_identity, calculate_corrected_verdict)
+from app.api.laboratory_opto_reports import (build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance, _report_content_digest, _verify_report_snapshot, _verify_delivery_artifact_integrity, _locked_report_query, _locked_report_snapshot_source_query, check_legacy_snapshot_verification, check_legacy_delivery_artifact_verification, check_replacement_delivery, check_supersession_notice, check_notice_recipient, check_report_business_identity, calculate_corrected_verdict, _has_pending_scope_reassessment)
 
 
 class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
@@ -31,6 +31,16 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
         self.assertFalse(result["accreditation_claim"])
         self.assertEqual(result["observations"][0]["matched_scopes"][0]["scope_id"], 3)
         self.assertFalse(result["observations"][1]["covered"])
+
+    def test_corrected_report_cannot_be_approved_until_scope_is_reassessed(self):
+        pending = {"technical_scope_assessment": {"observations": [
+            {"record_id": 21, "covered": False, "reassessment_required": True},
+            {"record_id": 22, "covered": True},
+        ]}}
+        self.assertTrue(_has_pending_scope_reassessment(pending))
+        pending["technical_scope_assessment"]["observations"][0]["reassessment_required"] = False
+        self.assertFalse(_has_pending_scope_reassessment(pending))
+        self.assertFalse(_has_pending_scope_reassessment({"observations": []}))
 
     def test_report_revision_invalidates_scope_match_for_corrected_observation(self):
         from app.api.laboratory_opto_reports import _invalidate_corrected_scope_assessment
