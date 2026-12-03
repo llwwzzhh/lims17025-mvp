@@ -1120,6 +1120,27 @@ def _validate_reliability_report_snapshot(report: LaboratoryReliabilityReport) -
     return digest
 
 
+def _validate_reliability_revision_link(
+    report: LaboratoryReliabilityReport,
+    predecessor: LaboratoryReliabilityReport,
+) -> None:
+    """Bind a revised report to the exact approved predecessor snapshot."""
+    revision = (report.content or {}).get("revision")
+    if not isinstance(revision, dict):
+        raise HTTPException(409, "修订报告缺少版本来源信息")
+    if (
+        report.supersedes_report_id != predecessor.id
+        or report.report_code != predecessor.report_code
+        or report.study_id != predecessor.study_id
+        or report.version != predecessor.version + 1
+        or revision.get("report_id") != predecessor.id
+        or revision.get("report_code") != predecessor.report_code
+        or revision.get("version") != predecessor.version
+        or revision.get("previous_snapshot_sha256") != predecessor.snapshot_sha256
+    ):
+        raise HTTPException(409, "修订报告与前一版本的报告编号、试验、版本或快照哈希关联不一致")
+
+
 def _build_reliability_report_pdf(report: LaboratoryReliabilityReport) -> bytes:
     if report.status not in {"approved", "superseded"}:
         raise HTTPException(409, "只有已批准的可靠性报告可以导出正式 PDF")
@@ -1285,6 +1306,7 @@ async def create_reliability_report_revision(
     if unassessed:
         raise HTTPException(409, f"以下已批准数据更正尚未完成影响评估，暂不能形成修订报告：{unassessed}")
     content = _apply_approved_reliability_corrections(original.content, approved_corrections, original, payload.reason, datetime.now(timezone.utc))
+    content["revision"]["previous_snapshot_sha256"] = original.snapshot_sha256
     revised_canonical = json.dumps(content, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     revised = LaboratoryReliabilityReport(
         report_code=original.report_code,
@@ -1660,8 +1682,10 @@ async def approve_reliability_report(
     predecessor = None
     if report.supersedes_report_id is not None:
         predecessor = await db.scalar(select(LaboratoryReliabilityReport).where(LaboratoryReliabilityReport.id == report.supersedes_report_id).with_for_update())
-        if predecessor is None or predecessor.status != "approved" or predecessor.report_code != report.report_code or predecessor.version + 1 != report.version:
+        if predecessor is None or predecessor.status != "approved":
             raise HTTPException(409, "原报告状态或版本链已变化，不能批准该修订版")
+        _validate_reliability_report_snapshot(predecessor)
+        _validate_reliability_revision_link(report, predecessor)
     report.status = "approved"
     report.approved_by = actor.id
     report.approved_at = datetime.now(timezone.utc)
