@@ -7,6 +7,7 @@ type Provider = {
   created_by:number; approved_by:number|null; approved_at:string|null;
   suspended_by:number|null; suspended_at:string|null; suspension_reason:string|null; created_at:string;
 };
+type ProviderPerformance = { provider_id:number; provider_code:string; provider_name:string; provider_status:string; outsourced_tasks:number; overdue_deliveries:number; rejected_reports:number; linked_nonconformities:number; overdue_capa_actions:number; failed_capa_verifications:number; score:number; risk_grade:string; recommendation:string; is_advisory:boolean; };
 type Evaluation = {
   id:number; provider_id:number; result:string; evaluation_date:string; next_review_date:string|null;
   criteria_summary:string; evidence_reference:string|null; evaluated_by:number; created_at:string;
@@ -14,6 +15,7 @@ type Evaluation = {
 
 export default function ExternalProvidersWorkspace({token,canManage,canApprove,canEvaluate}:{token:string;canManage:boolean;canApprove:boolean;canEvaluate:boolean}) {
   const [providers,setProviders]=useState<Provider[]>([]);
+  const [performance,setPerformance]=useState<ProviderPerformance[]>([]);
   const [selected,setSelected]=useState('');
   const [evaluations,setEvaluations]=useState<Evaluation[]>([]);
   const [error,setError]=useState('');
@@ -24,16 +26,21 @@ export default function ExternalProvidersWorkspace({token,canManage,canApprove,c
   async function load() {
     const rows=await api<Provider[]>('/api/laboratory/external-providers',token);
     setProviders(rows);
+    const scoreRows=await api<{items:ProviderPerformance[]}>('/api/laboratory/external-providers/quality-performance',token);
+    setPerformance(scoreRows.items);
     if(selected && !rows.some(x=>String(x.id)===selected)) setSelected('');
     if(!selected && rows.length) setSelected(String(rows[0].id));
   }
-  useEffect(()=>{let live=true;api<Provider[]>('/api/laboratory/external-providers',token).then(rows=>{if(live){setProviders(rows);if(rows.length)setSelected(String(rows[0].id));}}).catch(e=>{if(live)setError(e instanceof Error?e.message:'外部服务商加载失败');});return()=>{live=false;};},[token]);
+  useEffect(()=>{let live=true;Promise.all([api<Provider[]>('/api/laboratory/external-providers',token),api<{items:ProviderPerformance[]}>('/api/laboratory/external-providers/quality-performance',token)]).then(([rows,scores])=>{if(live){setProviders(rows);setPerformance(scores.items);if(rows.length)setSelected(String(rows[0].id));}}).catch(e=>{if(live)setError(e instanceof Error?e.message:'外部服务商加载失败');});return()=>{live=false;};},[token]);
   useEffect(()=>{if(!selected){setEvaluations([]);return;}let live=true;api<Evaluation[]>(`/api/laboratory/external-providers/${selected}/evaluations`,token).then(rows=>{if(live)setEvaluations(rows);}).catch(e=>{if(live)setError(e instanceof Error?e.message:'评价记录加载失败');});return()=>{live=false;};},[token,selected]);
   async function run(fn:()=>Promise<unknown>,message:string){setBusy(true);setError('');try{await fn();await load();if(selected)setEvaluations(await api<Evaluation[]>(`/api/laboratory/external-providers/${selected}/evaluations`,token));setError(message);}catch(e){setError(e instanceof Error?e.message:'操作失败');}finally{setBusy(false);}}
   const current=providers.find(x=>String(x.id)===selected);
   return <div className="dashboard-grid">
     <article className="panel wide">
       <div className="panel-head"><div><h2>外部提供方控制</h2><p>管理外部校准、委外检测及其他影响检测结果的服务商；批准前必须完成评价，评价历史保留。</p></div><button className="secondary" onClick={()=>void load()}>刷新</button></div>
+      <h3>服务商质量绩效（提示性评分）</h3>
+      <p>评分仅用于风险识别和管理评审，不会自动暂停服务商。扣分规则：拒收报告每项10分（最多40）、逾期交付每项5分（最多30）、关联不符合每项4分（最多20）、逾期CAPA每项5分（最多20）、CAPA验证失败每项15分（最多30）。</p>
+      <table><thead><tr>{['服务商','状态','委外任务','拒收报告','逾期交付','关联NC','逾期CAPA','验证失败','评分','风险级别','建议'].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{performance.map(x=><tr key={x.provider_id}><td>{x.provider_name}（{x.provider_code}）</td><td>{x.provider_status}</td><td>{x.outsourced_tasks}</td><td>{x.rejected_reports}</td><td>{x.overdue_deliveries}</td><td>{x.linked_nonconformities}</td><td>{x.overdue_capa_actions}</td><td>{x.failed_capa_verifications}</td><td>{x.score}</td><td>{x.risk_grade==='high'?'高':x.risk_grade==='medium'?'中':'低'}</td><td>{x.recommendation==='quality_review_required'?'需质量评审':x.recommendation==='monitor'?'加强监控':'常规监控'}</td></tr>)}</tbody></table>
       {error&&<p role="status" className="error-banner">{error}</p>}
       {canManage&&<form className="form-grid" onSubmit={e=>{e.preventDefault();void run(()=>api<Provider>('/api/laboratory/external-providers',token,{method:'POST',body:JSON.stringify(form)}),'外部服务商已登记，当前状态为待评价/待批准。');}}>
         <label>服务商编号<input required value={form.provider_code} onChange={e=>setForm({...form,provider_code:e.target.value})}/></label>
