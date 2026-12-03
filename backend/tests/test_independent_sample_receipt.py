@@ -7,7 +7,7 @@ from app.api.core import _validate_sample_receipt_decision, add_sample_event
 from app.schemas_core import SampleReceiptInspectionCreate, SampleEventCreate
 
 
-class IndependentLaboratorySampleReceiptTests(unittest.TestCase):
+class IndependentLaboratorySampleReceiptTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_timeline_event_does_not_change_sample_lifecycle_status(self):
         class FakeSession:
