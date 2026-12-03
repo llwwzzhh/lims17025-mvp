@@ -1,8 +1,8 @@
 import pytest
-from datetime import date
+from datetime import date, datetime, timezone, timedelta
 from fastapi import HTTPException
 
-from app.api.external_test_results import validate_external_result_hash, validate_external_result_review
+from app.api.external_test_results import validate_external_result_hash, validate_external_result_review, classify_external_task_deadline
 from app.api.quality import _validate_external_report_ready
 
 
@@ -55,3 +55,13 @@ def test_outsourced_report_requires_approved_current_provider_and_accepted_exter
         with pytest.raises(HTTPException) as exc:
             _validate_external_report_ready(provider_id=7, **values)
         assert exc.value.status_code == 409
+
+
+
+def test_external_task_delivery_deadline_alert_classification():
+    now = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
+    assert classify_external_task_deadline(due_at=None, now=now) == "missing_deadline"
+    assert classify_external_task_deadline(due_at=now - timedelta(hours=1), now=now) == "overdue"
+    assert classify_external_task_deadline(due_at=now + timedelta(days=2), now=now) == "due_soon"
+    assert classify_external_task_deadline(due_at=now + timedelta(days=30), now=now) is None
+    assert classify_external_task_deadline(due_at=datetime(2026, 12, 4, 11, 0), now=now) == "overdue"
