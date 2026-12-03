@@ -2,6 +2,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.api.external_test_results import validate_external_result_hash, validate_external_result_review
+from app.api.quality import _validate_external_report_ready
 
 
 def test_external_result_hash_requires_sha256_hex():
@@ -32,3 +33,24 @@ def test_external_result_review_requires_independent_reviewer_and_decision():
             received_by=10, reviewer_id=11, decision="rejected", review_notes=" "
         )
     assert exc.value.status_code == 422
+
+def test_outsourced_report_requires_approved_current_provider_and_accepted_external_report():
+    _validate_external_report_ready(
+        provider_id=None,
+    )
+    _validate_external_report_ready(
+        provider_id=7, provider_status="approved", evaluation_result="acceptable",
+        next_review_date=__import__("datetime").date(2027, 1, 1),
+        submission_exists=True, review_decision="accepted",
+        today=__import__("datetime").date(2026, 12, 3),
+    )
+    invalid = [
+        {"provider_status": "suspended", "evaluation_result": "acceptable", "submission_exists": True, "review_decision": "accepted"},
+        {"provider_status": "approved", "evaluation_result": "unacceptable", "submission_exists": True, "review_decision": "accepted"},
+        {"provider_status": "approved", "evaluation_result": "acceptable", "submission_exists": False, "review_decision": None},
+        {"provider_status": "approved", "evaluation_result": "acceptable", "submission_exists": True, "review_decision": "rejected"},
+    ]
+    for values in invalid:
+        with pytest.raises(HTTPException) as exc:
+            _validate_external_report_ready(provider_id=7, **values)
+        assert exc.value.status_code == 409
