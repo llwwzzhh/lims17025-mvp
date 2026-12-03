@@ -1,0 +1,59 @@
+import unittest
+from datetime import datetime, timedelta, timezone
+from fastapi import HTTPException
+
+from app.api.core import _validate_retention_release_request, _validate_retention_release_approval
+
+
+class SampleRetentionReleaseReviewTests(unittest.TestCase):
+    def setUp(self):
+        self.now = datetime.now(timezone.utc)
+
+    def request(self, **overrides):
+        values = dict(
+            status="active", retention_until=self.now - timedelta(seconds=1),
+            now=self.now, created_by=10, approved_by=11, actor_id=12,
+        )
+        values.update(overrides)
+        return _validate_retention_release_request(**values)
+
+    def test_only_expired_active_plan_can_request_release(self):
+        self.request()
+        with self.assertRaises(HTTPException) as exc:
+            self.request(retention_until=self.now + timedelta(days=1))
+        self.assertEqual(exc.exception.status_code, 409)
+        with self.assertRaises(HTTPException):
+            self.request(status="draft")
+        with self.assertRaises(HTTPException):
+            self.request(status="release_requested")
+
+    def test_plan_author_and_original_approver_cannot_request_release(self):
+        for actor_id in (10, 11):
+            with self.subTest(actor_id=actor_id):
+                with self.assertRaises(HTTPException) as exc:
+                    self.request(actor_id=actor_id)
+                self.assertEqual(exc.exception.status_code, 403)
+
+    def test_release_approval_requires_independent_third_person(self):
+        values = dict(
+            status="release_requested", created_by=10, approved_by=11,
+            release_requested_by=12, actor_id=13,
+        )
+        _validate_retention_release_approval(**values)
+        for actor_id in (10, 11, 12):
+            with self.subTest(actor_id=actor_id):
+                with self.assertRaises(HTTPException) as exc:
+                    _validate_retention_release_approval(**{**values, "actor_id": actor_id})
+                self.assertEqual(exc.exception.status_code, 403)
+
+    def test_only_release_requested_plan_can_be_approved(self):
+        with self.assertRaises(HTTPException) as exc:
+            _validate_retention_release_approval(
+                status="active", created_by=10, approved_by=11,
+                release_requested_by=12, actor_id=13,
+            )
+        self.assertEqual(exc.exception.status_code, 409)
+
+
+if __name__ == "__main__":
+    unittest.main()
