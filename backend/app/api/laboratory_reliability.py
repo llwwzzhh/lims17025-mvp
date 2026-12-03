@@ -1057,12 +1057,73 @@ def _reliability_report_view(report: LaboratoryReliabilityReport) -> dict[str, A
     }
 
 
+def _validate_reliability_report_snapshot(report: LaboratoryReliabilityReport) -> str:
+    """Reject inconsistent or tampered reliability report content before controlled review."""
+    content = report.content
+    if not isinstance(content, dict):
+        raise HTTPException(409, "可靠性报告快照结构无效")
+    canonical = json.dumps(content, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    digest = hashlib.sha256(canonical).hexdigest()
+    if digest != report.snapshot_sha256:
+        raise HTTPException(409, "可靠性报告快照完整性校验失败，禁止审核或批准")
+    study = content.get("study")
+    observations = content.get("observations")
+    events = content.get("events")
+    if not isinstance(study, dict) or study.get("id") != report.study_id:
+        raise HTTPException(409, "报告快照中的试验身份与报告关联不一致")
+    if not isinstance(observations, list) or not isinstance(events, list):
+        raise HTTPException(409, "报告快照缺少观察记录或事件记录清单")
+    observation_ids: set[int] = set()
+    pass_count = fail_count = 0
+    for row in observations:
+        if not isinstance(row, dict):
+            raise HTTPException(409, "报告快照包含无效观察记录")
+        row_id = row.get("id")
+        if isinstance(row_id, bool) or not isinstance(row_id, int) or row_id <= 0 or row_id in observation_ids:
+            raise HTTPException(409, "报告快照观察记录 ID 缺失、无效或重复")
+        observation_ids.add(row_id)
+        if not isinstance(row.get("unit_identifier"), str) or not row["unit_identifier"].strip():
+            raise HTTPException(409, "报告快照观察记录缺少样品单元编号")
+        timepoint = row.get("observation_time_hours")
+        if isinstance(timepoint, bool) or not isinstance(timepoint, (int, float)) or not math.isfinite(timepoint) or timepoint < 0:
+            raise HTTPException(409, "报告快照观察时间点无效")
+        if row.get("result") not in {"pass", "fail"}:
+            raise HTTPException(409, "报告快照观察判定无效")
+        if not isinstance(row.get("measurements"), dict):
+            raise HTTPException(409, "报告快照测量数据结构无效")
+        try:
+            _finite_tree(row["measurements"])
+        except ValueError as exc:
+            raise HTTPException(409, "报告快照测量数据包含非有限值或不支持的数据类型") from exc
+        batch_id, source_row = row.get("import_batch_id"), row.get("source_file_row")
+        if (batch_id is None) != (source_row is None):
+            raise HTTPException(409, "报告快照导入批次与原始文件行号追溯信息不完整")
+        if batch_id is not None and (
+            isinstance(batch_id, bool) or not isinstance(batch_id, int) or batch_id <= 0
+            or isinstance(source_row, bool) or not isinstance(source_row, int) or source_row < 2
+            or not isinstance(row.get("source_filename"), str) or not row["source_filename"].strip()
+            or not isinstance(row.get("source_file_sha256"), str) or len(row["source_file_sha256"]) != 64
+        ):
+            raise HTTPException(409, "报告快照原始文件追溯字段无效")
+        pass_count += row["result"] == "pass"
+        fail_count += row["result"] == "fail"
+    if content.get("pass_count") != pass_count or content.get("fail_count") != fail_count:
+        raise HTTPException(409, "报告快照 PASS/FAIL 汇总与观察记录不一致")
+    event_ids: set[int] = set()
+    for event in events:
+        if not isinstance(event, dict):
+            raise HTTPException(409, "报告快照包含无效试验事件")
+        event_id = event.get("id")
+        if isinstance(event_id, bool) or not isinstance(event_id, int) or event_id <= 0 or event_id in event_ids:
+            raise HTTPException(409, "报告快照试验事件 ID 缺失、无效或重复")
+        event_ids.add(event_id)
+    return digest
+
+
 def _build_reliability_report_pdf(report: LaboratoryReliabilityReport) -> bytes:
     if report.status not in {"approved", "superseded"}:
         raise HTTPException(409, "只有已批准的可靠性报告可以导出正式 PDF")
-    canonical = json.dumps(report.content, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    if hashlib.sha256(canonical).hexdigest() != report.snapshot_sha256:
-        raise HTTPException(409, "报告快照完整性校验失败，禁止导出")
+    _validate_reliability_report_snapshot(report)
     pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
     buffer = BytesIO()
     doc = SimpleDocTemplate(buffer, pagesize=landscape(A4), rightMargin=12*mm, leftMargin=12*mm, topMargin=12*mm, bottomMargin=12*mm, title=report.report_code, author="Independent Laboratory LIMS")
@@ -1530,9 +1591,12 @@ async def submit_reliability_report_review(
     actor: Annotated[User, Depends(require_permission("reports.create"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    report = await db.get(LaboratoryReliabilityReport, report_id)
+    report = await db.scalar(select(LaboratoryReliabilityReport).where(
+        LaboratoryReliabilityReport.id == report_id
+    ).with_for_update())
     if report is None:
         raise HTTPException(404, "可靠性报告不存在")
+    _validate_reliability_report_snapshot(report)
     if report.created_by != actor.id:
         raise HTTPException(403, "只有报告编制人可以提交技术审核")
     if report.status != "draft":
@@ -1551,9 +1615,12 @@ async def technically_review_reliability_report(
     actor: Annotated[User, Depends(require_permission("reports.review"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    report = await db.get(LaboratoryReliabilityReport, report_id)
+    report = await db.scalar(select(LaboratoryReliabilityReport).where(
+        LaboratoryReliabilityReport.id == report_id
+    ).with_for_update())
     if report is None:
         raise HTTPException(404, "可靠性报告不存在")
+    _validate_reliability_report_snapshot(report)
     if report.status != "technical_review":
         raise HTTPException(409, "报告当前不在技术审核状态")
     if report.created_by == actor.id:
@@ -1580,9 +1647,12 @@ async def approve_reliability_report(
     actor: Annotated[User, Depends(require_permission("reports.approve"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    report = await db.get(LaboratoryReliabilityReport, report_id)
+    report = await db.scalar(select(LaboratoryReliabilityReport).where(
+        LaboratoryReliabilityReport.id == report_id
+    ).with_for_update())
     if report is None:
         raise HTTPException(404, "可靠性报告不存在")
+    _validate_reliability_report_snapshot(report)
     if report.status != "technically_reviewed":
         raise HTTPException(409, "只有完成技术审核的报告才能批准")
     if actor.id in {report.created_by, report.technical_reviewed_by}:
