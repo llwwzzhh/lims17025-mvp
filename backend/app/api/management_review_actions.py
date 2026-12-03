@@ -21,6 +21,18 @@ def _locked_management_review_query(review_id: int):
 def _locked_management_review_action_query(action_id: int):
     return select(ManagementReviewAction).where(ManagementReviewAction.id == action_id).with_for_update()
 
+def _overdue_management_review_actions_query(at: datetime):
+    """Return open actions past their due date in a stable, reviewable order."""
+    return (
+        select(ManagementReviewAction)
+        .where(
+            ManagementReviewAction.status.in_({"open", "in_progress"}),
+            ManagementReviewAction.due_at < at,
+        )
+        .order_by(ManagementReviewAction.due_at.asc(), ManagementReviewAction.id.asc())
+        .limit(500)
+    )
+
 @router.post("",response_model=ManagementReviewActionView,status_code=201)
 async def create_action(payload:ManagementReviewActionCreate,actor:Annotated[User,Depends(require_permission("laboratory.management_review.manage"))],db:Annotated[AsyncSession,Depends(get_db)]):
     review=await db.scalar(_locked_management_review_query(payload.review_id))
@@ -41,6 +53,17 @@ async def create_action(payload:ManagementReviewActionCreate,actor:Annotated[Use
     db.add(ManagementReviewActionEvent(action_id=item.id,event_type="created",details={"review_id":review.id,"owner_id":owner.id,"due_at":payload.due_at.isoformat()},actor_id=actor.id))
     await write_audit(db,actor_user_id=actor.id,action="quality.management_review.action.create",entity_type="management_review_action",entity_id=str(item.id),details={"action_code":item.action_code})
     await db.commit(); await db.refresh(item); return item
+
+@router.get("/overdue",response_model=list[ManagementReviewActionView])
+async def list_overdue_actions(
+    _: Annotated[User,Depends(require_permission("laboratory.management_review.read"))],
+    db: Annotated[AsyncSession,Depends(get_db)],
+):
+    """Expose overdue management-review actions for routine quality follow-up."""
+    return list((await db.scalars(
+        _overdue_management_review_actions_query(datetime.now(timezone.utc))
+    )).all())
+
 
 @router.get("",response_model=list[ManagementReviewActionView])
 async def list_actions(_:Annotated[User,Depends(require_permission("laboratory.management_review.read"))],db:Annotated[AsyncSession,Depends(get_db)],review_id:int|None=None):
