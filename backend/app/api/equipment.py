@@ -1,10 +1,10 @@
 """Equipment calibration, intermediate verification and maintenance endpoints."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, ValidationInfo, field_validator
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import write_audit
@@ -16,6 +16,47 @@ from app.models.identity import User
 from app.models.quality import Nonconformity
 
 router = APIRouter(prefix="/api/equipment", tags=["equipment lifecycle"])
+
+def _equipment_due_query(cutoff: datetime):
+    """Find equipment with calibration or preventive maintenance due by the cutoff."""
+    return (
+        select(Equipment)
+        .where(or_(
+            Equipment.calibration_due_at <= cutoff,
+            Equipment.maintenance_due_at <= cutoff,
+        ))
+        .order_by(Equipment.equipment_code.asc(), Equipment.id.asc())
+        .limit(500)
+    )
+
+
+@router.get("/due")
+async def list_equipment_due(
+    _: Annotated[User, Depends(require_permission("equipment.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    within_days: int = 30,
+):
+    """List expired and soon-due calibration/maintenance dates for the lab."""
+    if within_days < 0 or within_days > 365:
+        raise HTTPException(422, "within_days must be between 0 and 365")
+    now = datetime.now(timezone.utc)
+    cutoff = now + timedelta(days=within_days)
+    equipment = await db.scalars(_equipment_due_query(cutoff))
+    result = []
+    for item in equipment.all():
+        calibration_due = _as_utc(item.calibration_due_at) if item.calibration_due_at else None
+        maintenance_due = _as_utc(item.maintenance_due_at) if item.maintenance_due_at else None
+        result.append({
+            "id": item.id,
+            "equipment_code": item.equipment_code,
+            "name": item.name,
+            "status": item.status,
+            "calibration_due_at": item.calibration_due_at,
+            "maintenance_due_at": item.maintenance_due_at,
+            "calibration_overdue": calibration_due is not None and calibration_due < now,
+            "maintenance_overdue": maintenance_due is not None and maintenance_due < now,
+        })
+    return result
 
 
 class CalibrationCreate(BaseModel):
