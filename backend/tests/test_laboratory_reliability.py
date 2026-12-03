@@ -40,6 +40,7 @@ from app.api.laboratory_reliability import (
     _validate_no_pending_sample_custody_transfer,
     _validate_no_open_ordinary_test_tasks,
     _ensure_no_open_sample_disposition,
+    _match_planned_reliability_timepoint,
 )
 
 
