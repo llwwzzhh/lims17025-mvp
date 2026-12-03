@@ -127,3 +127,6 @@ def test_task_external_provider_must_be_approved_and_currently_evaluated():
         _validate_external_provider_for_task("approved", "unacceptable", date(2027, 1, 1), date(2026, 12, 3))
     with pytest.raises(HTTPException):
         _validate_external_provider_for_task("approved", "acceptable", date(2026, 12, 2), date(2026, 12, 3))
+    with pytest.raises(HTTPException) as missing_review:
+        _validate_external_provider_for_task("approved", "acceptable", None, date(2026, 12, 3))
+    assert missing_review.value.status_code == 409
