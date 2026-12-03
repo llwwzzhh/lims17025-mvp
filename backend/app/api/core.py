@@ -941,6 +941,7 @@ async def create_sample_custody_transfer(
         raise HTTPException(404, "Sample not found")
     if sample.receipt_status != "accepted" or sample.status in {"rejected", "quarantined", "destroyed", "returned"}:
         raise HTTPException(409, "Only accepted samples in laboratory custody can be transferred")
+    await _ensure_no_open_sample_tasks(db, sample.id)
     if payload.recipient_user_id == actor.id:
         raise HTTPException(422, "Sender and recipient must be different people")
     recipient = await db.get(User, payload.recipient_user_id)
