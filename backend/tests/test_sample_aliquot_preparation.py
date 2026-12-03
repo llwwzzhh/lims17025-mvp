@@ -2,7 +2,7 @@ import unittest
 from pydantic import ValidationError
 from fastapi import HTTPException
 
-from app.api.core import _validate_no_pending_custody_transfer
+from app.api.core import _validate_no_pending_custody_transfer, _validate_no_whole_sample_lifecycle_reservation
 from app.schemas_core import SampleAliquotCreate
 
 
@@ -12,6 +12,19 @@ class SampleAliquotPreparationSchemaTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as context:
             _validate_no_pending_custody_transfer(True)
         self.assertEqual(context.exception.status_code, 409)
+
+    def test_whole_sample_retention_blocks_new_aliquot_preparation(self):
+        with self.assertRaises(HTTPException) as context:
+            _validate_no_whole_sample_lifecycle_reservation(has_retention=True, has_disposition=False)
+        self.assertEqual(context.exception.status_code, 409)
+
+    def test_open_whole_sample_disposition_blocks_new_aliquot_preparation(self):
+        with self.assertRaises(HTTPException) as context:
+            _validate_no_whole_sample_lifecycle_reservation(has_retention=False, has_disposition=True)
+        self.assertEqual(context.exception.status_code, 409)
+
+    def test_aliquot_preparation_allowed_without_whole_sample_reservation(self):
+        _validate_no_whole_sample_lifecycle_reservation(has_retention=False, has_disposition=False)
 
     def test_aliquot_requires_positive_piece_quantity(self):
         with self.assertRaises(ValidationError):
