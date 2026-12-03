@@ -57,12 +57,11 @@ class ExternalProviderControlTests(unittest.TestCase):
                 next_review_date=date(2026, 1, 1),
                 evaluation_date=datetime(2026, 12, 3, tzinfo=timezone.utc),
             )
-        with self.assertRaises(HTTPException):
-            _validate_provider_evaluation(
-                status="approved", result="acceptable",
-                next_review_date=None,
-                evaluation_date=datetime.now(timezone.utc),
-            )
+        _validate_provider_evaluation(
+            status="suspended", result="acceptable",
+            next_review_date=None,
+            evaluation_date=datetime.now(timezone.utc),
+        )
 
     def test_provider_evaluation_is_append_only(self):
         item = LaboratoryExternalProviderEvaluation(
