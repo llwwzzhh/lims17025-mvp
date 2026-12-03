@@ -2,7 +2,7 @@ import unittest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from app.api.laboratory_opto_corrections import CorrectionCreate, CorrectionReview, check_correction_review, check_correction_source_consistency, check_correction_snapshot_values
+from app.api.laboratory_opto_corrections import CorrectionCreate, CorrectionReview, check_correction_review, check_correction_source_consistency, check_correction_snapshot_values, check_report_snapshot_integrity
 
 
 class OptocouplerDataCorrectionTests(unittest.TestCase):
@@ -84,6 +84,21 @@ class OptocouplerDataCorrectionTests(unittest.TestCase):
                         corrected_values={"measured_value": value}, snapshot_row=snapshot,
                     )
                 self.assertEqual(ctx.exception.status_code, 409)
+
+    def test_correction_workflow_requires_intact_approved_report_digest(self):
+        import hashlib
+        import json
+        content = {"observations": [{"record_id": 3, "measured_value": 125.0}]}
+        canonical = json.dumps(content, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        content["snapshot_sha256"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        self.assertEqual(check_report_snapshot_integrity(content), content["snapshot_sha256"])
+        content["observations"][0]["measured_value"] = 126.0
+        with self.assertRaises(HTTPException) as ctx:
+            check_report_snapshot_integrity(content)
+        self.assertEqual(ctx.exception.status_code, 409)
+        with self.assertRaises(HTTPException) as ctx:
+            check_report_snapshot_integrity({"observations": []})
+        self.assertEqual(ctx.exception.status_code, 409)
 
     def test_legacy_report_without_customer_snapshot_id_remains_checkable(self):
         check_correction_source_consistency(
