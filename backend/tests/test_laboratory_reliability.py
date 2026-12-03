@@ -242,6 +242,18 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
         report = SimpleNamespace(study_id=7, content=content, snapshot_sha256=digest)
         self.assertEqual(_validate_reliability_report_snapshot(report), digest)
 
+        empty_content = {
+            "study": {"id": 7}, "pass_count": 0, "fail_count": 0,
+            "observations": [], "events": [{"id": 21, "event_type": "started"}],
+        }
+        empty_digest = hashlib.sha256(json.dumps(
+            empty_content, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")).hexdigest()
+        empty_report = SimpleNamespace(study_id=7, content=empty_content, snapshot_sha256=empty_digest)
+        with self.assertRaises(HTTPException) as empty_observations:
+            _validate_reliability_report_snapshot(empty_report)
+        self.assertEqual(empty_observations.exception.status_code, 409)
+
         content["pass_count"] = 0
         report.snapshot_sha256 = hashlib.sha256(json.dumps(
             content, ensure_ascii=False, sort_keys=True, separators=(",", ":")
