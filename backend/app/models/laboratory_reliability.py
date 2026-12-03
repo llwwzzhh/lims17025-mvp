@@ -22,6 +22,7 @@ class LaboratoryReliabilityStudy(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     study_number: Mapped[str] = mapped_column(String(100), unique=True, index=True)
     sample_id: Mapped[int] = mapped_column(ForeignKey("samples.id"), index=True)
+    aliquot_id: Mapped[int | None] = mapped_column(ForeignKey("sample_aliquots.id", ondelete="RESTRICT"), nullable=True, index=True)
     product_id: Mapped[int] = mapped_column(ForeignKey("ic_products.id"), index=True)
     sample_quantity: Mapped[int] = mapped_column(Integer)
     test_standard: Mapped[str] = mapped_column(String(120))
