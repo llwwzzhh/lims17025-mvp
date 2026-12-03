@@ -25,7 +25,7 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
-from app.models.core import Contract, Customer, Equipment, Sample, ControlledDocument, EquipmentCalibrationReportRestriction
+from app.models.core import Contract, Customer, Equipment, Sample, SampleDisposition, ControlledDocument, EquipmentCalibrationReportRestriction
 from app.models.identity import User
 from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportArtifact, LaboratoryOptocouplerLegacyDeliveryArtifact, LaboratoryOptocouplerLegacySnapshotVerification, LaboratoryOptocouplerDataCorrection, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerImportBatch, LaboratoryOptocouplerRetest
 from app.models.laboratory_complaints import LaboratoryComplaint
@@ -462,6 +462,17 @@ async def export_approved_report_pdf(
         headers={"Content-Disposition": f'attachment; filename="{item.report_code}-v{item.version}.pdf"'},
     )
 
+async def _ensure_no_open_report_sample_disposition(db: AsyncSession, sample_id: int) -> None:
+    """Block report preparation while a whole-sample return/destruction is pending or approved."""
+    disposition_id = await db.scalar(select(SampleDisposition.id).where(
+        SampleDisposition.sample_id == sample_id,
+        SampleDisposition.aliquot_id.is_(None),
+        SampleDisposition.status.in_(["requested", "approved"]),
+    ).limit(1))
+    if disposition_id is not None:
+        raise HTTPException(409, "样品存在待处理或已批准的退还/销毁申请，不能准备客户检测报告")
+
+
 def _validate_report_sample_receipt(sample) -> None:
     """Do not issue a customer report for a sample that was never accepted at receipt."""
     if sample.receipt_status != "accepted":
@@ -579,6 +590,7 @@ async def create_report(
     if sample is None:
         raise HTTPException(404, "Customer laboratory sample not found")
     _validate_report_sample_receipt(sample)
+    await _ensure_no_open_report_sample_disposition(db, sample.id)
     contract = await db.scalar(select(Contract).where(
         Contract.id == sample.contract_id
     ).with_for_update())
