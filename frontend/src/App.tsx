@@ -13,9 +13,10 @@ import CalibrationImpactWorkspace from './CalibrationImpactWorkspace';
 import EquipmentDueWorkspace from './EquipmentDueWorkspace';
 import UsersWorkspace from './UsersWorkspace';
 import ElectricalMeasurementWorkspace from './ElectricalMeasurementWorkspace';
+import ExternalProvidersWorkspace from './ExternalProvidersWorkspace';
 import { api, type Contract, type Customer, type Equipment, type Nonconformity, type RawData, type Report, type Sample, type Task, type Template, type User, type SampleCustodyTransfer, type SampleCustodian, type SampleAliquot, type SamplePreparationMethod, type SampleRetentionPlan, type SampleDisposition, type LaboratoryTechnicalScope, type LaboratoryComplaint, type LaboratoryComplaintEvent, type LaboratoryOptocouplerTestRecord, type LabOptoCorrection, label } from './api';
 
-type Section = 'overview' | 'customers' | 'contracts' | 'samples' | 'tasks' | 'equipment' | 'reports' | 'quality' | 'impartiality' | 'confidentiality' | 'scope' | 'complaints' | 'sampleOptoTests' | 'reliability' | 'optocouplers' | 'personnel' | 'qualityManagement' | 'qualityObjectives' | 'laboratoryRisk' | 'methodValidation' | 'measurementUncertainty' | 'environmentalConditions' | 'documentReading' | 'methodChangeImpact' | 'calibrationImpact' | 'electrical' | 'users';
+type Section = 'overview' | 'customers' | 'contracts' | 'samples' | 'tasks' | 'equipment' | 'reports' | 'quality' | 'impartiality' | 'confidentiality' | 'scope' | 'complaints' | 'sampleOptoTests' | 'reliability' | 'optocouplers' | 'personnel' | 'qualityManagement' | 'qualityObjectives' | 'laboratoryRisk' | 'methodValidation' | 'measurementUncertainty' | 'environmentalConditions' | 'documentReading' | 'methodChangeImpact' | 'calibrationImpact' | 'electrical' | 'users' | 'externalProviders';
 type LoginResponse = { access_token: string; token_type: string };
 type NonconformityEventRow = { id: number; event_type: string; details: Record<string, unknown>; actor_id: number; created_at: string };
 type CAPAActionRow = { id:number; nonconformity_id:number; action_type:string; description:string; owner_id:number; due_at:string; status:string; proposed_by:number };
@@ -49,6 +50,7 @@ const sections: { key: Section; title: string; permission?: string }[] = [
   { key: 'impartiality', title: '公正性风险', permission: 'laboratory.impartiality.read' },
   { key: 'confidentiality', title: '保密管理', permission: 'laboratory.confidentiality.read' },
   { key: 'scope', title: '检测能力范围', permission: 'laboratory.scope.read' },
+  { key: 'externalProviders', title: '外部服务商控制', permission: 'laboratory.providers.read' },
   { key: 'complaints', title: '客户投诉与申诉', permission: 'laboratory.complaints.read' },
   { key: 'sampleOptoTests', title: '客户样品光耦检测', permission: 'laboratory.opto_tests.read' },
   { key: 'reliability', title: '客户样品可靠性试验', permission: 'laboratory.reliability.read' },
@@ -357,6 +359,7 @@ function App() {
         {section === 'sampleOptoTests' && <LaboratoryOptocouplerTestWorkspace token={token} canExecute={can('laboratory.opto_tests.execute')} userId={user.id} canReadReport={can('reports.read')} canCreateReport={can('reports.create')} canReviewReport={can('reports.review')} canApproveReport={can('reports.approve')} canDeliverReport={can('reports.deliver')} canReadComplaints={can('laboratory.complaints.read')} canReviewCorrection={can('laboratory.complaints.review')} canReadImportTemplates={can('laboratory.opto_import_templates.read')} canManageImportTemplates={can('laboratory.opto_import_templates.manage')} />}
         {section === 'reliability' && <LaboratoryReliabilityWorkspace token={token} canManage={can('laboratory.reliability.manage')} canManageNonconformities={can('nonconformities.manage')} canExecute={can('laboratory.reliability.execute')} canCreateReport={can('reports.create')} canReviewReport={can('reports.review')} canApproveReport={can('reports.approve')} canReadReports={can('reports.read')} canDeliverReport={can('reports.deliver')} />}
         {section === 'scope' && <LaboratoryTechnicalScopeWorkspace token={token} canManage={can('laboratory.scope.manage')} canApprove={can('laboratory.scope.approve')} />}
+        {section === 'externalProviders' && <ExternalProvidersWorkspace token={token} canManage={can('laboratory.providers.manage')} canApprove={can('laboratory.providers.approve')} canEvaluate={can('laboratory.providers.evaluate')} />}
         {section === 'complaints' && <LaboratoryComplaintWorkspace token={token} customers={customers} samples={samples} userId={user.id} canManage={can('laboratory.complaints.manage')} canInvestigate={can('laboratory.complaints.investigate')} canReview={can('laboratory.complaints.review')} canClose={can('laboratory.complaints.close')} canReopen={can('laboratory.complaints.reopen')} />}
         {section === 'electrical' && <ElectricalMeasurementWorkspace token={token} canExecute={can('ic.execute')} />}
         {section === 'optocouplers' && <OptocouplerWorkspace token={token} canManage={can('ic.manage')} canExecute={can('ic.execute')} canApproveSpec={can('ic.specifications.approve')} canManageQuality={can('nonconformities.manage')} canCreateReport={can('reports.create')} canReviewReport={can('reports.review')} canApproveReport={can('reports.approve')} />}
