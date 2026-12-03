@@ -1,5 +1,5 @@
 """Control of externally provided products and services under ISO/IEC 17025."""
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from sqlalchemy import Date, DateTime, ForeignKey, Integer, String, Text, event
 from sqlalchemy.orm import Mapped, mapped_column
@@ -40,7 +40,7 @@ class LaboratoryExternalProviderEvaluation(Base):
     provider_id: Mapped[int] = mapped_column(ForeignKey("laboratory_external_providers.id", ondelete="RESTRICT"), index=True)
     result: Mapped[str] = mapped_column(String(30), index=True)
     evaluation_date: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    next_review_date: Mapped[datetime | None] = mapped_column(Date)
+    next_review_date: Mapped[date | None] = mapped_column(Date)
     criteria_summary: Mapped[str] = mapped_column(Text)
     evidence_reference: Mapped[str | None] = mapped_column(String(500))
     evaluated_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
