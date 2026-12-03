@@ -62,9 +62,15 @@ class ExternalProviderControlTests(unittest.TestCase):
             )
         _validate_provider_evaluation(
             status="suspended", result="acceptable",
-            next_review_date=None,
+            next_review_date=date.today(),
             evaluation_date=datetime.now(timezone.utc),
         )
+        with self.assertRaises(HTTPException):
+            _validate_provider_evaluation(
+                status="suspended", result="acceptable",
+                next_review_date=None,
+                evaluation_date=datetime.now(timezone.utc),
+            )
 
     def test_provider_evaluation_alert_classification(self):
         today = date(2026, 12, 4)
