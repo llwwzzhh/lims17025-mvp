@@ -1141,7 +1141,7 @@ async def create_reliability_report(
     if existing is not None:
         raise HTTPException(409, "该试验已生成报告；请通过受控修订流程处理，不得覆盖原快照")
     observations = list((await db.scalars(select(LaboratoryReliabilityObservation).where(LaboratoryReliabilityObservation.study_id == study.id).order_by(LaboratoryReliabilityObservation.observation_time_hours, LaboratoryReliabilityObservation.unit_identifier).with_for_update())).all())
-    events = list((await db.scalars(select(LaboratoryReliabilityEvent).where(LaboratoryReliabilityEvent.study_id == study.id).order_by(LaboratoryReliabilityEvent.created_at, LaboratoryReliabilityEvent.id))).all())
+    events = list((await db.scalars(select(LaboratoryReliabilityEvent).where(LaboratoryReliabilityEvent.study_id == study.id).order_by(LaboratoryReliabilityEvent.created_at, LaboratoryReliabilityEvent.id).with_for_update())).all())
     batches = {row.id: row for row in (await db.scalars(select(LaboratoryReliabilityImportBatch).where(LaboratoryReliabilityImportBatch.study_id == study.id).with_for_update())).all()}
     content = {
         "study": {**_study_view(study), "started_at": study.started_at.isoformat() if study.started_at else None, "completed_at": study.completed_at.isoformat() if study.completed_at else None, "created_at": study.created_at.isoformat() if study.created_at else None},
