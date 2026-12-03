@@ -1120,6 +1120,26 @@ def _validate_reliability_report_snapshot(report: LaboratoryReliabilityReport) -
     return digest
 
 
+def _validate_reliability_replacement_delivery(
+    *,
+    original_channel: str,
+    original_recipient_name: str,
+    original_recipient_email: str | None,
+    replacement_channel: str,
+    replacement_recipient_name: str,
+    replacement_recipient_email: str | None,
+) -> None:
+    """Keep a replacement report delivery bound to the original customer contact."""
+    if replacement_channel != original_channel:
+        raise HTTPException(422, "新版报告交付方式必须与原报告交付记录一致")
+    if replacement_recipient_name.strip().casefold() != original_recipient_name.strip().casefold():
+        raise HTTPException(422, "新版报告接收人必须与原报告交付接收人一致")
+    old_email = original_recipient_email.strip().casefold() if original_recipient_email else None
+    new_email = replacement_recipient_email.strip().casefold() if replacement_recipient_email else None
+    if old_email != new_email:
+        raise HTTPException(422, "新版报告接收邮箱必须与原报告交付邮箱完全一致")
+
+
 def _validate_reliability_revision_link(
     report: LaboratoryReliabilityReport,
     predecessor: LaboratoryReliabilityReport,
@@ -1782,8 +1802,12 @@ async def record_reliability_report_supersession_notice(
         raise HTTPException(404, "客户报告替代通知不存在")
     if notice.status != "pending_notification":
         raise HTTPException(409, "只有待通知的记录可以登记通知送达")
-    original = await db.get(LaboratoryReliabilityReport, notice.original_report_id)
-    replacement = await db.get(LaboratoryReliabilityReport, notice.replacement_report_id)
+    original = await db.scalar(select(LaboratoryReliabilityReport).where(
+        LaboratoryReliabilityReport.id == notice.original_report_id
+    ).with_for_update())
+    replacement = await db.scalar(select(LaboratoryReliabilityReport).where(
+        LaboratoryReliabilityReport.id == notice.replacement_report_id
+    ).with_for_update())
     if original is None or replacement is None or original.status != "superseded" or replacement.status != "approved":
         raise HTTPException(409, "原报告或替代报告状态不符合通知条件")
     notice.status = "notified"
@@ -1820,10 +1844,14 @@ async def deliver_replacement_reliability_report(
     ).with_for_update())
     if report is None or report.status != "approved":
         raise HTTPException(409, "替代报告必须处于已批准状态")
-    if payload.recipient_name != notice.recipient_name:
-        raise HTTPException(422, "新版报告接收人必须与原报告交付接收人一致")
-    if notice.recipient_email and payload.recipient_email and payload.recipient_email.lower() != notice.recipient_email.lower():
-        raise HTTPException(422, "新版报告接收邮箱必须与原交付邮箱一致")
+    _validate_reliability_replacement_delivery(
+        original_channel=notice.channel,
+        original_recipient_name=notice.recipient_name,
+        original_recipient_email=notice.recipient_email,
+        replacement_channel=payload.channel,
+        replacement_recipient_name=payload.recipient_name,
+        replacement_recipient_email=payload.recipient_email,
+    )
     delivery = LaboratoryReliabilityReportDelivery(
         report_id=report.id, channel=payload.channel, recipient_name=notice.recipient_name,
         recipient_email=payload.recipient_email or notice.recipient_email,
