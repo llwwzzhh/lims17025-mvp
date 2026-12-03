@@ -631,7 +631,7 @@ class ReliabilityImportPreviewIntegrityTests(unittest.TestCase):
         import hashlib
         from app.api.laboratory_reliability import _read_export_file
 
-        raw = b"unit_identifier,observation_time_hours,result\\nU001,24.0000005,PASS\\n"
+        raw = b"unit_identifier,observation_time_hours,result\nU001,24.0000005,PASS\n"
         headers, rows = _read_export_file("reliability.csv", raw)
         parsed = _parse_reliability_rows(headers, rows, {})
         parsed[0]["observation_time_hours"] = 24.0
