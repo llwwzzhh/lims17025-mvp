@@ -14,3 +14,35 @@ def test_method_review_requires_independent_review_conclusion():
         MethodValidationReview(status="approved",conclusion="ok")
     with pytest.raises(ValidationError):
         MethodValidationReview(status="pending",conclusion="A sufficiently detailed review conclusion.")
+
+
+def test_method_validation_and_source_document_queries_use_row_locks():
+    from sqlalchemy.dialects import postgresql
+    from app.api.method_validations import (
+        _locked_method_document_query,
+        _locked_method_validation_query,
+    )
+
+    for statement, table in (
+        (_locked_method_document_query(7), "controlled_documents"),
+        (_locked_method_validation_query(9), "method_validations"),
+    ):
+        sql = str(statement.compile(dialect=postgresql.dialect())).lower()
+        assert "for update" in sql
+        assert table in sql
+
+
+def test_method_validation_code_is_database_unique():
+    from app.models.method_validation import MethodValidation
+
+    constraint_columns = {
+        tuple(constraint.columns.keys())
+        for constraint in MethodValidation.__table__.constraints
+        if getattr(constraint, "unique", False)
+    }
+    unique_indexes = {
+        (index.columns.keys()[0],)
+        for index in MethodValidation.__table__.indexes
+        if index.unique
+    }
+    assert ("validation_code",) in constraint_columns | unique_indexes
