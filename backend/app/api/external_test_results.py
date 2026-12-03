@@ -1,20 +1,26 @@
 """Receipt, traceability and independent review of outsourced test reports."""
 import re
+import hashlib
+import mimetypes
+import uuid
+from pathlib import Path
 from datetime import date, datetime, timezone, timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, File, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import write_audit
+from app.core.config import settings
 from app.core.security import require_permission
 from app.db import get_db
 from app.models.identity import User
 from app.models.core import TestTask
 from app.models.laboratory_external_providers import LaboratoryExternalProvider, LaboratoryExternalProviderEvaluation
-from app.models.external_test_results import ExternalTestResultSubmission, ExternalTestResultReview, ExternalTaskDeliveryDeadlineEvent, ExternalTestResultNonconformityLink
+from app.models.external_test_results import ExternalTestResultSubmission, ExternalTestResultReview, ExternalTaskDeliveryDeadlineEvent, ExternalTestResultNonconformityLink, ExternalTestResultFile
 from app.models.quality import Nonconformity
 
 router = APIRouter(prefix="/api/laboratory", tags=["external test results"])
@@ -392,3 +398,116 @@ async def list_external_result_nonconformity_links(
         .where(ExternalTestResultNonconformityLink.submission_id == submission_id)
         .order_by(ExternalTestResultNonconformityLink.linked_at.desc(), ExternalTestResultNonconformityLink.id.desc())
         .limit(500))).all())
+
+ALLOWED_EXTERNAL_REPORT_EXTENSIONS = {".pdf", ".xls", ".xlsx", ".csv", ".doc", ".docx", ".png", ".jpg", ".jpeg", ".zip"}
+
+
+def validate_external_report_upload(*, file_name: str, size_bytes: int, actual_sha256: str, expected_sha256: str) -> str:
+    safe_name = Path(file_name.replace("\\", "/")).name.strip()
+    if not safe_name or safe_name in {".", ".."}:
+        raise HTTPException(422, "A valid report filename is required")
+    if Path(safe_name).suffix.lower() not in ALLOWED_EXTERNAL_REPORT_EXTENSIONS:
+        raise HTTPException(415, "Unsupported external report file type")
+    if size_bytes <= 0:
+        raise HTTPException(422, "External report file must not be empty")
+    if size_bytes > settings.attachment_max_bytes:
+        raise HTTPException(413, "External report file exceeds the configured size limit")
+    digest = validate_external_result_hash(actual_sha256)
+    if digest != validate_external_result_hash(expected_sha256):
+        raise HTTPException(409, "Uploaded file SHA-256 does not match the report submission metadata")
+    return safe_name
+
+
+class ExternalTestResultFileView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    submission_id: int
+    file_name: str
+    content_type: str
+    size_bytes: int
+    sha256: str
+    uploaded_by: int
+    uploaded_at: datetime
+
+
+@router.post("/external-results/{submission_id}/file", response_model=ExternalTestResultFileView, status_code=201)
+async def upload_external_test_result_file(
+    submission_id: int,
+    file: Annotated[UploadFile, File(...)],
+    actor: Annotated[User, Depends(require_permission("laboratory.external_results.submit"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    submission = await db.scalar(select(ExternalTestResultSubmission).where(
+        ExternalTestResultSubmission.id == submission_id
+    ).with_for_update())
+    if submission is None:
+        raise HTTPException(404, "External test result not found")
+    if await db.scalar(select(ExternalTestResultFile.id).where(
+        ExternalTestResultFile.submission_id == submission_id
+    ).limit(1)) is not None:
+        raise HTTPException(409, "A file is already attached; submit a corrected report as a new immutable record")
+
+    root = Path(settings.attachment_storage_root).expanduser().resolve() / "external-results"
+    root.mkdir(parents=True, exist_ok=True)
+    storage_key = uuid.uuid4().hex
+    destination = root / storage_key
+    digest = hashlib.sha256()
+    size_bytes = 0
+    try:
+        with destination.open("xb") as output:
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                size_bytes += len(chunk)
+                if size_bytes > settings.attachment_max_bytes:
+                    raise HTTPException(413, "External report file exceeds the configured size limit")
+                digest.update(chunk)
+                output.write(chunk)
+        safe_name = validate_external_report_upload(
+            file_name=file.filename or "",
+            size_bytes=size_bytes,
+            actual_sha256=digest.hexdigest(),
+            expected_sha256=submission.file_sha256,
+        )
+        content_type = mimetypes.guess_type(safe_name)[0] or "application/octet-stream"
+        item = ExternalTestResultFile(
+            submission_id=submission.id, storage_key=storage_key,
+            file_name=safe_name, content_type=content_type, size_bytes=size_bytes,
+            sha256=digest.hexdigest(), uploaded_by=actor.id,
+        )
+        db.add(item)
+        await db.flush()
+        await write_audit(db, actor_user_id=actor.id, action="laboratory.external_test_result.file_upload",
+            entity_type="external_test_result_file", entity_id=str(item.id),
+            details={"submission_id": submission.id, "file_name": safe_name, "size_bytes": size_bytes, "sha256": digest.hexdigest()})
+        await db.commit()
+        await db.refresh(item)
+        return item
+    except Exception:
+        destination.unlink(missing_ok=True)
+        raise
+    finally:
+        await file.close()
+
+
+@router.get("/external-results/{submission_id}/file", response_model=None)
+async def download_external_test_result_file(
+    submission_id: int,
+    actor: Annotated[User, Depends(require_permission("tasks.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    item = await db.scalar(select(ExternalTestResultFile).where(
+        ExternalTestResultFile.submission_id == submission_id
+    ))
+    if item is None:
+        raise HTTPException(404, "No verified file is attached to this external report")
+    storage_root = Path(settings.attachment_storage_root).expanduser().resolve() / "external-results"
+    path = (storage_root / item.storage_key).resolve()
+    if path.parent != storage_root.resolve() or not path.is_file():
+        raise HTTPException(410, "The archived external report file is unavailable")
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.external_test_result.file_download",
+        entity_type="external_test_result_file", entity_id=str(item.id),
+        details={"submission_id": submission_id, "sha256": item.sha256})
+    await db.commit()
+    return FileResponse(path, media_type=item.content_type, filename=item.file_name)
