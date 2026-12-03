@@ -247,3 +247,80 @@ async def suspend_external_provider(
     await db.commit()
     await db.refresh(provider)
     return provider
+
+
+def _provider_evaluation_alert(*, status: str, next_review_date: date | None, today: date, days_ahead: int) -> str | None:
+    if status == "pending":
+        return None
+    if next_review_date is None:
+        return "no_review_date"
+    if next_review_date < today:
+        return "overdue"
+    if next_review_date <= today.fromordinal(today.toordinal() + days_ahead):
+        return "due_soon"
+    return None
+
+
+@router.get("/external-providers/evaluation-alerts")
+async def list_external_provider_evaluation_alerts(
+    _: Annotated[User, Depends(require_permission("laboratory.providers.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    days_ahead: int = 30,
+    alert_filter: str | None = None,
+):
+    """Return providers requiring evaluation attention; this endpoint does not send notifications."""
+    if days_ahead < 0 or days_ahead > 365:
+        raise HTTPException(422, "days_ahead must be between 0 and 365")
+    allowed = {"no_review_date", "overdue", "due_soon"}
+    if alert_filter is not None and alert_filter not in allowed:
+        raise HTTPException(422, "Invalid evaluation alert filter")
+
+    providers = list((await db.scalars(
+        select(LaboratoryExternalProvider)
+        .where(LaboratoryExternalProvider.status != "pending")
+        .order_by(LaboratoryExternalProvider.provider_name)
+        .limit(1000)
+    )).all())
+    if not providers:
+        return []
+    provider_ids = [provider.id for provider in providers]
+    evaluations = list((await db.scalars(
+        select(LaboratoryExternalProviderEvaluation)
+        .where(LaboratoryExternalProviderEvaluation.provider_id.in_(provider_ids))
+        .order_by(
+            LaboratoryExternalProviderEvaluation.evaluation_date.desc(),
+            LaboratoryExternalProviderEvaluation.id.desc(),
+        )
+    )).all())
+    latest_by_provider = {}
+    for evaluation in evaluations:
+        latest_by_provider.setdefault(evaluation.provider_id, evaluation)
+
+    today = datetime.now(timezone.utc).date()
+    alerts = []
+    for provider in providers:
+        latest = latest_by_provider.get(provider.id)
+        alert = _provider_evaluation_alert(
+            status=provider.status,
+            next_review_date=latest.next_review_date if latest else None,
+            today=today,
+            days_ahead=days_ahead,
+        )
+        if alert is None or (alert_filter and alert != alert_filter):
+            continue
+        alerts.append({
+            "provider_id": provider.id,
+            "provider_code": provider.provider_code,
+            "provider_name": provider.provider_name,
+            "service_category": provider.service_category,
+            "provider_status": provider.status,
+            "alert": alert,
+            "next_review_date": latest.next_review_date.isoformat() if latest and latest.next_review_date else None,
+            "latest_evaluation_result": latest.result if latest else None,
+            "latest_evaluation_date": latest.evaluation_date.isoformat() if latest else None,
+            "evaluated_by": latest.evaluated_by if latest else None,
+            "days_until_review": (latest.next_review_date - today).days if latest and latest.next_review_date else None,
+        })
+    priority = {"overdue": 0, "no_review_date": 1, "due_soon": 2}
+    alerts.sort(key=lambda item: (priority[item["alert"]], item["next_review_date"] or ""))
+    return alerts
