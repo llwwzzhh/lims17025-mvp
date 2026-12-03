@@ -284,6 +284,32 @@ class SampleRetentionPlanView(ORMModel):
     created_at: datetime
     approved_by: int | None
     approved_at: datetime | None
+    release_requested_by: int | None
+    release_requested_at: datetime | None
+    release_request_reason: str | None
+    release_request_evidence: str | None
+    released_by: int | None
+    released_at: datetime | None
+    release_approval_evidence: str | None
+
+
+class SampleRetentionReleaseRequest(BaseModel):
+    reason: str = Field(min_length=1, max_length=2000)
+    evidence_reference: str = Field(min_length=1, max_length=1000)
+
+    @field_validator("reason", "evidence_reference", mode="before")
+    @classmethod
+    def trim_release_request_fields(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
+class SampleRetentionReleaseApproval(BaseModel):
+    evidence_reference: str = Field(min_length=1, max_length=1000)
+
+    @field_validator("evidence_reference", mode="before")
+    @classmethod
+    def trim_release_approval_evidence(cls, value):
+        return value.strip() if isinstance(value, str) else value
 
 
 class SampleAliquotCreate(BaseModel):
