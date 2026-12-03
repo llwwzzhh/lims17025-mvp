@@ -13,7 +13,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, field_validator, model_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER
@@ -311,6 +311,21 @@ def _validate_reliability_specimen_quantity(received_quantity: int, study_quanti
         )
 
 
+def _validate_reliability_sample_allocation(
+    received_quantity: int, reserved_quantity: int, requested_quantity: int
+) -> None:
+    """Prevent concurrent/open reliability studies from reserving the same specimens."""
+    if received_quantity <= 0 or reserved_quantity < 0 or requested_quantity <= 0:
+        raise HTTPException(409, "可靠性试验样品数量分配数据无效")
+    remaining = received_quantity - reserved_quantity
+    if requested_quantity > remaining:
+        raise HTTPException(
+            409,
+            f"可靠性试验样品数量超出可分配余量：送检 {received_quantity} pcs，"
+            f"未完成试验已占用 {reserved_quantity} pcs，当前最多可分配 {max(remaining, 0)} pcs",
+        )
+
+
 def _as_utc(value: datetime | None) -> datetime | None:
     if value is not None and value.tzinfo is None:
         return value.replace(tzinfo=timezone.utc)
@@ -479,6 +494,15 @@ async def create_laboratory_reliability_study(
     if spec is None:
         raise HTTPException(409, "必须选择已批准的光电耦合器规格版本")
     _validate_reliability_specimen_quantity(sample.quantity, payload.sample_quantity, spec.required_sample_quantity)
+    reserved_quantity = int(await db.scalar(
+        select(func.coalesce(func.sum(LaboratoryReliabilityStudy.sample_quantity), 0)).where(
+            LaboratoryReliabilityStudy.sample_id == sample.id,
+            LaboratoryReliabilityStudy.status.in_(["planned", "in_progress", "paused"]),
+        )
+    ) or 0)
+    _validate_reliability_sample_allocation(
+        sample.quantity, reserved_quantity, payload.sample_quantity
+    )
     method = await db.scalar(select(ControlledDocument).where(ControlledDocument.id == payload.method_document_id).with_for_update())
     if method is None or method.status != "active" or method.current_version != payload.method_version:
         raise HTTPException(409, "必须选择版本完全匹配的有效受控试验方法")
