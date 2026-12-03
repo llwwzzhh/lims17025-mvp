@@ -1,10 +1,18 @@
 import unittest
 from pydantic import ValidationError
+from fastapi import HTTPException
 
+from app.api.core import _validate_no_pending_custody_transfer
 from app.schemas_core import SampleAliquotCreate
 
 
 class SampleAliquotPreparationSchemaTests(unittest.TestCase):
+    def test_pending_custody_transfer_blocks_aliquot_preparation_or_approval(self):
+        _validate_no_pending_custody_transfer(False)
+        with self.assertRaises(HTTPException) as context:
+            _validate_no_pending_custody_transfer(True)
+        self.assertEqual(context.exception.status_code, 409)
+
     def test_aliquot_requires_positive_piece_quantity(self):
         with self.assertRaises(ValidationError):
             SampleAliquotCreate(
