@@ -172,17 +172,14 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
         import hashlib
         from fastapi import HTTPException
 
-        source = b"unit_identifier,parameter_code,measured_value,unit\\nU001,VCE,1.4,V\\n"
+        source = b"unit_identifier,parameter_code,measured_value,unit\nU001,VCE,1.4,V\n"
         digest = hashlib.sha256(source).hexdigest()
         headers, raw_rows = _read_export_file("source.csv", source)
         parsed = _map_export_rows(headers, raw_rows, {})
         parsed[0]["valid"] = True
         batch = SimpleNamespace(
             original_filename="source.csv", raw_file_data=source, sha256=digest,
-            source_headers=headers, column_mapping={"unit_identifier": "unit_identifier",
-                "parameter_code": "parameter_code", "measured_value": "measured_value", "unit": "unit",
-                "raw_readings": "raw_readings", "test_conditions": "test_conditions",
-                "source_verdict": "verdict"},
+            source_headers=headers, column_mapping={},
             parsed_rows=parsed, row_count=1, valid_count=1, invalid_count=0,
         )
         _verify_import_batch_integrity(batch)
