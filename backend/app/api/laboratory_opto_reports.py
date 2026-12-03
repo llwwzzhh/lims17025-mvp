@@ -475,8 +475,8 @@ def _validate_report_record_provenance(*, record, sample_id: int, product_id: in
             raise HTTPException(409, f"Test record #{record.id} has incomplete or inconsistent source-file provenance")
         return
 
-    if import_batch.status != "committed":
-        raise HTTPException(409, f"Import batch #{import_batch.id} has not been committed")
+    if import_batch.status != "committed" or import_batch.committed_by is None or import_batch.committed_at is None:
+        raise HTTPException(409, f"Import batch #{import_batch.id} has no complete committed-state evidence")
     expected = (
         ("sample", import_batch.sample_id, sample_id),
         ("product", import_batch.product_id, product_id),
@@ -516,6 +516,21 @@ def _validate_report_record_provenance(*, record, sample_id: int, product_id: in
     for label, source_value, record_value in expected_row_values:
         if source_value != record_value:
             raise HTTPException(409, f"Test record #{record.id} {label} does not match its immutable import-batch row")
+    source_measured_at = source_row.get("measured_at")
+    if record.measurement_time_basis == "source_export":
+        try:
+            parsed_source_time = datetime.fromisoformat(source_measured_at)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(409, f"Test record #{record.id} has no valid source-export measurement timestamp") from exc
+        record_time = record.measured_at
+        if record_time is None:
+            raise HTTPException(409, f"Test record #{record.id} is missing its recorded measurement timestamp")
+        if record_time.tzinfo is None or record_time.utcoffset() is None:
+            record_time = record_time.replace(tzinfo=timezone.utc)
+        if parsed_source_time.astimezone(timezone.utc) != record_time.astimezone(timezone.utc):
+            raise HTTPException(409, f"Test record #{record.id} measurement timestamp does not match its immutable source-file row")
+    elif source_measured_at is not None:
+        raise HTTPException(409, f"Test record #{record.id} source timestamp basis is inconsistent with its import row")
 
 
 @router.post("", status_code=201)
