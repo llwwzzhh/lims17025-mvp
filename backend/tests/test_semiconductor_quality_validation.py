@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from fastapi import HTTPException
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import make_transient_to_detached
-from app.models.semiconductor_quality import ICReliabilityReport, ICPackageInspectionReport, ICReliabilityStudy, _guard_package_report_update
+from app.models.semiconductor_quality import ICReliabilityReport, ICPackageInspectionReport, ICReliabilityStudy, _guard_package_report_update, _guard_reliability_report_update
 
 from pydantic import ValidationError
 
@@ -312,6 +312,41 @@ class SemiconductorQualityValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "version"):
             _guard_package_report_update(None, None, report)
 
+
+
+    def test_reliability_report_approval_fields_can_change_but_snapshot_cannot(self):
+        report = ICReliabilityReport(
+            id=93, report_code="REL-IMMUTABLE-01", version=1, study_id=3,
+            status="draft", content={"source": {"observation_ids": [4, 5]}},
+            created_by=7,
+        )
+        make_transient_to_detached(report)
+        report.status = "technical_reviewed"
+        report.technical_reviewed_by = 8
+        _guard_reliability_report_update(None, None, report)
+
+        report.content["source"]["observation_ids"].append(6)
+        with self.assertRaisesRegex(ValueError, "snapshot is immutable"):
+            _guard_reliability_report_update(None, None, report)
+
+    def test_reliability_report_version_and_revision_metadata_are_immutable(self):
+        report = ICReliabilityReport(
+            id=94, report_code="REL-IMMUTABLE-02", version=1, study_id=3,
+            status="draft", content={"source": {}}, created_by=7,
+        )
+        make_transient_to_detached(report)
+        report.version = 2
+        with self.assertRaisesRegex(ValueError, "version"):
+            _guard_reliability_report_update(None, None, report)
+
+        report = ICReliabilityReport(
+            id=95, report_code="REL-IMMUTABLE-03", version=1, study_id=3,
+            status="draft", content={"source": {}}, created_by=7,
+        )
+        make_transient_to_detached(report)
+        report.revision_reason = "rewritten without a new version"
+        with self.assertRaisesRegex(ValueError, "revision_reason"):
+            _guard_reliability_report_update(None, None, report)
 
 
 if __name__ == "__main__":
