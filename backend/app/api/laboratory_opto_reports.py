@@ -462,6 +462,12 @@ async def export_approved_report_pdf(
         headers={"Content-Disposition": f'attachment; filename="{item.report_code}-v{item.version}.pdf"'},
     )
 
+def _validate_report_sample_receipt(sample) -> None:
+    """Do not issue a customer report for a sample that was never accepted at receipt."""
+    if sample.receipt_status != "accepted":
+        raise HTTPException(409, "A sample with an unaccepted or pending receipt disposition cannot enter report preparation")
+
+
 def _validate_report_record_provenance(*, record, sample_id: int, product_id: int, method, equipment, import_batch) -> None:
     """Reject report observations whose source links are absent or inconsistent."""
     if record.sample_id != sample_id or record.product_id != product_id:
@@ -572,6 +578,7 @@ async def create_report(
     ).with_for_update())
     if sample is None:
         raise HTTPException(404, "Customer laboratory sample not found")
+    _validate_report_sample_receipt(sample)
     contract = await db.scalar(select(Contract).where(
         Contract.id == sample.contract_id
     ).with_for_update())
