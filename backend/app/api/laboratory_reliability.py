@@ -1320,11 +1320,23 @@ async def review_reliability_observation_correction(
     actor: Annotated[User, Depends(require_permission("reports.review"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
+    candidate = await db.get(LaboratoryReliabilityObservationCorrection, correction_id)
+    if candidate is None:
+        raise HTTPException(404, "数据更正申请不存在")
+    report_candidate = await db.get(LaboratoryReliabilityReport, candidate.report_id)
+    if report_candidate is None:
+        raise HTTPException(409, "更正申请关联报告不存在")
+    series = list((await db.scalars(
+        _locked_reliability_report_series_query(report_candidate.report_code)
+    )).all())
+    report = next((row for row in series if row.id == candidate.report_id), None)
+    if report is None or report.status != "approved" or not series or series[-1].id != report.id:
+        raise HTTPException(409, "只有当前有效且已批准的可靠性报告可以接收更正审核")
     correction = await db.scalar(select(LaboratoryReliabilityObservationCorrection).where(
         LaboratoryReliabilityObservationCorrection.id == correction_id
     ).with_for_update())
-    if correction is None:
-        raise HTTPException(404, "数据更正申请不存在")
+    if correction is None or correction.report_id != report.id:
+        raise HTTPException(409, "更正申请关联关系在审核期间发生变化")
     if correction.status != "pending_review":
         raise HTTPException(409, "只有待审核的更正申请可以审核")
     if correction.requested_by == actor.id:
@@ -1348,34 +1360,38 @@ async def approve_reliability_observation_correction(
     actor: Annotated[User, Depends(require_permission("reports.approve"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
+    candidate = await db.get(LaboratoryReliabilityObservationCorrection, correction_id)
+    if candidate is None:
+        raise HTTPException(404, "数据更正申请不存在")
+    report_candidate = await db.get(LaboratoryReliabilityReport, candidate.report_id)
+    if report_candidate is None:
+        raise HTTPException(409, "更正申请关联报告不存在")
+    series = list((await db.scalars(
+        _locked_reliability_report_series_query(report_candidate.report_code)
+    )).all())
+    report = next((row for row in series if row.id == candidate.report_id), None)
+    if report is None or report.status != "approved" or not series or series[-1].id != report.id:
+        raise HTTPException(409, "只有当前有效且已批准的可靠性报告可以批准数据更正")
     correction = await db.scalar(select(LaboratoryReliabilityObservationCorrection).where(
         LaboratoryReliabilityObservationCorrection.id == correction_id
     ).with_for_update())
-    if correction is None:
-        raise HTTPException(404, "数据更正申请不存在")
+    if correction is None or correction.report_id != report.id:
+        raise HTTPException(409, "更正申请关联关系在批准期间发生变化")
     if correction.status != "reviewed":
         raise HTTPException(409, "只有通过技术审核的更正申请可以批准")
     if actor.id in {correction.requested_by, correction.reviewed_by}:
         raise HTTPException(403, "更正申请人和审核人不得批准该更正")
     if payload.decision != "accepted":
         raise HTTPException(422, "独立批准仅接受 accepted；拒绝应在审核阶段完成")
-    report = await db.scalar(select(LaboratoryReliabilityReport).where(
-        LaboratoryReliabilityReport.id == correction.report_id
-    ).with_for_update())
-    if report is None or report.status != "approved":
+    if report.id != correction.report_id or report.status != "approved" or not series or series[-1].id != report.id:
         raise HTTPException(409, "原报告已不再是当前有效版本，不能批准更正")
-    latest = await db.scalar(select(LaboratoryReliabilityReport).where(
-        LaboratoryReliabilityReport.report_code == report.report_code
-    ).order_by(LaboratoryReliabilityReport.version.desc()).limit(1))
-    if latest is None or latest.id != report.id:
-        raise HTTPException(409, "原报告已有更新版本，不能批准更正")
     canonical = json.dumps(report.content, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     if hashlib.sha256(canonical).hexdigest() != report.snapshot_sha256:
         raise HTTPException(409, "原报告快照完整性校验失败，不能批准更正")
     snapshot_observation = next((row for row in report.content.get("observations", []) if row.get("id") == correction.observation_id), None)
     if snapshot_observation is None or _correction_field_value(snapshot_observation, correction.field_name) != correction.original_value:
         raise HTTPException(409, "更正原值已与报告快照不一致，不能批准")
-    source_observation = await db.get(LaboratoryReliabilityObservation, correction.observation_id)
+    source_observation = await db.get(LaboratoryReliabilityObservation, correction.observation_id, with_for_update=True)
     if source_observation is None or source_observation.study_id != report.study_id:
         raise HTTPException(409, "更正所引用的原始观察记录已不存在或不属于该试验")
     source_values = {
@@ -1385,7 +1401,7 @@ async def approve_reliability_observation_correction(
     }
     if _correction_field_value(source_values, correction.field_name) != correction.original_value:
         raise HTTPException(409, "更正原值与不可变原始观察记录不一致，不能批准")
-    study = await db.get(LaboratoryReliabilityStudy, source_observation.study_id)
+    study = await db.get(LaboratoryReliabilityStudy, source_observation.study_id, with_for_update=True)
     if study is None:
         raise HTTPException(409, "可靠性试验记录不存在，不能评估更正影响")
     if correction.field_name == "result" and correction.proposed_value == "fail":
