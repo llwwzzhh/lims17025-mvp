@@ -2,12 +2,21 @@ import unittest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from app.api.core import _validate_sample_disposition_approval, _validate_sample_disposition_completion, _validate_no_open_reliability_studies
+from app.api.core import (
+    _validate_sample_disposition_approval, _validate_sample_disposition_completion,
+    _validate_no_open_reliability_studies, _validate_no_active_retention_for_disposition,
+)
 from app.schemas_core import SampleDispositionCreate, SampleDispositionComplete
 from app.models.core import SampleDisposition
 
 
 class SampleDispositionTests(unittest.TestCase):
+    def test_active_or_draft_retention_blocks_disposition(self):
+        _validate_no_active_retention_for_disposition(False)
+        with self.assertRaises(HTTPException) as context:
+            _validate_no_active_retention_for_disposition(True)
+        self.assertEqual(context.exception.status_code, 409)
+
     def test_open_reliability_studies_block_sample_return_or_destruction(self):
         for status in ("planned", "in_progress", "paused"):
             with self.subTest(status=status):
