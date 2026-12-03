@@ -1,6 +1,6 @@
 """Receipt, traceability and independent review of outsourced test reports."""
 import re
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timezone, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -14,7 +14,7 @@ from app.db import get_db
 from app.models.identity import User
 from app.models.core import TestTask
 from app.models.laboratory_external_providers import LaboratoryExternalProvider, LaboratoryExternalProviderEvaluation
-from app.models.external_test_results import ExternalTestResultSubmission, ExternalTestResultReview
+from app.models.external_test_results import ExternalTestResultSubmission, ExternalTestResultReview, ExternalTaskDeliveryDeadlineEvent
 
 router = APIRouter(prefix="/api/laboratory", tags=["external test results"])
 
@@ -195,3 +195,122 @@ async def review_external_test_result(
     await db.commit()
     await db.refresh(item)
     return item
+
+
+class ExternalTaskDeadlineUpdate(BaseModel):
+    due_at: datetime
+    reason: str = Field(min_length=5, max_length=2000)
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def trim_reason(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
+class ExternalTaskDeadlineEventView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    task_id: int
+    previous_due_at: datetime | None
+    new_due_at: datetime
+    change_reason: str
+    changed_by: int
+    changed_at: datetime
+
+
+def classify_external_task_deadline(*, due_at: datetime | None, now: datetime, days_ahead: int = 7) -> str | None:
+    if due_at is None:
+        return "missing_deadline"
+    normalized_due = due_at if due_at.tzinfo else due_at.replace(tzinfo=timezone.utc)
+    normalized_now = now if now.tzinfo else now.replace(tzinfo=timezone.utc)
+    if normalized_due < normalized_now:
+        return "overdue"
+    if normalized_due <= normalized_now + timedelta(days=days_ahead):
+        return "due_soon"
+    return None
+
+
+@router.put("/tasks/{task_id}/external-deadline", response_model=ExternalTaskDeadlineEventView, status_code=201)
+async def set_external_task_deadline(
+    task_id: int,
+    payload: ExternalTaskDeadlineUpdate,
+    actor: Annotated[User, Depends(require_permission("tasks.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    task = await db.scalar(select(TestTask).where(TestTask.id == task_id).with_for_update())
+    if task is None:
+        raise HTTPException(404, "Test task not found")
+    if task.external_provider_id is None:
+        raise HTTPException(409, "Delivery deadlines apply only to outsourced test tasks")
+    if task.status not in {"planned", "in_progress"}:
+        raise HTTPException(409, "Delivery deadline can only be changed while the task is planned or in progress")
+    due_at = payload.due_at
+    if due_at.tzinfo is None:
+        due_at = due_at.replace(tzinfo=timezone.utc)
+    event = ExternalTaskDeliveryDeadlineEvent(
+        task_id=task.id,
+        previous_due_at=task.external_due_at,
+        new_due_at=due_at,
+        change_reason=payload.reason,
+        changed_by=actor.id,
+    )
+    task.external_due_at = due_at
+    db.add(event)
+    await db.flush()
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.external_task.deadline.set",
+        entity_type="test_task", entity_id=str(task.id),
+        details={"previous_due_at": event.previous_due_at.isoformat() if event.previous_due_at else None,
+                 "new_due_at": due_at.isoformat(), "reason": payload.reason})
+    await db.commit()
+    await db.refresh(event)
+    return event
+
+
+@router.get("/tasks/{task_id}/external-deadline-history", response_model=list[ExternalTaskDeadlineEventView])
+async def list_external_task_deadline_history(
+    task_id: int,
+    _: Annotated[User, Depends(require_permission("tasks.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    task = await db.get(TestTask, task_id)
+    if task is None:
+        raise HTTPException(404, "Test task not found")
+    return list((await db.scalars(select(ExternalTaskDeliveryDeadlineEvent)
+        .where(ExternalTaskDeliveryDeadlineEvent.task_id == task_id)
+        .order_by(ExternalTaskDeliveryDeadlineEvent.changed_at.desc(), ExternalTaskDeliveryDeadlineEvent.id.desc())
+        .limit(500))).all())
+
+
+@router.get("/external-task-delivery-alerts")
+async def list_external_task_delivery_alerts(
+    _: Annotated[User, Depends(require_permission("tasks.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    days_ahead: int = 7,
+    alert_filter: str | None = None,
+):
+    if days_ahead < 0 or days_ahead > 90:
+        raise HTTPException(422, "days_ahead must be between 0 and 90")
+    allowed = {"missing_deadline", "overdue", "due_soon"}
+    if alert_filter is not None and alert_filter not in allowed:
+        raise HTTPException(422, "Invalid delivery alert filter")
+    tasks = list((await db.scalars(select(TestTask)
+        .where(TestTask.external_provider_id.is_not(None), TestTask.status.in_(["planned", "in_progress"]))
+        .order_by(TestTask.id.desc()).limit(2000))).all())
+    now = datetime.now(timezone.utc)
+    alerts = []
+    for task in tasks:
+        alert = classify_external_task_deadline(due_at=task.external_due_at, now=now, days_ahead=days_ahead)
+        if alert is None or (alert_filter and alert != alert_filter):
+            continue
+        alerts.append({
+            "task_id": task.id,
+            "task_code": task.task_code,
+            "provider_id": task.external_provider_id,
+            "task_status": task.status,
+            "due_at": task.external_due_at.isoformat() if task.external_due_at else None,
+            "alert": alert,
+            "hours_overdue": round((now - (task.external_due_at if task.external_due_at.tzinfo else task.external_due_at.replace(tzinfo=timezone.utc))).total_seconds() / 3600, 2) if alert == "overdue" else None,
+        })
+    priority = {"overdue": 0, "missing_deadline": 1, "due_soon": 2}
+    alerts.sort(key=lambda item: (priority[item["alert"]], item["due_at"] or ""))
+    return alerts
