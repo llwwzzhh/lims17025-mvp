@@ -30,7 +30,17 @@ class ExternalProviderControlTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as same_actor:
             _validate_provider_approval(status="pending", created_by=4, actor_id=4, latest_result="acceptable")
         self.assertEqual(same_actor.exception.status_code, 403)
-        _validate_provider_approval(status="suspended", created_by=4, actor_id=5, latest_result="acceptable")
+        _validate_provider_approval(
+            status="suspended", created_by=4, actor_id=5, latest_result="acceptable",
+            latest_evaluation_date=datetime(2026, 12, 4, tzinfo=timezone.utc),
+            suspended_at=datetime(2026, 12, 3, tzinfo=timezone.utc),
+        )
+        with self.assertRaises(HTTPException):
+            _validate_provider_approval(
+                status="suspended", created_by=4, actor_id=5, latest_result="acceptable",
+                latest_evaluation_date=datetime(2026, 12, 2, tzinfo=timezone.utc),
+                suspended_at=datetime(2026, 12, 3, tzinfo=timezone.utc),
+            )
         for status, result in (("approved", "acceptable"), ("pending", "conditional"), ("pending", None)):
             with self.subTest(status=status, result=result), self.assertRaises(HTTPException):
                 _validate_provider_approval(status=status, created_by=4, actor_id=5, latest_result=result)
@@ -49,7 +59,7 @@ class ExternalProviderControlTests(unittest.TestCase):
             )
         with self.assertRaises(HTTPException):
             _validate_provider_evaluation(
-                status="suspended", result="acceptable",
+                status="approved", result="acceptable",
                 next_review_date=None,
                 evaluation_date=datetime.now(timezone.utc),
             )
