@@ -345,6 +345,13 @@ async def create_sample_disposition(
     if sample.receipt_status != "accepted" or sample.status in {"rejected", "quarantined", "destroyed", "returned"}:
         raise HTTPException(409, "Only accepted samples still held by the laboratory can be disposed or returned")
     await _ensure_no_open_sample_tasks(db, sample.id)
+    if payload.aliquot_id is None:
+        open_study = await db.scalar(select(LaboratoryReliabilityStudy.id).where(
+            LaboratoryReliabilityStudy.sample_id == sample.id,
+            LaboratoryReliabilityStudy.status.in_(["planned", "in_progress", "paused"]),
+        ).limit(1))
+        if open_study is not None:
+            raise HTTPException(409, "母样品仍有未完成的可靠性试验，不能建立整体留样计划")
     if payload.aliquot_id is not None:
         aliquot = await db.get(SampleAliquot, payload.aliquot_id)
         if aliquot is None or aliquot.sample_id != sample.id or aliquot.status != "available":
@@ -401,6 +408,13 @@ async def approve_sample_disposition(
     if sample.receipt_status != "accepted" or sample.status in {"rejected", "quarantined", "destroyed", "returned"}:
         raise HTTPException(409, "Parent sample is no longer eligible for disposition")
     await _ensure_no_open_sample_tasks(db, sample.id)
+    if item.aliquot_id is None:
+        open_study = await db.scalar(select(LaboratoryReliabilityStudy.id).where(
+            LaboratoryReliabilityStudy.sample_id == sample.id,
+            LaboratoryReliabilityStudy.status.in_(["planned", "in_progress", "paused"]),
+        ).limit(1))
+        if open_study is not None:
+            raise HTTPException(409, "母样品仍有未完成的可靠性试验，不能批准整体留样计划")
     if item.aliquot_id is not None:
         aliquot = await db.get(SampleAliquot, item.aliquot_id)
         if aliquot is None or aliquot.status != "available":
