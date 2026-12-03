@@ -4,6 +4,7 @@ from fastapi import HTTPException
 from app.api.core import (
     _task_environmental_requirements,
     _validate_task_assignee,
+    _validate_external_provider_for_task,
     _validate_task_method_revision,
     _validate_no_pending_custody_transfer,
     _validate_no_whole_sample_lifecycle_reservation,
@@ -112,3 +113,12 @@ def test_open_reliability_studies_block_ordinary_task_lifecycle():
     with pytest.raises(HTTPException) as exc:
         _validate_no_open_reliability_studies_for_task(1)
     assert exc.value.status_code == 409
+
+
+def test_task_external_provider_must_be_approved():
+    assert _validate_external_provider_for_task(None) is None
+    assert _validate_external_provider_for_task("approved") is None
+    for status in ("pending", "suspended", "rejected", "expired"):
+        with pytest.raises(HTTPException) as exc:
+            _validate_external_provider_for_task(status)
+        assert exc.value.status_code == 409
