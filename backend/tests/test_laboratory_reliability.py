@@ -274,6 +274,21 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
             _validate_reliability_report_snapshot(report)
         self.assertEqual(provenance.exception.status_code, 409)
 
+        content["observations"] = [{
+            "id": 12, "unit_identifier": "U002",
+            "observation_time_hours": 336, "result": "pass",
+            "measurements": {"CTR": 81.2},
+            "import_batch_id": 4, "source_file_row": 3,
+            "source_filename": "reliability.csv",
+            "source_file_sha256": "g" * 64,
+        }]
+        report.snapshot_sha256 = hashlib.sha256(json.dumps(
+            content, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")).hexdigest()
+        with self.assertRaises(HTTPException) as invalid_hash:
+            _validate_reliability_report_snapshot(report)
+        self.assertEqual(invalid_hash.exception.status_code, 409)
+
     def test_reliability_revision_must_bind_exact_predecessor_snapshot(self):
         predecessor = SimpleNamespace(
             id=10, report_code="REL-001-RPT", study_id=7,
