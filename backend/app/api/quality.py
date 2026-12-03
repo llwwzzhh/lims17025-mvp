@@ -1334,7 +1334,7 @@ async def link_capa_evidence(
         raise HTTPException(409, "Closed nonconformities cannot receive additional CAPA evidence")
     action = await db.scalar(_locked_capa_action_query(action_id))
     if action is None or action.nonconformity_id != nc.id:
-        raise HTTPException(409, "CAPA action relationship changed during escalation review")
+        raise HTTPException(409, "CAPA action relationship changed during evidence linking")
     if action.status not in {"approved", "implemented"}:
         raise HTTPException(409, "Evidence can only be linked to an approved or implemented CAPA action")
     evidence = await db.scalar(_locked_nonconformity_evidence_query(payload.evidence_id))
@@ -1569,9 +1569,15 @@ async def review_capa_escalation(
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     _require_quality_manager(actor)
-    action = await db.scalar(_locked_capa_action_query(action_id))
-    if action is None:
+    candidate = await db.get(CAPAAction, action_id)
+    if candidate is None:
         raise HTTPException(404, "CAPA action not found")
+    nc = await db.scalar(_locked_nonconformity_query(candidate.nonconformity_id))
+    if nc is None or nc.status == "closed":
+        raise HTTPException(409, "Closed nonconformities cannot receive CAPA escalation reviews")
+    action = await db.scalar(_locked_capa_action_query(action_id))
+    if action is None or action.nonconformity_id != nc.id:
+        raise HTTPException(409, "CAPA action relationship changed during escalation review")
     if action.status not in {"approved", "implemented"}:
         raise HTTPException(409, "Only active CAPA actions can receive escalation review")
     cutoff = datetime.now(timezone.utc) - timedelta(days=3)
