@@ -1422,6 +1422,7 @@ def _validate_reliability_report_snapshot(report: LaboratoryReliabilityReport) -
             or isinstance(source_row, bool) or not isinstance(source_row, int) or source_row < 2
             or not isinstance(row.get("source_filename"), str) or not row["source_filename"].strip()
             or not isinstance(row.get("source_file_sha256"), str) or len(row["source_file_sha256"]) != 64
+            or any(char not in "0123456789abcdefABCDEF" for char in row["source_file_sha256"])
         ):
             raise HTTPException(409, "报告快照原始文件追溯字段无效")
         pass_count += row["result"] == "pass"
