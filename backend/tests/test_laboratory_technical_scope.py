@@ -26,6 +26,12 @@ class TechnicalScopeTests(unittest.TestCase):
             TechnicalScopeCreate(**valid_payload(range_min=10, range_max=1))
         with self.assertRaises(ValueError):
             TechnicalScopeCreate(**valid_payload(decision_rule="   "))
+        with self.assertRaises(ValueError):
+            TechnicalScopeCreate(**valid_payload(range_min=None, range_max=None))
+        with self.assertRaises(ValueError):
+            TechnicalScopeCreate(**valid_payload(range_min=float("nan")))
+        with self.assertRaises(ValueError):
+            TechnicalScopeCreate(**valid_payload(test_stage="manufacturing"))
 
     def test_scope_author_cannot_approve_own_scope(self):
         with self.assertRaises(HTTPException) as caught:
