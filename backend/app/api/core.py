@@ -12,6 +12,7 @@ from app.core.security import current_user, require_permission
 from app.db import get_db
 from app.models.core import Contract, ControlledDocument, Customer, DocumentVersion, Equipment, Sample, SampleEvent, SampleReceiptInspection, SampleCustodyTransfer, SampleAliquot, SampleRetentionPlan, SampleDisposition, TestTask, TestTemplate
 from app.models.identity import User
+from app.models.environmental_conditions import EnvironmentalConditionLimit, EnvironmentalConditionReading
 from app.api.personnel import require_current_authorization
 from app.schemas_core import (
     ContractCreate, ContractReview, ContractView, CustomerCreate, CustomerView,
@@ -41,6 +42,68 @@ def _locked_document_query(document_id: int):
 
 def _locked_equipment_query(equipment_id: int):
     return select(Equipment).where(Equipment.id == equipment_id).with_for_update()
+
+
+def _task_environmental_requirements(template: TestTemplate) -> tuple[str, list[str], int] | None:
+    """Read the optional, explicit environmental gate configured on a controlled test template.
+
+    Example: {"environmental_requirements": {"location": "Reliability lab",
+    "parameters": ["temperature", "humidity"], "max_reading_age_minutes": 60}}
+    """
+    config = (template.parameters or {}).get("environmental_requirements")
+    if config is None:
+        return None
+    if not isinstance(config, dict):
+        raise HTTPException(409, "Template environmental_requirements must be an object")
+    location = config.get("location")
+    parameters = config.get("parameters")
+    max_age = config.get("max_reading_age_minutes", 60)
+    if (
+        not isinstance(location, str) or not location.strip()
+        or not isinstance(parameters, list) or not parameters
+        or any(not isinstance(value, str) or not value.strip() for value in parameters)
+        or len(set(parameters)) != len(parameters)
+        or isinstance(max_age, bool) or not isinstance(max_age, int)
+        or max_age < 1 or max_age > 1440
+    ):
+        raise HTTPException(409, "Template environmental_requirements must define a location, unique parameters and a reading age from 1 to 1440 minutes")
+    return location.strip(), [value.strip() for value in parameters], max_age
+
+
+async def _require_current_task_environment(db: AsyncSession, template: TestTemplate, now: datetime) -> None:
+    requirements = _task_environmental_requirements(template)
+    if requirements is None:
+        return
+    location, parameters, max_age = requirements
+    cutoff = now - timedelta(minutes=max_age)
+    for parameter in parameters:
+        limit = await db.scalar(
+            select(EnvironmentalConditionLimit)
+            .where(
+                EnvironmentalConditionLimit.location == location,
+                EnvironmentalConditionLimit.parameter == parameter,
+                EnvironmentalConditionLimit.status == "approved",
+                EnvironmentalConditionLimit.effective_from <= now,
+                (EnvironmentalConditionLimit.effective_until.is_(None) | (EnvironmentalConditionLimit.effective_until >= now)),
+            )
+            .order_by(EnvironmentalConditionLimit.effective_from.desc(), EnvironmentalConditionLimit.id.desc())
+            .with_for_update()
+        )
+        if limit is None:
+            raise HTTPException(409, f"No currently approved environmental limit for {location}: {parameter}")
+        reading = await db.scalar(
+            select(EnvironmentalConditionReading)
+            .where(
+                EnvironmentalConditionReading.limit_id == limit.id,
+                EnvironmentalConditionReading.within_limits.is_(True),
+                EnvironmentalConditionReading.measured_at >= cutoff,
+                EnvironmentalConditionReading.measured_at <= now,
+            )
+            .order_by(EnvironmentalConditionReading.measured_at.desc(), EnvironmentalConditionReading.id.desc())
+            .limit(1)
+        )
+        if reading is None:
+            raise HTTPException(409, f"Missing, out-of-limit or stale environmental reading for {location}: {parameter}; record a compliant reading within {max_age} minutes before starting")
 
 
 
@@ -924,17 +987,25 @@ async def start_task(task_id: int, actor: Annotated[User, Depends(require_permis
     method_document = await db.scalar(select(ControlledDocument).where(ControlledDocument.id == template.method_document_id).with_for_update())
     if method_document is None or method_document.status != "active":
         raise HTTPException(409, "The controlled test method is not active")
+    pinned_method_version = template.method_version or item.method_version
+    if not pinned_method_version or pinned_method_version != method_document.current_version:
+        raise HTTPException(409, "Task and test template must pin the current controlled method revision before testing")
+    if item.method_version and item.method_version != pinned_method_version:
+        raise HTTPException(409, "Task method revision does not match the controlled test template")
     await require_current_authorization(
         db,
         user_id=actor.id,
         test_type=template.test_type,
         method_code=method_document.document_code,
     )
+    now = datetime.now(timezone.utc)
+    if (template.parameters or {}).get("equipment_required") is True and item.equipment_id is None:
+        raise HTTPException(409, "This test template requires an assigned, in-calibration equipment item")
     if item.equipment_id:
         equipment = await db.scalar(_locked_equipment_query(item.equipment_id))
-        now = datetime.now(timezone.utc)
         if equipment is None or equipment.status != "available" or (equipment.calibration_due_at is None or equipment.calibration_due_at < now) or (equipment.maintenance_due_at and equipment.maintenance_due_at < now):
             raise HTTPException(409, "Equipment is unavailable, uncalibrated or overdue")
+    await _require_current_task_environment(db, template, now)
     item.status = "in_progress"
     item.started_at = datetime.now(timezone.utc)
     await write_audit(db, actor_user_id=actor.id, action="task.start", entity_type="test_task", entity_id=str(item.id))
