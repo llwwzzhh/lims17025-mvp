@@ -27,6 +27,11 @@ def validate_external_result_hash(value: str) -> str:
     return value
 
 
+def validate_external_result_nonconformity_task(*, submission_task_id: int, nonconformity_task_id: int | None) -> None:
+    if nonconformity_task_id != submission_task_id:
+        raise HTTPException(409, "The nonconformity must reference the same outsourced test task")
+
+
 def validate_external_result_review(*, received_by: int, reviewer_id: int, decision: str, review_notes: str) -> None:
     if received_by == reviewer_id:
         raise HTTPException(403, "The person who received the external report cannot review it")
@@ -354,8 +359,7 @@ async def link_external_result_nonconformity(
     ).with_for_update())
     if nc is None:
         raise HTTPException(404, "Nonconformity not found")
-    if nc.task_id != submission.task_id:
-        raise HTTPException(409, "The nonconformity must reference the same outsourced test task")
+    validate_external_result_nonconformity_task(submission_task_id=submission.task_id, nonconformity_task_id=nc.task_id)
     existing = await db.scalar(select(ExternalTestResultNonconformityLink.id).where(
         ExternalTestResultNonconformityLink.submission_id == submission.id,
         ExternalTestResultNonconformityLink.nonconformity_id == nc.id,
