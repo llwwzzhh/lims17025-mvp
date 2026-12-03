@@ -152,7 +152,7 @@ class SampleRetentionTransitionGuardTests(unittest.TestCase):
     def test_release_metadata_cannot_be_changed_without_status_transition(self):
         plan = self.plan_with_committed_state("active")
         plan.release_request_reason = "Bypass workflow"
-        with self.assertRaisesRegex(ValueError, "invalid status transition"):
+        with self.assertRaisesRegex(ValueError, "controlled history fields"):
             _guard_sample_retention_plan_update(None, None, plan)
 
 
