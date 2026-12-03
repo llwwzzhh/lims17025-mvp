@@ -168,6 +168,7 @@ export default function LaboratoryReliabilityWorkspace({token,canManage,canManag
     finally{setBusy(false);}
   }
   const selected=studies.find(x=>String(x.id)===selectedStudyId);
+  const availableForSelectedAllocation=aliquotId?allocations?.aliquots.find(x=>String(x.id)===aliquotId)?.available_quantity??0:allocations?.unaliquoted_available_quantity??0;
   return <div className="dashboard-grid">
     {error&&<div className="error-banner wide" role="alert">{error}<button onClick={()=>setError('')}>关闭</button></div>}
     <article className="panel wide">
@@ -186,7 +187,8 @@ export default function LaboratoryReliabilityWorkspace({token,canManage,canManag
         <label>试验设备<select required value={equipmentId} onChange={e=>setEquipmentId(e.target.value)}><option value="">选择设备</option>{equipment.map(x=><option key={x.id} value={x.id}>{x.equipment_code} · {x.name} · {x.status}</option>)}</select></label>
         <label>受控试验方法<select required value={methodId} onChange={e=>setMethodId(e.target.value)}><option value="">选择有效方法</option>{methods.map(x=><option key={x.id} value={x.id}>{x.document_code} · {x.title} · v{x.current_version}</option>)}</select></label>
         <p className="muted wide">规格版本：{spec?.specification_revision??'请选择产品读取已批准规格'}（{spec?.status??'未加载'}）</p>
-        <button className="primary" type="submit" disabled={!canManage||busy||!sampleId||!productId||!equipmentId||!methodId||spec?.status!=='approved'}>创建可靠性试验计划</button>
+        {allocations&&availableForSelectedAllocation<=0&&<p className="muted wide">当前没有可分配样品：请检查分样数量、留样计划及既有可靠性试验占用。</p>}
+        <button className="primary" type="submit" disabled={!canManage||busy||!sampleId||!productId||!equipmentId||!methodId||!allocations||availableForSelectedAllocation<=0||Number(quantity)>availableForSelectedAllocation||spec?.status!=='approved'}>创建可靠性试验计划</button>
       </form>
       {!canManage&&<p className="muted">当前账号没有可靠性试验计划管理权限。</p>}
     </article>
