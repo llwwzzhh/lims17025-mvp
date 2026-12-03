@@ -66,6 +66,12 @@ class SampleDispositionTests(unittest.TestCase):
                         receipt_status=receipt_status, sample_status=sample_status,
                     )
 
+    def test_disposition_rejection_fields_are_present_and_required_by_api_schema(self):
+        from app.schemas_core import SampleDispositionReject
+        with self.assertRaises(ValidationError):
+            SampleDispositionReject(reason="   ")
+        self.assertEqual(SampleDispositionReject(reason=" Customer withdrew authorization ").reason, "Customer withdrew authorization")
+
     def test_requester_cannot_approve_own_disposition(self):
         with self.assertRaises(HTTPException) as context:
             _validate_sample_disposition_approval(status="requested", requested_by=7, actor_id=7)
