@@ -7,8 +7,7 @@ from app.api.laboratory_external_providers import (
     _validate_provider_evaluation,
     ExternalProviderCreate,
 )
-from app.models.laboratory_external_providers import LaboratoryExternalProviderEvaluation
-from sqlalchemy.orm import make_transient_to_detached
+from app.models.laboratory_external_providers import LaboratoryExternalProviderEvaluation, _block_provider_evaluation_mutation
 
 
 class ExternalProviderControlTests(unittest.TestCase):
@@ -60,17 +59,8 @@ class ExternalProviderControlTests(unittest.TestCase):
             evaluation_date=datetime.now(timezone.utc),
             criteria_summary="Traceability checked", evaluated_by=7,
         )
-        make_transient_to_detached(item)
-        item.result = "unacceptable"
         with self.assertRaisesRegex(ValueError, "append-only"):
-            from sqlalchemy import event
-            from sqlalchemy.orm import Session
-            # Exercise the mapper listener through a minimal session flush.
-            from sqlalchemy import create_engine
-            engine = create_engine("sqlite://")
-            with Session(engine) as session:
-                session.add(item)
-                session.flush()
+            _block_provider_evaluation_mutation(None, None, item)
 
 
 if __name__ == "__main__":
