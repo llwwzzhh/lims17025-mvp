@@ -4,6 +4,7 @@ from pydantic import ValidationError
 
 from app.api.core import (
     _validate_sample_disposition_approval, _validate_sample_disposition_completion,
+    _validate_sample_disposition_parent_eligibility,
     _validate_no_open_reliability_studies, _validate_no_active_retention_for_disposition,
 )
 from app.schemas_core import SampleDispositionCreate, SampleDispositionComplete
@@ -51,6 +52,19 @@ class SampleDispositionTests(unittest.TestCase):
     def test_completion_evidence_is_required(self):
         with self.assertRaises(ValidationError):
             SampleDispositionComplete(completion_evidence="  ")
+
+    def test_disposition_requires_sample_still_accepted_and_in_custody(self):
+        _validate_sample_disposition_parent_eligibility(receipt_status="accepted", sample_status="received")
+        for receipt_status, sample_status in [
+            ("pending", "received"), ("rejected", "rejected"),
+            ("accepted", "quarantined"), ("accepted", "returned"),
+            ("accepted", "destroyed"),
+        ]:
+            with self.subTest(receipt_status=receipt_status, sample_status=sample_status):
+                with self.assertRaises(HTTPException):
+                    _validate_sample_disposition_parent_eligibility(
+                        receipt_status=receipt_status, sample_status=sample_status,
+                    )
 
     def test_requester_cannot_approve_own_disposition(self):
         with self.assertRaises(HTTPException) as context:
