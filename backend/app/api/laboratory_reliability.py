@@ -1057,7 +1057,7 @@ async def preview_laboratory_reliability_export(
         if row["errors"]:
             continue
         key = (row["unit_identifier"], row["observation_time_hours"])
-        matching_timepoint = next((point for point in study.planned_observation_hours if math.isclose(row["observation_time_hours"], point, abs_tol=1e-6)), None)
+        matching_timepoint = _match_planned_reliability_timepoint(study.planned_observation_hours, row["observation_time_hours"])
         if matching_timepoint is None:
             row["errors"].append("观察时间点不在批准的试验计划中")
         else:
@@ -1148,8 +1148,13 @@ async def commit_laboratory_reliability_import(
         if key in existing_keys:
             raise HTTPException(409, "预览后该单颗样品时间点已被其他记录占用，请重新预览")
         existing_keys.add(key)
-        if not any(math.isclose(row["observation_time_hours"], point, abs_tol=1e-6) for point in study.planned_observation_hours):
+        matched_timepoint = _match_planned_reliability_timepoint(
+            study.planned_observation_hours, row["observation_time_hours"]
+        )
+        if matched_timepoint is None:
             raise HTTPException(409, "批次中的观察时间点已不符合当前试验计划")
+        # Re-normalize at commit as a final guard against stale or altered preview data.
+        row["observation_time_hours"] = matched_timepoint
     now = datetime.now(timezone.utc)
     for row in batch.parsed_rows:
         observed_at = datetime.fromisoformat(row["observed_at"]) if row.get("observed_at") else now
