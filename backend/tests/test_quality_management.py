@@ -56,7 +56,9 @@ def test_completed_internal_audit_findings_are_immutable_after_completion():
 def test_completed_internal_audit_can_only_transition_to_approved_with_reviewer():
     from app.models.quality_management import InternalAudit, _protect_completed_internal_audit
 
-    audit = InternalAudit(status="completed")
+    audit = InternalAudit()
+    from sqlalchemy.orm.attributes import set_committed_value
+    set_committed_value(audit, "status", "completed")
     audit.status = "approved"
     audit.approved_by = 22
     audit.approved_at = datetime.now(timezone.utc)
