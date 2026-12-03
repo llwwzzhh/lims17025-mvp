@@ -1,6 +1,7 @@
 import unittest
 from datetime import datetime, timedelta, timezone
 from pydantic import ValidationError
+from fastapi import HTTPException
 
 from app.schemas_core import SampleRetentionPlanCreate
 from app.models.core import SampleRetentionPlan
@@ -10,9 +11,9 @@ from app.api.core import _validate_whole_sample_retention_eligibility
 class SampleRetentionPlanSchemaTests(unittest.TestCase):
     def test_whole_sample_retention_rejects_unresolved_aliquots_or_reliability_studies(self):
         _validate_whole_sample_retention_eligibility(0, 0)
-        with self.assertRaises(Exception):
+        with self.assertRaises(HTTPException):
             _validate_whole_sample_retention_eligibility(1, 0)
-        with self.assertRaises(Exception):
+        with self.assertRaises(HTTPException):
             _validate_whole_sample_retention_eligibility(0, 1)
 
     def valid(self, **overrides):
