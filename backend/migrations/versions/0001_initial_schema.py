@@ -31,6 +31,7 @@ POST_BASELINE_TABLES = {
     "quality_objectives",
     "quality_objective_measurements",
     "laboratory_risk_opportunities",
+    "laboratory_risk_opportunity_events",
     "equipment_calibration_report_restrictions",
     "equipment_calibration_report_restriction_notices",
     "nonconformity_events",
