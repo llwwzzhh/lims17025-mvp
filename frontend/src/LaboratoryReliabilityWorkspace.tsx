@@ -3,10 +3,12 @@ import { api } from './api';
 
 type SampleOption = {id:number;sample_code:string;model:string;quantity:number;receipt_status:string;status:string};
 type ProductOption = {id:number;product_code:string;product_name:string;device_family:string};
+type AliquotOption = {id:number;aliquot_code:string;quantity:number;available_quantity:number;purpose:string;storage_location:string};
+type SampleAllocations = {sample_id:number;sample_quantity:number;unaliquoted_available_quantity:number;aliquots:AliquotOption[]};
 type EquipmentOption = {id:number;equipment_code:string;name:string;status:string;calibration_due_at:string|null;maintenance_due_at:string|null};
 type MethodOption = {id:number;document_code:string;title:string;current_version:string;status:string;document_type:string};
 type SpecOption = {specification_revision:string;status:string};
-type Study = {id:number;study_number:string;sample_id:number;product_id:number;sample_quantity:number;test_standard:string;test_type:string;stress_conditions:Record<string,unknown>;planned_duration_hours:number;planned_observation_hours:number[];specification_revision:string;equipment_id:number;method_document_id:number;method_version:string;status:string;started_at:string|null;completed_at:string|null};
+type Study = {id:number;study_number:string;sample_id:number;aliquot_id:number|null;product_id:number;sample_quantity:number;test_standard:string;test_type:string;stress_conditions:Record<string,unknown>;planned_duration_hours:number;planned_observation_hours:number[];specification_revision:string;equipment_id:number;method_document_id:number;method_version:string;status:string;started_at:string|null;completed_at:string|null};
 type Observation = {id:number;unit_identifier:string;observation_time_hours:number;result:string;measurements:Record<string,unknown>;notes:string|null;observed_at:string;measurement_time_basis:string;import_batch_id:number|null;source_file_row:number|null;recorded_by:number};
 type ImportBatch = {id:number;original_filename:string;sha256:string;row_count:number;valid_count:number;invalid_count:number;status:string;imported_at:string;committed_at:string|null};
 type ReliabilityEvent = {id:number;event_type:string;reason:string|null;event_data:Record<string,unknown>;actor_user_id:number;created_at:string};
@@ -30,6 +32,8 @@ export default function LaboratoryReliabilityWorkspace({token,canManage,canManag
   const [detail,setDetail]=useState<StudyDetail|null>(null);
   const [selectedStudyId,setSelectedStudyId]=useState('');
   const [sampleId,setSampleId]=useState('');
+  const [aliquotId,setAliquotId]=useState('');
+  const [allocations,setAllocations]=useState<SampleAllocations|null>(null);
   const [productId,setProductId]=useState('');
   const [spec,setSpec]=useState<SpecOption|null>(null);
   const [equipmentId,setEquipmentId]=useState('');
@@ -73,6 +77,13 @@ export default function LaboratoryReliabilityWorkspace({token,canManage,canManag
     }).catch(e=>setError(e instanceof Error?e.message:'加载可靠性试验资源失败'));
   },[token]);
   useEffect(()=>{
+    if(!sampleId){setAllocations(null);setAliquotId('');return;}
+    setAllocations(null);setAliquotId('');
+    api<SampleAllocations>('/api/laboratory/reliability/samples/'+sampleId+'/allocations',token)
+      .then(setAllocations)
+      .catch(e=>{setAllocations(null);setError(e instanceof Error?e.message:'读取样品分样占用情况失败');});
+  },[token,sampleId]);
+  useEffect(()=>{
     if(!productId){setSpec(null);return;}
     api<SpecOption>('/api/ic/optocouplers/'+productId+'/specification',token)
       .then(setSpec).catch(e=>{setSpec(null);setError(e instanceof Error?e.message:'读取产品批准规格失败');});
@@ -86,7 +97,7 @@ export default function LaboratoryReliabilityWorkspace({token,canManage,canManag
       if(!Array.isArray(planned)||!planned.length)throw new Error('观察时间点必须是 JSON 数组');
       if(!spec||spec.status!=='approved')throw new Error('必须先选择已批准的产品规格');
       const item=await api<Study>('/api/laboratory/reliability/studies',token,{method:'POST',body:JSON.stringify({
-        study_number:studyNumber,sample_id:Number(sampleId),product_id:Number(productId),sample_quantity:Number(quantity),
+        study_number:studyNumber,sample_id:Number(sampleId),aliquot_id:aliquotId?Number(aliquotId):null,product_id:Number(productId),sample_quantity:Number(quantity),
         test_standard:testStandard,test_type:testType,stress_conditions:conditions,planned_duration_hours:Number(duration),
         planned_observation_hours:planned,specification_revision:spec.specification_revision,
         equipment_id:Number(equipmentId),method_document_id:Number(methodId),
@@ -157,9 +168,10 @@ export default function LaboratoryReliabilityWorkspace({token,canManage,canManag
       <div className="panel-head"><div><h2>客户样品可靠性试验计划</h2><p>独立实验室任务，不使用生产批次作为客户样品；先建立受控方案，再启动试验</p></div></div>
       <form className="form-grid" onSubmit={createStudy}>
         <label>试验编号<input required minLength={3} value={studyNumber} onChange={e=>setStudyNumber(e.target.value)} placeholder="REL-2026-001"/></label>
-        <label>客户送检样品<select required value={sampleId} onChange={e=>{setSampleId(e.target.value);const item=samples.find(x=>String(x.id)===e.target.value);setQuantity(String(item?.quantity??1));const match=products.find(x=>x.product_code.toLowerCase()===item?.model.toLowerCase()||x.product_name.toLowerCase()===item?.model.toLowerCase());setProductId(match?String(match.id):'');}}><option value="">选择已验收样品</option>{samples.filter(x=>x.receipt_status==='accepted'&&['accepted_for_testing','in_testing'].includes(x.status)).map(x=><option key={x.id} value={x.id}>#{x.id} · {x.sample_code} · {x.model} · {x.quantity}颗</option>)}</select></label>
+        <label>客户送检样品<select required value={sampleId} onChange={e=>{setSampleId(e.target.value);setAliquotId('');const item=samples.find(x=>String(x.id)===e.target.value);setQuantity(String(item?.quantity??1));const match=products.find(x=>x.product_code.toLowerCase()===item?.model.toLowerCase()||x.product_name.toLowerCase()===item?.model.toLowerCase());setProductId(match?String(match.id):'');}}><option value="">选择已验收样品</option>{samples.filter(x=>x.receipt_status==='accepted'&&['accepted_for_testing','in_testing'].includes(x.status)).map(x=><option key={x.id} value={x.id}>#{x.id} · {x.sample_code} · {x.model} · {x.quantity}颗</option>)}</select></label>
         <label>光耦产品目录<select required value={productId} onChange={e=>setProductId(e.target.value)}><option value="">选择产品型号</option>{products.map(x=><option key={x.id} value={x.id}>{x.product_code} · {x.product_name}</option>)}</select></label>
-        <label>试验样品数量<input type="number" min="1" max={samples.find(x=>String(x.id)===sampleId)?.quantity??1} value={quantity} onChange={e=>setQuantity(e.target.value)} required/></label>
+        <label>可靠性试验实物分样<select value={aliquotId} onChange={e=>{setAliquotId(e.target.value);const available=e.target.value?allocations?.aliquots.find(x=>String(x.id)===e.target.value)?.available_quantity:allocations?.unaliquoted_available_quantity;setQuantity(String(Math.max(1,Math.min(Number(quantity)||1,available??1))));}} disabled={!allocations}><option value="">母样品未分样部分（可用 {allocations?.unaliquoted_available_quantity??'—'} pcs）</option>{(allocations?.aliquots??[]).map(x=><option key={x.id} value={x.id} disabled={x.available_quantity<=0}>{x.aliquot_code} · {x.purpose} · 可用 {x.available_quantity}/{x.quantity} pcs · {x.storage_location}</option>)}</select><small className="muted">仅可分配未被其他可靠性试验或留样计划占用的实物数量</small></label>
+        <label>试验样品数量<input type="number" min="1" max={aliquotId?allocations?.aliquots.find(x=>String(x.id)===aliquotId)?.available_quantity??1:allocations?.unaliquoted_available_quantity??1} value={quantity} onChange={e=>setQuantity(e.target.value)} required/></label>
         <label>试验标准<input required value={testStandard} onChange={e=>setTestStandard(e.target.value)}/></label>
         <label>可靠性项目<select value={testType} onChange={e=>setTestType(e.target.value)}>{[['high_temperature_storage','高温贮存'],['high_temperature_operating','高温工作'],['temperature_cycle','温度循环'],['thermal_shock','热冲击'],['damp_heat','湿热'],['humidity_bias','湿热偏压'],['life_test','寿命试验'],['other','其他']].map(([v,n])=><option key={v} value={v}>{n}</option>)}</select></label>
         <label>计划总时长（小时）<input type="number" min="0.1" step="0.1" required value={duration} onChange={e=>setDuration(e.target.value)}/></label>
@@ -174,7 +186,7 @@ export default function LaboratoryReliabilityWorkspace({token,canManage,canManag
     </article>
     <article className="panel wide">
       <div className="panel-head"><div><h2>可靠性试验任务</h2><p>查看计划、进度、异常和数据导入记录</p></div><button className="secondary" onClick={()=>void loadStudies().catch(e=>setError(e.message))}>刷新任务</button></div>
-      <div className="table-wrap"><table><thead><tr><th>编号</th><th>样品 ID</th><th>试验类型</th><th>标准</th><th>数量</th><th>观察点</th><th>状态</th><th>操作</th></tr></thead><tbody>{studies.map(x=><tr key={x.id}><td>{x.study_number}</td><td>{x.sample_id}</td><td>{x.test_type}</td><td>{x.test_standard}</td><td>{x.sample_quantity}</td><td>{x.planned_observation_hours.join(', ')}</td><td>{x.status}</td><td><button className="secondary" onClick={()=>setSelectedStudyId(String(x.id))}>详情</button></td></tr>)}</tbody></table></div>
+      <div className="table-wrap"><table><thead><tr><th>编号</th><th>样品 ID</th><th>试验类型</th><th>标准</th><th>数量</th><th>观察点</th><th>状态</th><th>操作</th></tr></thead><tbody>{studies.map(x=><tr key={x.id}><td>{x.study_number}</td><td>{x.sample_id}{x.aliquot_id ? ` / 分样 #${x.aliquot_id}` : ' / 母样未分样'}</td><td>{x.test_type}</td><td>{x.test_standard}</td><td>{x.sample_quantity}</td><td>{x.planned_observation_hours.join(', ')}</td><td>{x.status}</td><td><button className="secondary" onClick={()=>setSelectedStudyId(String(x.id))}>详情</button></td></tr>)}</tbody></table></div>
       {selected&&<div className="stack">
         <h3>试验详情：{selected.study_number}</h3>
         <p className="muted">客户样品 #{selected.sample_id} · 规格 {selected.specification_revision} · 设备 #{selected.equipment_id} · 方法 #{selected.method_document_id} v{selected.method_version}</p>
