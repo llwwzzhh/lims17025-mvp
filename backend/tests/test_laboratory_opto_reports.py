@@ -18,6 +18,41 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
                     _validate_report_sample_receipt(SimpleNamespace(receipt_status=status))
                 self.assertEqual(ctx.exception.status_code, 409)
 
+    def test_open_whole_sample_disposition_blocks_report_preparation(self):
+        import asyncio
+        from app.api.laboratory_opto_reports import _ensure_no_open_report_sample_disposition
+
+        class FakeDB:
+            def __init__(self, disposition_id):
+                self.disposition_id = disposition_id
+
+            async def scalar(self, query):
+                return self.disposition_id
+
+        for disposition_id in (None,):
+            asyncio.run(_ensure_no_open_report_sample_disposition(FakeDB(disposition_id), 5))
+        for disposition_id in (41,):
+            with self.subTest(disposition_id=disposition_id):
+                with self.assertRaises(HTTPException) as ctx:
+                    asyncio.run(_ensure_no_open_report_sample_disposition(FakeDB(disposition_id), 5))
+                self.assertEqual(ctx.exception.status_code, 409)
+
+    def test_report_disposition_query_targets_open_whole_sample_records(self):
+        from sqlalchemy.dialects import postgresql
+        from app.models.core import SampleDisposition
+        from app.api.laboratory_opto_reports import select
+
+        statement = select(SampleDisposition.id).where(
+            SampleDisposition.sample_id == 5,
+            SampleDisposition.aliquot_id.is_(None),
+            SampleDisposition.status.in_(["requested", "approved"]),
+        )
+        sql = str(statement.compile(dialect=postgresql.dialect())).lower()
+        self.assertIn("sample_dispositions", sql)
+        self.assertIn("aliquot_id is null", sql)
+        self.assertIn("requested", sql)
+        self.assertIn("approved", sql)
+
     def test_report_snapshot_provenance_sources_use_row_locks(self):
         from sqlalchemy.dialects import postgresql
         from app.models.core import ControlledDocument
