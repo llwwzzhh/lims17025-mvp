@@ -80,7 +80,7 @@ class ExternalProviderSuspend(BaseModel):
 class ExternalProviderEvaluationCreate(BaseModel):
     result: str
     evaluation_date: datetime
-    next_review_date: date | None = None
+    next_review_date: date
     criteria_summary: str = Field(min_length=5, max_length=4000)
     evidence_reference: str | None = Field(default=None, max_length=500)
 
