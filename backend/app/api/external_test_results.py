@@ -21,7 +21,7 @@ from app.models.identity import User
 from app.models.core import TestTask
 from app.models.laboratory_external_providers import LaboratoryExternalProvider, LaboratoryExternalProviderEvaluation
 from app.models.external_test_results import ExternalTestResultSubmission, ExternalTestResultReview, ExternalTaskDeliveryDeadlineEvent, ExternalTestResultNonconformityLink, ExternalTestResultFile
-from app.models.quality import Nonconformity
+from app.models.quality import Nonconformity, NonconformityEvent, CAPAAction
 
 router = APIRouter(prefix="/api/laboratory", tags=["external test results"])
 
@@ -532,3 +532,152 @@ async def download_external_test_result_file(
         details={"submission_id": submission_id, "sha256": item.sha256})
     await db.commit()
     return FileResponse(path, media_type=item.content_type, filename=item.file_name)
+
+
+class ExternalResultNonconformityCreate(BaseModel):
+    nc_code: str = Field(min_length=1, max_length=80)
+    title: str = Field(min_length=5, max_length=240)
+    description: str = Field(min_length=10, max_length=5000)
+    rationale: str = Field(min_length=5, max_length=2000)
+    immediate_action: str = Field(min_length=5, max_length=2000)
+    risk_level: str = Field(default="medium", pattern="^(low|medium|high|critical)$")
+    risk_assessment: str | None = Field(default=None, max_length=4000)
+    due_at: datetime | None = None
+    owner_id: int | None = None
+
+    @field_validator("nc_code", "title", "description", "rationale", "immediate_action", mode="before")
+    @classmethod
+    def trim_fields(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
+def validate_external_result_nc_creation(*, review_decision: str | None, risk_level: str, risk_assessment: str | None, due_at: datetime | None) -> None:
+    if review_decision != "rejected":
+        raise HTTPException(409, "An external report must be rejected by independent review before creating a provider nonconformity")
+    if risk_level in {"high", "critical"}:
+        if due_at is None or risk_assessment is None or len(risk_assessment.strip()) < 10:
+            raise HTTPException(422, "High and critical provider nonconformities require a due date and documented risk assessment")
+    if due_at is not None and due_at.tzinfo is None:
+        raise HTTPException(422, "Nonconformity due date must include a timezone")
+
+
+@router.post("/external-results/{submission_id}/nonconformity", status_code=201)
+async def create_external_result_nonconformity(
+    submission_id: int,
+    payload: ExternalResultNonconformityCreate,
+    actor: Annotated[User, Depends(require_permission("nonconformities.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    submission = await db.scalar(select(ExternalTestResultSubmission).where(
+        ExternalTestResultSubmission.id == submission_id
+    ).with_for_update())
+    if submission is None:
+        raise HTTPException(404, "External test result not found")
+    task = await db.scalar(select(TestTask).where(
+        TestTask.id == submission.task_id
+    ).with_for_update())
+    if task is None or task.external_provider_id != submission.provider_id:
+        raise HTTPException(409, "External report task/provider relationship is no longer valid")
+    review = await db.scalar(select(ExternalTestResultReview).where(
+        ExternalTestResultReview.submission_id == submission.id
+    ).limit(1))
+    validate_external_result_nc_creation(
+        review_decision=review.decision if review else None,
+        risk_level=payload.risk_level,
+        risk_assessment=payload.risk_assessment,
+        due_at=payload.due_at,
+    )
+    existing_link = await db.scalar(select(ExternalTestResultNonconformityLink.id).where(
+        ExternalTestResultNonconformityLink.submission_id == submission.id
+    ).limit(1))
+    if existing_link is not None:
+        raise HTTPException(409, "This rejected external report already has a linked nonconformity")
+    if await db.scalar(select(Nonconformity.id).where(Nonconformity.nc_code == payload.nc_code).limit(1)):
+        raise HTTPException(409, "Nonconformity code already exists")
+    if payload.owner_id is not None:
+        owner = await db.get(User, payload.owner_id, with_for_update=True)
+        if owner is None or not owner.is_active:
+            raise HTTPException(422, "Nonconformity owner must be an active laboratory user")
+    nc = Nonconformity(
+        nc_code=payload.nc_code, title=payload.title, description=payload.description,
+        source="external_provider_report", task_id=task.id, sample_id=task.sample_id,
+        immediate_action=payload.immediate_action, owner_id=payload.owner_id,
+        due_at=payload.due_at, risk_level=payload.risk_level,
+        risk_assessment=payload.risk_assessment, created_by=actor.id,
+    )
+    db.add(nc)
+    await db.flush()
+    link = ExternalTestResultNonconformityLink(
+        submission_id=submission.id, nonconformity_id=nc.id,
+        rationale=payload.rationale, linked_by=actor.id,
+    )
+    db.add(link)
+    db.add(NonconformityEvent(
+        nonconformity_id=nc.id, event_type="external_provider_report_rejected",
+        actor_id=actor.id,
+        details={
+            "submission_id": submission.id, "provider_id": submission.provider_id,
+            "report_number": submission.report_number, "external_review_id": review.id,
+            "external_review_notes": review.review_notes, "file_sha256": submission.file_sha256,
+            "rationale": payload.rationale,
+        },
+    ))
+    await db.flush()
+    await write_audit(db, actor_user_id=actor.id,
+        action="laboratory.external_test_result.nonconformity_create",
+        entity_type="nonconformity", entity_id=str(nc.id),
+        details={"submission_id": submission.id, "provider_id": submission.provider_id,
+                 "task_id": task.id, "nonconformity_code": nc.nc_code})
+    await db.commit()
+    await db.refresh(nc)
+    return {
+        "nonconformity_id": nc.id, "nc_code": nc.nc_code, "submission_id": submission.id,
+        "task_id": task.id, "sample_id": task.sample_id, "status": nc.status,
+        "risk_level": nc.risk_level, "created_by": nc.created_by,
+    }
+
+
+@router.get("/external-results/{submission_id}/quality-traceability")
+async def get_external_result_quality_traceability(
+    submission_id: int,
+    _: Annotated[User, Depends(require_permission("tasks.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    submission = await db.get(ExternalTestResultSubmission, submission_id)
+    if submission is None:
+        raise HTTPException(404, "External test result not found")
+    file_item = await db.scalar(select(ExternalTestResultFile).where(
+        ExternalTestResultFile.submission_id == submission.id
+    ))
+    link_rows = list((await db.scalars(select(ExternalTestResultNonconformityLink).where(
+        ExternalTestResultNonconformityLink.submission_id == submission.id
+    ).order_by(ExternalTestResultNonconformityLink.linked_at, ExternalTestResultNonconformityLink.id))).all())
+    result = []
+    for link in link_rows:
+        nc = await db.get(Nonconformity, link.nonconformity_id)
+        actions = list((await db.scalars(select(CAPAAction).where(
+            CAPAAction.nonconformity_id == link.nonconformity_id
+        ).order_by(CAPAAction.proposed_at, CAPAAction.id))).all())
+        result.append({
+            "link_id": link.id, "rationale": link.rationale, "linked_at": link.linked_at,
+            "nonconformity": {
+                "id": nc.id, "nc_code": nc.nc_code, "title": nc.title,
+                "status": nc.status, "risk_level": nc.risk_level, "due_at": nc.due_at,
+            },
+            "capa_actions": [{
+                "id": action.id, "action_type": action.action_type,
+                "description": action.description, "status": action.status,
+                "owner_id": action.owner_id, "due_at": action.due_at,
+                "verification_outcome": action.verification_outcome,
+            } for action in actions],
+        })
+    return {
+        "submission_id": submission.id, "report_number": submission.report_number,
+        "provider_id": submission.provider_id, "task_id": submission.task_id,
+        "file": None if file_item is None else {
+            "file_id": file_item.id, "file_name": file_item.file_name,
+            "size_bytes": file_item.size_bytes, "sha256": file_item.sha256,
+            "uploaded_at": file_item.uploaded_at,
+        },
+        "nonconformities": result,
+    }
