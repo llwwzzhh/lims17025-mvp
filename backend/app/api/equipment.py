@@ -622,6 +622,24 @@ def _locked_calibration_impact_reports_query(sample_ids: set[int]):
     ).order_by(LaboratoryOptocouplerReport.id).with_for_update()
 
 
+def _locked_calibration_impact_assessment_query(assessment_id: int):
+    return select(EquipmentCalibrationImpactAssessment).where(
+        EquipmentCalibrationImpactAssessment.id == assessment_id
+    ).with_for_update()
+
+
+def _locked_calibration_report_action_query(action_id: int):
+    return select(EquipmentCalibrationImpactReportAction).where(
+        EquipmentCalibrationImpactReportAction.id == action_id
+    ).with_for_update()
+
+
+def _locked_calibration_retest_work_item_query(work_item_id: int):
+    return select(EquipmentCalibrationRetestWorkItem).where(
+        EquipmentCalibrationRetestWorkItem.id == work_item_id
+    ).with_for_update()
+
+
 @router.get("/{equipment_id}/calibration-impact/{calibration_id}")
 async def calibration_impact_assessment_candidates(
     equipment_id: int,
@@ -868,7 +886,7 @@ async def review_calibration_impact_assessment(
     calibration = await db.get(EquipmentCalibration, candidate.calibration_id, with_for_update=True)
     if equipment is None or calibration is None or calibration.equipment_id != equipment.id:
         raise HTTPException(409, "Assessment equipment or calibration source is no longer valid")
-    item = await db.get(EquipmentCalibrationImpactAssessment, assessment_id, with_for_update=True)
+    item = await db.scalar(_locked_calibration_impact_assessment_query(assessment_id))
     if item is None or item.calibration_id != calibration.id:
         raise HTTPException(409, "Calibration impact assessment relationship changed during review")
     _validate_impact_assessment_review(status=item.status, created_by=item.created_by, actor_id=actor.id)
@@ -910,7 +928,7 @@ async def link_calibration_impact_nonconformity(
     actor: Annotated[User, Depends(require_permission("equipment.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    assessment = await db.get(EquipmentCalibrationImpactAssessment, assessment_id, with_for_update=True)
+    assessment = await db.scalar(_locked_calibration_impact_assessment_query(assessment_id))
     if assessment is None:
         raise HTTPException(404, "Calibration impact assessment not found")
     nc = await db.get(Nonconformity, payload.nonconformity_id, with_for_update=True)
@@ -1072,7 +1090,7 @@ async def complete_calibration_impact_report_action(
     assessment = await db.get(EquipmentCalibrationImpactAssessment, candidate.assessment_id, with_for_update=True)
     if assessment is None or assessment.status != "reviewed":
         raise HTTPException(409, "A reviewed calibration impact assessment is required to complete report actions")
-    item = await db.get(EquipmentCalibrationImpactReportAction, action_id, with_for_update=True)
+    item = await db.scalar(_locked_calibration_report_action_query(action_id))
     if item is None or item.assessment_id != assessment.id:
         raise HTTPException(409, "Report action relationship changed during completion")
     if item.status != "planned":
@@ -1190,7 +1208,7 @@ async def create_calibration_report_restriction(
     actor: Annotated[User, Depends(require_permission("equipment.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    action = await db.get(EquipmentCalibrationImpactReportAction, action_id, with_for_update=True)
+    action = await db.scalar(_locked_calibration_report_action_query(action_id))
     if action is None:
         raise HTTPException(404, "Report disposition action not found")
     if action.action_type != "restrict" or action.status != "planned":
@@ -1471,7 +1489,7 @@ async def attach_calibration_retest_result(
     assessment = await db.get(EquipmentCalibrationImpactAssessment, candidate.assessment_id, with_for_update=True)
     if assessment is None or assessment.status != "reviewed":
         raise HTTPException(409, "Retest work requires a reviewed calibration impact assessment")
-    work = await db.get(EquipmentCalibrationRetestWorkItem, work_item_id, with_for_update=True)
+    work = await db.scalar(_locked_calibration_retest_work_item_query(work_item_id))
     if work is None or work.assessment_id != assessment.id:
         raise HTTPException(409, "Retest work relationship changed while attaching result")
     if work.status != "assigned" or work.retest_test_record_id is not None:
