@@ -37,6 +37,15 @@ def _locked_sample_aliquot_query(aliquot_id: int):
     return select(SampleAliquot).where(SampleAliquot.id == aliquot_id).with_for_update()
 
 
+def _locked_sample_custody_transfer_query(transfer_id: int):
+    return select(SampleCustodyTransfer).where(SampleCustodyTransfer.id == transfer_id).with_for_update()
+
+
+def _validate_no_pending_custody_transfer(has_pending_transfer: bool) -> None:
+    if has_pending_transfer:
+        raise HTTPException(409, "A sample custody transfer is awaiting recipient confirmation")
+
+
 def _validate_whole_sample_retention_eligibility(
     active_aliquot_count: int, open_reliability_study_count: int
 ) -> None:
@@ -344,6 +353,11 @@ async def _ensure_no_open_sample_tasks(db: AsyncSession, sample_id: int) -> None
     ).limit(1))
     if open_task is not None:
         raise HTTPException(409, "The sample has an open test task and cannot be returned or destroyed")
+    pending_transfer = await db.scalar(select(SampleCustodyTransfer.id).where(
+        SampleCustodyTransfer.sample_id == sample_id,
+        SampleCustodyTransfer.status == "pending",
+    ).limit(1))
+    _validate_no_pending_custody_transfer(pending_transfer is not None)
     reliability_statuses = list((await db.scalars(select(LaboratoryReliabilityStudy.status).where(
         LaboratoryReliabilityStudy.sample_id == sample_id,
     ))).all())
@@ -894,8 +908,8 @@ async def confirm_sample_custody_transfer(
     actor: Annotated[User, Depends(require_permission("samples.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    sample = await db.scalar(select(Sample).where(Sample.id == sample_id).with_for_update())
-    item = await db.get(SampleCustodyTransfer, transfer_id)
+    sample = await db.scalar(_locked_sample_query(sample_id))
+    item = await db.scalar(_locked_sample_custody_transfer_query(transfer_id))
     if sample is None or item is None or item.sample_id != sample_id:
         raise HTTPException(404, "Sample custody transfer not found")
     if item.status != "pending":
