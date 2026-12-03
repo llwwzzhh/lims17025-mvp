@@ -39,7 +39,9 @@ def _validate_provider_approval(*, status: str, created_by: int, actor_id: int, 
 def _validate_provider_evaluation(*, status: str, result: str, next_review_date, evaluation_date) -> None:
     if result not in {"acceptable", "conditional", "unacceptable"}:
         raise HTTPException(422, "Invalid provider evaluation result")
-    if next_review_date is not None and next_review_date < evaluation_date.date():
+    if next_review_date is None:
+        raise HTTPException(422, "A next review date is required for every external-provider evaluation")
+    if next_review_date < evaluation_date.date():
         raise HTTPException(422, "Next review date cannot precede evaluation date")
 
 
