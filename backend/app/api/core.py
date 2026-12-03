@@ -551,11 +551,20 @@ async def complete_sample_disposition(
     outcome = "returned" if item.action == "return_to_customer" else "destroyed"
     await _ensure_no_open_sample_tasks(db, sample.id)
     await _ensure_no_active_retention_for_disposition(db, sample.id, item.aliquot_id)
+    event_location = sample.current_location
+    event_target = f"whole sample #{sample.id}"
+    event_type = f"sample_{outcome}"
     if item.aliquot_id is not None:
-        aliquot = await db.get(SampleAliquot, item.aliquot_id)
-        if aliquot is None or aliquot.sample_id != sample.id or aliquot.status != "available":
+        aliquot = await db.scalar(select(SampleAliquot).where(
+            SampleAliquot.id == item.aliquot_id,
+            SampleAliquot.sample_id == sample.id,
+        ).with_for_update())
+        if aliquot is None or aliquot.status != "available":
             raise HTTPException(409, "Aliquot is no longer available for disposition")
         aliquot.status = "returned" if outcome == "returned" else "disposed"
+        event_location = aliquot.storage_location
+        event_target = f"aliquot {aliquot.aliquot_code} (id={aliquot.id}, quantity={aliquot.quantity} {aliquot.unit})"
+        event_type = f"sample_aliquot_{outcome}"
     else:
         open_aliquot = await db.scalar(select(SampleAliquot.id).where(
             SampleAliquot.sample_id == sample.id,
@@ -569,9 +578,9 @@ async def complete_sample_disposition(
     item.completed_at = datetime.now(timezone.utc)
     item.completion_evidence = payload.completion_evidence
     db.add(SampleEvent(
-        sample_id=sample.id, event_type=f"sample_{outcome}",
-        location=sample.current_location,
-        notes=f"Disposition #{item.id} completed: {item.action}; authorization={item.customer_authorization_reference}; evidence={item.completion_evidence}",
+        sample_id=sample.id, event_type=event_type,
+        location=event_location,
+        notes=f"Disposition #{item.id} completed for {event_target}: {item.action}; authorization={item.customer_authorization_reference}; evidence={item.completion_evidence}",
         actor_user_id=actor.id,
     ))
     await write_audit(
