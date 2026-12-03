@@ -303,7 +303,7 @@ function App() {
       api<Report[]>('/api/reports', token), api<Nonconformity[]>('/api/nonconformities', token), api<RawData[]>('/api/raw-data', token),
     ]).then(results => {
       if (cancelled) return;
-      const setters = [setCustomers, setContracts, setSamples, setTasks, setEquipment, setTemplates, setReports, setNcs, setRawData] as const;
+      const setters = [setCustomers, setContracts, setSamples, setTasks, setEquipment, setTemplates, setExternalProviders, setReports, setNcs, setRawData] as const;
       results.forEach((result, index) => { if (result.status === 'fulfilled') setters[index](result.value as never); });
       const failures = results.filter(r => r.status === 'rejected');
       if (failures.length === results.length) setError('无法加载数据，请检查服务连接或账户权限。');
