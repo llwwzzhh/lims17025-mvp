@@ -30,6 +30,8 @@ from app.models.identity import User
 from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportArtifact, LaboratoryOptocouplerLegacyDeliveryArtifact, LaboratoryOptocouplerLegacySnapshotVerification, LaboratoryOptocouplerDataCorrection, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerImportBatch, LaboratoryOptocouplerRetest
 from app.models.laboratory_complaints import LaboratoryComplaint
 from app.models.semiconductor import ICProduct
+from app.models.laboratory_scope import LaboratoryTechnicalScope
+from app.api.laboratory_scope import _technical_scope_covers_observation
 
 router = APIRouter(prefix="/api/laboratory/optocoupler-tests/reports", tags=["independent laboratory optocoupler reports"])
 
@@ -144,6 +146,45 @@ class RevisionCreate(BaseModel):
         if not value:
             raise ValueError("A revision reason is required")
         return value
+
+
+
+def _build_report_scope_assessment(*, records, product_family: str, active_scopes: list) -> dict[str, Any]:
+    """Capture current internal-scope matching per result without implying accreditation."""
+    observations = []
+    for record in records:
+        matches = [
+            scope for scope in active_scopes
+            if _technical_scope_covers_observation(
+                scope=scope, product_family=product_family,
+                test_stage=record.test_stage, parameter_code=record.parameter_code,
+                method_document_id=record.method_document_id,
+                method_version=record.method_version, unit=record.unit,
+                measured_value=record.measured_value,
+            )
+        ]
+        observations.append({
+            "record_id": record.id,
+            "test_stage": record.test_stage,
+            "covered": bool(matches),
+            "matched_scopes": [{
+                "scope_id": scope.id, "scope_code": scope.scope_code,
+                "revision": scope.revision, "test_item": scope.test_item,
+                "facility": scope.facility,
+                "measurement_uncertainty": scope.measurement_uncertainty,
+                "decision_rule": scope.decision_rule,
+            } for scope in matches],
+        })
+    covered = sum(1 for row in observations if row["covered"])
+    return {
+        "assessment_type": "internal_technical_scope_match",
+        "accreditation_claim": False,
+        "covered_record_count": covered,
+        "uncovered_record_count": len(observations) - covered,
+        "observation_count": len(observations),
+        "observations": observations,
+        "disclaimer": "Internal technical-scope matching only; this assessment does not establish CNAS or other accreditation.",
+    }
 
 
 def _report_content_digest(content: dict[str, Any]) -> str:
@@ -333,9 +374,30 @@ def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
         ("RIGHTPADDING", (0,0), (-1,-1), 5), ("TOPPADDING", (0,0), (-1,-1), 5),
         ("BOTTOMPADDING", (0,0), (-1,-1), 5),
     ]))
+    scope_assessment = content.get("technical_scope_assessment") or {}
+    scope_rows = [[Paragraph(escape("检测记录"), body_style), Paragraph(escape("类别"), body_style), Paragraph(escape("能力范围匹配"), body_style), Paragraph(escape("匹配范围"), body_style)]]
+    for assessment in scope_assessment.get("observations", []):
+        names = ", ".join(
+            f'{item.get("scope_code", "")} / R{item.get("revision", "")}'
+            for item in assessment.get("matched_scopes", [])
+        ) or "未匹配有效内部能力范围"
+        scope_rows.append([Paragraph(escape(str(assessment.get("record_id", "")), body_style),
+            Paragraph(escape(str(assessment.get("test_stage", "")), body_style),
+            Paragraph(escape("已匹配" if assessment.get("covered") else "未匹配", body_style),
+            Paragraph(escape(names), body_style)])
+    scope_table = Table(scope_rows, colWidths=[25*mm, 30*mm, 35*mm, 105*mm], repeatRows=1)
+    scope_table.setStyle(TableStyle([
+        ("GRID", (0,0), (-1,-1), 0.35, colors.grey),
+        ("BACKGROUND", (0,0), (-1,0), colors.whitesmoke),
+        ("FONTNAME", (0,0), (-1,-1), "STSong-Light"),
+        ("VALIGN", (0,0), (-1,-1), "MIDDLE"),
+    ]))
+    scope_disclaimer = Paragraph(escape("内部能力范围匹配核查，不构成 CNAS 或其他认可资格声明；未匹配不等于禁止开展非认可检测。"), body_style)
     content_flow = [
         Paragraph("光电耦合器客户样品检测报告", title_style), Spacer(1, 5*mm),
-        info_table, Spacer(1, 5*mm), Paragraph("检测结果明细", heading_style), Spacer(1, 2*mm),
+        info_table, Spacer(1, 3*mm), Paragraph("检测能力范围核查（内部参考）", heading_style),
+        scope_table, Spacer(1, 1*mm), scope_disclaimer, Spacer(1, 4*mm),
+        Paragraph("检测结果明细", heading_style), Spacer(1, 2*mm),
     ]
     headers = ["单颗编号", "参数", "实测值", "原始读数", "单位", "下限", "上限", "判定", "方法版本", "设备", "测试条件", "测量时间", "时间依据", "测试系统判定", "导入批次", "源文件行"]
     rows = [[Paragraph(escape(h), body_style) for h in headers]]
@@ -618,6 +680,15 @@ async def create_report(
     )) is not None:
         raise HTTPException(409, "Report code already exists; use a new report code")
 
+    active_scopes = list((await db.scalars(
+        select(LaboratoryTechnicalScope)
+        .where(LaboratoryTechnicalScope.status == "active")
+        .order_by(LaboratoryTechnicalScope.scope_code, LaboratoryTechnicalScope.revision.desc())
+        .with_for_update()
+    )).all())
+    scope_assessment = _build_report_scope_assessment(
+        records=records, product_family=product.device_family, active_scopes=active_scopes,
+    )
     observations = []
     records_by_id = {item.id: item for item in records}
     for row in records:
@@ -637,6 +708,7 @@ async def create_report(
             "record_id": row.id,
             "unit_identifier": row.unit_identifier,
             "parameter_code": row.parameter_code,
+            "test_stage": row.test_stage,
             "measured_value": row.measured_value,
             "raw_readings": row.raw_readings or [],
             "import_batch_id": row.import_batch_id,
@@ -679,6 +751,7 @@ async def create_report(
         "pass_count": sum(row["verdict"] == "pass" for row in observations),
         "fail_count": sum(row["verdict"] == "fail" for row in observations),
         "observations": observations,
+        "technical_scope_assessment": scope_assessment,
         "disclaimer": "Results apply only to the customer-submitted sample and tested units described in this report; they do not automatically establish conformity of an entire production lot.",
     }
     _seal_report_content(content)
