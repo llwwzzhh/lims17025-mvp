@@ -44,6 +44,16 @@ def _locked_equipment_query(equipment_id: int):
     return select(Equipment).where(Equipment.id == equipment_id).with_for_update()
 
 
+def _validate_task_method_revision(task_version: str | None, template_version: str | None, current_version: str) -> str:
+    """Resolve and validate the controlled method revision to snapshot on task start."""
+    pinned = template_version or task_version
+    if not pinned or pinned != current_version:
+        raise HTTPException(409, "Task and test template must pin the current controlled method revision before testing")
+    if task_version and task_version != pinned:
+        raise HTTPException(409, "Task method revision does not match the controlled test template")
+    return pinned
+
+
 def _task_environmental_requirements(template: TestTemplate) -> tuple[str, list[str], int] | None:
     """Read the optional, explicit environmental gate configured on a controlled test template.
 
@@ -987,11 +997,10 @@ async def start_task(task_id: int, actor: Annotated[User, Depends(require_permis
     method_document = await db.scalar(select(ControlledDocument).where(ControlledDocument.id == template.method_document_id).with_for_update())
     if method_document is None or method_document.status != "active":
         raise HTTPException(409, "The controlled test method is not active")
-    pinned_method_version = template.method_version or item.method_version
-    if not pinned_method_version or pinned_method_version != method_document.current_version:
-        raise HTTPException(409, "Task and test template must pin the current controlled method revision before testing")
-    if item.method_version and item.method_version != pinned_method_version:
-        raise HTTPException(409, "Task method revision does not match the controlled test template")
+    pinned_method_version = _validate_task_method_revision(
+        item.method_version, template.method_version, method_document.current_version
+    )
+    item.method_version = pinned_method_version
     await require_current_authorization(
         db,
         user_id=actor.id,
