@@ -78,6 +78,9 @@ export type SampleRetentionPlan = {
   retention_until: string; storage_location: string; storage_conditions: string;
   responsible_user_id: number; change_reason: string; status: string;
   created_by: number; created_at: string; approved_by?: number | null; approved_at?: string | null;
+  release_requested_by?: number | null; release_requested_at?: string | null;
+  release_request_reason?: string | null; release_request_evidence?: string | null;
+  released_by?: number | null; released_at?: string | null; release_approval_evidence?: string | null;
 };
 
 export type LaboratoryComplaint = {
