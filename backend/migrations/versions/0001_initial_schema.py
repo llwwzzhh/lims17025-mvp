@@ -43,6 +43,8 @@ POST_BASELINE_TABLES = {
     "laboratory_optocoupler_legacy_delivery_artifacts",
     "equipment_calibration_retest_work_items",
     "capa_actions",
+    "external_task_delivery_deadline_events",
+    "external_test_result_nonconformity_links",
     "laboratory_impartiality_risks",
     "laboratory_confidentiality_records",
     "laboratory_technical_scopes",
