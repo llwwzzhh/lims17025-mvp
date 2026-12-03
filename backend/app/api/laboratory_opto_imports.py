@@ -840,7 +840,7 @@ async def commit_import_batch(
     for row in checked:
         item = LaboratoryOptocouplerTestRecord(
             sample_id=sample.id, product_id=batch.product_id, unit_identifier=row["unit_identifier"],
-            parameter_code=row["parameter_code"], measured_value=row["measured_value"],
+            parameter_code=row["parameter_code"], test_stage=_authorization_test_type(row["parameter_code"]), measured_value=row["measured_value"],
             raw_readings=row["raw_readings"], import_batch_id=batch.id, source_file_row=row["source_row"], measurement_time_basis=row["measurement_time_basis"], source_verdict=row["source_verdict"], unit=row["unit"], lower_limit=row["lower_limit"],
             upper_limit=row["upper_limit"], verdict=row["verdict"], failure_category=row["failure_category"],
             test_conditions=row["test_conditions"], equipment_id=batch.equipment_id,
