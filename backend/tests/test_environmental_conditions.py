@@ -24,3 +24,32 @@ def test_environmental_limits_reject_non_finite_values(value):
 def test_environmental_readings_reject_non_finite_values(value):
  with pytest.raises(ValidationError,match="finite"):
   EnvironmentalReadingCreate(limit_id=1,measured_value=value,measured_at="2026-12-01T10:00:00Z",instrument_reference="ENV-METER-01")
+
+
+def test_environmental_limit_review_locks_all_limits_in_the_same_scope():
+ from sqlalchemy.dialects import postgresql
+ from app.api.environmental_conditions import _locked_environmental_limit_scope_query
+
+ sql=str(_locked_environmental_limit_scope_query("Reliability lab","temperature").compile(dialect=postgresql.dialect())).lower()
+ assert "for update" in sql
+ assert "environmental_condition_limits.location" in sql
+ assert "environmental_condition_limits.parameter" in sql
+ assert "order by environmental_condition_limits.id" in sql
+
+
+def test_approved_environmental_limit_overlap_query_checks_effective_period():
+ from datetime import datetime,timezone,timedelta
+ from sqlalchemy.dialects import postgresql
+ from app.api.environmental_conditions import _overlapping_approved_environmental_limits_query
+ from app.models.environmental_conditions import EnvironmentalConditionLimit
+
+ item=EnvironmentalConditionLimit(
+  id=10,location="Reliability lab",parameter="temperature",
+  effective_from=datetime(2026,12,1,tzinfo=timezone.utc),
+  effective_until=datetime(2027,1,1,tzinfo=timezone.utc),
+ )
+ sql=str(_overlapping_approved_environmental_limits_query(item).compile(dialect=postgresql.dialect())).lower()
+ assert "status = " in sql
+ assert "effective_until" in sql
+ assert "effective_from" in sql
+ assert "environmental_condition_limits.id !=" in sql
