@@ -349,6 +349,13 @@ def _validate_reliability_unaliquoted_allocation(
     )
 
 
+def _validate_reliability_retention_conflict(
+    has_whole_sample_retention: bool, has_target_aliquot_retention: bool
+) -> None:
+    if has_whole_sample_retention or has_target_aliquot_retention:
+        raise HTTPException(409, "样品或目标分样已进入留样流程，不能重复分配给可靠性试验")
+
+
 def _as_utc(value: datetime | None) -> datetime | None:
     if value is not None and value.tzinfo is None:
         return value.replace(tzinfo=timezone.utc)
@@ -392,6 +399,21 @@ async def _validate_study_context(db: AsyncSession, study: LaboratoryReliability
         raise HTTPException(422, "可靠性试验产品必须与客户送检的光电耦合器型号一致")
     if study.sample_quantity > sample.quantity:
         raise HTTPException(409, "可靠性试验样品数量超过客户实际送检数量")
+    whole_sample_retention = await db.scalar(select(SampleRetentionPlan.id).where(
+        SampleRetentionPlan.sample_id == sample.id,
+        SampleRetentionPlan.aliquot_id.is_(None),
+        SampleRetentionPlan.status.in_(["draft", "active"]),
+    ).limit(1))
+    target_aliquot_retention = None
+    if study.aliquot_id is not None:
+        target_aliquot_retention = await db.scalar(select(SampleRetentionPlan.id).where(
+            SampleRetentionPlan.sample_id == sample.id,
+            SampleRetentionPlan.aliquot_id == study.aliquot_id,
+            SampleRetentionPlan.status.in_(["draft", "active"]),
+        ).limit(1))
+    _validate_reliability_retention_conflict(
+        whole_sample_retention is not None, target_aliquot_retention is not None
+    )
     if study.aliquot_id is not None:
         aliquot = await db.scalar(select(SampleAliquot).where(
             SampleAliquot.id == study.aliquot_id,
@@ -533,6 +555,21 @@ async def create_laboratory_reliability_study(
         raise HTTPException(409, "必须选择已批准的光电耦合器规格版本")
     _validate_reliability_specimen_quantity(sample.quantity, payload.sample_quantity, spec.required_sample_quantity)
     open_statuses = ["planned", "in_progress", "paused"]
+    whole_sample_retention = await db.scalar(select(SampleRetentionPlan.id).where(
+        SampleRetentionPlan.sample_id == sample.id,
+        SampleRetentionPlan.aliquot_id.is_(None),
+        SampleRetentionPlan.status.in_(["draft", "active"]),
+    ).limit(1))
+    target_aliquot_retention = None
+    if payload.aliquot_id is not None:
+        target_aliquot_retention = await db.scalar(select(SampleRetentionPlan.id).where(
+            SampleRetentionPlan.sample_id == sample.id,
+            SampleRetentionPlan.aliquot_id == payload.aliquot_id,
+            SampleRetentionPlan.status.in_(["draft", "active"]),
+        ).limit(1))
+    _validate_reliability_retention_conflict(
+        whole_sample_retention is not None, target_aliquot_retention is not None
+    )
     if payload.aliquot_id is not None:
         aliquot = await db.scalar(
             select(SampleAliquot).where(
