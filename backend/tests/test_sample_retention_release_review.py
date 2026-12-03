@@ -2,7 +2,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from fastapi import HTTPException
 
-from app.api.core import _validate_retention_release_request, _validate_retention_release_approval
+from app.api.core import _validate_retention_release_request, _validate_retention_release_approval, _validate_retention_release_rejection
 
 
 class SampleRetentionReleaseReviewTests(unittest.TestCase):
@@ -48,6 +48,21 @@ class SampleRetentionReleaseReviewTests(unittest.TestCase):
                 with self.assertRaises(HTTPException) as exc:
                     _validate_retention_release_approval(**{**values, "actor_id": actor_id})
                 self.assertEqual(exc.exception.status_code, 403)
+
+    def test_rejection_restores_active_reservation_and_requires_independent_reviewer(self):
+        values = dict(
+            status="release_requested", created_by=10, approved_by=11,
+            release_requested_by=12, actor_id=13,
+        )
+        _validate_retention_release_rejection(**values)
+        for actor_id in (10, 11, 12):
+            with self.subTest(actor_id=actor_id):
+                with self.assertRaises(HTTPException) as exc:
+                    _validate_retention_release_rejection(**{**values, "actor_id": actor_id})
+                self.assertEqual(exc.exception.status_code, 403)
+        with self.assertRaises(HTTPException) as exc:
+            _validate_retention_release_rejection(**{**values, "status": "active"})
+        self.assertEqual(exc.exception.status_code, 409)
 
     def test_only_release_requested_plan_can_be_approved(self):
         with self.assertRaises(HTTPException) as exc:
