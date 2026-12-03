@@ -1376,7 +1376,8 @@ def _build_reliability_report_pdf(report: LaboratoryReliabilityReport) -> bytes:
     study = c.get("study", {})
     summary = [
         ["报告编号", f"{report.report_code} / v{report.version}", "试验编号", study.get("study_number", "")],
-        ["样品 ID", study.get("sample_id", ""), "产品 ID", study.get("product_id", "")],
+        ["样品 ID", study.get("sample_id", ""), "实物分样 ID", study.get("aliquot_id") or "母样品未分样部分"],
+        ["产品 ID", study.get("product_id", ""), "试验类型", study.get("test_type", "")],
         ["试验类型", study.get("test_type", ""), "试验标准", study.get("test_standard", "")],
         ["规格版本", study.get("specification_revision", ""), "方法版本", study.get("method_version", "")],
         ["计划数量", study.get("sample_quantity", ""), "观察记录", len(c.get("observations", []))],
