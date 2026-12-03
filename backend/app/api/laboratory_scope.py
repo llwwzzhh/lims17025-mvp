@@ -12,6 +12,8 @@ from app.db import get_db
 from app.models.core import ControlledDocument, DocumentVersion
 from app.models.identity import User
 from app.models.laboratory_scope import LaboratoryTechnicalScope
+from app.models.optocoupler import LaboratoryOptocouplerTestRecord
+from app.models.semiconductor import ICProduct
 
 router = APIRouter(prefix="/api/laboratory", tags=["independent laboratory technical scope"])
 
@@ -26,6 +28,26 @@ def _locked_scope_method_version_query(document_id: int, version: str):
         DocumentVersion.document_id == document_id,
         DocumentVersion.version == version,
     ).with_for_update()
+
+
+def _technical_scope_covers_observation(*, scope, product_family: str, test_stage: str, parameter_code: str, method_document_id: int, method_version: str, unit: str, measured_value: float) -> bool:
+    """Exact approved-scope match; limits are inclusive and absent bounds are open-ended."""
+    if scope.status != "active":
+        return False
+    if scope.product_family.strip().casefold() != product_family.strip().casefold():
+        return False
+    if scope.test_stage != test_stage or scope.parameter_code.strip().upper() != parameter_code.strip().upper():
+        return False
+    if scope.method_document_id != method_document_id or scope.method_version != method_version:
+        return False
+    if scope.unit.strip().casefold() != unit.strip().casefold():
+        return False
+    if scope.range_min is not None and measured_value < scope.range_min:
+        return False
+    if scope.range_max is not None and measured_value > scope.range_max:
+        return False
+    return True
+
 
 class TechnicalScopeCreate(BaseModel):
     scope_code: str = Field(min_length=1, max_length=80)
@@ -155,3 +177,58 @@ async def approve_technical_scope(scope_id: int, actor: Annotated[User, Depends(
     await db.commit()
     await db.refresh(item)
     return item
+
+@router.get("/technical-scopes/coverage/{test_record_id}")
+async def check_optocoupler_record_scope_coverage(
+    test_record_id: int,
+    test_stage: str,
+    _: Annotated[User, Depends(require_permission("laboratory.scope.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    """Check an existing customer-sample result against the currently approved internal capability register."""
+    if test_stage not in {"final", "reliability", "fa", "electrical", "package", "other"}:
+        raise HTTPException(422, "Unsupported laboratory test category")
+    record = await db.get(LaboratoryOptocouplerTestRecord, test_record_id)
+    if record is None:
+        raise HTTPException(404, "Optocoupler laboratory test record not found")
+    product = await db.get(ICProduct, record.product_id)
+    if product is None:
+        raise HTTPException(409, "The product linked to this test record no longer exists")
+    scopes = list((await db.scalars(
+        select(LaboratoryTechnicalScope)
+        .where(LaboratoryTechnicalScope.status == "active")
+        .order_by(LaboratoryTechnicalScope.scope_code, LaboratoryTechnicalScope.revision.desc())
+        .limit(1000)
+    )).all())
+    matches = [
+        scope for scope in scopes
+        if _technical_scope_covers_observation(
+            scope=scope,
+            product_family=product.device_family,
+            test_stage=test_stage,
+            parameter_code=record.parameter_code,
+            method_document_id=record.method_document_id,
+            method_version=record.method_version,
+            unit=record.unit,
+            measured_value=record.measured_value,
+        )
+    ]
+    return {
+        "test_record_id": record.id,
+        "covered": bool(matches),
+        "assessment": "covered_by_active_internal_scope" if matches else "not_covered_by_active_internal_scope",
+        "accreditation_claim": False,
+        "message": (
+            "The result matches an active internal technical-scope entry; this check does not establish CNAS or other accreditation."
+            if matches else
+            "No active internal technical-scope entry exactly covers this result. This is a scope traceability finding, not a prohibition on non-accredited laboratory work."
+        ),
+        "matched_scopes": [
+            {"scope_id": scope.id, "scope_code": scope.scope_code, "revision": scope.revision,
+             "test_item": scope.test_item, "facility": scope.facility,
+             "measurement_uncertainty": scope.measurement_uncertainty,
+             "decision_rule": scope.decision_rule}
+            for scope in matches
+        ],
+    }
+
