@@ -29,24 +29,28 @@ class ExternalProviderControlTests(unittest.TestCase):
             )
 
     def test_provider_approval_requires_independent_acceptable_evaluation(self):
-        _validate_provider_approval(status="pending", created_by=4, actor_id=5, latest_result="acceptable")
+        _validate_provider_approval(status="pending", created_by=4, actor_id=5, latest_result="acceptable", next_review_date=date(2027, 1, 1))
         with self.assertRaises(HTTPException) as same_actor:
-            _validate_provider_approval(status="pending", created_by=4, actor_id=4, latest_result="acceptable")
+            _validate_provider_approval(status="pending", created_by=4, actor_id=4, latest_result="acceptable", next_review_date=date(2027, 1, 1))
         self.assertEqual(same_actor.exception.status_code, 403)
         _validate_provider_approval(
             status="suspended", created_by=4, actor_id=5, latest_result="acceptable",
             latest_evaluation_date=datetime(2026, 12, 4, tzinfo=timezone.utc),
+            next_review_date=date(2027, 1, 1),
             suspended_at=datetime(2026, 12, 3, tzinfo=timezone.utc),
         )
         with self.assertRaises(HTTPException):
             _validate_provider_approval(
                 status="suspended", created_by=4, actor_id=5, latest_result="acceptable",
                 latest_evaluation_date=datetime(2026, 12, 2, tzinfo=timezone.utc),
+                next_review_date=date(2027, 1, 1),
                 suspended_at=datetime(2026, 12, 3, tzinfo=timezone.utc),
             )
         for status, result in (("approved", "acceptable"), ("pending", "conditional"), ("pending", None)):
             with self.subTest(status=status, result=result), self.assertRaises(HTTPException):
-                _validate_provider_approval(status=status, created_by=4, actor_id=5, latest_result=result)
+                _validate_provider_approval(status=status, created_by=4, actor_id=5, latest_result=result, next_review_date=date(2027, 1, 1))
+        with self.assertRaises(HTTPException):
+            _validate_provider_approval(status="pending", created_by=4, actor_id=5, latest_result="acceptable", next_review_date=None)
 
     def test_provider_evaluation_date_and_status_rules(self):
         _validate_provider_evaluation(
