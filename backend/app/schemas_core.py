@@ -321,9 +321,16 @@ class SampleAliquotView(ORMModel):
 
 
 class SampleEventCreate(BaseModel):
-    event_type: str = Field(min_length=1, max_length=40)
-    location: str | None = None
-    notes: str | None = None
+    # Lifecycle events are written only by their dedicated controlled workflows.
+    # Manual timeline entries are limited to descriptive, non-transition records.
+    event_type: str = Field(pattern="^(note|observation|condition_note|location_note)$")
+    location: str | None = Field(default=None, max_length=200)
+    notes: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("event_type", "location", "notes", mode="before")
+    @classmethod
+    def trim_sample_event_text(cls, value):
+        return value.strip() if isinstance(value, str) else value
 
 
 class SampleView(ORMModel):
