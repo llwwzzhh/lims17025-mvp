@@ -62,10 +62,10 @@ export default function ExternalProvidersWorkspace({token,canManage,canApprove,c
     </article>
     {current&&<article className="panel wide">
       <div className="panel-head"><div><h2>{current.provider_name} · {current.provider_code}</h2><p>服务范围：{current.supplied_scope}</p><p>评价准则：{current.evaluation_criteria}</p></div><span className="status-pill">{current.status}</span></div>
-      {canEvaluate&&<form className="form-grid" onSubmit={e=>{e.preventDefault();void run(()=>api<Evaluation>(`/api/laboratory/external-providers/${current.id}/evaluations`,token,{method:'POST',body:JSON.stringify({...evaluation,evaluation_date:new Date(evaluation.evaluation_date).toISOString(),next_review_date:evaluation.next_review_date||null})}),'评价已追加保存。');}}>
+      {canEvaluate&&<form className="form-grid" onSubmit={e=>{e.preventDefault();void run(()=>api<Evaluation>(`/api/laboratory/external-providers/${current.id}/evaluations`,token,{method:'POST',body:JSON.stringify({...evaluation,evaluation_date:new Date(evaluation.evaluation_date).toISOString(),next_review_date:evaluation.next_review_date})}),'评价已追加保存。');}}>
         <label>评价结论<select value={evaluation.result} onChange={e=>setEvaluation({...evaluation,result:e.target.value})}><option value="acceptable">合格</option><option value="conditional">有条件接受</option><option value="unacceptable">不合格</option></select></label>
         <label>评价时间<input required type="datetime-local" value={evaluation.evaluation_date} onChange={e=>setEvaluation({...evaluation,evaluation_date:e.target.value})}/></label>
-        <label>下次评价日期<input type="date" value={evaluation.next_review_date} onChange={e=>setEvaluation({...evaluation,next_review_date:e.target.value})}/></label>
+        <label>下次评价日期<input required type="date" value={evaluation.next_review_date} onChange={e=>setEvaluation({...evaluation,next_review_date:e.target.value})}/></label>
         <label>证据引用<input value={evaluation.evidence_reference} onChange={e=>setEvaluation({...evaluation,evidence_reference:e.target.value})} placeholder="证书编号、报告编号或文件路径"/></label>
         <label className="wide">评价摘要<textarea required minLength={5} rows={3} value={evaluation.criteria_summary} onChange={e=>setEvaluation({...evaluation,criteria_summary:e.target.value})}/></label>
         <button className="primary" disabled={busy}>追加评价记录</button>
