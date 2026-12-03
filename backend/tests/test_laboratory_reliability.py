@@ -17,6 +17,7 @@ from app.api.laboratory_reliability import (
     _build_reliability_report_pdf,
     _validate_reliability_report_snapshot,
     _validate_reliability_revision_link,
+    _validate_reliability_replacement_delivery,
     _build_reliability_revision_content,
     _apply_approved_reliability_corrections,
     ReliabilityObservationCorrectionCreate,
@@ -366,6 +367,31 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as context:
             _build_reliability_report_pdf(report)
         self.assertEqual(context.exception.status_code, 409)
+
+    def test_replacement_delivery_must_preserve_original_customer_contact_and_channel(self):
+        args = dict(
+            original_channel="email", original_recipient_name="Customer QA",
+            original_recipient_email="QA@example.com",
+            replacement_channel="email", replacement_recipient_name="customer qa",
+            replacement_recipient_email="qa@example.com",
+        )
+        _validate_reliability_replacement_delivery(**args)
+        for changes in (
+            {"replacement_channel": "portal"},
+            {"replacement_recipient_name": "Another Customer"},
+            {"replacement_recipient_email": "other@example.com"},
+            {"replacement_recipient_email": None},
+        ):
+            with self.subTest(changes=changes):
+                with self.assertRaises(HTTPException) as context:
+                    _validate_reliability_replacement_delivery(**{**args, **changes})
+                self.assertEqual(context.exception.status_code, 422)
+
+        _validate_reliability_replacement_delivery(
+            original_channel="portal", original_recipient_name="Customer QA",
+            original_recipient_email=None, replacement_channel="portal",
+            replacement_recipient_name="Customer QA", replacement_recipient_email=None,
+        )
 
     def test_reliability_report_delivery_requires_email_for_email_channel(self):
         with self.assertRaises(ValueError):
