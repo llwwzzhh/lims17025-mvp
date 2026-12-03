@@ -10,6 +10,8 @@ from app.api.laboratory_reliability import (
     ReliabilityStudyCreate,
     _validate_reliability_specimen_quantity,
     _validate_reliability_sample_allocation,
+    _validate_reliability_aliquot_allocation,
+    _validate_reliability_unaliquoted_allocation,
     ReliabilityInterruptionRequest,
     _finite_tree,
     _parse_reliability_rows,
@@ -63,6 +65,26 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
             _validate_reliability_sample_allocation(20, 13, 8)
         self.assertEqual(raised.exception.status_code, 409)
         self.assertIn("最多可分配 7 pcs", raised.exception.detail)
+
+    def test_reliability_allocation_is_scoped_to_approved_aliquot(self):
+        _validate_reliability_aliquot_allocation(10, 4, 6)
+        with self.assertRaises(HTTPException):
+            _validate_reliability_aliquot_allocation(10, 5, 6)
+
+    def test_unaliquoted_reliability_allocation_excludes_all_prepared_aliquots(self):
+        _validate_reliability_unaliquoted_allocation(30, 20, 5, 5)
+        with self.assertRaises(HTTPException):
+            _validate_reliability_unaliquoted_allocation(30, 20, 6, 5)
+
+    def test_reliability_study_can_reference_an_aliquot(self):
+        payload = ReliabilityStudyCreate(
+            study_number="REL-2026-ALIQUOT", sample_id=1, aliquot_id=9, product_id=1,
+            sample_quantity=3, test_standard="IEC 60749", test_type="temperature_cycle",
+            stress_conditions={"cycles": 100}, planned_duration_hours=100,
+            planned_observation_hours=[0, 100], specification_revision="A",
+            equipment_id=1, method_document_id=1, method_version="1.0",
+        )
+        self.assertEqual(payload.aliquot_id, 9)
 
     def test_invalid_reliability_specimen_allocation_is_rejected(self):
         for received, reserved, requested in [(0, 0, 1), (10, -1, 2), (10, 0, 0)]:
