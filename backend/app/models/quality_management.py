@@ -1,7 +1,7 @@
 """Internal audit and management review records for ISO/IEC 17025."""
 from datetime import datetime, timezone
 from typing import Any
-from sqlalchemy import DateTime, ForeignKey, Integer, JSON, String, Text
+from sqlalchemy import DateTime, ForeignKey, Integer, JSON, String, Text, event, inspect
 from sqlalchemy.orm import Mapped, mapped_column
 from app.models.base import Base
 
@@ -50,3 +50,30 @@ class ManagementReview(Base):
     approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+
+def _protect_completed_internal_audit(mapper, connection, target) -> None:
+    state = inspect(target)
+    changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
+    if not changed:
+        return
+    old_status = state.attrs.status.history.deleted
+    new_status = state.attrs.status.history.added
+    if old_status == ["completed"] and new_status == ["approved"]:
+        allowed = {"status", "approved_by", "approved_at"}
+        if changed.issubset(allowed) and target.approved_by is not None and target.approved_at is not None:
+            return
+    raise ValueError("Completed internal audit findings and evidence are immutable; create a controlled follow-up record")
+
+
+def _protect_approved_management_review(mapper, connection, target) -> None:
+    state = inspect(target)
+    changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
+    if not changed:
+        return
+    raise ValueError("Approved management review is immutable; record follow-up actions separately")
+
+
+event.listen(InternalAudit, "before_update", _protect_completed_internal_audit)
+event.listen(ManagementReview, "before_update", _protect_approved_management_review)
