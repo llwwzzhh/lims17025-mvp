@@ -8,6 +8,16 @@ from app.api.laboratory_opto_reports import (build_report_pdf, check_approval, c
 
 
 class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
+    def test_report_preparation_requires_accepted_sample_receipt(self):
+        from app.api.laboratory_opto_reports import _validate_report_sample_receipt
+
+        _validate_report_sample_receipt(SimpleNamespace(receipt_status="accepted"))
+        for status in ("pending", "rejected", "quarantined"):
+            with self.subTest(receipt_status=status):
+                with self.assertRaises(HTTPException) as ctx:
+                    _validate_report_sample_receipt(SimpleNamespace(receipt_status=status))
+                self.assertEqual(ctx.exception.status_code, 409)
+
     def test_report_snapshot_provenance_sources_use_row_locks(self):
         from sqlalchemy.dialects import postgresql
         from app.models.core import ControlledDocument
