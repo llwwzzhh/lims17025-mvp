@@ -331,6 +331,15 @@ def _locked_reliability_report_query(report_id: int):
     ).with_for_update()
 
 
+def _locked_reliability_report_series_query(report_code: str):
+    """Serialize all revisions sharing a report code in deterministic version order."""
+    return select(LaboratoryReliabilityReport).where(
+        LaboratoryReliabilityReport.report_code == report_code
+    ).order_by(
+        LaboratoryReliabilityReport.version, LaboratoryReliabilityReport.id
+    ).with_for_update()
+
+
 async def _validate_study_context(db: AsyncSession, study: LaboratoryReliabilityStudy, actor: User, *, authorize: bool = True):
     sample = await db.scalar(select(Sample).where(Sample.id == study.sample_id).with_for_update())
     product = await db.get(ICProduct, study.product_id)
@@ -1177,23 +1186,33 @@ async def create_reliability_report_revision(
     actor: Annotated[User, Depends(require_permission("reports.create"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    original = await db.scalar(_locked_reliability_report_query(report_id))
+    candidate = await db.get(LaboratoryReliabilityReport, report_id)
+    if candidate is None:
+        raise HTTPException(404, "原可靠性报告不存在")
+    series = list((await db.scalars(
+        _locked_reliability_report_series_query(candidate.report_code)
+    )).all())
+    original = next((row for row in series if row.id == report_id), None)
+    latest = series[-1] if series else None
     if original is None:
         raise HTTPException(404, "原可靠性报告不存在")
     if original.status != "approved":
         raise HTTPException(409, "只有当前有效且已批准的报告可以发起修订")
-    latest = await db.scalar(select(LaboratoryReliabilityReport).where(
-        LaboratoryReliabilityReport.report_code == original.report_code
-    ).order_by(LaboratoryReliabilityReport.version.desc()).limit(1))
     if latest is None or latest.id != original.id:
         raise HTTPException(409, "该报告已有更新版本，不得从旧版本再次发起修订")
     canonical = json.dumps(original.content, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     if hashlib.sha256(canonical).hexdigest() != original.snapshot_sha256:
         raise HTTPException(409, "原报告快照完整性校验失败，禁止修订")
-    approved_corrections = list((await db.scalars(select(LaboratoryReliabilityObservationCorrection).where(
+    all_corrections = list((await db.scalars(select(LaboratoryReliabilityObservationCorrection).where(
         LaboratoryReliabilityObservationCorrection.report_id == original.id,
-        LaboratoryReliabilityObservationCorrection.status == "approved",
-    ).order_by(LaboratoryReliabilityObservationCorrection.id))).all())
+    ).order_by(LaboratoryReliabilityObservationCorrection.id).with_for_update())).all())
+    unresolved = [
+        row.id for row in all_corrections
+        if row.status in {"pending_review", "reviewed"}
+    ]
+    if unresolved:
+        raise HTTPException(409, f"以下数据更正尚未完成审核，暂不能修订报告：{unresolved}")
+    approved_corrections = [row for row in all_corrections if row.status == "approved"]
     resolved_impact_states = {
         "not_required", "assessed_no_additional_nc", "assessed_existing_nc",
         "follow_up_required", "nc_created",
