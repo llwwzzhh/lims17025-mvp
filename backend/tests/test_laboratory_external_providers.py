@@ -6,6 +6,7 @@ from app.api.laboratory_external_providers import (
     _validate_provider_approval,
     _validate_provider_evaluation,
     ExternalProviderCreate,
+    ExternalProviderEvaluationCreate,
     _provider_evaluation_alert,
     calculate_provider_quality_score,
     _classify_provider_recurrence,
@@ -51,6 +52,21 @@ class ExternalProviderControlTests(unittest.TestCase):
                 _validate_provider_approval(status=status, created_by=4, actor_id=5, latest_result=result, next_review_date=date(2027, 1, 1))
         with self.assertRaises(HTTPException):
             _validate_provider_approval(status="pending", created_by=4, actor_id=5, latest_result="acceptable", next_review_date=None)
+
+    def test_evaluation_payload_requires_next_review_date(self):
+        with self.assertRaises(Exception):
+            ExternalProviderEvaluationCreate(
+                result="acceptable",
+                evaluation_date=datetime(2026, 12, 4, tzinfo=timezone.utc),
+                criteria_summary="Scope and traceability reviewed",
+            )
+        payload = ExternalProviderEvaluationCreate(
+            result="acceptable",
+            evaluation_date=datetime(2026, 12, 4, tzinfo=timezone.utc),
+            next_review_date=date(2027, 1, 1),
+            criteria_summary="Scope and traceability reviewed",
+        )
+        self.assertEqual(payload.next_review_date, date(2027, 1, 1))
 
     def test_provider_evaluation_date_and_status_rules(self):
         _validate_provider_evaluation(
