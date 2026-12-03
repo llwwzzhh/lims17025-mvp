@@ -813,6 +813,15 @@ async def _validate_sample_aliquot_method(db: AsyncSession, document_id: int, ve
 
 
 @router.post("/samples/{sample_id}/aliquots", response_model=SampleAliquotView, status_code=201)
+def _validate_aliquot_quantity_capacity(*, sample_quantity: int, allocated_quantity: int, requested_quantity: int) -> None:
+    remaining = sample_quantity - allocated_quantity
+    if requested_quantity > remaining:
+        raise HTTPException(
+            409,
+            f"Aliquot quantity exceeds unallocated sample quantity ({max(remaining, 0)} pcs remaining)",
+        )
+
+
 async def create_sample_aliquot(
     sample_id: int,
     payload: SampleAliquotCreate,
@@ -830,8 +839,11 @@ async def create_sample_aliquot(
         raise HTTPException(409, "Aliquot code already exists")
     await _validate_sample_aliquot_method(db, payload.preparation_method_document_id, payload.preparation_method_version)
     allocated = await db.scalar(select(func.coalesce(func.sum(SampleAliquot.quantity), 0)).where(SampleAliquot.sample_id == sample.id))
-    if int(allocated or 0) + payload.quantity > sample.quantity:
-        raise HTTPException(409, f"Aliquot quantity exceeds unallocated sample quantity ({sample.quantity - int(allocated or 0)} pcs remaining)")
+    _validate_aliquot_quantity_capacity(
+        sample_quantity=sample.quantity,
+        allocated_quantity=int(allocated or 0),
+        requested_quantity=payload.quantity,
+    )
     item = SampleAliquot(
         sample_id=sample.id,
         prepared_by=actor.id,
