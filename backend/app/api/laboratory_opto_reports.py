@@ -408,7 +408,7 @@ def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
         scope_rows.append([
             Paragraph(escape(str(assessment.get("record_id", ""))), body_style),
             Paragraph(escape(str(assessment.get("test_stage", ""))), body_style),
-            Paragraph(escape("已匹配" if assessment.get("covered") else "未匹配"), body_style),
+            Paragraph(escape("需重新核查" if assessment.get("reassessment_required") else ("已匹配" if assessment.get("covered") else "未匹配")), body_style),
             Paragraph(escape(names), body_style),
         ])
     scope_table = Table(scope_rows, colWidths=[25*mm, 30*mm, 35*mm, 105*mm], repeatRows=1)
