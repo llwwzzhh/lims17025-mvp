@@ -22,18 +22,18 @@ def _locked_provider_query(provider_id: int):
     ).with_for_update()
 
 
-def _validate_provider_approval(*, status: str, created_by: int, actor_id: int, latest_result: str | None) -> None:
+def _validate_provider_approval(*, status: str, created_by: int, actor_id: int, latest_result: str | None, latest_evaluation_date: datetime | None = None, suspended_at: datetime | None = None) -> None:
     if status not in {"pending", "suspended"}:
         raise HTTPException(409, "Only pending or suspended external providers can be approved or reinstated")
     if created_by == actor_id:
         raise HTTPException(403, "Provider creator cannot approve the same provider")
     if latest_result != "acceptable":
         raise HTTPException(409, "An acceptable documented evaluation is required before approval")
+    if status == "suspended" and (latest_evaluation_date is None or suspended_at is None or latest_evaluation_date <= suspended_at):
+        raise HTTPException(409, "A new acceptable re-evaluation after suspension is required for reinstatement")
 
 
 def _validate_provider_evaluation(*, status: str, result: str, next_review_date, evaluation_date) -> None:
-    if status == "suspended":
-        raise HTTPException(409, "Suspended providers cannot receive routine evaluations; reinstate through controlled review")
     if result not in {"acceptable", "conditional", "unacceptable"}:
         raise HTTPException(422, "Invalid provider evaluation result")
     if next_review_date is not None and next_review_date < evaluation_date.date():
