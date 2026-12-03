@@ -16,6 +16,7 @@ from app.api.laboratory_reliability import (
     ReliabilityReportRevisionRequest,
     _build_reliability_report_pdf,
     _validate_reliability_report_snapshot,
+    _validate_reliability_revision_link,
     _build_reliability_revision_content,
     _apply_approved_reliability_corrections,
     ReliabilityObservationCorrectionCreate,
@@ -181,6 +182,30 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as provenance:
             _validate_reliability_report_snapshot(report)
         self.assertEqual(provenance.exception.status_code, 409)
+
+    def test_reliability_revision_must_bind_exact_predecessor_snapshot(self):
+        predecessor = SimpleNamespace(
+            id=10, report_code="REL-001-RPT", study_id=7,
+            version=1, snapshot_sha256="a" * 64,
+        )
+        revised = SimpleNamespace(
+            id=11, report_code="REL-001-RPT", study_id=7,
+            version=2, supersedes_report_id=10,
+            content={"revision": {
+                "report_id": 10, "report_code": "REL-001-RPT",
+                "version": 1, "previous_snapshot_sha256": "a" * 64,
+            }},
+        )
+        _validate_reliability_revision_link(revised, predecessor)
+        revised.content["revision"]["previous_snapshot_sha256"] = "b" * 64
+        with self.assertRaises(HTTPException) as mismatch:
+            _validate_reliability_revision_link(revised, predecessor)
+        self.assertEqual(mismatch.exception.status_code, 409)
+        revised.content["revision"]["previous_snapshot_sha256"] = "a" * 64
+        revised.study_id = 8
+        with self.assertRaises(HTTPException) as study_mismatch:
+            _validate_reliability_revision_link(revised, predecessor)
+        self.assertEqual(study_mismatch.exception.status_code, 409)
 
     def test_revision_snapshot_explicitly_declares_observation_data_unchanged(self):
         original = SimpleNamespace(id=10, report_code="REL-001-RPT", version=1)
