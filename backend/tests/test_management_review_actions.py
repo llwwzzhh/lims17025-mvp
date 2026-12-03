@@ -15,3 +15,28 @@ def test_action_update_requires_evidence_and_valid_state():
         ManagementReviewActionUpdate(status="completed",completion_evidence="short")
     with pytest.raises(ValidationError):
         ManagementReviewActionUpdate(status="done",completion_evidence="A sufficiently long evidence description.")
+
+
+def test_management_review_action_and_parent_review_queries_are_locked():
+    from sqlalchemy.dialects import postgresql
+    from app.api.management_review_actions import (
+        _locked_management_review_action_query,
+        _locked_management_review_query,
+    )
+
+    for statement, table in (
+        (_locked_management_review_action_query(4), "management_review_actions"),
+        (_locked_management_review_query(2), "management_reviews"),
+    ):
+        sql=str(statement.compile(dialect=postgresql.dialect())).lower()
+        assert "for update" in sql
+        assert table in sql
+
+
+def test_management_review_action_code_is_unique():
+    from app.models.management_review_actions import ManagementReviewAction
+
+    assert any(
+        index.unique and "action_code" in index.columns
+        for index in ManagementReviewAction.__table__.indexes
+    )
