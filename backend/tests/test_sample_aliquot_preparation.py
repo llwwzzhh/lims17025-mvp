@@ -3,6 +3,7 @@ from pydantic import ValidationError
 from fastapi import HTTPException
 
 from app.api.core import _validate_no_pending_custody_transfer, _validate_no_whole_sample_lifecycle_reservation, _validate_aliquot_quantity_capacity
+    _validate_no_open_test_tasks,
 from app.schemas_core import SampleAliquotCreate
 
 
@@ -72,3 +73,10 @@ class SampleAliquotPreparationSchemaTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_open_ordinary_test_tasks_block_aliquot_preparation_and_approval():
+    assert _validate_no_open_test_tasks(0) is None
+    with pytest.raises(HTTPException) as exc:
+        _validate_no_open_test_tasks(1)
+    assert exc.value.status_code == 409
