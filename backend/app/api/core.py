@@ -423,6 +423,11 @@ def _validate_sample_disposition_approval(*, status: str, requested_by: int, act
         raise HTTPException(403, "The disposition requester cannot approve their own request")
 
 
+def _validate_sample_disposition_parent_eligibility(*, receipt_status: str, sample_status: str) -> None:
+    if receipt_status != "accepted" or sample_status in {"rejected", "quarantined", "destroyed", "returned"}:
+        raise HTTPException(409, "Only accepted samples still held by the laboratory can be disposed or returned")
+
+
 def _validate_sample_disposition_completion(*, status: str, requested_by: int, approved_by: int | None, actor_id: int, witness_user_id: int | None) -> None:
     if status != "approved":
         raise HTTPException(409, "Only approved dispositions can be completed")
@@ -442,8 +447,7 @@ async def create_sample_disposition(
     sample = await db.scalar(select(Sample).where(Sample.id == sample_id).with_for_update())
     if sample is None:
         raise HTTPException(404, "Sample not found")
-    if sample.receipt_status != "accepted" or sample.status in {"rejected", "quarantined", "destroyed", "returned"}:
-        raise HTTPException(409, "Only accepted samples still held by the laboratory can be disposed or returned")
+    _validate_sample_disposition_parent_eligibility(receipt_status=sample.receipt_status, sample_status=sample.status)
     await _ensure_no_open_sample_tasks(db, sample.id)
     if payload.aliquot_id is not None:
         aliquot = await db.get(SampleAliquot, payload.aliquot_id)
@@ -499,8 +503,7 @@ async def approve_sample_disposition(
     if sample is None or item is None or item.sample_id != sample_id:
         raise HTTPException(404, "Sample disposition request not found")
     _validate_sample_disposition_approval(status=item.status, requested_by=item.requested_by, actor_id=actor.id)
-    if sample.receipt_status != "accepted" or sample.status in {"rejected", "quarantined", "destroyed", "returned"}:
-        raise HTTPException(409, "Parent sample is no longer eligible for disposition")
+    _validate_sample_disposition_parent_eligibility(receipt_status=sample.receipt_status, sample_status=sample.status)
     await _ensure_no_open_sample_tasks(db, sample.id)
     await _ensure_no_active_retention_for_disposition(db, sample.id, item.aliquot_id)
     if item.aliquot_id is not None:
@@ -533,13 +536,14 @@ async def complete_sample_disposition(
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     sample = await db.scalar(select(Sample).where(Sample.id == sample_id).with_for_update())
-    item = await db.get(SampleDisposition, disposition_id)
+    item = await db.scalar(select(SampleDisposition).where(SampleDisposition.id == disposition_id).with_for_update())
     if sample is None or item is None or item.sample_id != sample_id:
         raise HTTPException(404, "Sample disposition request not found")
     _validate_sample_disposition_completion(
         status=item.status, requested_by=item.requested_by, approved_by=item.approved_by,
         actor_id=actor.id, witness_user_id=item.witness_user_id,
     )
+    _validate_sample_disposition_parent_eligibility(receipt_status=sample.receipt_status, sample_status=sample.status)
     if item.witness_user_id is not None:
         witness = await db.get(User, item.witness_user_id)
         if witness is None or not witness.is_active:
