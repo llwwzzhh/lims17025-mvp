@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 import io
 import hashlib
+import json
 import math
 import os
 import uuid
@@ -46,6 +47,28 @@ def _locked_failure_test_run_query(run_id: int):
 def _locked_quality_report_query(report_model: Any, report_id: int):
     """Serialize review, approval and revision decisions for a report."""
     return select(report_model).where(report_model.id == report_id).with_for_update()
+
+
+def _seal_ic_report_snapshot(content: dict[str, Any]) -> str:
+    """Embed a canonical digest in an IC report snapshot before it is persisted."""
+    payload = {key: value for key, value in content.items() if key != "snapshot_sha256"}
+    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str, allow_nan=False)
+    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    content["snapshot_sha256"] = digest
+    return digest
+
+
+def _verify_ic_report_snapshot(content: dict[str, Any]) -> str:
+    """Reject review, approval and export when a retained report snapshot was altered."""
+    stored = content.get("snapshot_sha256")
+    if not isinstance(stored, str) or len(stored) != 64 or any(ch not in "0123456789abcdef" for ch in stored):
+        raise HTTPException(409, "Report snapshot has no valid integrity seal; review, approval and PDF export are blocked")
+    payload = {key: value for key, value in content.items() if key != "snapshot_sha256"}
+    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str, allow_nan=False)
+    actual = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    if stored != actual:
+        raise HTTPException(409, "Report snapshot integrity verification failed; review, approval and PDF export are blocked")
+    return actual
 
 
 def _locked_controlled_method_query(document_id: int):
@@ -555,6 +578,7 @@ async def create_reliability_report(
             "recorded_by": row.recorded_by, "notes": row.notes,
         } for row in observations],
     }
+    _seal_ic_report_snapshot(snapshot)
     item = ICReliabilityReport(
         report_code=payload.report_code, version=1, study_id=study.id,
         content=snapshot, created_by=actor.id,
@@ -591,6 +615,7 @@ async def technical_review_reliability_report(
     item = await db.scalar(_locked_quality_report_query(ICReliabilityReport, report_id))
     if item is None:
         raise HTTPException(404, "Reliability report not found")
+    _verify_ic_report_snapshot(item.content)
     _validate_reliability_report_technical_review(status=item.status, created_by=item.created_by, actor_id=actor.id)
     item.status = "technical_reviewed"
     item.technical_reviewed_by = actor.id
@@ -610,6 +635,7 @@ async def approve_reliability_report(
     item = await db.scalar(_locked_quality_report_query(ICReliabilityReport, report_id))
     if item is None:
         raise HTTPException(404, "Reliability report not found")
+    _verify_ic_report_snapshot(item.content)
     _validate_reliability_report_approval(
         status=item.status, created_by=item.created_by,
         technical_reviewed_by=item.technical_reviewed_by, actor_id=actor.id,
@@ -1242,6 +1268,7 @@ async def create_reliability_report_revision(
         .limit(1)
     )
     _validate_reliability_report_revision(status=source.status, is_latest=latest is not None and latest.id == source.id)
+    _verify_ic_report_snapshot(source.content)
     revision = ICReliabilityReport(
         report_code=source.report_code,
         version=source.version + 1,
@@ -1284,6 +1311,7 @@ async def download_reliability_report_pdf(
         raise HTTPException(404, "Reliability report not found")
     if item.status != "approved":
         raise HTTPException(409, "Only finally approved reliability reports may be exported")
+    _verify_ic_report_snapshot(item.content)
     pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
     styles = getSampleStyleSheet()
     title_style = ParagraphStyle("ReliabilityTitle", parent=styles["Title"], fontName="STSong-Light", fontSize=17, leading=22)
@@ -1480,6 +1508,7 @@ async def create_package_inspection_report(
             "inspected_by": row.inspected_by, "inspected_at": row.inspected_at.isoformat(),
         } for row in inspections],
     }
+    _seal_ic_report_snapshot(snapshot)
     item = ICPackageInspectionReport(
         report_code=payload.report_code, version=1, lot_id=lot.id,
         status="draft", content=snapshot, created_by=actor.id,
@@ -1521,6 +1550,7 @@ async def create_package_inspection_report_revision(
         status=source.status, source_version=source.version,
         latest_version=latest_version or source.version,
     )
+    _verify_ic_report_snapshot(source.content)
     captured_at = datetime.now(timezone.utc).isoformat()
     revised_content = dict(source.content)
     revised_content["revision"] = {
@@ -1529,6 +1559,7 @@ async def create_package_inspection_report_revision(
         "supersedes_version": source.version,
         "created_at": captured_at,
     }
+    _seal_ic_report_snapshot(revised_content)
     item = ICPackageInspectionReport(
         report_code=source.report_code, version=source.version + 1,
         lot_id=source.lot_id, status="draft", content=revised_content,
@@ -1555,6 +1586,7 @@ async def technical_review_package_inspection_report(
     item = await db.scalar(_locked_quality_report_query(ICPackageInspectionReport, report_id))
     if item is None:
         raise HTTPException(404, "Package inspection report not found")
+    _verify_ic_report_snapshot(item.content)
     _validate_package_report_technical_review(status=item.status, created_by=item.created_by, actor_id=actor.id)
     item.status, item.technical_reviewed_by, item.technical_reviewed_at = "technical_reviewed", actor.id, datetime.now(timezone.utc)
     await write_audit(db, actor_user_id=actor.id, action="ic.package.report.technical_review",
@@ -1573,6 +1605,7 @@ async def approve_package_inspection_report(
     item = await db.scalar(_locked_quality_report_query(ICPackageInspectionReport, report_id))
     if item is None:
         raise HTTPException(404, "Package inspection report not found")
+    _verify_ic_report_snapshot(item.content)
     _validate_package_report_approval(status=item.status, created_by=item.created_by,
         technical_reviewed_by=item.technical_reviewed_by, actor_id=actor.id)
     item.status, item.approved_by, item.approved_at = "approved", actor.id, datetime.now(timezone.utc)
@@ -1603,6 +1636,7 @@ async def download_package_inspection_report_pdf(
         raise HTTPException(404, "Package inspection report not found")
     if item.status != "approved":
         raise HTTPException(409, "Only finally approved package reports may be exported")
+    _verify_ic_report_snapshot(item.content)
     pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
     styles = getSampleStyleSheet()
     title = ParagraphStyle("PackageTitle", parent=styles["Title"], fontName="STSong-Light", fontSize=16, leading=21)
