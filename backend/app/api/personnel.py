@@ -1,9 +1,10 @@
 """Personnel competence and authorization endpoints."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
+from sqlalchemy.orm import aliased
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import write_audit
@@ -41,6 +42,43 @@ def _current_authorizations_query(*, user_id: int, test_type: str, method_code: 
     ).order_by(
         PersonnelAuthorization.valid_from.desc(), PersonnelAuthorization.id.desc()
     ).with_for_update()
+
+
+def _competence_review_due_query(*, at: datetime):
+    """Return only the latest assessment per active person/method when review is due."""
+    newer = aliased(PersonnelCompetenceAssessment)
+    newer_exists = (
+        select(newer.id)
+        .where(
+            newer.user_id == PersonnelCompetenceAssessment.user_id,
+            newer.test_type == PersonnelCompetenceAssessment.test_type,
+            newer.method_code == PersonnelCompetenceAssessment.method_code,
+            or_(
+                newer.assessed_at > PersonnelCompetenceAssessment.assessed_at,
+                and_(
+                    newer.assessed_at == PersonnelCompetenceAssessment.assessed_at,
+                    newer.id > PersonnelCompetenceAssessment.id,
+                ),
+            ),
+        )
+        .exists()
+    )
+    return (
+        select(PersonnelCompetenceAssessment)
+        .join(User, User.id == PersonnelCompetenceAssessment.user_id)
+        .where(
+            User.is_active.is_(True),
+            PersonnelCompetenceAssessment.review_due_at.is_not(None),
+            PersonnelCompetenceAssessment.review_due_at <= at,
+            ~newer_exists,
+        )
+        .order_by(
+            PersonnelCompetenceAssessment.review_due_at.asc(),
+            PersonnelCompetenceAssessment.user_id.asc(),
+            PersonnelCompetenceAssessment.id.asc(),
+        )
+        .limit(500)
+    )
 
 
 def _overlapping_active_authorization_query(*, user_id: int, test_type: str, method_code: str, valid_from: datetime, valid_until: datetime | None):
@@ -203,6 +241,19 @@ async def create_competence_assessment(
     await db.commit()
     await db.refresh(item)
     return item
+
+
+@router.get("/competence-assessments/review-due", response_model=list[CompetenceAssessmentView])
+async def list_competence_reviews_due(
+    _: Annotated[User, Depends(require_permission("personnel.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    within_days: int = 30,
+):
+    """List latest active-person competence assessments due now or within the requested horizon."""
+    if within_days < 0 or within_days > 365:
+        raise HTTPException(422, "within_days must be between 0 and 365")
+    cutoff = datetime.now(timezone.utc) + timedelta(days=within_days)
+    return list((await db.scalars(_competence_review_due_query(at=cutoff))).all())
 
 
 @router.get("/competence-assessments", response_model=list[CompetenceAssessmentView])
