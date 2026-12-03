@@ -1591,6 +1591,9 @@ async def create_reliability_report(
         status="draft", content=content, snapshot_sha256=hashlib.sha256(canonical).hexdigest(),
         created_by=actor.id,
     )
+    # Validate the complete immutable snapshot before persisting a draft. This
+    # prevents malformed source-file provenance from creating an unusable report.
+    _validate_reliability_report_snapshot(report)
     db.add(report)
     await db.flush()
     await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.report.create", entity_type="laboratory_reliability_report", entity_id=str(report.id), details={"study_id": study.id, "report_code": report.report_code, "snapshot_sha256": report.snapshot_sha256})
