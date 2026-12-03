@@ -45,6 +45,7 @@ POST_BASELINE_TABLES = {
     "capa_actions",
     "external_task_delivery_deadline_events",
     "external_test_result_nonconformity_links",
+    "external_test_result_files",
     "laboratory_impartiality_risks",
     "laboratory_confidentiality_records",
     "laboratory_technical_scopes",
