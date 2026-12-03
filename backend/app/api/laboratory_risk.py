@@ -20,7 +20,7 @@ def _locked_risk_opportunity_query(record_id: int):
 
 @router.post("", response_model=RiskOpportunityView, status_code=201)
 async def create_record(payload: RiskOpportunityCreate, actor: Annotated[User, Depends(require_permission("laboratory.risk.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    owner = await db.get(User, payload.owner_id)
+    owner = await db.get(User, payload.owner_id, with_for_update=True)
     if owner is None or not owner.is_active:
         raise HTTPException(422, "责任人必须是有效的实验室用户")
     if await db.scalar(select(LaboratoryRiskOpportunity.id).where(LaboratoryRiskOpportunity.record_code == payload.record_code)):
