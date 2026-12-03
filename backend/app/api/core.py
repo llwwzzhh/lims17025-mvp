@@ -811,6 +811,21 @@ def _validate_no_untracked_aliquot_allocation(active_aliquot_count: int) -> None
         )
 
 
+def _validate_no_open_reliability_studies(open_study_count: int) -> None:
+    if open_study_count < 0:
+        raise HTTPException(409, "Open reliability study count is invalid")
+    if open_study_count:
+        raise HTTPException(409, "An open reliability study already reserves this sample; ordinary test tasks cannot overlap it")
+
+
+async def _ensure_no_open_reliability_studies(db: AsyncSession, sample_id: int) -> None:
+    open_study_count = int(await db.scalar(select(func.count(LaboratoryReliabilityStudy.id)).where(
+        LaboratoryReliabilityStudy.sample_id == sample_id,
+        LaboratoryReliabilityStudy.status.in_(["planned", "in_progress", "paused"]),
+    )) or 0)
+    _validate_no_open_reliability_studies(open_study_count)
+
+
 async def _ensure_no_untracked_aliquot_allocation(db: AsyncSession, sample_id: int) -> None:
     active_aliquot_count = int(await db.scalar(select(func.count(SampleAliquot.id)).where(
         SampleAliquot.sample_id == sample_id,
@@ -1218,6 +1233,7 @@ async def create_task(payload: TaskCreate, actor: Annotated[User, Depends(requir
         raise HTTPException(409, "Sample must remain accepted and in laboratory custody before a test task can be created")
     await _ensure_no_pending_custody_transfer(db, sample.id)
     await _ensure_no_whole_sample_lifecycle_reservation(db, sample.id)
+    await _ensure_no_open_reliability_studies(db, sample.id)
     await _ensure_no_untracked_aliquot_allocation(db, sample.id)
     if payload.equipment_id is not None:
         equipment = await db.scalar(_locked_equipment_query(payload.equipment_id))
@@ -1255,6 +1271,7 @@ async def start_task(task_id: int, actor: Annotated[User, Depends(require_permis
         raise HTTPException(409, "Sample must remain accepted and in laboratory custody before testing")
     await _ensure_no_pending_custody_transfer(db, sample.id)
     await _ensure_no_whole_sample_lifecycle_reservation(db, sample.id)
+    await _ensure_no_open_reliability_studies(db, sample.id)
     await _ensure_no_untracked_aliquot_allocation(db, sample.id)
     template = await db.scalar(select(TestTemplate).where(TestTemplate.id == item.template_id).with_for_update())
     if template is None or not template.is_active:
