@@ -1,4 +1,5 @@
 import pytest
+from datetime import date
 from fastapi import HTTPException
 
 from app.api.core import (
@@ -115,10 +116,14 @@ def test_open_reliability_studies_block_ordinary_task_lifecycle():
     assert exc.value.status_code == 409
 
 
-def test_task_external_provider_must_be_approved():
+def test_task_external_provider_must_be_approved_and_currently_evaluated():
     assert _validate_external_provider_for_task(None) is None
-    assert _validate_external_provider_for_task("approved") is None
+    assert _validate_external_provider_for_task("approved", "acceptable", date(2027, 1, 1), date(2026, 12, 3)) is None
     for status in ("pending", "suspended", "rejected", "expired"):
         with pytest.raises(HTTPException) as exc:
-            _validate_external_provider_for_task(status)
+            _validate_external_provider_for_task(status, "acceptable", date(2027, 1, 1), date(2026, 12, 3))
         assert exc.value.status_code == 409
+    with pytest.raises(HTTPException):
+        _validate_external_provider_for_task("approved", "unacceptable", date(2027, 1, 1), date(2026, 12, 3))
+    with pytest.raises(HTTPException):
+        _validate_external_provider_for_task("approved", "acceptable", date(2026, 12, 2), date(2026, 12, 3))
