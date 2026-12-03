@@ -430,6 +430,22 @@ class ExternalTestResultFileView(BaseModel):
     uploaded_at: datetime
 
 
+@router.get("/external-results/{submission_id}/file-metadata", response_model=ExternalTestResultFileView)
+async def get_external_test_result_file_metadata(
+    submission_id: int,
+    _: Annotated[User, Depends(require_permission("tasks.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    if await db.get(ExternalTestResultSubmission, submission_id) is None:
+        raise HTTPException(404, "External test result not found")
+    item = await db.scalar(select(ExternalTestResultFile).where(
+        ExternalTestResultFile.submission_id == submission_id
+    ))
+    if item is None:
+        raise HTTPException(404, "No verified file is attached to this external report")
+    return item
+
+
 @router.post("/external-results/{submission_id}/file", response_model=ExternalTestResultFileView, status_code=201)
 async def upload_external_test_result_file(
     submission_id: int,
