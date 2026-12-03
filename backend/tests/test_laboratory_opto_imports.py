@@ -43,6 +43,14 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
     def test_empty_import_rows_have_no_derived_authorization_scope(self):
         self.assertEqual(_required_import_authorization_types([]), [])
 
+    def test_invalid_preview_rows_do_not_require_import_authorization(self):
+        rows = [
+            {"parameter_code": "VCE", "errors": []},
+            {"parameter_code": "UNKNOWN_BROKEN_ROW", "errors": ["测量值必须是有限数值"]},
+            {"parameter_code": "", "errors": []},
+        ]
+        self.assertEqual(_required_import_authorization_types(rows), ["electrical"])
+
     def test_import_batch_confirmation_uses_row_lock(self):
         from sqlalchemy.dialects import postgresql
         statement = _locked_import_batch_query(99)
