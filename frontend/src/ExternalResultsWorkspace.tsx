@@ -6,6 +6,7 @@ type DeadlineEvent = {id:number;task_id:number;previous_due_at:string|null;new_d
 type DeadlineAlert = {task_id:number;task_code:string;provider_id:number;task_status:string;due_at:string|null;alert:string;hours_overdue:number|null};
 type Submission = {id:number;task_id:number;provider_id:number;report_number:string;report_date:string;archive_reference:string;file_name:string;file_sha256:string;result_summary:string;received_by:number;received_at:string};
 type Review = {id:number;submission_id:number;decision:string;review_notes:string;reviewed_by:number;reviewed_at:string};
+type ExternalFile = {id:number;submission_id:number;file_name:string;content_type:string;size_bytes:number;sha256:string;uploaded_by:number;uploaded_at:string};
 
 export default function ExternalResultsWorkspace({token,tasks,canSubmit,canReview,canManageDeadline}:{token:string;tasks:Task[];canSubmit:boolean;canReview:boolean;canManageDeadline:boolean}) {
   const externalTasks=tasks.filter(x=>x.external_provider_id!=null);
@@ -16,6 +17,8 @@ export default function ExternalResultsWorkspace({token,tasks,canSubmit,canRevie
   const [busy,setBusy]=useState(false);
   const [form,setForm]=useState({report_number:'',report_date:new Date().toISOString().slice(0,16),archive_reference:'',file_name:'',file_sha256:'',result_summary:''});
   const [notes,setNotes]=useState<Record<number,string>>({});
+  const [reportFile,setReportFile]=useState<File|null>(null);
+  const [uploadedFiles,setUploadedFiles]=useState<Record<number,ExternalFile>>({});
   const [deadline,setDeadline]=useState('');
   const [deadlineReason,setDeadlineReason]=useState('');
   const [deadlineHistory,setDeadlineHistory]=useState<DeadlineEvent[]>([]);
@@ -25,6 +28,8 @@ export default function ExternalResultsWorkspace({token,tasks,canSubmit,canRevie
     else {
       const items=await api<Submission[]>(`/api/laboratory/tasks/${taskId}/external-results`,token);
       setRows(items);
+      const fileEntries=await Promise.all(items.map(async item=>{try{return [item.id,await api<ExternalFile>(`/api/laboratory/external-results/${item.id}/file-metadata`,token)] as const;}catch{return [item.id,null] as const;}}));
+      setUploadedFiles(Object.fromEntries(fileEntries.filter((entry):entry is readonly [number,ExternalFile]=>entry[1]!==null)));
       const entries=await Promise.all(items.map(async item=>[item.id,await api<Review[]>(`/api/laboratory/external-results/${item.id}/reviews`,token)] as const));
       setReviews(Object.fromEntries(entries));
       const history=await api<DeadlineEvent[]>(`/api/laboratory/tasks/${taskId}/external-deadline-history`,token);
@@ -61,16 +66,17 @@ export default function ExternalResultsWorkspace({token,tasks,canSubmit,canRevie
     {deadlineHistory.length>0&&<div className="table-wrap"><table><thead><tr><th>原期限</th><th>新期限</th><th>调整原因</th><th>记录时间</th></tr></thead><tbody>{deadlineHistory.map(x=><tr key={x.id}><td>{x.previous_due_at?new Date(x.previous_due_at).toLocaleString():'首次设置'}</td><td>{new Date(x.new_due_at).toLocaleString()}</td><td>{x.change_reason}</td><td>{new Date(x.changed_at).toLocaleString()}</td></tr>)}</tbody></table></div>}
     <h3>委外任务交付预警</h3>
     <div className="table-wrap"><table><thead><tr><th>任务</th><th>状态</th><th>截止时间</th><th>预警</th><th>逾期小时</th></tr></thead><tbody>{deadlineAlerts.map(x=><tr key={x.task_id}><td>{x.task_code}</td><td>{x.task_status}</td><td>{x.due_at?new Date(x.due_at).toLocaleString():'未设置'}</td><td>{x.alert==='overdue'?'已逾期':x.alert==='due_soon'?'即将到期':'未设置期限'}</td><td>{x.hours_overdue??'—'}</td></tr>)}</tbody></table></div>
-    {canSubmit&&taskId&&<form className="form-grid" onSubmit={e=>{e.preventDefault();void run(()=>api<Submission>(`/api/laboratory/tasks/${taskId}/external-results`,token,{method:'POST',body:JSON.stringify(form)}),'外部报告已登记，等待独立审核。');}}>
+    {canSubmit&&taskId&&<form className="form-grid" onSubmit={e=>{e.preventDefault();if(!reportFile){setError('请先选择外部报告原件');return;}void run(async()=>{const submission=await api<Submission>(`/api/laboratory/tasks/${taskId}/external-results`,token,{method:'POST',body:JSON.stringify(form)});const data=new FormData();data.append('file',reportFile);const stored=await api<ExternalFile>(`/api/laboratory/external-results/${submission.id}/file`,token,{method:'POST',body:data});setUploadedFiles(v=>({...v,[submission.id]:stored}));setReportFile(null);return submission;},'外部报告原件已上传，服务器 SHA-256 校验通过，等待独立审核。');}}>
       <label>外部报告编号<input required value={form.report_number} onChange={e=>setForm({...form,report_number:e.target.value})}/></label>
       <label>报告日期<input required type="datetime-local" value={form.report_date} onChange={e=>setForm({...form,report_date:e.target.value})}/></label>
       <label className="wide">受控档案位置 / 文件引用<input required value={form.archive_reference} onChange={e=>setForm({...form,archive_reference:e.target.value})} placeholder="填写已归档文件的档案编号或受控存储引用"/></label>
-      <label>原始文件名<input required value={form.file_name} onChange={e=>setForm({...form,file_name:e.target.value})}/></label>
-      <label>文件 SHA-256<input required minLength={64} maxLength={64} value={form.file_sha256} onChange={e=>setForm({...form,file_sha256:e.target.value})}/></label>
+      <label className="wide">上传外部报告原件（PDF / Excel / CSV / Word / 图片 / ZIP）<input required type="file" accept=".pdf,.xls,.xlsx,.csv,.doc,.docx,.png,.jpg,.jpeg,.zip" onChange={async e=>{const file=e.target.files?.[0]??null;setReportFile(file);if(file){setForm(v=>({...v,file_name:file.name}));const digest=await crypto.subtle.digest('SHA-256',await file.arrayBuffer());setForm(v=>({...v,file_name:file.name,file_sha256:Array.from(new Uint8Array(digest)).map(b=>b.toString(16).padStart(2,'0')).join('')}));}else setForm(v=>({...v,file_name:'',file_sha256:''}));}}/></label>
+      <label>原始文件名<input required readOnly value={form.file_name}/></label>
+      <label>文件 SHA-256（自动计算）<input required readOnly minLength={64} maxLength={64} value={form.file_sha256}/></label>
       <label className="wide">检测结果摘要<textarea required value={form.result_summary} onChange={e=>setForm({...form,result_summary:e.target.value})}/></label>
-      <div className="wide"><button className="primary" disabled={busy}>登记外部报告</button></div>
+      <div className="wide"><button className="primary" disabled={busy||!reportFile||form.file_sha256.length!==64}>登记并上传报告原件</button></div>
     </form>}
-    <div className="table-wrap"><table><thead><tr><th>报告编号</th><th>文件</th><th>SHA-256</th><th>归档引用</th><th>审核状态</th></tr></thead><tbody>{rows.map(row=>{const review=reviews[row.id]?.[0];return <tr key={row.id}><td>{row.report_number}</td><td>{row.file_name}</td><td><code>{row.file_sha256}</code></td><td>{row.archive_reference}</td><td>{review?review.decision==='accepted'?'审核通过':'审核拒绝':'待审核'}{canReview&&!review&&<div className="form-grid"><input placeholder="审核意见（必填）" value={notes[row.id]||''} onChange={e=>setNotes({...notes,[row.id]:e.target.value})}/><button className="secondary" disabled={busy||!(notes[row.id]||'').trim()} onClick={()=>void run(()=>api<Review>(`/api/laboratory/external-results/${row.id}/review`,token,{method:'POST',body:JSON.stringify({decision:'accepted',review_notes:notes[row.id]})}),'外部报告审核通过。')}>通过</button><button className="secondary" disabled={busy||!(notes[row.id]||'').trim()} onClick={()=>void run(()=>api<Review>(`/api/laboratory/external-results/${row.id}/review`,token,{method:'POST',body:JSON.stringify({decision:'rejected',review_notes:notes[row.id]})}),'外部报告审核已拒绝。')}>拒绝</button></div>}</td></tr>;})}</tbody></table></div>
+    <div className="table-wrap"><table><thead><tr><th>报告编号</th><th>文件</th><th>SHA-256</th><th>归档引用</th><th>审核状态</th></tr></thead><tbody>{rows.map(row=>{const review=reviews[row.id]?.[0];return <tr key={row.id}><td>{row.report_number}</td><td>{row.file_name}{uploadedFiles[row.id]&&<small> · 已归档 {Math.ceil(uploadedFiles[row.id].size_bytes/1024)} KB</small>}</td><td><code>{row.file_sha256}</code>{uploadedFiles[row.id]&&<small> · 服务器校验通过</small>}</td><td>{row.archive_reference}</td><td>{review?review.decision==='accepted'?'审核通过':'审核拒绝':'待审核'}{canReview&&!review&&<div className="form-grid"><input placeholder="审核意见（必填）" value={notes[row.id]||''} onChange={e=>setNotes({...notes,[row.id]:e.target.value})}/><button className="secondary" disabled={busy||!(notes[row.id]||'').trim()} onClick={()=>void run(()=>api<Review>(`/api/laboratory/external-results/${row.id}/review`,token,{method:'POST',body:JSON.stringify({decision:'accepted',review_notes:notes[row.id]})}),'外部报告审核通过。')}>通过</button><button className="secondary" disabled={busy||!(notes[row.id]||'').trim()} onClick={()=>void run(()=>api<Review>(`/api/laboratory/external-results/${row.id}/review`,token,{method:'POST',body:JSON.stringify({decision:'rejected',review_notes:notes[row.id]})}),'外部报告审核已拒绝。')}>拒绝</button></div>}</td></tr>;})}</tbody></table></div>
     {!rows.length&&taskId&&<p className="empty-state">该委外任务尚未登记外部检测报告</p>}
   </article>;
 }
