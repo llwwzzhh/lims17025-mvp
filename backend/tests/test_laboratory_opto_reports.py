@@ -123,6 +123,49 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
             )
         self.assertEqual(ctx.exception.status_code, 409)
 
+    def test_report_retest_link_requires_exact_failed_original_and_chronology(self):
+        from app.api.laboratory_opto_reports import _validate_report_retest_link
+
+        original = SimpleNamespace(
+            id=10, sample_id=4, product_id=8, unit_identifier="U001",
+            parameter_code="CTR", specification_revision="R2",
+            verdict="fail", measured_at=datetime.fromisoformat("2026-12-01T10:00:00+08:00"),
+        )
+        retest = SimpleNamespace(
+            id=11, sample_id=4, product_id=8, unit_identifier="U001",
+            parameter_code="CTR", specification_revision="R2",
+            verdict="pass", measured_at=datetime.fromisoformat("2026-12-01T11:00:00+08:00"),
+        )
+        link = SimpleNamespace(
+            original_test_record_id=10, retest_test_record_id=11,
+            reason="复测原因及实验室批准依据",
+        )
+        _validate_report_retest_link(
+            retest_record=retest, original_record=original, retest_link=link,
+        )
+
+        with self.assertRaises(HTTPException):
+            _validate_report_retest_link(
+                retest_record=retest, original_record=None, retest_link=link,
+            )
+        original.verdict = "pass"
+        with self.assertRaises(HTTPException):
+            _validate_report_retest_link(
+                retest_record=retest, original_record=original, retest_link=link,
+            )
+        original.verdict = "fail"
+        retest.parameter_code = "VCE"
+        with self.assertRaises(HTTPException):
+            _validate_report_retest_link(
+                retest_record=retest, original_record=original, retest_link=link,
+            )
+        retest.parameter_code = "CTR"
+        retest.measured_at = datetime.fromisoformat("2026-12-01T09:00:00+08:00")
+        with self.assertRaises(HTTPException):
+            _validate_report_retest_link(
+                retest_record=retest, original_record=original, retest_link=link,
+            )
+
     def test_report_snapshot_digest_detects_nested_content_tampering(self):
         report = SimpleNamespace(content={"observations": [{"measured_value": 125.0}], "metadata": {"method": "A"}})
         report.content["snapshot_sha256"] = _report_content_digest(report.content)
