@@ -449,6 +449,21 @@ def _validate_import_rows(rows: list[dict[str, Any]], spec: ICOptocouplerSpecifi
     return result
 
 
+def _verify_import_batch_integrity(batch: LaboratoryOptocouplerImportBatch) -> None:
+    _verified_source_content(batch.raw_file_data, batch.sha256)
+    rows = batch.parsed_rows
+    if not isinstance(rows, list) or batch.row_count != len(rows):
+        raise HTTPException(409, "导入批次解析行数与原始预览记录不一致，已阻止提交")
+    if any(not isinstance(row, dict) or not isinstance(row.get("valid"), bool) for row in rows):
+        raise HTTPException(409, "导入批次解析记录结构异常，已阻止提交")
+    valid_count = sum(1 for row in rows if row["valid"])
+    if batch.valid_count != valid_count or batch.invalid_count != len(rows) - valid_count:
+        raise HTTPException(409, "导入批次校验计数与解析记录不一致，已阻止提交")
+    source_rows = [row.get("source_row") for row in rows]
+    if any(isinstance(number, bool) or not isinstance(number, int) or number < 2 for number in source_rows) or len(source_rows) != len(set(source_rows)):
+        raise HTTPException(409, "导入批次源文件行号异常或重复，已阻止提交")
+
+
 def _verified_source_content(data: bytes, expected_sha256: str) -> bytes:
     """Refuse to serve an original export if its stored bytes no longer match the intake digest."""
     actual_sha256 = hashlib.sha256(data).hexdigest()
@@ -729,6 +744,7 @@ async def commit_import_batch(
         raise HTTPException(404, "导入批次不存在")
     if batch.status != "previewed":
         raise HTTPException(409, "只有待确认的预览批次可以导入，已导入批次不可重复提交")
+    _verify_import_batch_integrity(batch)
     if batch.invalid_count or batch.valid_count != batch.row_count:
         raise HTTPException(409, "批次存在校验失败行，必须先修正源文件并重新预览")
     sample, _, _, _, spec = await _validate_batch_context(db, batch, actor)
