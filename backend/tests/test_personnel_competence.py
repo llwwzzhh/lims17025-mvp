@@ -73,3 +73,29 @@ def test_active_authorization_overlap_query_locks_existing_authorizations():
     assert "personnel_authorizations.test_type" in compiled
     assert "personnel_authorizations.method_code" in compiled
     assert "personnel_authorizations.valid_until is null" in compiled
+
+
+def test_current_authorization_query_locks_and_orders_effective_records_deterministically():
+    from sqlalchemy.dialects import postgresql
+    from app.api.personnel import _current_authorizations_query
+
+    statement = _current_authorizations_query(
+        user_id=12, test_type="final", method_code="OPTO-FINAL-01",
+        at=datetime.now(timezone.utc),
+    )
+    compiled = str(statement.compile(dialect=postgresql.dialect())).lower()
+    assert "for update" in compiled
+    assert "personnel_authorizations.valid_from <=" in compiled
+    assert "order by personnel_authorizations.valid_from desc, personnel_authorizations.id desc" in compiled
+
+
+def test_authorization_period_rejects_zero_or_negative_duration():
+    from app.schemas_personnel import AuthorizationCreate
+
+    start = datetime.now(timezone.utc)
+    for end in (start, start - timedelta(seconds=1)):
+        with unittest.TestCase().assertRaises(ValidationError):
+            AuthorizationCreate(
+                user_id=12, test_type="final", method_code="OPTO-FINAL-01",
+                scope_description="光耦最终测试受控项目", valid_from=start, valid_until=end,
+            )
