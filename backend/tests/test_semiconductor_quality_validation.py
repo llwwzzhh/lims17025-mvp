@@ -4,7 +4,8 @@ from types import SimpleNamespace
 
 from fastapi import HTTPException
 from sqlalchemy.dialects import postgresql
-from app.models.semiconductor_quality import ICReliabilityReport, ICPackageInspectionReport, ICReliabilityStudy
+from sqlalchemy.orm import make_transient_to_detached
+from app.models.semiconductor_quality import ICReliabilityReport, ICPackageInspectionReport, ICReliabilityStudy, _guard_package_report_update
 
 from pydantic import ValidationError
 
@@ -284,6 +285,33 @@ class SemiconductorQualityValidationTests(unittest.TestCase):
         self.assertFalse(_apply_reliability_failure_hold(lot=lot, nonconformity=nc, actor_id=12, held_at=object()))
         self.assertEqual(lot.hold_reason, original_reason)
         self.assertEqual(lot.held_by, 11)
+
+
+    def test_package_report_approval_fields_can_change_but_snapshot_cannot(self):
+        report = ICPackageInspectionReport(
+            id=91, report_code="PKG-IMMUTABLE-01", version=1, lot_id=2,
+            status="draft", content={"source": {"inspection_ids": [1, 2]}},
+            created_by=7,
+        )
+        make_transient_to_detached(report)
+        report.status = "technical_reviewed"
+        report.technical_reviewed_by = 8
+        _guard_package_report_update(None, None, report)
+
+        report.content["source"]["inspection_ids"].append(3)
+        with self.assertRaisesRegex(ValueError, "snapshot is immutable"):
+            _guard_package_report_update(None, None, report)
+
+    def test_package_report_revision_metadata_is_immutable(self):
+        report = ICPackageInspectionReport(
+            id=92, report_code="PKG-IMMUTABLE-02", version=1, lot_id=2,
+            status="draft", content={"source": {}}, created_by=7,
+        )
+        make_transient_to_detached(report)
+        report.version = 2
+        with self.assertRaisesRegex(ValueError, "version"):
+            _guard_package_report_update(None, None, report)
+
 
 
 if __name__ == "__main__":
