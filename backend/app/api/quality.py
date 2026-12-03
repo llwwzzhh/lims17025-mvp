@@ -1458,7 +1458,7 @@ async def generate_capa_reminders(
     today = now.date()
     actions = list((await db.scalars(select(CAPAAction).where(
         CAPAAction.status.in_(("approved", "implemented"))
-    ).order_by(CAPAAction.due_at, CAPAAction.id))).all())
+    ).order_by(CAPAAction.due_at, CAPAAction.id).with_for_update())).all())
     created = 0
     for action in actions:
         due = _normalize_capa_datetime(action.due_at)
