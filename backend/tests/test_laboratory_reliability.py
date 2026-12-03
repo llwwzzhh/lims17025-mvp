@@ -26,6 +26,7 @@ from app.api.laboratory_reliability import (
     ReliabilityCorrectionImpactAssessment,
     _locked_reliability_study_query,
     _locked_reliability_report_query,
+    _locked_reliability_report_series_query,
 )
 
 
@@ -43,6 +44,13 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
         self.assertIn("LABORATORY_RELIABILITY_STUDIES", study_sql)
         self.assertIn("FOR UPDATE", report_sql)
         self.assertIn("LABORATORY_RELIABILITY_REPORTS", report_sql)
+        series_sql = str(_locked_reliability_report_series_query("REL-2026-001").compile(
+            dialect=postgresql.dialect()
+        )).upper()
+        self.assertIn("FOR UPDATE", series_sql)
+        self.assertIn("ORDER BY", series_sql)
+        self.assertIn("REPORT_CODE", series_sql)
+        self.assertIn("VERSION", series_sql)
 
     def test_schedule_must_be_sorted_unique_and_inside_duration(self):
         payload = ReliabilityStudyCreate(
