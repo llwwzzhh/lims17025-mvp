@@ -9,6 +9,7 @@ from app.api.laboratory_reliability import (
     IMPORT_FIELDS,
     ReliabilityStudyCreate,
     _validate_reliability_specimen_quantity,
+    _validate_reliability_sample_allocation,
     ReliabilityInterruptionRequest,
     _finite_tree,
     _parse_reliability_rows,
@@ -54,6 +55,20 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
         self.assertIn("ORDER BY", series_sql)
         self.assertIn("REPORT_CODE", series_sql)
         self.assertIn("VERSION", series_sql)
+
+    def test_open_reliability_studies_cannot_overallocate_received_specimens(self):
+        _validate_reliability_sample_allocation(20, 0, 12)
+        _validate_reliability_sample_allocation(20, 12, 8)
+        with self.assertRaises(HTTPException) as raised:
+            _validate_reliability_sample_allocation(20, 13, 8)
+        self.assertEqual(raised.exception.status_code, 409)
+        self.assertIn("最多可分配 7 pcs", raised.exception.detail)
+
+    def test_invalid_reliability_specimen_allocation_is_rejected(self):
+        for received, reserved, requested in [(0, 0, 1), (10, -1, 2), (10, 0, 0)]:
+            with self.subTest(received=received, reserved=reserved, requested=requested):
+                with self.assertRaises(HTTPException):
+                    _validate_reliability_sample_allocation(received, reserved, requested)
 
     def test_schedule_must_be_sorted_unique_and_inside_duration(self):
         payload = ReliabilityStudyCreate(
