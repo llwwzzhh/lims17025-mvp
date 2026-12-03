@@ -14,6 +14,7 @@ from app.models.core import Contract, ControlledDocument, Customer, DocumentVers
 from app.models.laboratory_reliability import LaboratoryReliabilityStudy
 from app.models.identity import User
 from app.models.environmental_conditions import EnvironmentalConditionLimit, EnvironmentalConditionReading
+from app.models.laboratory_external_providers import LaboratoryExternalProvider
 from app.api.personnel import require_current_authorization
 from app.schemas_core import (
     ContractCreate, ContractReview, ContractView, CustomerCreate, CustomerView,
@@ -91,6 +92,11 @@ def _locked_document_query(document_id: int):
 
 def _locked_equipment_query(equipment_id: int):
     return select(Equipment).where(Equipment.id == equipment_id).with_for_update()
+
+
+def _validate_external_provider_for_task(provider_status: str | None) -> None:
+    if provider_status is not None and provider_status != "approved":
+        raise HTTPException(409, "External test provider must be currently approved before task creation or execution")
 
 
 def _validate_task_assignee(assigned_to: int | None, actor_id: int) -> None:
@@ -1465,6 +1471,11 @@ async def create_task(payload: TaskCreate, actor: Annotated[User, Depends(requir
     await _ensure_no_whole_sample_lifecycle_reservation(db, sample.id)
     await _ensure_no_open_reliability_studies(db, sample.id)
     await _ensure_no_untracked_aliquot_allocation(db, sample.id)
+    if payload.external_provider_id is not None:
+        provider = await db.scalar(select(LaboratoryExternalProvider).where(LaboratoryExternalProvider.id == payload.external_provider_id).with_for_update())
+        if provider is None:
+            raise HTTPException(404, "External test provider not found")
+        _validate_external_provider_for_task(provider.status)
     if payload.equipment_id is not None:
         equipment = await db.scalar(_locked_equipment_query(payload.equipment_id))
         if equipment is None or equipment.status != "available":
@@ -1496,6 +1507,11 @@ async def start_task(task_id: int, actor: Annotated[User, Depends(require_permis
     if item.status != "planned":
         raise HTTPException(409, "Only planned tasks can be started")
     _validate_task_assignee(item.assigned_to, actor.id)
+    if item.external_provider_id is not None:
+        provider = await db.scalar(select(LaboratoryExternalProvider).where(LaboratoryExternalProvider.id == item.external_provider_id).with_for_update())
+        if provider is None:
+            raise HTTPException(409, "Assigned external test provider no longer exists")
+        _validate_external_provider_for_task(provider.status)
     sample = await db.scalar(_locked_sample_query(item.sample_id))
     if sample is None or sample.receipt_status != "accepted" or sample.status not in {"accepted_for_testing", "in_testing"}:
         raise HTTPException(409, "Sample must remain accepted and in laboratory custody before testing")
