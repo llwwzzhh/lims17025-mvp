@@ -1484,6 +1484,7 @@ function SampleReceiptWorkspace({ token, canManage, samples, userId, onReviewed 
   const [witnessId, setWitnessId] = useState('');
   const [completionDispositionId, setCompletionDispositionId] = useState('');
   const [completionEvidence, setCompletionEvidence] = useState('');
+  const [dispositionRejectReason, setDispositionRejectReason] = useState('');
   const [retentionDue, setRetentionDue] = useState<SampleRetentionPlan[]>([]);
   const [retentionUntil, setRetentionUntil] = useState('');
   const [retentionAliquotId, setRetentionAliquotId] = useState('');
@@ -1646,6 +1647,19 @@ function SampleReceiptWorkspace({ token, canManage, samples, userId, onReviewed 
       setDispositions(await api<SampleDisposition[]>('/api/samples/'+selected.id+'/dispositions',token));
       onReviewed();
     } catch(e) { setError(e instanceof Error ? e.message : '样品处置审批失败'); }
+    finally { setBusy(false); }
+  }
+  async function rejectDisposition(id: number) {
+    if (!selected || !dispositionRejectReason.trim()) return;
+    setBusy(true); setError('');
+    try {
+      await api('/api/samples/'+selected.id+'/dispositions/'+id+'/reject',token,{
+        method:'POST', body:JSON.stringify({reason:dispositionRejectReason}),
+      });
+      setDispositionRejectReason('');
+      setDispositions(await api<SampleDisposition[]>('/api/samples/'+selected.id+'/dispositions',token));
+      onReviewed();
+    } catch(e) { setError(e instanceof Error ? e.message : '样品处置申请驳回失败'); }
     finally { setBusy(false); }
   }
   async function completeDisposition(event: React.FormEvent) {
@@ -1852,7 +1866,12 @@ function SampleReceiptWorkspace({ token, canManage, samples, userId, onReviewed 
         <button className="primary" type="submit" disabled={!canManage || busy || !authorizationReference.trim() || !dispositionReason.trim() || (dispositionAction==='destroy' && (!dispositionMethod.trim() || !witnessId)) || (dispositionAction==='return_to_customer' && !customerRecipient.trim())}>提交处置申请</button>
       </form>}
       <DataTable columns={['编号','对象','方式','授权依据','申请人','审批人','状态','执行人','执行证据']} rows={dispositions.map(x=>[String(x.id),x.aliquot_id?('分样 #'+x.aliquot_id):'母样',x.action==='destroy'?'销毁':'归还客户',x.customer_authorization_reference,String(x.requested_by),x.approved_by?String(x.approved_by):'待审批',label(x.status),x.completed_by?String(x.completed_by):'待执行',x.completion_evidence||'—'])} empty="暂无样品处置记录"/>
-      {dispositions.filter(x=>x.status==='requested' && x.requested_by!==userId).map(x=><button key={x.id} className="secondary" disabled={!canManage || busy} onClick={()=>approveDisposition(x.id)}>独立审批处置申请 #{x.id}</button>)}
+      {dispositions.filter(x=>x.status==='requested' && x.requested_by!==userId).map(x=><div className="form-grid" key={'disposition-review-'+x.id}>
+        <button className="secondary" disabled={!canManage || busy} onClick={()=>approveDisposition(x.id)}>独立审批处置申请 #{x.id}</button>
+        <label className="wide">驳回原因<textarea rows={2} maxLength={2000} value={dispositionRejectReason} onChange={e=>setDispositionRejectReason(e.target.value)} placeholder="说明授权、样品状态或处置依据不符合要求的原因"/></label>
+        <button className="secondary" disabled={!canManage || busy || !dispositionRejectReason.trim()} onClick={()=>rejectDisposition(x.id)}>驳回处置申请 #{x.id}</button>
+      </div>)}
+      {dispositions.filter(x=>x.status==='rejected').map(x=><p className="muted" key={'disposition-rejected-'+x.id}>处置申请 #{x.id} 已驳回：{x.rejection_reason || '未提供原因'}（审核人 #{x.rejected_by}）</p>)}
       {selected && <form className="form-grid" onSubmit={completeDisposition}>
         <label className="wide">选择已批准的处置申请<select required value={completionDispositionId} onChange={e=>setCompletionDispositionId(e.target.value)}><option value="">选择待执行申请</option>{dispositions.filter(x=>x.status==='approved' && x.requested_by!==userId && x.approved_by!==userId && (!x.witness_user_id || x.witness_user_id!==userId)).map(x=><option key={x.id} value={x.id}>#{x.id} · {x.action==='destroy'?'销毁':'归还客户'} · {x.aliquot_id?'分样 #'+x.aliquot_id:'母样'}</option>)}</select></label>
         <label className="wide">实际执行证据<input required maxLength={1000} value={completionEvidence} onChange={e=>setCompletionEvidence(e.target.value)} placeholder="签收单编号、销毁证明、照片/附件受控引用等"/></label>
