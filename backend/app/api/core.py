@@ -46,6 +46,10 @@ def _validate_no_pending_custody_transfer(has_pending_transfer: bool) -> None:
         raise HTTPException(409, "A sample custody transfer is awaiting recipient confirmation")
 
 
+async def _ensure_no_pending_custody_transfer(db: AsyncSession, sample_id: int) -> None:
+    await _ensure_no_pending_custody_transfer(db, sample_id)
+
+
 def _validate_whole_sample_retention_eligibility(
     active_aliquot_count: int, open_reliability_study_count: int
 ) -> None:
@@ -553,6 +557,7 @@ async def create_sample_retention_plan(
         raise HTTPException(404, "Sample not found")
     if sample.receipt_status != "accepted" or sample.status in {"rejected", "quarantined", "destroyed", "returned"}:
         raise HTTPException(409, "Only accepted samples can have an active retention plan")
+    await _ensure_no_pending_custody_transfer(db, sample.id)
     now = datetime.now(timezone.utc)
     if payload.retention_until <= now:
         raise HTTPException(422, "Retention deadline must be in the future")
@@ -625,6 +630,7 @@ async def approve_sample_retention_plan(
         raise HTTPException(409, "Only draft retention plans can be approved")
     if sample.receipt_status != "accepted" or sample.status in {"rejected", "quarantined", "destroyed", "returned"}:
         raise HTTPException(409, "Parent sample is no longer eligible for retention")
+    await _ensure_no_pending_custody_transfer(db, sample.id)
     if item.created_by == actor.id:
         raise HTTPException(403, "The retention plan author cannot approve their own plan")
     if item.retention_until <= datetime.now(timezone.utc):
@@ -762,6 +768,7 @@ async def create_sample_aliquot(
         raise HTTPException(404, "Sample not found")
     if sample.receipt_status != "accepted" or sample.status in {"rejected", "quarantined", "destroyed", "returned"}:
         raise HTTPException(409, "Only accepted samples can be prepared into aliquots")
+    await _ensure_no_pending_custody_transfer(db, sample.id)
     if await db.scalar(select(SampleAliquot.id).where(SampleAliquot.aliquot_code == payload.aliquot_code)):
         raise HTTPException(409, "Aliquot code already exists")
     await _validate_sample_aliquot_method(db, payload.preparation_method_document_id, payload.preparation_method_version)
@@ -809,6 +816,7 @@ async def approve_sample_aliquot(
         raise HTTPException(403, "The preparer cannot approve their own sample aliquot")
     if sample.receipt_status != "accepted" or sample.status in {"rejected", "quarantined", "destroyed", "returned"}:
         raise HTTPException(409, "Parent sample is not eligible for aliquot approval")
+    await _ensure_no_pending_custody_transfer(db, sample.id)
     await _validate_sample_aliquot_method(db, item.preparation_method_document_id, item.preparation_method_version)
     item.status = "available"
     item.approved_by = actor.id
