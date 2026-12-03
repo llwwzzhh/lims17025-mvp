@@ -47,7 +47,7 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
             SampleDisposition.aliquot_id.is_(None),
             SampleDisposition.status.in_(["requested", "approved"]),
         )
-        sql = str(statement.compile(dialect=postgresql.dialect())).lower()
+        sql = str(statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})).lower()
         self.assertIn("sample_dispositions", sql)
         self.assertIn("aliquot_id is null", sql)
         self.assertIn("requested", sql)
