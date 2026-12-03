@@ -1,0 +1,34 @@
+import pytest
+from fastapi import HTTPException
+
+from app.api.external_test_results import validate_external_result_hash, validate_external_result_review
+
+
+def test_external_result_hash_requires_sha256_hex():
+    digest = "a" * 64
+    assert validate_external_result_hash(digest.upper()) == digest
+    for value in ("", "a" * 63, "g" * 64, "a" * 65):
+        with pytest.raises(HTTPException) as exc:
+            validate_external_result_hash(value)
+        assert exc.value.status_code == 422
+
+
+def test_external_result_review_requires_independent_reviewer_and_decision():
+    validate_external_result_review(
+        received_by=10, reviewer_id=11, decision="accepted", review_notes="Verified report and raw evidence"
+    )
+    with pytest.raises(HTTPException) as exc:
+        validate_external_result_review(
+            received_by=10, reviewer_id=10, decision="accepted", review_notes="Reviewed"
+        )
+    assert exc.value.status_code == 403
+    with pytest.raises(HTTPException) as exc:
+        validate_external_result_review(
+            received_by=10, reviewer_id=11, decision="pending", review_notes="Reviewed"
+        )
+    assert exc.value.status_code == 422
+    with pytest.raises(HTTPException) as exc:
+        validate_external_result_review(
+            received_by=10, reviewer_id=11, decision="rejected", review_notes=" "
+        )
+    assert exc.value.status_code == 422
