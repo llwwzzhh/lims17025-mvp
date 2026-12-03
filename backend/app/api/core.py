@@ -781,6 +781,24 @@ def _validate_no_whole_sample_lifecycle_reservation(*, has_retention: bool, has_
         raise HTTPException(409, "A whole-sample disposition request is open and prevents new testing or aliquot preparation")
 
 
+def _validate_no_untracked_aliquot_allocation(active_aliquot_count: int) -> None:
+    if active_aliquot_count < 0:
+        raise HTTPException(409, "Sample aliquot allocation data is invalid")
+    if active_aliquot_count:
+        raise HTTPException(
+            409,
+            "This test task is linked only to the parent sample; resolve or separately identify all active aliquots before creating or starting it",
+        )
+
+
+async def _ensure_no_untracked_aliquot_allocation(db: AsyncSession, sample_id: int) -> None:
+    active_aliquot_count = int(await db.scalar(select(func.count(SampleAliquot.id)).where(
+        SampleAliquot.sample_id == sample_id,
+        SampleAliquot.status.notin_(["returned", "disposed"]),
+    )) or 0)
+    _validate_no_untracked_aliquot_allocation(active_aliquot_count)
+
+
 async def _ensure_no_whole_sample_lifecycle_reservation(db: AsyncSession, sample_id: int) -> None:
     retention_id = await db.scalar(select(SampleRetentionPlan.id).where(
         SampleRetentionPlan.sample_id == sample_id,
@@ -1178,6 +1196,7 @@ async def create_task(payload: TaskCreate, actor: Annotated[User, Depends(requir
         raise HTTPException(409, "Sample must remain accepted and in laboratory custody before a test task can be created")
     await _ensure_no_pending_custody_transfer(db, sample.id)
     await _ensure_no_whole_sample_lifecycle_reservation(db, sample.id)
+    await _ensure_no_untracked_aliquot_allocation(db, sample.id)
     if payload.equipment_id is not None:
         equipment = await db.scalar(_locked_equipment_query(payload.equipment_id))
         if equipment is None or equipment.status != "available":
@@ -1214,6 +1233,7 @@ async def start_task(task_id: int, actor: Annotated[User, Depends(require_permis
         raise HTTPException(409, "Sample must remain accepted and in laboratory custody before testing")
     await _ensure_no_pending_custody_transfer(db, sample.id)
     await _ensure_no_whole_sample_lifecycle_reservation(db, sample.id)
+    await _ensure_no_untracked_aliquot_allocation(db, sample.id)
     template = await db.scalar(select(TestTemplate).where(TestTemplate.id == item.template_id).with_for_update())
     if template is None or not template.is_active:
         raise HTTPException(409, "Active test template is required")
