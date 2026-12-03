@@ -1,5 +1,6 @@
 """Schema validation tests for ISO/IEC 17025 audit and management review."""
 import unittest
+import pytest
 from datetime import datetime, timedelta, timezone
 from pydantic import ValidationError
 from app.schemas_quality_management import AuditCreate, ManagementReviewCreate
@@ -40,3 +41,32 @@ class QualityManagementSchemaTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+def test_completed_internal_audit_findings_are_immutable_after_completion():
+    from app.models.quality_management import InternalAudit, _protect_completed_internal_audit
+
+    audit = InternalAudit(status="completed", findings=[{"finding_code": "IA-01"}])
+    audit.findings = [{"finding_code": "IA-01"}, {"finding_code": "IA-02"}]
+    with pytest.raises(ValueError, match="immutable"):
+        _protect_completed_internal_audit(None, None, audit)
+
+
+def test_completed_internal_audit_can_only_transition_to_approved_with_reviewer():
+    from app.models.quality_management import InternalAudit, _protect_completed_internal_audit
+
+    audit = InternalAudit(status="completed")
+    audit.status = "approved"
+    audit.approved_by = 22
+    audit.approved_at = datetime.now(timezone.utc)
+    _protect_completed_internal_audit(None, None, audit)
+
+
+def test_approved_management_review_is_immutable():
+    from app.models.quality_management import ManagementReview, _protect_approved_management_review
+
+    review = ManagementReview(status="approved", outputs={"resources": "approved"})
+    review.outputs = {"resources": "changed"}
+    with pytest.raises(ValueError, match="immutable"):
+        _protect_approved_management_review(None, None, review)
