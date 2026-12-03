@@ -487,13 +487,17 @@ async def _validate_study_context(db: AsyncSession, study: LaboratoryReliability
     spec = await db.scalar(select(ICOptocouplerSpecification).where(
         ICOptocouplerSpecification.product_id == product.id,
         ICOptocouplerSpecification.specification_revision == study.specification_revision,
-    ))
+    ).with_for_update())
     if spec is None or spec.status != "approved":
         raise HTTPException(409, "可靠性试验必须引用当前有效的已批准规格版本")
-    method = await db.get(ControlledDocument, study.method_document_id)
+    method = await db.scalar(select(ControlledDocument).where(
+        ControlledDocument.id == study.method_document_id,
+    ).with_for_update())
     if method is None or method.status != "active" or method.current_version != study.method_version:
         raise HTTPException(409, "可靠性试验方法必须是版本完全匹配的有效受控文件")
-    equipment = await db.get(Equipment, study.equipment_id)
+    equipment = await db.scalar(select(Equipment).where(
+        Equipment.id == study.equipment_id,
+    ).with_for_update())
     now = datetime.now(timezone.utc)
     due = _as_utc(equipment.calibration_due_at) if equipment else None
     maintenance = _as_utc(equipment.maintenance_due_at) if equipment else None
