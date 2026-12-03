@@ -1441,22 +1441,33 @@ async def assess_reliability_correction_impact(
     actor: Annotated[User, Depends(require_permission("nonconformities.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
+    candidate = await db.get(LaboratoryReliabilityObservationCorrection, correction_id)
+    if candidate is None:
+        raise HTTPException(404, "数据更正申请不存在")
+    report_candidate = await db.get(LaboratoryReliabilityReport, candidate.report_id)
+    if report_candidate is None:
+        raise HTTPException(409, "更正申请关联报告不存在")
+    series = list((await db.scalars(
+        _locked_reliability_report_series_query(report_candidate.report_code)
+    )).all())
+    report = next((row for row in series if row.id == candidate.report_id), None)
+    if report is None or report.status != "approved" or not series or series[-1].id != report.id:
+        raise HTTPException(409, "只有当前有效且已批准的可靠性报告可以评估更正影响")
     correction = await db.scalar(select(LaboratoryReliabilityObservationCorrection).where(
         LaboratoryReliabilityObservationCorrection.id == correction_id
     ).with_for_update())
-    if correction is None:
-        raise HTTPException(404, "数据更正申请不存在")
+    if correction is None or correction.report_id != report.id:
+        raise HTTPException(409, "更正申请关联关系在影响评估期间发生变化")
     if correction.status != "approved":
         raise HTTPException(409, "只有已独立批准的数据更正才可进行影响评估")
     if correction.impact_assessment_status != "pending_assessment":
         raise HTTPException(409, "该更正不处于待影响评估状态")
     if actor.id in {correction.requested_by, correction.reviewed_by, correction.approved_by}:
         raise HTTPException(403, "更正申请人、技术审核人和批准人不得执行更正影响评估")
-    observation = await db.get(LaboratoryReliabilityObservation, correction.observation_id)
-    report = await db.get(LaboratoryReliabilityReport, correction.report_id)
+    observation = await db.get(LaboratoryReliabilityObservation, correction.observation_id, with_for_update=True)
     if observation is None or report is None:
         raise HTTPException(409, "原始观察记录或报告已不存在")
-    study = await db.get(LaboratoryReliabilityStudy, observation.study_id)
+    study = await db.get(LaboratoryReliabilityStudy, observation.study_id, with_for_update=True)
     if study is None or study.id != report.study_id:
         raise HTTPException(409, "观察记录与报告不属于同一可靠性试验")
     linked_nc = await _find_reliability_observation_nonconformity(db, observation, actor.id)
