@@ -1,0 +1,77 @@
+import unittest
+from datetime import datetime, timezone, date
+from fastapi import HTTPException
+
+from app.api.laboratory_external_providers import (
+    _validate_provider_approval,
+    _validate_provider_evaluation,
+    ExternalProviderCreate,
+)
+from app.models.laboratory_external_providers import LaboratoryExternalProviderEvaluation
+from sqlalchemy.orm import make_transient_to_detached
+
+
+class ExternalProviderControlTests(unittest.TestCase):
+    def test_provider_create_trims_and_validates_risk(self):
+        payload = ExternalProviderCreate(
+            provider_code=" CAL-001 ", provider_name=" Calibration Lab ",
+            service_category=" calibration ", supplied_scope="Temperature calibration",
+            risk_level="high", evaluation_criteria="Accreditation and traceability",
+        )
+        self.assertEqual(payload.provider_code, "CAL-001")
+        self.assertEqual(payload.risk_level, "high")
+        with self.assertRaises(Exception):
+            ExternalProviderCreate(
+                provider_code="X", provider_name="Y", service_category="Z",
+                supplied_scope="Scope", risk_level="critical", evaluation_criteria="Criteria",
+            )
+
+    def test_provider_approval_requires_independent_acceptable_evaluation(self):
+        _validate_provider_approval(status="pending", created_by=4, actor_id=5, latest_result="acceptable")
+        with self.assertRaises(HTTPException) as same_actor:
+            _validate_provider_approval(status="pending", created_by=4, actor_id=4, latest_result="acceptable")
+        self.assertEqual(same_actor.exception.status_code, 403)
+        for status, result in (("approved", "acceptable"), ("pending", "conditional"), ("pending", None)):
+            with self.subTest(status=status, result=result), self.assertRaises(HTTPException):
+                _validate_provider_approval(status=status, created_by=4, actor_id=5, latest_result=result)
+
+    def test_provider_evaluation_date_and_status_rules(self):
+        _validate_provider_evaluation(
+            status="pending", result="acceptable",
+            next_review_date=date(2027, 1, 1),
+            evaluation_date=datetime(2026, 12, 3, tzinfo=timezone.utc),
+        )
+        with self.assertRaises(HTTPException):
+            _validate_provider_evaluation(
+                status="pending", result="acceptable",
+                next_review_date=date(2026, 1, 1),
+                evaluation_date=datetime(2026, 12, 3, tzinfo=timezone.utc),
+            )
+        with self.assertRaises(HTTPException):
+            _validate_provider_evaluation(
+                status="suspended", result="acceptable",
+                next_review_date=None,
+                evaluation_date=datetime.now(timezone.utc),
+            )
+
+    def test_provider_evaluation_is_append_only(self):
+        item = LaboratoryExternalProviderEvaluation(
+            id=1, provider_id=2, result="acceptable",
+            evaluation_date=datetime.now(timezone.utc),
+            criteria_summary="Traceability checked", evaluated_by=7,
+        )
+        make_transient_to_detached(item)
+        item.result = "unacceptable"
+        with self.assertRaisesRegex(ValueError, "append-only"):
+            from sqlalchemy import event
+            from sqlalchemy.orm import Session
+            # Exercise the mapper listener through a minimal session flush.
+            from sqlalchemy import create_engine
+            engine = create_engine("sqlite://")
+            with Session(engine) as session:
+                session.add(item)
+                session.flush()
+
+
+if __name__ == "__main__":
+    unittest.main()
