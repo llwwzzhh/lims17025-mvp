@@ -14,7 +14,7 @@ import EquipmentDueWorkspace from './EquipmentDueWorkspace';
 import UsersWorkspace from './UsersWorkspace';
 import ElectricalMeasurementWorkspace from './ElectricalMeasurementWorkspace';
 import ExternalProvidersWorkspace from './ExternalProvidersWorkspace';
-import { api, type Contract, type Customer, type Equipment, type Nonconformity, type RawData, type Report, type Sample, type Task, type Template, type User, type SampleCustodyTransfer, type SampleCustodian, type SampleAliquot, type SamplePreparationMethod, type SampleRetentionPlan, type SampleDisposition, type LaboratoryTechnicalScope, type LaboratoryComplaint, type LaboratoryComplaintEvent, type LaboratoryOptocouplerTestRecord, type LabOptoCorrection, label } from './api';
+import { api, type Contract, type Customer, type Equipment, type Nonconformity, type RawData, type Report, type Sample, type Task, type Template, type User, type ExternalProvider, type SampleCustodyTransfer, type SampleCustodian, type SampleAliquot, type SamplePreparationMethod, type SampleRetentionPlan, type SampleDisposition, type LaboratoryTechnicalScope, type LaboratoryComplaint, type LaboratoryComplaintEvent, type LaboratoryOptocouplerTestRecord, type LabOptoCorrection, label } from './api';
 
 type Section = 'overview' | 'customers' | 'contracts' | 'samples' | 'tasks' | 'equipment' | 'reports' | 'quality' | 'impartiality' | 'confidentiality' | 'scope' | 'complaints' | 'sampleOptoTests' | 'reliability' | 'optocouplers' | 'personnel' | 'qualityManagement' | 'qualityObjectives' | 'laboratoryRisk' | 'methodValidation' | 'measurementUncertainty' | 'environmentalConditions' | 'documentReading' | 'methodChangeImpact' | 'calibrationImpact' | 'electrical' | 'users' | 'externalProviders';
 type LoginResponse = { access_token: string; token_type: string };
@@ -85,7 +85,7 @@ function App() {
   const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
   const [customers, setCustomers] = useState<Customer[]>([]); const [contracts, setContracts] = useState<Contract[]>([]);
   const [samples, setSamples] = useState<Sample[]>([]); const [tasks, setTasks] = useState<Task[]>([]);
-  const [equipment, setEquipment] = useState<Equipment[]>([]); const [templates, setTemplates] = useState<Template[]>([]);
+  const [equipment, setEquipment] = useState<Equipment[]>([]); const [templates, setTemplates] = useState<Template[]>([]); const [externalProviders, setExternalProviders] = useState<ExternalProvider[]>([]);
   const [reports, setReports] = useState<Report[]>([]); const [ncs, setNcs] = useState<Nonconformity[]>([]); const [rawData, setRawData] = useState<RawData[]>([]);
   const [modal, setModal] = useState<Section | null>(null);
   const [selectedNcId, setSelectedNcId] = useState('');
@@ -299,7 +299,7 @@ function App() {
     setBusy(true); setError('');
     Promise.allSettled([
       api<Customer[]>('/api/customers', token), api<Contract[]>('/api/contracts', token), api<Sample[]>('/api/samples', token),
-      api<Task[]>('/api/tasks', token), api<Equipment[]>('/api/equipment', token), api<Template[]>('/api/test-templates', token),
+      api<Task[]>('/api/tasks', token), api<Equipment[]>('/api/equipment', token), api<Template[]>('/api/test-templates', token), api<ExternalProvider[]>('/api/laboratory/external-providers', token),
       api<Report[]>('/api/reports', token), api<Nonconformity[]>('/api/nonconformities', token), api<RawData[]>('/api/raw-data', token),
     ]).then(results => {
       if (cancelled) return;
@@ -340,7 +340,7 @@ function App() {
         {section === 'customers' && <DataTable columns={['客户编号', '客户名称', '联系人', '邮箱', '电话']} rows={customers.map(x => [x.customer_code, x.name, x.contact_name ?? '—', x.email ?? '—', x.phone ?? '—'])} empty="暂无客户，请创建一条记录" />}
         {section === 'contracts' && <ContractReviewWorkspace token={token} canReview={can('contracts.review')} contracts={contracts} onReviewed={() => setRefresh(value => value + 1)} />}
         {section === 'samples' && <SampleReceiptWorkspace token={token} canManage={can('samples.manage')} samples={samples} userId={user?.id ?? 0} onReviewed={() => setRefresh(value => value + 1)} />}
-        {section === 'tasks' && <DataTable columns={['任务编号', '样品 ID', '模板 ID', '状态', '创建时间']} rows={tasks.map(x => [x.task_code, String(x.sample_id), String(x.template_id), label(x.status), new Date(x.created_at).toLocaleDateString()])} empty="暂无试验任务" />}
+        {section === 'tasks' && <DataTable columns={['任务编号', '样品 ID', '模板 ID', '外部服务商', '状态', '创建时间']} rows={tasks.map(x => [x.task_code, String(x.sample_id), String(x.template_id), externalProviders.find(p => p.id === x.external_provider_id)?.provider_name ?? '内部执行', label(x.status), new Date(x.created_at).toLocaleDateString()])} empty="暂无试验任务" />}
         {section === 'personnel' && <PersonnelWorkspace token={token} canManage={can('personnel.manage')} />}
         {section === 'users' && <UsersWorkspace token={token} canManage={can('users.manage')} currentUserId={user.id} />}
         {section === 'qualityManagement' && <QualityManagementWorkspace token={token} canAudit={can('laboratory.audit.manage')} canReview={can('laboratory.management_review.manage')} canConvert={can('nonconformities.manage')} />}
@@ -445,7 +445,7 @@ function CreateModal({ section, token, customers, contracts, samples, templates,
     customers: [{ key: 'customer_code', label: '客户编号', required: true }, { key: 'name', label: '客户名称', required: true }, { key: 'contact_name', label: '联系人' }, { key: 'email', label: '邮箱', type: 'email' }, { key: 'phone', label: '电话' }, { key: 'address', label: '地址' }],
     contracts: [{ key: 'contract_code', label: '合同编号', required: true }, { key: 'customer_id', label: '客户', type: 'select', required: true, options: customers.map(x => ({ value: String(x.id), label: `${x.customer_code} — ${x.name}` })) }, { key: 'scope', label: '检测范围', type: 'textarea', required: true }],
     samples: [{ key: 'sample_code', label: '样品编号', required: true }, { key: 'customer_id', label: '客户', type: 'select', required: true, options: customers.map(x => ({ value: String(x.id), label: x.name })) }, { key: 'contract_id', label: '已通过合同', type: 'select', required: true, options: contracts.filter(x => x.review_status === 'accepted').map(x => ({ value: String(x.id), label: x.contract_code })) }, { key: 'model', label: '产品型号', required: true }, { key: 'manufacturer', label: '制造商' }, { key: 'lot_number', label: '批次号' }, { key: 'serial_number', label: '序列号' }, { key: 'quantity', label: '数量', type: 'number', required: true }, { key: 'condition_on_receipt', label: '接收状态' }],
-    tasks: [{ key: 'task_code', label: '任务编号', required: true }, { key: 'sample_id', label: '样品', type: 'select', required: true, options: samples.map(x => ({ value: String(x.id), label: x.sample_code })) }, { key: 'template_id', label: '试验模板', type: 'select', required: true, options: templates.filter(x => x.is_active).map(x => ({ value: String(x.id), label: x.name })) }, { key: 'notes', label: '备注', type: 'textarea' }],
+    tasks: [{ key: 'task_code', label: '任务编号', required: true }, { key: 'sample_id', label: '样品', type: 'select', required: true, options: samples.map(x => ({ value: String(x.id), label: x.sample_code })) }, { key: 'template_id', label: '试验模板', type: 'select', required: true, options: templates.filter(x => x.is_active).map(x => ({ value: String(x.id), label: x.name })) }, { key: 'external_provider_id', label: '执行方式 / 外部服务商（可选）', type: 'select', options: [{ value: '', label: '内部实验室执行' }, ...externalProviders.filter(x => x.status === 'approved').map(x => ({ value: String(x.id), label: x.provider_code + ' — ' + x.provider_name }))] }, { key: 'notes', label: '备注', type: 'textarea' }],
     equipment: [{ key: 'equipment_code', label: '设备编号', required: true }, { key: 'name', label: '设备名称', required: true }, { key: 'model', label: '型号' }, { key: 'serial_number', label: '序列号' }, { key: 'location', label: '位置' }, { key: 'calibration_due_at', label: '校准到期时间', type: 'datetime-local' }, { key: 'notes', label: '备注', type: 'textarea' }],
     reports: [{ key: 'report_code', label: '报告编号', required: true }, { key: 'task_id', label: '已审核任务', type: 'select', required: true, options: tasksForReport(samples, templates) }],
   };
@@ -458,7 +458,7 @@ function CreateModal({ section, token, customers, contracts, samples, templates,
     for (const key of ['customer_id', 'contract_id', 'quantity', 'sample_id', 'template_id', 'task_id']) if (body[key]) body[key] = Number(body[key]);
     if (section === 'contracts') body.method_requirements = {};
     if (section === 'reports') body.content = { notes: values.notes ?? '' };
-    if (section === 'tasks') { delete body.notes; body.notes = values.notes || null; }
+    if (section === 'tasks') { delete body.notes; body.notes = values.notes || null; body.external_provider_id = values.external_provider_id ? Number(values.external_provider_id) : null; }
     try { await api(endpoints[section]!, token, { method: 'POST', body: JSON.stringify(body) }); onCreated(); }
     catch (e) { setError(e instanceof Error ? e.message : '创建失败'); }
     finally { setBusy(false); }
