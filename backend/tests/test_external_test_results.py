@@ -2,7 +2,7 @@ import pytest
 from datetime import date, datetime, timezone, timedelta
 from fastapi import HTTPException
 
-from app.api.external_test_results import validate_external_result_hash, validate_external_result_review, classify_external_task_deadline
+from app.api.external_test_results import validate_external_result_hash, validate_external_result_review, classify_external_task_deadline, validate_external_result_nonconformity_task
 from app.api.quality import _validate_external_report_ready
 
 
@@ -65,3 +65,12 @@ def test_external_task_delivery_deadline_alert_classification():
     assert classify_external_task_deadline(due_at=now + timedelta(days=2), now=now) == "due_soon"
     assert classify_external_task_deadline(due_at=now + timedelta(days=30), now=now) is None
     assert classify_external_task_deadline(due_at=datetime(2026, 12, 4, 11, 0), now=now) == "overdue"
+
+
+
+def test_external_result_nonconformity_must_belong_to_same_task():
+    validate_external_result_nonconformity_task(submission_task_id=12, nonconformity_task_id=12)
+    for task_id in (None, 13):
+        with pytest.raises(HTTPException) as exc:
+            validate_external_result_nonconformity_task(submission_task_id=12, nonconformity_task_id=task_id)
+        assert exc.value.status_code == 409
