@@ -323,7 +323,7 @@ def _validate_reliability_sample_allocation(
         raise HTTPException(
             409,
             f"可靠性试验样品数量超出可分配余量：送检 {received_quantity} pcs，"
-            f"未完成试验已占用 {reserved_quantity} pcs，当前最多可分配 {max(remaining, 0)} pcs",
+            f"已有可靠性试验已占用 {reserved_quantity} pcs，当前最多可分配 {max(remaining, 0)} pcs",
         )
 
 
