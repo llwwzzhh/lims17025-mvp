@@ -33,6 +33,24 @@ class TechnicalScopeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             TechnicalScopeCreate(**valid_payload(test_stage="manufacturing"))
 
+    def test_scope_coverage_requires_exact_active_method_stage_unit_and_range(self):
+        from types import SimpleNamespace
+        from app.api.laboratory_scope import _technical_scope_covers_observation
+        scope = SimpleNamespace(
+            status="active", product_family="Optocoupler", test_stage="final",
+            parameter_code="CTR", method_document_id=9, method_version="A",
+            unit="%", range_min=0.0, range_max=600.0,
+        )
+        args = dict(scope=scope, product_family="optocoupler", test_stage="final",
+                    parameter_code="ctr", method_document_id=9, method_version="A",
+                    unit="%", measured_value=600.0)
+        self.assertTrue(_technical_scope_covers_observation(**args))
+        self.assertFalse(_technical_scope_covers_observation(**{**args, "measured_value": 600.01}))
+        self.assertFalse(_technical_scope_covers_observation(**{**args, "method_version": "B"}))
+        self.assertFalse(_technical_scope_covers_observation(**{**args, "test_stage": "reliability"}))
+        self.assertFalse(_technical_scope_covers_observation(**{**args, "unit": "mA"}))
+        self.assertFalse(_technical_scope_covers_observation(**{**args, "scope": SimpleNamespace(**{**scope.__dict__, "status": "superseded"})}))
+
     def test_scope_author_cannot_approve_own_scope(self):
         with self.assertRaises(HTTPException) as caught:
             _validate_scope_approval(status="draft", created_by=7, actor_id=7)
