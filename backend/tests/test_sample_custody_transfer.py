@@ -3,7 +3,7 @@ from pydantic import ValidationError
 
 from fastapi import HTTPException
 
-from app.api.core import _validate_no_pending_custody_transfer
+from app.api.core import _validate_no_pending_custody_transfer, _validate_custody_transfer_source
 from app.schemas_core import SampleCustodyTransferCreate, SampleCustodyTransferDecision
 
 
@@ -12,6 +12,15 @@ class SampleCustodyTransferSchemaTests(unittest.TestCase):
         _validate_no_pending_custody_transfer(False)
         with self.assertRaises(HTTPException) as context:
             _validate_no_pending_custody_transfer(True)
+        self.assertEqual(context.exception.status_code, 409)
+
+    def test_first_transfer_can_establish_initial_location(self):
+        _validate_custody_transfer_source(None, "Cabinet A")
+
+    def test_transfer_source_must_match_recorded_location(self):
+        _validate_custody_transfer_source(" Cabinet A ", "cabinet a")
+        with self.assertRaises(HTTPException) as context:
+            _validate_custody_transfer_source("Cabinet B", "Cabinet A")
         self.assertEqual(context.exception.status_code, 409)
 
     def test_transfer_requires_distinct_locations(self):
