@@ -3,6 +3,7 @@ from datetime import datetime,timezone
 from typing import Annotated
 from fastapi import APIRouter,Depends,HTTPException
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
 from app.core.security import require_permission
@@ -25,14 +26,19 @@ async def convert_finding(audit_id:int,finding_code:str,payload:AuditFindingConv
  if finding is None:raise HTTPException(404,"Finding code not found in this audit")
  if finding.get("classification") not in {"minor_nc","major_nc"}:raise HTTPException(422,"Only minor_nc or major_nc findings can be converted to a nonconformity")
  if await db.scalar(select(AuditFindingNonconformityLink.id).where(AuditFindingNonconformityLink.audit_id==audit_id,AuditFindingNonconformityLink.finding_code==finding_code)):raise HTTPException(409,"Finding already has a linked nonconformity")
- owner=await db.get(User,payload.owner_id)
+ owner=await db.get(User,payload.owner_id,with_for_update=True)
  if owner is None or not owner.is_active:raise HTTPException(422,"NC owner must be an active user")
  if payload.due_at.tzinfo is None:raise HTTPException(422,"Due date must include timezone")
  if await db.scalar(select(Nonconformity.id).where(Nonconformity.nc_code==payload.nc_code)):raise HTTPException(409,"NC code already exists")
  title=f"内部审核发现项：{finding_code} — {str(finding.get('description',''))[:160]}"
  description="审核准则："+str(finding.get("requirement",""))+"\n客观证据："+str(finding.get("objective_evidence",""))+"\n发现描述："+str(finding.get("description",""))
  nc=Nonconformity(nc_code=payload.nc_code,title=title,description=description,source="internal_audit",risk_level=payload.risk_level,risk_assessment=payload.risk_assessment,immediate_action=payload.immediate_action,owner_id=owner.id,due_at=payload.due_at,created_by=actor.id,status="open")
- db.add(nc);await db.flush()
+ db.add(nc)
+ try:
+  await db.flush()
+ except IntegrityError as exc:
+  await db.rollback()
+  raise HTTPException(409,"NC code already exists or conflicts with another audit conversion") from exc
  db.add(NonconformityEvent(nonconformity_id=nc.id,event_type="created_from_internal_audit",details={"audit_id":audit.id,"audit_code":audit.audit_code,"finding_code":finding_code,"classification":finding["classification"],"requirement":finding.get("requirement"),"objective_evidence":finding.get("objective_evidence")},actor_id=actor.id))
  link=AuditFindingNonconformityLink(audit_id=audit.id,finding_code=finding_code,nonconformity_id=nc.id,linked_by=actor.id)
  db.add(link);await db.flush()
