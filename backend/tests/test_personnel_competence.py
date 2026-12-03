@@ -99,3 +99,17 @@ def test_authorization_period_rejects_zero_or_negative_duration():
                 user_id=12, test_type="final", method_code="OPTO-FINAL-01",
                 scope_description="光耦最终测试受控项目", valid_from=start, valid_until=end,
             )
+
+
+def test_competence_review_due_query_returns_latest_assessment_only_for_active_users():
+    from sqlalchemy.dialects import postgresql
+    from app.api.personnel import _competence_review_due_query
+
+    statement = _competence_review_due_query(at=datetime.now(timezone.utc))
+    compiled = str(statement.compile(dialect=postgresql.dialect())).lower()
+    assert "join users" in compiled
+    assert "users.is_active is true" in compiled
+    assert "personnel_competence_assessments.review_due_at <=" in compiled
+    assert "not (exists" in compiled
+    assert "personnel_competence_assessments.method_code" in compiled
+    assert "order by personnel_competence_assessments.review_due_at asc" in compiled
