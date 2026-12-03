@@ -2,7 +2,7 @@ import unittest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from app.api.laboratory_opto_corrections import CorrectionCreate, CorrectionReview, check_correction_review, check_correction_source_consistency
+from app.api.laboratory_opto_corrections import CorrectionCreate, CorrectionReview, check_correction_review, check_correction_source_consistency, check_correction_snapshot_values
 
 
 class OptocouplerDataCorrectionTests(unittest.TestCase):
@@ -63,6 +63,27 @@ class OptocouplerDataCorrectionTests(unittest.TestCase):
                 with self.assertRaises(HTTPException) as ctx:
                     check_correction_source_consistency(**(valid | changed))
                 self.assertEqual(ctx.exception.status_code, 422)
+
+    def test_review_rechecks_saved_original_values_against_report_snapshot(self):
+        snapshot = {"measured_value": 125.0, "verdict": "pass"}
+        check_correction_snapshot_values(
+            previous_values={"measured_value": 125.0, "verdict": "pass"},
+            corrected_values={"measured_value": 126.0}, snapshot_row=snapshot,
+        )
+        with self.assertRaises(HTTPException) as ctx:
+            check_correction_snapshot_values(
+                previous_values={"measured_value": 124.0, "verdict": "pass"},
+                corrected_values={"measured_value": 126.0}, snapshot_row=snapshot,
+            )
+        self.assertEqual(ctx.exception.status_code, 409)
+        for value in (float("nan"), float("inf"), True, "126"):
+            with self.subTest(value=value):
+                with self.assertRaises(HTTPException) as ctx:
+                    check_correction_snapshot_values(
+                        previous_values={"measured_value": 125.0, "verdict": "pass"},
+                        corrected_values={"measured_value": value}, snapshot_row=snapshot,
+                    )
+                self.assertEqual(ctx.exception.status_code, 409)
 
     def test_legacy_report_without_customer_snapshot_id_remains_checkable(self):
         check_correction_source_consistency(
