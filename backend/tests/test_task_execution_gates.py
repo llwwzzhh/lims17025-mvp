@@ -1,7 +1,12 @@
 import pytest
 from fastapi import HTTPException
 
-from app.api.core import _task_environmental_requirements, _validate_task_assignee, _validate_task_method_revision
+from app.api.core import (
+    _task_environmental_requirements,
+    _validate_task_assignee,
+    _validate_task_method_revision,
+    _validate_no_pending_custody_transfer,
+)
 from app.models.core import TestTemplate as _TestTemplate
 
 
@@ -66,3 +71,10 @@ def test_task_cannot_be_started_by_another_users_account():
     with pytest.raises(HTTPException) as exc:
         _validate_task_assignee(18, 17)
     assert exc.value.status_code == 403
+
+
+def test_pending_sample_handover_blocks_task_execution():
+    assert _validate_no_pending_custody_transfer(False) is None
+    with pytest.raises(HTTPException) as exc:
+        _validate_no_pending_custody_transfer(True)
+    assert exc.value.status_code == 409
