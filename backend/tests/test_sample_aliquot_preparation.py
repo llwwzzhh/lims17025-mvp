@@ -2,7 +2,7 @@ import unittest
 from pydantic import ValidationError
 from fastapi import HTTPException
 
-from app.api.core import _validate_no_pending_custody_transfer, _validate_no_whole_sample_lifecycle_reservation
+from app.api.core import _validate_no_pending_custody_transfer, _validate_no_whole_sample_lifecycle_reservation, _validate_aliquot_quantity_capacity
 from app.schemas_core import SampleAliquotCreate
 
 
@@ -25,6 +25,22 @@ class SampleAliquotPreparationSchemaTests(unittest.TestCase):
 
     def test_aliquot_preparation_allowed_without_whole_sample_reservation(self):
         _validate_no_whole_sample_lifecycle_reservation(has_retention=False, has_disposition=False)
+
+    def test_aliquot_quantity_capacity_accepts_exact_remaining_inventory(self):
+        _validate_aliquot_quantity_capacity(sample_quantity=10, allocated_quantity=7, requested_quantity=3)
+
+    def test_aliquot_quantity_capacity_blocks_over_allocation(self):
+        with self.assertRaises(HTTPException) as context:
+            _validate_aliquot_quantity_capacity(sample_quantity=10, allocated_quantity=7, requested_quantity=4)
+        self.assertEqual(context.exception.status_code, 409)
+        self.assertIn("3 pcs remaining", str(context.exception.detail))
+
+    def test_consumed_or_returned_aliquots_remain_allocated_against_original_receipt_quantity(self):
+        # Allocation is a historical split of the received quantity; returning or
+        # destroying a split does not recreate physical stock in the parent sample.
+        _validate_aliquot_quantity_capacity(sample_quantity=10, allocated_quantity=10, requested_quantity=1)
+        with self.assertRaises(HTTPException):
+            _validate_aliquot_quantity_capacity(sample_quantity=10, allocated_quantity=10, requested_quantity=1)
 
     def test_aliquot_requires_positive_piece_quantity(self):
         with self.assertRaises(ValidationError):
