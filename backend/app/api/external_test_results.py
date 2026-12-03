@@ -14,7 +14,8 @@ from app.db import get_db
 from app.models.identity import User
 from app.models.core import TestTask
 from app.models.laboratory_external_providers import LaboratoryExternalProvider, LaboratoryExternalProviderEvaluation
-from app.models.external_test_results import ExternalTestResultSubmission, ExternalTestResultReview, ExternalTaskDeliveryDeadlineEvent
+from app.models.external_test_results import ExternalTestResultSubmission, ExternalTestResultReview, ExternalTaskDeliveryDeadlineEvent, ExternalTestResultNonconformityLink
+from app.models.quality import Nonconformity
 
 router = APIRouter(prefix="/api/laboratory", tags=["external test results"])
 
@@ -314,3 +315,76 @@ async def list_external_task_delivery_alerts(
     priority = {"overdue": 0, "missing_deadline": 1, "due_soon": 2}
     alerts.sort(key=lambda item: (priority[item["alert"]], item["due_at"] or ""))
     return alerts
+
+
+class ExternalResultNonconformityLinkCreate(BaseModel):
+    nonconformity_id: int
+    rationale: str = Field(min_length=5, max_length=2000)
+
+    @field_validator("rationale", mode="before")
+    @classmethod
+    def trim_rationale(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
+class ExternalResultNonconformityLinkView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    submission_id: int
+    nonconformity_id: int
+    rationale: str
+    linked_by: int
+    linked_at: datetime
+
+
+@router.post("/external-results/{submission_id}/nonconformity-links", response_model=ExternalResultNonconformityLinkView, status_code=201)
+async def link_external_result_nonconformity(
+    submission_id: int,
+    payload: ExternalResultNonconformityLinkCreate,
+    actor: Annotated[User, Depends(require_permission("nonconformities.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    submission = await db.scalar(select(ExternalTestResultSubmission).where(
+        ExternalTestResultSubmission.id == submission_id
+    ).with_for_update())
+    if submission is None:
+        raise HTTPException(404, "External test result not found")
+    nc = await db.scalar(select(Nonconformity).where(
+        Nonconformity.id == payload.nonconformity_id
+    ).with_for_update())
+    if nc is None:
+        raise HTTPException(404, "Nonconformity not found")
+    if nc.task_id != submission.task_id:
+        raise HTTPException(409, "The nonconformity must reference the same outsourced test task")
+    existing = await db.scalar(select(ExternalTestResultNonconformityLink.id).where(
+        ExternalTestResultNonconformityLink.submission_id == submission.id,
+        ExternalTestResultNonconformityLink.nonconformity_id == nc.id,
+    ).limit(1))
+    if existing is not None:
+        raise HTTPException(409, "This report and nonconformity are already linked")
+    item = ExternalTestResultNonconformityLink(
+        submission_id=submission.id, nonconformity_id=nc.id,
+        rationale=payload.rationale, linked_by=actor.id,
+    )
+    db.add(item)
+    await db.flush()
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.external_test_result.nonconformity_link",
+        entity_type="external_test_result_nonconformity_link", entity_id=str(item.id),
+        details={"submission_id": submission.id, "nonconformity_id": nc.id, "task_id": submission.task_id})
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.get("/external-results/{submission_id}/nonconformity-links", response_model=list[ExternalResultNonconformityLinkView])
+async def list_external_result_nonconformity_links(
+    submission_id: int,
+    _: Annotated[User, Depends(require_permission("tasks.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    if await db.get(ExternalTestResultSubmission, submission_id) is None:
+        raise HTTPException(404, "External test result not found")
+    return list((await db.scalars(select(ExternalTestResultNonconformityLink)
+        .where(ExternalTestResultNonconformityLink.submission_id == submission_id)
+        .order_by(ExternalTestResultNonconformityLink.linked_at.desc(), ExternalTestResultNonconformityLink.id.desc())
+        .limit(500))).all())
