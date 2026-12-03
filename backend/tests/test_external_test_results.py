@@ -1,4 +1,5 @@
 import pytest
+from datetime import date
 from fastapi import HTTPException
 
 from app.api.external_test_results import validate_external_result_hash, validate_external_result_review
@@ -40,9 +41,9 @@ def test_outsourced_report_requires_approved_current_provider_and_accepted_exter
     )
     _validate_external_report_ready(
         provider_id=7, provider_status="approved", evaluation_result="acceptable",
-        next_review_date=__import__("datetime").date(2027, 1, 1),
+        next_review_date=date(2027, 1, 1),
         submission_exists=True, review_decision="accepted",
-        today=__import__("datetime").date(2026, 12, 3),
+        today=date(2026, 12, 3),
     )
     invalid = [
         {"provider_status": "suspended", "evaluation_result": "acceptable", "submission_exists": True, "review_decision": "accepted"},
