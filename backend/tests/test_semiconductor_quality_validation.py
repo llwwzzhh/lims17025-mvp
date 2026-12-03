@@ -378,3 +378,16 @@ class ICReportSnapshotDigestTests(unittest.TestCase):
         first = {"b": 2, "a": {"x": 1}}
         second = {"a": {"x": 1}, "b": 2}
         self.assertEqual(_seal_ic_report_snapshot(first), _seal_ic_report_snapshot(second))
+
+    def test_snapshot_sealing_rejects_non_json_and_non_finite_values(self):
+        for invalid in (object(), float("nan"), float("inf")):
+            with self.subTest(value=repr(invalid)):
+                with self.assertRaisesRegex(HTTPException, "not valid canonical JSON"):
+                    _seal_ic_report_snapshot({"measurement": invalid})
+
+    def test_snapshot_verification_rejects_non_json_mutation(self):
+        content = {"measurement": 1.25}
+        _seal_ic_report_snapshot(content)
+        content["measurement"] = float("nan")
+        with self.assertRaisesRegex(HTTPException, "not valid canonical JSON"):
+            _verify_ic_report_snapshot(content)
