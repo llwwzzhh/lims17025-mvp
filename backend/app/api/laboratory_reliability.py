@@ -554,7 +554,7 @@ async def create_laboratory_reliability_study(
     if spec is None:
         raise HTTPException(409, "必须选择已批准的光电耦合器规格版本")
     _validate_reliability_specimen_quantity(sample.quantity, payload.sample_quantity, spec.required_sample_quantity)
-    open_statuses = ["planned", "in_progress", "paused"]
+    open_statuses = ["planned", "in_progress", "paused", "completed"]
     whole_sample_retention = await db.scalar(select(SampleRetentionPlan.id).where(
         SampleRetentionPlan.sample_id == sample.id,
         SampleRetentionPlan.aliquot_id.is_(None),
@@ -629,6 +629,59 @@ async def create_laboratory_reliability_study(
     await db.commit()
     await db.refresh(item)
     return _study_view(item)
+
+
+@router.get("/samples/{sample_id}/allocations")
+async def list_reliability_sample_allocations(
+    sample_id: int,
+    _: Annotated[User, Depends(require_permission("laboratory.reliability.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    sample = await db.get(Sample, sample_id)
+    if sample is None:
+        raise HTTPException(404, "客户送检样品不存在")
+    reserved_statuses = ["planned", "in_progress", "paused", "completed"]
+    aliquots = list((await db.scalars(
+        select(SampleAliquot).where(
+            SampleAliquot.sample_id == sample.id,
+            SampleAliquot.status == "available",
+        ).order_by(SampleAliquot.aliquot_code)
+    )).all())
+    results = []
+    for aliquot in aliquots:
+        reserved = int(await db.scalar(select(func.coalesce(
+            func.sum(LaboratoryReliabilityStudy.sample_quantity), 0
+        )).where(
+            LaboratoryReliabilityStudy.aliquot_id == aliquot.id,
+            LaboratoryReliabilityStudy.status.in_(reserved_statuses),
+        )) or 0)
+        retained = await db.scalar(select(SampleRetentionPlan.id).where(
+            SampleRetentionPlan.sample_id == sample.id,
+            SampleRetentionPlan.aliquot_id == aliquot.id,
+            SampleRetentionPlan.status.in_(["draft", "active"]),
+        ).limit(1))
+        available = 0 if retained is not None else max(0, aliquot.quantity - reserved)
+        results.append({
+            "id": aliquot.id, "aliquot_code": aliquot.aliquot_code,
+            "quantity": aliquot.quantity, "available_quantity": available,
+            "purpose": aliquot.purpose, "storage_location": aliquot.storage_location,
+        })
+    allocated = int(await db.scalar(select(func.coalesce(
+        func.sum(SampleAliquot.quantity), 0
+    )).where(SampleAliquot.sample_id == sample.id)) or 0)
+    unaliquoted_reserved = int(await db.scalar(select(func.coalesce(
+        func.sum(LaboratoryReliabilityStudy.sample_quantity), 0
+    )).where(
+        LaboratoryReliabilityStudy.sample_id == sample.id,
+        LaboratoryReliabilityStudy.aliquot_id.is_(None),
+        LaboratoryReliabilityStudy.status.in_(reserved_statuses),
+    )) or 0)
+    return {
+        "sample_id": sample.id,
+        "sample_quantity": sample.quantity,
+        "unaliquoted_available_quantity": max(0, sample.quantity - allocated - unaliquoted_reserved),
+        "aliquots": results,
+    }
 
 
 @router.get("/studies")
