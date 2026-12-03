@@ -7,6 +7,7 @@ from app.api.core import (
     _validate_task_method_revision,
     _validate_no_pending_custody_transfer,
     _validate_no_whole_sample_lifecycle_reservation,
+    _validate_no_untracked_aliquot_allocation,
 )
 from app.models.core import TestTemplate as _TestTemplate
 
@@ -90,3 +91,16 @@ def test_whole_sample_retention_or_disposition_blocks_task_lifecycle():
         with pytest.raises(HTTPException) as exc:
             _validate_no_whole_sample_lifecycle_reservation(**kwargs)
         assert exc.value.status_code == 409
+
+
+def test_parent_sample_task_rejects_untracked_active_aliquots():
+    assert _validate_no_untracked_aliquot_allocation(0) is None
+    with pytest.raises(HTTPException) as exc:
+        _validate_no_untracked_aliquot_allocation(1)
+    assert exc.value.status_code == 409
+
+
+def test_parent_sample_task_rejects_invalid_aliquot_allocation_count():
+    with pytest.raises(HTTPException) as exc:
+        _validate_no_untracked_aliquot_allocation(-1)
+    assert exc.value.status_code == 409
