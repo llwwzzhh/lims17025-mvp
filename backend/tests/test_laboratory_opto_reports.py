@@ -1,5 +1,6 @@
 import unittest
 import hashlib
+from datetime import datetime, timezone
 from fastapi import HTTPException
 from types import SimpleNamespace
 
@@ -55,13 +56,17 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
             id=32, sample_id=4, product_id=8, equipment_id=12,
             method_document_id=15, method_version="B", specification_revision="C",
             measurement_time_basis="source_export", source_file_row=7, import_batch_id=21,
+            measured_at=datetime.fromisoformat("2026-12-01T14:30:00+08:00"),
         )
         batch = SimpleNamespace(
-            id=21, status="committed", sample_id=4, product_id=8,
-            equipment_id=12, method_document_id=15, method_version="B",
+            id=21, status="committed", committed_by=99,
+            committed_at=datetime.fromisoformat("2026-12-01T15:00:00+08:00"),
+            sample_id=4, product_id=8, equipment_id=12,
+            method_document_id=15, method_version="B",
             specification_revision="C", raw_file_data=raw_file, sha256=digest,
             parsed_rows=[{
                 "source_row": 7, "valid": True, "unit_identifier": "U1",
+                "measured_at": "2026-12-01T14:30:00+08:00",
                 "parameter_code": "CTR", "measured_value": 125.0, "unit": "%",
                 "raw_readings": [124.8, 125.1], "test_conditions": {"ambient_temperature_c": 25},
                 "source_verdict": "pass", "measurement_time_basis": "source_export",
@@ -94,6 +99,14 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
             )
         self.assertEqual(ctx.exception.status_code, 409)
         batch.parsed_rows[0]["measured_value"] = 125.0
+        batch.parsed_rows[0]["measured_at"] = "2026-12-01T14:31:00+08:00"
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_report_record_provenance(
+                record=record, sample_id=4, product_id=8,
+                method=SimpleNamespace(id=15), equipment=SimpleNamespace(id=12), import_batch=batch,
+            )
+        self.assertEqual(ctx.exception.status_code, 409)
+        batch.parsed_rows[0]["measured_at"] = "2026-12-01T14:30:00+08:00"
         batch.raw_file_data = b"tampered export"
         with self.assertRaises(HTTPException) as ctx:
             _validate_report_record_provenance(
