@@ -18,6 +18,22 @@ router = APIRouter(prefix="/api/laboratory-risk-opportunities", tags=["laborator
 def _locked_risk_opportunity_query(record_id: int):
     return select(LaboratoryRiskOpportunity).where(LaboratoryRiskOpportunity.id == record_id).with_for_update()
 
+def _overdue_risk_opportunities_query(at: datetime):
+    """Find unresolved risk/opportunity actions whose target date has elapsed."""
+    return (
+        select(LaboratoryRiskOpportunity)
+        .where(
+            LaboratoryRiskOpportunity.status.in_({"identified", "in_progress", "ineffective"}),
+            LaboratoryRiskOpportunity.due_at.is_not(None),
+            LaboratoryRiskOpportunity.due_at < at,
+        )
+        .order_by(
+            LaboratoryRiskOpportunity.due_at.asc(),
+            LaboratoryRiskOpportunity.id.asc(),
+        )
+        .limit(500)
+    )
+
 @router.post("", response_model=RiskOpportunityView, status_code=201)
 async def create_record(payload: RiskOpportunityCreate, actor: Annotated[User, Depends(require_permission("laboratory.risk.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
     owner = await db.get(User, payload.owner_id, with_for_update=True)
@@ -42,6 +58,18 @@ async def create_record(payload: RiskOpportunityCreate, actor: Annotated[User, D
     await db.commit()
     await db.refresh(item)
     return item
+
+@router.get("/overdue")
+async def list_overdue_risk_opportunities(
+    _: Annotated[User, Depends(require_permission("laboratory.risk.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    """Return unresolved risk and opportunity actions past their target date."""
+    items = await db.scalars(
+        _overdue_risk_opportunities_query(datetime.now(timezone.utc))
+    )
+    return list(items.all())
+
 
 @router.get("", response_model=list[RiskOpportunityView])
 async def list_records(_: Annotated[User, Depends(require_permission("laboratory.risk.read"))], db: Annotated[AsyncSession, Depends(get_db)], record_type: str | None = None, status_filter: str | None = None):
