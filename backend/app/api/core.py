@@ -33,6 +33,10 @@ def _locked_sample_query(sample_id: int):
     return select(Sample).where(Sample.id == sample_id).with_for_update()
 
 
+def _locked_sample_aliquot_query(aliquot_id: int):
+    return select(SampleAliquot).where(SampleAliquot.id == aliquot_id).with_for_update()
+
+
 def _locked_task_query(task_id: int):
     return select(TestTask).where(TestTask.id == task_id).with_for_update()
 
@@ -678,8 +682,8 @@ async def approve_sample_aliquot(
     actor: Annotated[User, Depends(require_permission("samples.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    sample = await db.get(Sample, sample_id)
-    item = await db.get(SampleAliquot, aliquot_id)
+    sample = await db.scalar(_locked_sample_query(sample_id))
+    item = await db.scalar(_locked_sample_aliquot_query(aliquot_id))
     if sample is None or item is None or item.sample_id != sample_id:
         raise HTTPException(404, "Sample aliquot not found")
     if item.status != "draft":
