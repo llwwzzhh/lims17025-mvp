@@ -19,7 +19,7 @@ from app.schemas_core import (
     ContractCreate, ContractReview, ContractView, CustomerCreate, CustomerView,
     DocumentCreate, DocumentVersionCreate, DocumentVersionView, DocumentView,
     EquipmentCreate, EquipmentStatusUpdate, EquipmentView, SampleCreate,
-    SampleEventCreate, SampleEventView, SampleReceiptInspectionCreate, SampleReceiptInspectionView, SampleCustodyTransferCreate, SampleCustodyTransferDecision, SampleCustodyTransferView, SampleCustodianView, SampleAliquotCreate, SampleAliquotView, SamplePreparationMethodView, SampleRetentionPlanCreate, SampleRetentionPlanView, SampleRetentionReleaseRequest, SampleRetentionReleaseApproval, SampleRetentionReleaseRejection, SampleDispositionCreate, SampleDispositionComplete, SampleDispositionView, SampleView, TaskCreate, TaskView,
+    SampleEventCreate, SampleEventView, SampleReceiptInspectionCreate, SampleReceiptInspectionView, SampleCustodyTransferCreate, SampleCustodyTransferDecision, SampleCustodyTransferView, SampleCustodianView, SampleAliquotCreate, SampleAliquotView, SamplePreparationMethodView, SampleRetentionPlanCreate, SampleRetentionPlanView, SampleRetentionReleaseRequest, SampleRetentionReleaseApproval, SampleRetentionReleaseRejection, SampleDispositionCreate, SampleDispositionComplete, SampleDispositionReject, SampleDispositionView, SampleView, TaskCreate, TaskView,
     TemplateCreate, TemplateView,
 )
 
@@ -485,6 +485,42 @@ async def create_sample_disposition(
         db, actor_user_id=actor.id, action="sample.disposition.request",
         entity_type="sample_disposition", entity_id=str(item.id),
         details={"sample_id": sample.id, "aliquot_id": item.aliquot_id, "action": item.action, "authorization_reference": item.customer_authorization_reference},
+    )
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.post("/samples/{sample_id}/dispositions/{disposition_id}/reject", response_model=SampleDispositionView)
+async def reject_sample_disposition(
+    sample_id: int,
+    disposition_id: int,
+    payload: SampleDispositionReject,
+    actor: Annotated[User, Depends(require_permission("samples.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    sample = await db.scalar(select(Sample).where(Sample.id == sample_id).with_for_update())
+    item = await db.scalar(select(SampleDisposition).where(SampleDisposition.id == disposition_id).with_for_update())
+    if sample is None or item is None or item.sample_id != sample_id:
+        raise HTTPException(404, "Sample disposition request not found")
+    if item.status != "requested":
+        raise HTTPException(409, "Only pending disposition requests can be rejected")
+    if item.requested_by == actor.id:
+        raise HTTPException(403, "The requester cannot reject their own disposition request")
+    item.status = "rejected"
+    item.rejected_by = actor.id
+    item.rejected_at = datetime.now(timezone.utc)
+    item.rejection_reason = payload.reason
+    db.add(SampleEvent(
+        sample_id=sample.id, event_type="sample_disposition_rejected",
+        location=sample.current_location,
+        notes=f"Disposition #{item.id} rejected for {'whole sample' if item.aliquot_id is None else f'aliquot id={item.aliquot_id}'}: {payload.reason}",
+        actor_user_id=actor.id,
+    ))
+    await write_audit(
+        db, actor_user_id=actor.id, action="sample.disposition.reject",
+        entity_type="sample_disposition", entity_id=str(item.id),
+        details={"sample_id": sample.id, "aliquot_id": item.aliquot_id, "requested_by": item.requested_by, "rejection_reason": payload.reason},
     )
     await db.commit()
     await db.refresh(item)
