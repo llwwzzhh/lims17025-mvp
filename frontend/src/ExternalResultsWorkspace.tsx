@@ -8,7 +8,7 @@ type Submission = {id:number;task_id:number;provider_id:number;report_number:str
 type Review = {id:number;submission_id:number;decision:string;review_notes:string;reviewed_by:number;reviewed_at:string};
 
 export default function ExternalResultsWorkspace({token,tasks,canSubmit,canReview,canManageDeadline}:{token:string;tasks:Task[];canSubmit:boolean;canReview:boolean;canManageDeadline:boolean}) {
-  const externalTasks=tasks.filter(x=>x.external_provider_id!==null);
+  const externalTasks=tasks.filter(x=>x.external_provider_id!=null);
   const [taskId,setTaskId]=useState('');
   const [rows,setRows]=useState<Submission[]>([]);
   const [reviews,setReviews]=useState<Record<number,Review[]>>({});
@@ -21,11 +21,17 @@ export default function ExternalResultsWorkspace({token,tasks,canSubmit,canRevie
   const [deadlineHistory,setDeadlineHistory]=useState<DeadlineEvent[]>([]);
   const [deadlineAlerts,setDeadlineAlerts]=useState<DeadlineAlert[]>([]);
   async function load() {
-    if(!taskId){setRows([]);setReviews({});return;}
-    const items=await api<Submission[]>(`/api/laboratory/tasks/${taskId}/external-results`,token);
-    setRows(items);
-    const entries=await Promise.all(items.map(async item=>[item.id,await api<Review[]>(`/api/laboratory/external-results/${item.id}/reviews`,token)] as const));
-    setReviews(Object.fromEntries(entries));
+    if(!taskId){setRows([]);setReviews({});setDeadlineHistory([]);}
+    else {
+      const items=await api<Submission[]>(`/api/laboratory/tasks/${taskId}/external-results`,token);
+      setRows(items);
+      const entries=await Promise.all(items.map(async item=>[item.id,await api<Review[]>(`/api/laboratory/external-results/${item.id}/reviews`,token)] as const));
+      setReviews(Object.fromEntries(entries));
+      const history=await api<DeadlineEvent[]>(`/api/laboratory/tasks/${taskId}/external-deadline-history`,token);
+      setDeadlineHistory(history);
+    }
+    const alerts=await api<DeadlineAlert[]>('/api/laboratory/external-task-delivery-alerts',token);
+    setDeadlineAlerts(alerts);
   }
   useEffect(()=>{if(!taskId&&externalTasks.length)setTaskId(String(externalTasks[0].id));},[externalTasks.length]);
   useEffect(()=>{let live=true;if(taskId)api<Submission[]>(`/api/laboratory/tasks/${taskId}/external-results`,token).then(async items=>{if(!live)return;setRows(items);const entries=await Promise.all(items.map(async item=>[item.id,await api<Review[]>(`/api/laboratory/external-results/${item.id}/reviews`,token)] as const));if(live)setReviews(Object.fromEntries(entries));}).catch(e=>{if(live)setError(e instanceof Error?e.message:'委外报告加载失败');});return()=>{live=false;};},[token,taskId]);
