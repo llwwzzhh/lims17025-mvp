@@ -11,6 +11,7 @@ from app.core.audit import write_audit
 from app.core.security import current_user, require_permission
 from app.db import get_db
 from app.models.core import Contract, ControlledDocument, Customer, DocumentVersion, Equipment, Sample, SampleEvent, SampleReceiptInspection, SampleCustodyTransfer, SampleAliquot, SampleRetentionPlan, SampleDisposition, TestTask, TestTemplate
+from app.models.laboratory_reliability import LaboratoryReliabilityStudy
 from app.models.identity import User
 from app.models.environmental_conditions import EnvironmentalConditionLimit, EnvironmentalConditionReading
 from app.api.personnel import require_current_authorization
@@ -272,6 +273,15 @@ async def list_sample_receipt_inspections(
 
 
 
+def _validate_no_open_reliability_studies(statuses: list[str]) -> None:
+    open_statuses = {"planned", "in_progress", "paused"}
+    if any(status in open_statuses for status in statuses):
+        raise HTTPException(
+            409,
+            "The sample is linked to a reliability study that is not completed; return or destruction is blocked",
+        )
+
+
 async def _ensure_no_open_sample_tasks(db: AsyncSession, sample_id: int) -> None:
     open_task = await db.scalar(select(TestTask.id).where(
         TestTask.sample_id == sample_id,
@@ -279,6 +289,10 @@ async def _ensure_no_open_sample_tasks(db: AsyncSession, sample_id: int) -> None
     ).limit(1))
     if open_task is not None:
         raise HTTPException(409, "The sample has an open test task and cannot be returned or destroyed")
+    reliability_statuses = list((await db.scalars(select(LaboratoryReliabilityStudy.status).where(
+        LaboratoryReliabilityStudy.sample_id == sample_id,
+    ))).all())
+    _validate_no_open_reliability_studies(reliability_statuses)
 
 
 def _validate_sample_disposition_approval(*, status: str, requested_by: int, actor_id: int) -> None:
