@@ -424,7 +424,7 @@ async def _validate_study_context(db: AsyncSession, study: LaboratoryReliability
     if sample.receipt_status != "accepted" or sample.status not in {"accepted_for_testing", "in_testing"}:
         raise HTTPException(409, "客户样品必须已完成独立验收且允许检测")
     await _ensure_no_pending_sample_custody_transfer(db, sample.id)
-    await _ensure_no_open_sample_disposition(db, sample.id, payload.aliquot_id)
+    await _ensure_no_open_sample_disposition(db, sample.id, study.aliquot_id)
     whole_sample_retention = await db.scalar(select(SampleRetentionPlan.id).where(
         SampleRetentionPlan.sample_id == sample.id,
         SampleRetentionPlan.aliquot_id.is_(None),
@@ -582,6 +582,7 @@ async def create_laboratory_reliability_study(
     if sample.receipt_status != "accepted" or sample.status not in {"accepted_for_testing", "in_testing"}:
         raise HTTPException(409, "只有已独立验收的客户样品可以建立可靠性试验")
     await _ensure_no_pending_sample_custody_transfer(db, sample.id)
+    await _ensure_no_open_sample_disposition(db, sample.id, payload.aliquot_id)
     whole_sample_retention = await db.scalar(select(SampleRetentionPlan.id).where(
         SampleRetentionPlan.sample_id == sample.id,
         SampleRetentionPlan.aliquot_id.is_(None),
