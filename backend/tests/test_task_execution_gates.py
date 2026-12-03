@@ -6,6 +6,7 @@ from app.api.core import (
     _validate_task_assignee,
     _validate_task_method_revision,
     _validate_no_pending_custody_transfer,
+    _validate_no_whole_sample_lifecycle_reservation,
 )
 from app.models.core import TestTemplate as _TestTemplate
 
@@ -78,3 +79,14 @@ def test_pending_sample_handover_blocks_task_execution():
     with pytest.raises(HTTPException) as exc:
         _validate_no_pending_custody_transfer(True)
     assert exc.value.status_code == 409
+
+
+def test_whole_sample_retention_or_disposition_blocks_task_lifecycle():
+    _validate_no_whole_sample_lifecycle_reservation(has_retention=False, has_disposition=False)
+    for kwargs in (
+        {"has_retention": True, "has_disposition": False},
+        {"has_retention": False, "has_disposition": True},
+    ):
+        with pytest.raises(HTTPException) as exc:
+            _validate_no_whole_sample_lifecycle_reservation(**kwargs)
+        assert exc.value.status_code == 409
