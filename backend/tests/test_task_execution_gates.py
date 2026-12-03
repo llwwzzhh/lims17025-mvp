@@ -25,8 +25,8 @@ def test_task_start_rejects_missing_or_stale_method_revision(task_version, templ
 
 
 def test_environmental_gate_is_opt_in_and_parses_explicit_template_scope():
-    assert _task_environmental_requirements(_TestTemplate(parameters={})) is None
-    template = TestTemplate(parameters={
+    assert _task_environmental_requirements(__TestTemplate(parameters={})) is None
+    template = _TestTemplate(parameters={
         "environmental_requirements": {
             "location": "Reliability lab",
             "parameters": ["temperature", "humidity"],
@@ -51,7 +51,7 @@ def test_environmental_gate_is_opt_in_and_parses_explicit_template_scope():
     ],
 )
 def test_environmental_gate_rejects_invalid_template_configuration(config):
-    template = TestTemplate(parameters={"environmental_requirements": config})
+    template = _TestTemplate(parameters={"environmental_requirements": config})
     with pytest.raises(HTTPException) as exc:
         _task_environmental_requirements(template)
     assert exc.value.status_code == 409
