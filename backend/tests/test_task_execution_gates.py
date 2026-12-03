@@ -1,0 +1,57 @@
+import pytest
+from fastapi import HTTPException
+
+from app.api.core import _task_environmental_requirements, _validate_task_method_revision
+from app.models.core import TestTemplate
+
+
+def test_task_method_revision_must_match_current_controlled_revision():
+    assert _validate_task_method_revision(None, "REV-03", "REV-03") == "REV-03"
+    assert _validate_task_method_revision("REV-03", "REV-03", "REV-03") == "REV-03"
+
+
+@pytest.mark.parametrize(
+    "task_version,template_version,current_version",
+    [
+        (None, None, "REV-03"),
+        (None, "REV-02", "REV-03"),
+        ("REV-02", "REV-03", "REV-03"),
+    ],
+)
+def test_task_start_rejects_missing_or_stale_method_revision(task_version, template_version, current_version):
+    with pytest.raises(HTTPException) as exc:
+        _validate_task_method_revision(task_version, template_version, current_version)
+    assert exc.value.status_code == 409
+
+
+def test_environmental_gate_is_opt_in_and_parses_explicit_template_scope():
+    assert _task_environmental_requirements(TestTemplate(parameters={})) is None
+    template = TestTemplate(parameters={
+        "environmental_requirements": {
+            "location": "Reliability lab",
+            "parameters": ["temperature", "humidity"],
+            "max_reading_age_minutes": 45,
+        }
+    })
+    assert _task_environmental_requirements(template) == (
+        "Reliability lab", ["temperature", "humidity"], 45
+    )
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        "Reliability lab",
+        {"location": "", "parameters": ["temperature"]},
+        {"location": "Reliability lab", "parameters": []},
+        {"location": "Reliability lab", "parameters": ["temperature", "temperature"]},
+        {"location": "Reliability lab", "parameters": ["temperature"], "max_reading_age_minutes": 0},
+        {"location": "Reliability lab", "parameters": ["temperature"], "max_reading_age_minutes": 1441},
+        {"location": "Reliability lab", "parameters": ["temperature"], "max_reading_age_minutes": True},
+    ],
+)
+def test_environmental_gate_rejects_invalid_template_configuration(config):
+    template = TestTemplate(parameters={"environmental_requirements": config})
+    with pytest.raises(HTTPException) as exc:
+        _task_environmental_requirements(template)
+    assert exc.value.status_code == 409
