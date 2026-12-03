@@ -6,6 +6,7 @@ from io import BytesIO
 import json
 import math
 from typing import Annotated, Any
+from types import SimpleNamespace
 from xml.sax.saxutils import escape
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -863,6 +864,9 @@ async def approve_report(
         raise HTTPException(404, "Optocoupler laboratory report not found")
     check_approval(status=item.status, created_by=item.created_by, technical_reviewer_id=item.technical_reviewed_by, actor_id=actor.id)
     _verify_report_snapshot(item)
+    assessment = (item.content or {}).get("technical_scope_assessment") or {}
+    if any(row.get("reassessment_required") for row in assessment.get("observations", [])):
+        raise HTTPException(409, "A corrected observation requires a fresh internal technical-scope assessment before report approval")
     item.status = "approved"
     item.approved_by = actor.id
     item.approved_at = datetime.now(timezone.utc)
@@ -875,6 +879,77 @@ async def approve_report(
         predecessor.status = "superseded"
         await write_audit(db, actor_user_id=actor.id, action="laboratory.optocoupler_report.supersede", entity_type="laboratory_optocoupler_report", entity_id=str(predecessor.id), details={"superseded_by_report_id": item.id, "report_code": predecessor.report_code, "version": predecessor.version})
     await write_audit(db, actor_user_id=actor.id, action="laboratory.optocoupler_report.approve", entity_type="laboratory_optocoupler_report", entity_id=str(item.id), details={"report_code": item.report_code, "version": item.version, "supersedes_report_id": item.supersedes_report_id})
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.post("/{report_id}/reassess-technical-scope")
+async def reassess_report_technical_scope(
+    report_id: int,
+    actor: Annotated[User, Depends(require_permission("reports.create"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    """Reassess corrected observations against the currently approved internal scope."""
+    item = await _locked_report_or_404(db, report_id)
+    if item.status != "draft" or item.supersedes_report_id is None:
+        raise HTTPException(409, "Only a draft revision can receive a fresh technical-scope assessment")
+    _verify_report_snapshot(item)
+    content = json.loads(json.dumps(item.content or {}, ensure_ascii=False))
+    assessment = content.get("technical_scope_assessment")
+    if not isinstance(assessment, dict):
+        raise HTTPException(409, "This report has no technical-scope assessment to reassess")
+    pending = [row for row in assessment.get("observations", []) if row.get("reassessment_required")]
+    if not pending:
+        raise HTTPException(409, "No corrected observation is awaiting reassessment")
+    product = await db.get(ICProduct, item.product_id)
+    if product is None:
+        raise HTTPException(409, "The report product is unavailable for scope reassessment")
+    scopes = list((await db.scalars(select(LaboratoryTechnicalScope).where(
+        LaboratoryTechnicalScope.status == "active"
+    ).with_for_update())).all())
+    for row in pending:
+        observation = next((entry for entry in content.get("observations", [])
+                            if entry.get("record_id") == row.get("record_id")), None)
+        if observation is None:
+            raise HTTPException(409, "A corrected observation is missing from the report snapshot")
+        record = SimpleNamespace(
+            test_stage=observation.get("test_stage", row.get("test_stage", "other")),
+            parameter_code=observation.get("parameter_code"),
+            method_document_id=observation.get("method_document_id"),
+            method_version=observation.get("method_version"),
+            unit=observation.get("unit"),
+            measured_value=observation.get("measured_value"),
+        )
+        matches = [scope for scope in scopes if _technical_scope_covers_observation(
+            scope=scope, product_family=product.device_family, test_stage=record.test_stage,
+            parameter_code=record.parameter_code, method_document_id=record.method_document_id,
+            method_version=record.method_version, unit=record.unit, measured_value=record.measured_value,
+        )]
+        row["covered"] = bool(matches)
+        row["matched_scopes"] = [{
+            "scope_id": scope.id, "scope_code": scope.scope_code, "revision": scope.revision,
+            "test_item": scope.test_item, "facility": scope.facility,
+            "measurement_uncertainty": scope.measurement_uncertainty,
+            "decision_rule": scope.decision_rule,
+        } for scope in matches]
+        row["reassessment_required"] = False
+        row["reassessed_at"] = datetime.now(timezone.utc).isoformat()
+        row["reassessed_by"] = actor.id
+    rows = assessment.get("observations", [])
+    assessment["covered_record_count"] = sum(1 for row in rows if row.get("covered"))
+    assessment["uncovered_record_count"] = len(rows) - assessment["covered_record_count"]
+    assessment["assessment_status"] = "reassessed"
+    assessment["reassessment_note"] = "Corrected observations were rechecked against active internal scopes at reassessment time."
+    assessment["accreditation_claim"] = False
+    _seal_report_content(content)
+    item.content = content
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.optocoupler_report.scope_reassess",
+        entity_type="laboratory_optocoupler_report", entity_id=str(item.id),
+        details={"report_code": item.report_code, "version": item.version,
+                 "reassessed_record_ids": [row.get("record_id") for row in pending],
+                 "covered_record_count": assessment["covered_record_count"],
+                 "uncovered_record_count": assessment["uncovered_record_count"]})
     await db.commit()
     await db.refresh(item)
     return item
