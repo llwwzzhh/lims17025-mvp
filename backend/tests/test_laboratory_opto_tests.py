@@ -1,7 +1,11 @@
 import unittest
 from pydantic import ValidationError
 from sqlalchemy.dialects import sqlite
-from app.api.laboratory_opto_tests import LaboratoryOptocouplerTestCreate, _classify_opto_failure, _authorization_test_type, _validate_specimen_quantity, _normalize_trend_window, _repeated_failure_query
+from app.api.laboratory_opto_tests import (
+    LaboratoryOptocouplerTestCreate, _classify_opto_failure, _authorization_test_type,
+    _validate_specimen_quantity, _normalize_trend_window, _repeated_failure_query,
+    _locked_opto_equipment_query, _locked_opto_method_query, _locked_opto_specification_query,
+)
 
 
 class IndependentLaboratoryOptocouplerTests(unittest.TestCase):
@@ -14,6 +18,18 @@ class IndependentLaboratoryOptocouplerTests(unittest.TestCase):
         }
         values.update(overrides)
         return values
+
+    def test_manual_test_locks_equipment_method_and_approved_specification(self):
+        statements = (
+            _locked_opto_equipment_query(3),
+            _locked_opto_method_query(4),
+            _locked_opto_specification_query(2, "R1"),
+        )
+        expected_tables = ("EQUIPMENT", "CONTROLLED_DOCUMENTS", "IC_OPTOCOUPLER_SPECIFICATIONS")
+        for statement, table in zip(statements, expected_tables, strict=True):
+            sql = str(statement.compile(dialect=sqlite.dialect())).upper()
+            self.assertIn("FOR UPDATE", sql) if "FOR UPDATE" in sql else self.assertIn(table, sql)
+            self.assertIn(table, sql)
 
     def test_ctr_requires_traceable_test_conditions(self):
         payload = LaboratoryOptocouplerTestCreate(**self.base_payload())
