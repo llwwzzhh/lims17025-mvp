@@ -272,8 +272,8 @@ class SampleRetentionPlan(Base):
             "sample_id",
             func.coalesce(column("aliquot_id"), 0),
             unique=True,
-            sqlite_where=text("status = 'active'"),
-            postgresql_where=text("status = 'active'"),
+            sqlite_where=text("status IN ('active', 'release_requested')"),
+            postgresql_where=text("status IN ('active', 'release_requested')"),
         ),
         Index(
             "uq_sample_retention_plan_draft_target",
@@ -517,6 +517,14 @@ def _guard_sample_retention_plan_update(mapper, connection, target):
         transition_fields={
             ("draft", "active"): {"status", "approved_by", "approved_at"},
             ("active", "superseded"): {"status"},
+            ("active", "release_requested"): {
+                "status", "release_requested_by", "release_requested_at",
+                "release_request_reason", "release_request_evidence",
+            },
+            ("release_requested", "released"): {
+                "status", "released_by", "released_at", "release_approval_evidence",
+            },
+            ("release_requested", "active"): {"status"},
         },
         label="SampleRetentionPlan",
     )
