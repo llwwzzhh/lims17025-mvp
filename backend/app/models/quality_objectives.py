@@ -30,6 +30,15 @@ class QualityObjective(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+
+def _block_quality_objective_measurement_mutation(mapper, connection, target):
+    raise ValueError("QualityObjectiveMeasurement is append-only; record a new controlled measurement")
+
+
+def _block_quality_objective_measurement_delete(mapper, connection, target):
+    raise ValueError("QualityObjectiveMeasurement is append-only and cannot be deleted")
+
+
 class QualityObjectiveMeasurement(Base):
     __tablename__ = "quality_objective_measurements"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -43,3 +52,8 @@ class QualityObjectiveMeasurement(Base):
     recorded_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     snapshot: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+
+from sqlalchemy import event
+
+event.listen(QualityObjectiveMeasurement, "before_update", _block_quality_objective_measurement_mutation)
+event.listen(QualityObjectiveMeasurement, "before_delete", _block_quality_objective_measurement_delete)
