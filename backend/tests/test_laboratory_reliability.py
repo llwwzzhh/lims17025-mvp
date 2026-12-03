@@ -35,6 +35,7 @@ from app.api.laboratory_reliability import (
     _locked_reliability_report_query,
     _locked_reliability_report_series_query,
     _validate_no_pending_sample_custody_transfer,
+    _validate_no_open_ordinary_test_tasks,
     _ensure_no_open_sample_disposition,
 )
 
@@ -578,3 +579,16 @@ class ReliabilityDispositionGateTests(unittest.IsolatedAsyncioTestCase):
                 return None
 
         await _ensure_no_open_sample_disposition(FakeDB(), 1, 7)
+
+
+class OrdinaryTaskReliabilityGateTests(unittest.TestCase):
+    def test_open_ordinary_test_tasks_block_reliability_studies(self):
+        _validate_no_open_ordinary_test_tasks(0)
+        with self.assertRaises(HTTPException) as context:
+            _validate_no_open_ordinary_test_tasks(1)
+        self.assertEqual(context.exception.status_code, 409)
+
+    def test_invalid_ordinary_task_count_is_rejected(self):
+        with self.assertRaises(HTTPException) as context:
+            _validate_no_open_ordinary_test_tasks(-1)
+        self.assertEqual(context.exception.status_code, 409)
