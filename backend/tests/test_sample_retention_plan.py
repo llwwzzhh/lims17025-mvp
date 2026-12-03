@@ -84,20 +84,14 @@ class SampleRetentionDatabaseConstraintTests(unittest.TestCase):
             item.name: item
             for item in SampleRetentionPlan.__table__.indexes
         }
-        for name, status in (
-            ("uq_sample_retention_plan_active_target", "active"),
-            ("uq_sample_retention_plan_draft_target", "draft"),
+        for name, predicate in (
+            ("uq_sample_retention_plan_active_target", "status IN ('active', 'release_requested')"),
+            ("uq_sample_retention_plan_draft_target", "status = 'draft'"),
         ):
             index = indexes[name]
             self.assertTrue(index.unique)
-            self.assertEqual(
-                str(index.dialect_options["sqlite"]["where"]),
-                f"status = '{status}'",
-            )
-            self.assertEqual(
-                str(index.dialect_options["postgresql"]["where"]),
-                f"status = '{status}'",
-            )
+            self.assertEqual(str(index.dialect_options["sqlite"]["where"]), predicate)
+            self.assertEqual(str(index.dialect_options["postgresql"]["where"]), predicate)
 
 
 if __name__ == "__main__":
