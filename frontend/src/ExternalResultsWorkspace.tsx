@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from './api';
 
-type Task = {id:number;task_code:string;external_provider_id:number|null;status:string};
+type Task = {id:number;task_code:string;external_provider_id?:number|null;status:string};
 type Submission = {id:number;task_id:number;provider_id:number;report_number:string;report_date:string;archive_reference:string;file_name:string;file_sha256:string;result_summary:string;received_by:number;received_at:string};
 type Review = {id:number;submission_id:number;decision:string;review_notes:string;reviewed_by:number;reviewed_at:string};
 
