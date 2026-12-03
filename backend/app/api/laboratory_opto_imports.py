@@ -20,7 +20,7 @@ from openpyxl import load_workbook
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.laboratory_opto_tests import LaboratoryOptocouplerTestCreate, _classify_opto_failure
+from app.api.laboratory_opto_tests import LaboratoryOptocouplerTestCreate, _authorization_test_type, _classify_opto_failure
 from app.api.personnel import require_current_authorization
 from app.core.audit import write_audit
 from app.core.security import require_permission
@@ -67,6 +67,14 @@ def _locked_import_specification_query(product_id: int, revision: str):
         ICOptocouplerSpecification.product_id == product_id,
         ICOptocouplerSpecification.specification_revision == revision,
     ).with_for_update()
+
+
+def _required_import_authorization_types(rows: list[dict[str, Any]]) -> list[str]:
+    """Resolve every imported parameter to its laboratory competence scope."""
+    return sorted({
+        _authorization_test_type(str(row.get("parameter_code") or ""))
+        for row in rows
+    })
 
 MAX_FILE_SIZE = 20 * 1024 * 1024
 MAX_ROWS = 5000
@@ -396,7 +404,10 @@ async def _validate_batch_context(db: AsyncSession, batch: LaboratoryOptocoupler
     method = await db.scalar(_locked_import_method_query(batch.method_document_id))
     if method is None or method.status != "active" or method.current_version != batch.method_version:
         raise HTTPException(409, "检测方法必须为有效受控文件且版本完全匹配")
-    await require_current_authorization(db, user_id=actor.id, test_type="electrical", method_code=method.document_code)
+    for test_type in _required_import_authorization_types(batch.parsed_rows):
+        await require_current_authorization(
+            db, user_id=actor.id, test_type=test_type, method_code=method.document_code
+        )
     equipment = await db.scalar(_locked_import_equipment_query(batch.equipment_id))
     now = datetime.now(timezone.utc)
     due = equipment.calibration_due_at if equipment else None
