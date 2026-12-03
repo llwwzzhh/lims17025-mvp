@@ -6,6 +6,7 @@ from app.api.laboratory_external_providers import (
     _validate_provider_approval,
     _validate_provider_evaluation,
     ExternalProviderCreate,
+    _provider_evaluation_alert,
 )
 from app.models.laboratory_external_providers import LaboratoryExternalProviderEvaluation, _block_provider_evaluation_mutation
 
@@ -62,6 +63,14 @@ class ExternalProviderControlTests(unittest.TestCase):
             next_review_date=None,
             evaluation_date=datetime.now(timezone.utc),
         )
+
+    def test_provider_evaluation_alert_classification(self):
+        today = date(2026, 12, 4)
+        self.assertEqual(_provider_evaluation_alert(status="approved", next_review_date=date(2026, 12, 3), today=today, days_ahead=30), "overdue")
+        self.assertEqual(_provider_evaluation_alert(status="approved", next_review_date=date(2026, 12, 20), today=today, days_ahead=30), "due_soon")
+        self.assertIsNone(_provider_evaluation_alert(status="approved", next_review_date=date(2027, 2, 1), today=today, days_ahead=30))
+        self.assertEqual(_provider_evaluation_alert(status="approved", next_review_date=None, today=today, days_ahead=30), "no_review_date")
+        self.assertIsNone(_provider_evaluation_alert(status="pending", next_review_date=None, today=today, days_ahead=30))
 
     def test_provider_evaluation_is_append_only(self):
         item = LaboratoryExternalProviderEvaluation(
