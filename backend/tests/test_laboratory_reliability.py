@@ -239,6 +239,28 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
         ]
         _validate_reliability_completion_observations(observations, 2, [0, 168])
 
+    def test_reliability_completion_rejects_invalid_plan_and_observation_values(self):
+        valid = [SimpleNamespace(unit_identifier="U001", observation_time_hours=0, result="pass")]
+        for quantity, plan in ((0, [0]), (1, []), (1, [0, 0]), (1, [168, 0]), (1, [float("nan")])):
+            with self.subTest(quantity=quantity, plan=plan):
+                with self.assertRaises(HTTPException) as ctx:
+                    _validate_reliability_completion_observations(valid, quantity, plan)
+                self.assertEqual(ctx.exception.status_code, 409)
+
+        for changes in (
+            {"unit_identifier": " "},
+            {"observation_time_hours": float("inf")},
+            {"observation_time_hours": float("nan")},
+            {"result": "pending"},
+        ):
+            row = SimpleNamespace(unit_identifier="U001", observation_time_hours=0, result="pass")
+            for key, value in changes.items():
+                setattr(row, key, value)
+            with self.subTest(changes=changes):
+                with self.assertRaises(HTTPException) as ctx:
+                    _validate_reliability_completion_observations([row], 1, [0])
+                self.assertEqual(ctx.exception.status_code, 409)
+
     def test_reliability_report_snapshot_checks_counts_ids_and_source_traceability(self):
         content = {
             "study": {"id": 7},
