@@ -1,0 +1,65 @@
+import { useEffect, useState } from 'react';
+import { api } from './api';
+
+type Provider = {
+  id:number; provider_code:string; provider_name:string; service_category:string;
+  supplied_scope:string; risk_level:string; evaluation_criteria:string; status:string;
+  created_by:number; approved_by:number|null; approved_at:string|null;
+  suspended_by:number|null; suspended_at:string|null; suspension_reason:string|null; created_at:string;
+};
+type Evaluation = {
+  id:number; provider_id:number; result:string; evaluation_date:string; next_review_date:string|null;
+  criteria_summary:string; evidence_reference:string|null; evaluated_by:number; created_at:string;
+};
+
+export default function ExternalProvidersWorkspace({token,canManage,canApprove,canEvaluate}:{token:string;canManage:boolean;canApprove:boolean;canEvaluate:boolean}) {
+  const [providers,setProviders]=useState<Provider[]>([]);
+  const [selected,setSelected]=useState('');
+  const [evaluations,setEvaluations]=useState<Evaluation[]>([]);
+  const [error,setError]=useState('');
+  const [busy,setBusy]=useState(false);
+  const [form,setForm]=useState({provider_code:'',provider_name:'',service_category:'校准服务',supplied_scope:'',risk_level:'medium',evaluation_criteria:'资质能力、溯源性、服务质量、交付时效及异常响应'});
+  const [evaluation,setEvaluation]=useState({result:'acceptable',evaluation_date:new Date().toISOString().slice(0,16),next_review_date:'',criteria_summary:'',evidence_reference:''});
+  const [suspensionReason,setSuspensionReason]=useState('');
+  async function load() {
+    const rows=await api<Provider[]>('/api/laboratory/external-providers',token);
+    setProviders(rows);
+    if(selected && !rows.some(x=>String(x.id)===selected)) setSelected('');
+    if(!selected && rows.length) setSelected(String(rows[0].id));
+  }
+  useEffect(()=>{let live=true;api<Provider[]>('/api/laboratory/external-providers',token).then(rows=>{if(live){setProviders(rows);if(rows.length)setSelected(String(rows[0].id));}}).catch(e=>{if(live)setError(e instanceof Error?e.message:'外部服务商加载失败');});return()=>{live=false;};},[token]);
+  useEffect(()=>{if(!selected){setEvaluations([]);return;}let live=true;api<Evaluation[]>(`/api/laboratory/external-providers/${selected}/evaluations`,token).then(rows=>{if(live)setEvaluations(rows);}).catch(e=>{if(live)setError(e instanceof Error?e.message:'评价记录加载失败');});return()=>{live=false;};},[token,selected]);
+  async function run(fn:()=>Promise<unknown>,message:string){setBusy(true);setError('');try{await fn();await load();if(selected)setEvaluations(await api<Evaluation[]>(`/api/laboratory/external-providers/${selected}/evaluations`,token));setError(message);}catch(e){setError(e instanceof Error?e.message:'操作失败');}finally{setBusy(false);}}
+  const current=providers.find(x=>String(x.id)===selected);
+  return <div className="dashboard-grid">
+    <article className="panel wide">
+      <div className="panel-head"><div><h2>外部提供方控制</h2><p>管理外部校准、委外检测及其他影响检测结果的服务商；批准前必须完成评价，评价历史保留。</p></div><button className="secondary" onClick={()=>void load()}>刷新</button></div>
+      {error&&<p role="status" className="error-banner">{error}</p>}
+      {canManage&&<form className="form-grid" onSubmit={e=>{e.preventDefault();void run(()=>api<Provider>('/api/laboratory/external-providers',token,{method:'POST',body:JSON.stringify(form)}),'外部服务商已登记，当前状态为待评价/待批准。');}}>
+        <label>服务商编号<input required value={form.provider_code} onChange={e=>setForm({...form,provider_code:e.target.value})}/></label>
+        <label>服务商名称<input required value={form.provider_name} onChange={e=>setForm({...form,provider_name:e.target.value})}/></label>
+        <label>服务类别<input required value={form.service_category} onChange={e=>setForm({...form,service_category:e.target.value})}/></label>
+        <label>风险等级<select value={form.risk_level} onChange={e=>setForm({...form,risk_level:e.target.value})}><option value="low">低</option><option value="medium">中</option><option value="high">高</option></select></label>
+        <label className="wide">提供服务范围<textarea required minLength={5} rows={2} value={form.supplied_scope} onChange={e=>setForm({...form,supplied_scope:e.target.value})}/></label>
+        <label className="wide">评价准则<textarea required minLength={5} rows={2} value={form.evaluation_criteria} onChange={e=>setForm({...form,evaluation_criteria:e.target.value})}/></label>
+        <button className="primary" disabled={busy}>登记外部服务商</button>
+      </form>}
+      <table><thead><tr>{['编号','名称','类别','风险','状态','批准人','创建时间'].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{providers.map(x=><tr key={x.id} onClick={()=>setSelected(String(x.id))} aria-selected={selected===String(x.id)}><td>{x.provider_code}</td><td>{x.provider_name}</td><td>{x.service_category}</td><td>{x.risk_level}</td><td>{x.status==='approved'?'已批准':x.status==='suspended'?'已暂停':'待批准'}</td><td>{x.approved_by??'—'}</td><td>{new Date(x.created_at).toLocaleDateString()}</td></tr>)}</tbody></table>
+    </article>
+    {current&&<article className="panel wide">
+      <div className="panel-head"><div><h2>{current.provider_name} · {current.provider_code}</h2><p>服务范围：{current.supplied_scope}</p><p>评价准则：{current.evaluation_criteria}</p></div><span className="status-pill">{current.status}</span></div>
+      {canEvaluate&&<form className="form-grid" onSubmit={e=>{e.preventDefault();void run(()=>api<Evaluation>(`/api/laboratory/external-providers/${current.id}/evaluations`,token,{method:'POST',body:JSON.stringify({...evaluation,evaluation_date:new Date(evaluation.evaluation_date).toISOString(),next_review_date:evaluation.next_review_date||null})}),'评价已追加保存。');}}>
+        <label>评价结论<select value={evaluation.result} onChange={e=>setEvaluation({...evaluation,result:e.target.value})}><option value="acceptable">合格</option><option value="conditional">有条件接受</option><option value="unacceptable">不合格</option></select></label>
+        <label>评价时间<input required type="datetime-local" value={evaluation.evaluation_date} onChange={e=>setEvaluation({...evaluation,evaluation_date:e.target.value})}/></label>
+        <label>下次评价日期<input type="date" value={evaluation.next_review_date} onChange={e=>setEvaluation({...evaluation,next_review_date:e.target.value})}/></label>
+        <label>证据引用<input value={evaluation.evidence_reference} onChange={e=>setEvaluation({...evaluation,evidence_reference:e.target.value})} placeholder="证书编号、报告编号或文件路径"/></label>
+        <label className="wide">评价摘要<textarea required minLength={5} rows={3} value={evaluation.criteria_summary} onChange={e=>setEvaluation({...evaluation,criteria_summary:e.target.value})}/></label>
+        <button className="primary" disabled={busy}>追加评价记录</button>
+      </form>}
+      {canApprove&&(current.status==='pending'||current.status==='suspended')&&<button className="primary" disabled={busy} onClick={()=>void run(()=>api<Provider>(`/api/laboratory/external-providers/${current.id}/approve`,token,{method:'POST'}),current.status==='suspended'?'服务商已根据暂停后的新合格评价恢复批准。':'服务商已批准。')}>{current.status==='suspended'?'重新评价后恢复资格':'批准服务商'}</button>}
+      {canManage&&current.status!=='suspended'&&<div className="form-grid"><label className="wide">暂停原因<textarea required minLength={5} rows={2} value={suspensionReason} onChange={e=>setSuspensionReason(e.target.value)}/></label><button className="secondary" disabled={busy||suspensionReason.trim().length<5} onClick={()=>void run(()=>api<Provider>(`/api/laboratory/external-providers/${current.id}/suspend`,token,{method:'POST',body:JSON.stringify({reason:suspensionReason})}),'服务商已暂停使用。')}>暂停服务商</button></div>}
+      <h3>评价历史（只追加，不覆盖）</h3>
+      <table><thead><tr>{['评价时间','结论','评价摘要','证据引用','下次评价','评价人'].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{evaluations.map(x=><tr key={x.id}><td>{new Date(x.evaluation_date).toLocaleString()}</td><td>{x.result}</td><td>{x.criteria_summary}</td><td>{x.evidence_reference??'—'}</td><td>{x.next_review_date??'—'}</td><td>{x.evaluated_by}</td></tr>)}</tbody></table>
+    </article>}
+  </div>;
+}
