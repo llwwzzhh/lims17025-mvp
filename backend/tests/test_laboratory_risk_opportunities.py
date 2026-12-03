@@ -44,3 +44,17 @@ def test_risk_opportunity_event_is_append_only():
         _block_risk_opportunity_event_mutation(None, None, event)
     with pytest.raises(ValueError, match="append-only"):
         _block_risk_opportunity_event_delete(None, None, event)
+
+
+def test_overdue_risk_opportunity_query_excludes_closed_records_and_orders_by_due_date():
+    from datetime import datetime, timezone
+    from sqlalchemy.dialects import postgresql
+    from app.api.laboratory_risk import _overdue_risk_opportunities_query
+
+    sql = str(_overdue_risk_opportunities_query(
+        datetime(2026, 12, 3, tzinfo=timezone.utc)
+    ).compile(dialect=postgresql.dialect())).lower()
+    assert "laboratory_risk_opportunities.status in" in sql
+    assert "laboratory_risk_opportunities.due_at is not null" in sql
+    assert "laboratory_risk_opportunities.due_at <" in sql
+    assert "order by laboratory_risk_opportunities.due_at asc" in sql
