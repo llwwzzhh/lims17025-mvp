@@ -1,5 +1,6 @@
 """Quality objective schema validation tests."""
 import unittest
+import pytest
 from datetime import datetime, timedelta, timezone
 from pydantic import ValidationError
 from app.schemas_quality_objectives import QualityObjectiveCreate, QualityObjectiveMeasurementCreate
