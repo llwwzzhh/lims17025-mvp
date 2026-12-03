@@ -4,6 +4,7 @@ import hashlib
 import hmac
 from io import BytesIO
 import json
+import math
 from typing import Annotated, Any
 from xml.sax.saxutils import escape
 
