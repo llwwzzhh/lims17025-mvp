@@ -187,8 +187,23 @@ class LaboratoryOptocouplerTestView(BaseModel):
     measured_at: datetime
 
 
+def _locked_opto_equipment_query(equipment_id: int):
+    return select(Equipment).where(Equipment.id == equipment_id).with_for_update()
+
+
+def _locked_opto_method_query(document_id: int):
+    return select(ControlledDocument).where(ControlledDocument.id == document_id).with_for_update()
+
+
+def _locked_opto_specification_query(product_id: int, revision: str):
+    return select(ICOptocouplerSpecification).where(
+        ICOptocouplerSpecification.product_id == product_id,
+        ICOptocouplerSpecification.specification_revision == revision,
+    ).with_for_update()
+
+
 async def _active_method(db: AsyncSession, document_id: int, version: str) -> ControlledDocument:
-    method = await db.get(ControlledDocument, document_id)
+    method = await db.scalar(_locked_opto_method_query(document_id))
     if method is None or method.status != "active" or method.current_version != version:
         raise HTTPException(409, "An active controlled method with the exact current version is required")
     return method
@@ -232,7 +247,7 @@ async def create_laboratory_optocoupler_test(
     method = await _active_method(db, payload.method_document_id, payload.method_version)
     authorization_test_type = _authorization_test_type(payload.parameter_code, payload.test_type)
     await require_current_authorization(db, user_id=actor.id, test_type=authorization_test_type, method_code=method.document_code)
-    equipment = await db.get(Equipment, payload.equipment_id)
+    equipment = await db.scalar(_locked_opto_equipment_query(payload.equipment_id))
     now = datetime.now(timezone.utc)
     due = equipment.calibration_due_at if equipment else None
     maintenance = equipment.maintenance_due_at if equipment else None
@@ -242,10 +257,7 @@ async def create_laboratory_optocoupler_test(
         maintenance = maintenance.replace(tzinfo=timezone.utc)
     if equipment is None or equipment.status != "available" or due is None or due < now or (maintenance and maintenance < now):
         raise HTTPException(409, "Equipment must be available, calibrated and within its maintenance interval")
-    spec = await db.scalar(select(ICOptocouplerSpecification).where(
-        ICOptocouplerSpecification.product_id == product.id,
-        ICOptocouplerSpecification.specification_revision == payload.specification_revision,
-    ))
+    spec = await db.scalar(_locked_opto_specification_query(product.id, payload.specification_revision))
     if spec is None or spec.status != "approved":
         raise HTTPException(409, "An approved product specification revision is required")
     _validate_specimen_quantity(sample.quantity, spec.required_sample_quantity)
