@@ -12,6 +12,9 @@ from app.api.equipment import (
     _calibration_impact_query,
     _locked_calibration_impact_query,
     _locked_calibration_impact_reports_query,
+    _locked_calibration_impact_assessment_query,
+    _locked_calibration_report_action_query,
+    _locked_calibration_retest_work_item_query,
     _reports_referencing_test_records,
     _validate_impact_assessment_review,
     _validate_calibration_impact_nc_link,
@@ -71,6 +74,17 @@ class EquipmentCalibrationImpactQueryTests(unittest.TestCase):
         self.assertIn("equipment_id = 7", sql)
         self.assertIn("measured_at <=", sql)
         self.assertNotIn("measured_at >=", sql)
+
+    def test_calibration_impact_workflow_rows_are_locked(self):
+        statements = [
+            (_locked_calibration_impact_assessment_query(8), "equipment_calibration_impact_assessments"),
+            (_locked_calibration_report_action_query(9), "equipment_calibration_impact_report_actions"),
+            (_locked_calibration_retest_work_item_query(10), "equipment_calibration_retest_work_items"),
+        ]
+        for statement, table_name in statements:
+            sql = str(statement.compile(dialect=postgresql.dialect())).lower()
+            self.assertIn("for update", sql)
+            self.assertIn(table_name, sql)
 
     def test_calibration_impact_freezes_test_observations_and_issued_reports(self):
         end = datetime(2026, 3, 1, tzinfo=timezone.utc)
