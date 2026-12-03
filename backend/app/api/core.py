@@ -1175,6 +1175,7 @@ async def create_task(payload: TaskCreate, actor: Annotated[User, Depends(requir
         raise HTTPException(422, "Sample and active test template are required")
     if sample.receipt_status != "accepted" or sample.status not in {"accepted_for_testing", "in_testing"}:
         raise HTTPException(409, "Sample must remain accepted and in laboratory custody before a test task can be created")
+    await _ensure_no_pending_custody_transfer(db, sample.id)
     if payload.equipment_id is not None:
         equipment = await db.scalar(_locked_equipment_query(payload.equipment_id))
         if equipment is None or equipment.status != "available":
@@ -1209,6 +1210,7 @@ async def start_task(task_id: int, actor: Annotated[User, Depends(require_permis
     sample = await db.scalar(_locked_sample_query(item.sample_id))
     if sample is None or sample.receipt_status != "accepted" or sample.status not in {"accepted_for_testing", "in_testing"}:
         raise HTTPException(409, "Sample must remain accepted and in laboratory custody before testing")
+    await _ensure_no_pending_custody_transfer(db, sample.id)
     template = await db.scalar(select(TestTemplate).where(TestTemplate.id == item.template_id).with_for_update())
     if template is None or not template.is_active:
         raise HTTPException(409, "Active test template is required")
