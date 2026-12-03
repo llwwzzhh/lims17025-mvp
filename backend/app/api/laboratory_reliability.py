@@ -315,7 +315,7 @@ def _validate_reliability_specimen_quantity(received_quantity: int, study_quanti
 def _validate_reliability_sample_allocation(
     received_quantity: int, reserved_quantity: int, requested_quantity: int
 ) -> None:
-    """Prevent concurrent/open reliability studies from reserving the same specimens."""
+    """Prevent overlapping reliability study reservations."""
     if received_quantity <= 0 or reserved_quantity < 0 or requested_quantity <= 0:
         raise HTTPException(409, "可靠性试验样品数量分配数据无效")
     remaining = received_quantity - reserved_quantity
