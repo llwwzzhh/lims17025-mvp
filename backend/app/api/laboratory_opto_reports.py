@@ -766,12 +766,11 @@ async def create_report_revision(
     measured_value = correction.corrected_values.get("measured_value")
     if isinstance(measured_value, bool) or not isinstance(measured_value, (int, float)) or not math.isfinite(measured_value):
         raise HTTPException(422, "Approved corrected measurement must be a finite number")
-    lower, upper = target.get("lower_limit"), target.get("upper_limit")
-    verdict = "pass"
-    if lower is not None and measured_value < lower:
-        verdict = "fail"
-    if upper is not None and measured_value > upper:
-        verdict = "fail"
+    verdict = calculate_corrected_verdict(
+        measured_value=measured_value,
+        lower_limit=target.get("lower_limit"),
+        upper_limit=target.get("upper_limit"),
+    )
     target["measured_value"] = measured_value
     target["verdict"] = verdict
     target["correction"] = {
@@ -818,6 +817,23 @@ async def create_report_revision(
     await db.refresh(item)
     return item
 
+
+
+def calculate_corrected_verdict(*, measured_value: float, lower_limit: float | None, upper_limit: float | None) -> str:
+    if isinstance(measured_value, bool) or not isinstance(measured_value, (int, float)) or not math.isfinite(measured_value):
+        raise HTTPException(422, "Corrected measurement must be a finite number")
+    if lower_limit is None and upper_limit is None:
+        raise HTTPException(409, "The report snapshot has no acceptance limits; corrected result cannot be judged")
+    for label, limit in (("lower", lower_limit), ("upper", upper_limit)):
+        if limit is not None and (isinstance(limit, bool) or not isinstance(limit, (int, float)) or not math.isfinite(limit)):
+            raise HTTPException(409, f"The report snapshot {label} acceptance limit is invalid")
+    if lower_limit is not None and upper_limit is not None and lower_limit > upper_limit:
+        raise HTTPException(409, "The report snapshot acceptance limit range is invalid")
+    if lower_limit is not None and measured_value < lower_limit:
+        return "fail"
+    if upper_limit is not None and measured_value > upper_limit:
+        return "fail"
+    return "pass"
 
 
 def check_replacement_delivery(*, report_status: str, supersedes_report_id: int | None,
