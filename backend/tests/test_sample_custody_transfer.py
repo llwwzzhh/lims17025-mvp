@@ -3,7 +3,11 @@ from pydantic import ValidationError
 
 from fastapi import HTTPException
 
-from app.api.core import _validate_no_pending_custody_transfer, _validate_custody_transfer_source
+from app.api.core import (
+    _validate_no_pending_custody_transfer,
+    _validate_custody_transfer_source,
+    _validate_no_open_reliability_studies,
+)
 from app.schemas_core import SampleCustodyTransferCreate, SampleCustodyTransferDecision
 
 
@@ -13,6 +17,14 @@ class SampleCustodyTransferSchemaTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as context:
             _validate_no_pending_custody_transfer(True)
         self.assertEqual(context.exception.status_code, 409)
+
+
+    def test_open_reliability_study_blocks_custody_transfer_workflow(self):
+        _validate_no_open_reliability_studies(["completed"])
+        for status in ("planned", "in_progress", "paused"):
+            with self.assertRaises(HTTPException) as context:
+                _validate_no_open_reliability_studies([status])
+            self.assertEqual(context.exception.status_code, 409)
 
     def test_first_transfer_can_establish_initial_location(self):
         _validate_custody_transfer_source(None, "Cabinet A")
