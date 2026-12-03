@@ -1960,19 +1960,26 @@ async def approve_reliability_report(
     actor: Annotated[User, Depends(require_permission("reports.approve"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    report = await db.scalar(select(LaboratoryReliabilityReport).where(
-        LaboratoryReliabilityReport.id == report_id
-    ).with_for_update())
+    candidate = await db.get(LaboratoryReliabilityReport, report_id)
+    if candidate is None:
+        raise HTTPException(404, "可靠性报告不存在")
+    # Lock the complete report series in one deterministic order. Revision creation,
+    # correction review and approval all use this lock to prevent stale-version races.
+    series = list((await db.scalars(
+        _locked_reliability_report_series_query(candidate.report_code)
+    )).all())
+    report = next((row for row in series if row.id == report_id), None)
     if report is None:
         raise HTTPException(404, "可靠性报告不存在")
+    if not series or series[-1].id != report.id:
+        raise HTTPException(409, "该报告已有更新版本，不得批准过期草稿")
     _validate_reliability_report_snapshot(report)
     if report.status != "technically_reviewed":
         raise HTTPException(409, "只有完成技术审核的报告才能批准")
     if actor.id in {report.created_by, report.technical_reviewed_by}:
         raise HTTPException(403, "报告编制人和技术审核人不得批准该报告")
-    predecessor = None
+    predecessor = next((row for row in series if row.id == report.supersedes_report_id), None) if report.supersedes_report_id is not None else None
     if report.supersedes_report_id is not None:
-        predecessor = await db.scalar(select(LaboratoryReliabilityReport).where(LaboratoryReliabilityReport.id == report.supersedes_report_id).with_for_update())
         if predecessor is None or predecessor.status != "approved":
             raise HTTPException(409, "原报告状态或版本链已变化，不能批准该修订版")
         _validate_reliability_report_snapshot(predecessor)
