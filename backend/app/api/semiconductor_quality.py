@@ -1365,6 +1365,28 @@ class PackageInspectionReportRevisionCreate(BaseModel):
         return value
 
 
+def _validate_package_report_sources(*, product: Any, profiles: dict[int, Any], methods: dict[int, Any], equipment: dict[int, Any], inspections: list[Any]) -> None:
+    """Reject incomplete source links before freezing a package report snapshot."""
+    if product is None:
+        raise HTTPException(409, "The lot product no longer exists; package report snapshot cannot be created")
+    for row in inspections:
+        profile = profiles.get(row.profile_id)
+        if profile is None or profile.approved_by is None or profile.approved_at is None:
+            raise HTTPException(409, f"Inspection {row.id} has no retained approved package profile")
+        if profile.package_type != row.package_type:
+            raise HTTPException(409, f"Inspection {row.id} package type does not match its approved profile")
+        if not any(
+            entry.get("name") == row.inspection_item or entry.get("code") == row.inspection_item
+            for entry in (profile.inspection_items or [])
+        ):
+            raise HTTPException(409, f"Inspection {row.id} item is absent from its approved profile")
+        method = methods.get(row.method_document_id)
+        if method is None or not method.document_code or not row.method_version:
+            raise HTTPException(409, f"Inspection {row.id} has an incomplete controlled method reference")
+        if row.equipment_id is not None and equipment.get(row.equipment_id) is None:
+            raise HTTPException(409, f"Inspection {row.id} references missing equipment")
+
+
 def _validate_package_report_revision(*, status: str, source_version: int, latest_version: int) -> None:
     if status != "approved":
         raise HTTPException(409, "Only an approved package report can be revised")
@@ -1415,12 +1437,16 @@ async def create_package_inspection_report(
     if not inspections:
         raise HTTPException(409, "No package inspection records exist for this lot")
     product = await db.get(ICProduct, lot.product_id)
-    profile_ids = {row.profile_id for row in inspections if row.profile_id is not None}
+    profile_ids = {row.profile_id for row in inspections}
     method_ids = {row.method_document_id for row in inspections}
     equipment_ids = {row.equipment_id for row in inspections if row.equipment_id is not None}
     profiles = {key: await db.scalar(select(ICPackageInspectionProfile).where(ICPackageInspectionProfile.id == key).with_for_update()) for key in profile_ids}
     methods = {key: await db.scalar(select(ControlledDocument).where(ControlledDocument.id == key).with_for_update()) for key in method_ids}
     equipment = {key: await db.scalar(select(Equipment).where(Equipment.id == key).with_for_update()) for key in equipment_ids}
+    _validate_package_report_sources(
+        product=product, profiles=profiles, methods=methods,
+        equipment=equipment, inspections=inspections,
+    )
     snapshot = {
         "captured_at": datetime.now(timezone.utc).isoformat(),
         "product": {
