@@ -34,10 +34,17 @@ from app.api.laboratory_reliability import (
     _locked_reliability_study_query,
     _locked_reliability_report_query,
     _locked_reliability_report_series_query,
+    _validate_no_pending_sample_custody_transfer,
 )
 
 
 class LaboratoryReliabilityPlanTests(unittest.TestCase):
+    def test_pending_sample_custody_transfer_blocks_reliability_testing(self):
+        _validate_no_pending_sample_custody_transfer(False)
+        with self.assertRaises(HTTPException) as context:
+            _validate_no_pending_sample_custody_transfer(True)
+        self.assertEqual(context.exception.status_code, 409)
+
     def test_study_and_report_lifecycle_queries_use_database_row_locks(self):
         from sqlalchemy.dialects import postgresql
 
