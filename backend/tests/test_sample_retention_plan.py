@@ -6,6 +6,7 @@ from fastapi import HTTPException
 from app.schemas_core import SampleRetentionPlanCreate
 from app.models.core import SampleRetentionPlan
 from app.api.core import (
+    _validate_no_open_test_tasks,
     _validate_whole_sample_retention_eligibility,
     _validate_aliquot_retention_eligibility,
     _validate_no_pending_custody_transfer,
@@ -100,3 +101,16 @@ class SampleRetentionDatabaseConstraintTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_open_ordinary_test_tasks_block_retention_changes():
+    assert _validate_no_open_test_tasks(0) is None
+    with pytest.raises(HTTPException) as exc:
+        _validate_no_open_test_tasks(1)
+    assert exc.value.status_code == 409
+
+
+def test_invalid_open_test_task_count_is_rejected():
+    with pytest.raises(HTTPException) as exc:
+        _validate_no_open_test_tasks(-1)
+    assert exc.value.status_code == 409
