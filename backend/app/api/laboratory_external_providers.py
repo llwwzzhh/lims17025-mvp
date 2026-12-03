@@ -1,5 +1,5 @@
 """Approved external-provider control and re-evaluation workflow."""
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -61,10 +61,19 @@ class ExternalProviderCreate(BaseModel):
         return value
 
 
+class ExternalProviderSuspend(BaseModel):
+    reason: str = Field(min_length=5, max_length=2000)
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def trim_reason(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
 class ExternalProviderEvaluationCreate(BaseModel):
     result: str
     evaluation_date: datetime
-    next_review_date: datetime.date | None = None
+    next_review_date: date | None = None
     criteria_summary: str = Field(min_length=5, max_length=4000)
     evidence_reference: str | None = Field(default=None, max_length=500)
 
@@ -115,7 +124,7 @@ async def create_external_provider(
     code = payload.provider_code.strip()
     if await db.scalar(select(LaboratoryExternalProvider.id).where(LaboratoryExternalProvider.provider_code == code)):
         raise HTTPException(409, "External provider code already exists")
-    item = LaboratoryExternalProvider(**payload.model_dump(), provider_code=code, created_by=actor.id, status="pending")
+    item = LaboratoryExternalProvider(**payload.model_dump(), created_by=actor.id, status="pending")
     db.add(item)
     await db.flush()
     await write_audit(db, actor_user_id=actor.id, action="laboratory.external_provider.create", entity_type="laboratory_external_provider", entity_id=str(item.id), details={"provider_code": item.provider_code, "service_category": item.service_category, "risk_level": item.risk_level})
@@ -215,18 +224,16 @@ async def approve_external_provider(
 @router.post("/external-providers/{provider_id}/suspend", response_model=ExternalProviderView)
 async def suspend_external_provider(
     provider_id: int,
-    reason: str = Field(min_length=5, max_length=2000),
-    actor: Annotated[User, Depends(require_permission("laboratory.providers.manage"))] = None,
-    db: Annotated[AsyncSession, Depends(get_db)] = None,
+    payload: ExternalProviderSuspend,
+    actor: Annotated[User, Depends(require_permission("laboratory.providers.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
 ):
     provider = await db.scalar(_locked_provider_query(provider_id))
     if provider is None:
         raise HTTPException(404, "External provider not found")
     if provider.status == "suspended":
         raise HTTPException(409, "External provider is already suspended")
-    reason = reason.strip()
-    if not reason:
-        raise HTTPException(422, "Suspension reason is required")
+    reason = payload.reason
     provider.status = "suspended"
     provider.suspended_by = actor.id
     provider.suspended_at = datetime.now(timezone.utc)
