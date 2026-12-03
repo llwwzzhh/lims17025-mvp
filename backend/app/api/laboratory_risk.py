@@ -9,7 +9,7 @@ from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
 from app.models.identity import User
-from app.models.laboratory_risk import LaboratoryRiskOpportunity
+from app.models.laboratory_risk import LaboratoryRiskOpportunity, LaboratoryRiskOpportunityEvent
 from app.schemas_laboratory_risk import RiskOpportunityCreate, RiskOpportunityReview, RiskOpportunityView
 
 router = APIRouter(prefix="/api/laboratory-risk-opportunities", tags=["laboratory risk and opportunities"])
@@ -32,6 +32,12 @@ async def create_record(payload: RiskOpportunityCreate, actor: Annotated[User, D
     except IntegrityError as exc:
         await db.rollback()
         raise HTTPException(409, "风险/机遇编号已存在") from exc
+    db.add(LaboratoryRiskOpportunityEvent(
+        risk_opportunity_id=item.id, event_type="created",
+        details={"record_code": item.record_code, "record_type": item.record_type,
+                 "initial_score": item.likelihood * item.impact},
+        actor_id=actor.id,
+    ))
     await write_audit(db, actor_user_id=actor.id, action="laboratory.risk_opportunity.create", entity_type="laboratory_risk_opportunity", entity_id=str(item.id), details={"code": item.record_code, "type": item.record_type, "score": item.likelihood * item.impact})
     await db.commit()
     await db.refresh(item)
@@ -56,13 +62,35 @@ async def review_record(record_id: int, payload: RiskOpportunityReview, actor: A
     if item.status in {"effective", "accepted"}: raise HTTPException(409, "已完成的记录不可覆盖，请新建复评记录")
     if payload.status == "effective" and payload.residual_likelihood * payload.residual_impact > item.likelihood * item.impact:
         raise HTTPException(422, "措施有效时残余风险分值不得高于初始分值")
+    previous_status = item.status
     item.status = payload.status
     item.residual_likelihood = payload.residual_likelihood
     item.residual_impact = payload.residual_impact
     item.effectiveness_evidence = payload.effectiveness_evidence
     item.reviewed_by = actor.id
     item.reviewed_at = datetime.now(timezone.utc)
+    db.add(LaboratoryRiskOpportunityEvent(
+        risk_opportunity_id=item.id, event_type="reviewed",
+        details={"from_status": previous_status, "to_status": item.status,
+                 "residual_likelihood": item.residual_likelihood,
+                 "residual_impact": item.residual_impact,
+                 "effectiveness_evidence": item.effectiveness_evidence},
+        actor_id=actor.id,
+    ))
     await write_audit(db, actor_user_id=actor.id, action="laboratory.risk_opportunity.review", entity_type="laboratory_risk_opportunity", entity_id=str(item.id), details={"status": item.status, "residual_score": payload.residual_likelihood * payload.residual_impact})
     await db.commit()
     await db.refresh(item)
     return item
+
+
+@router.get("/{record_id}/events")
+async def list_record_events(record_id: int, _: Annotated[User, Depends(require_permission("laboratory.risk.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    if await db.get(LaboratoryRiskOpportunity, record_id) is None:
+        raise HTTPException(404, "风险/机遇记录不存在")
+    events = await db.scalars(
+        select(LaboratoryRiskOpportunityEvent)
+        .where(LaboratoryRiskOpportunityEvent.risk_opportunity_id == record_id)
+        .order_by(LaboratoryRiskOpportunityEvent.created_at.asc(), LaboratoryRiskOpportunityEvent.id.asc())
+    )
+    return [{"id": e.id, "event_type": e.event_type, "details": e.details,
+             "actor_id": e.actor_id, "created_at": e.created_at} for e in events]
