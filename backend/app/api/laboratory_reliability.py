@@ -346,6 +346,14 @@ class ReliabilityObservationCreate(BaseModel):
         return value
 
 
+def _match_planned_reliability_timepoint(planned_timepoints: list[float], submitted_timepoint: float) -> float | None:
+    """Normalize near-equal imported/manual times to the exact approved plan value."""
+    return next(
+        (point for point in planned_timepoints if math.isclose(submitted_timepoint, point, rel_tol=0.0, abs_tol=1e-6)),
+        None,
+    )
+
+
 def _validate_reliability_specimen_quantity(received_quantity: int, study_quantity: int, required_quantity: int) -> None:
     if required_quantity < 0:
         raise HTTPException(409, "已批准规格中的可靠性试验样品数量要求无效")
@@ -993,13 +1001,13 @@ async def add_laboratory_reliability_observation(
     if study is None or study.status != "in_progress":
         raise HTTPException(409, "只有进行中的可靠性试验可以记录观察结果")
     await _validate_study_context(db, study, actor)
-    matched_timepoint = next((point for point in study.planned_observation_hours if math.isclose(payload.observation_time_hours, point, abs_tol=1e-6)), None)
+    matched_timepoint = _match_planned_reliability_timepoint(study.planned_observation_hours, payload.observation_time_hours)
     if matched_timepoint is None:
         raise HTTPException(422, "观察时间点不在批准的试验计划中")
     existing_units = set((await db.scalars(select(LaboratoryReliabilityObservation.unit_identifier).where(LaboratoryReliabilityObservation.study_id == study.id))).all())
     if payload.unit_identifier not in existing_units and len(existing_units) >= study.sample_quantity:
         raise HTTPException(409, "已记录的单颗样品数量不能超过试验计划数量")
-    existing = await db.scalar(select(LaboratoryReliabilityObservation.id).where(LaboratoryReliabilityObservation.study_id == study.id, LaboratoryReliabilityObservation.unit_identifier == payload.unit_identifier, LaboratoryReliabilityObservation.observation_time_hours == payload.observation_time_hours))
+    existing = await db.scalar(select(LaboratoryReliabilityObservation.id).where(LaboratoryReliabilityObservation.study_id == study.id, LaboratoryReliabilityObservation.unit_identifier == payload.unit_identifier, LaboratoryReliabilityObservation.observation_time_hours == matched_timepoint))
     if existing is not None:
         raise HTTPException(409, "该单颗样品在此时间点已有记录；原始记录不可覆盖")
     observed = LaboratoryReliabilityObservation(
