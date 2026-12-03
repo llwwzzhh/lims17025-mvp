@@ -423,6 +423,13 @@ def _validate_sample_disposition_approval(*, status: str, requested_by: int, act
         raise HTTPException(403, "The disposition requester cannot approve their own request")
 
 
+def _validate_sample_disposition_rejection(*, status: str, requested_by: int, actor_id: int) -> None:
+    if status != "requested":
+        raise HTTPException(409, "Only pending disposition requests can be rejected")
+    if requested_by == actor_id:
+        raise HTTPException(403, "The disposition requester cannot reject their own request")
+
+
 def _validate_sample_disposition_parent_eligibility(*, receipt_status: str, sample_status: str) -> None:
     if receipt_status != "accepted" or sample_status in {"rejected", "quarantined", "destroyed", "returned"}:
         raise HTTPException(409, "Only accepted samples still held by the laboratory can be disposed or returned")
@@ -503,10 +510,9 @@ async def reject_sample_disposition(
     item = await db.scalar(select(SampleDisposition).where(SampleDisposition.id == disposition_id).with_for_update())
     if sample is None or item is None or item.sample_id != sample_id:
         raise HTTPException(404, "Sample disposition request not found")
-    if item.status != "requested":
-        raise HTTPException(409, "Only pending disposition requests can be rejected")
-    if item.requested_by == actor.id:
-        raise HTTPException(403, "The requester cannot reject their own disposition request")
+    _validate_sample_disposition_rejection(
+        status=item.status, requested_by=item.requested_by, actor_id=actor.id,
+    )
     item.status = "rejected"
     item.rejected_by = actor.id
     item.rejected_at = datetime.now(timezone.utc)
@@ -553,6 +559,12 @@ async def approve_sample_disposition(
     item.status = "approved"
     item.approved_by = actor.id
     item.approved_at = datetime.now(timezone.utc)
+    db.add(SampleEvent(
+        sample_id=sample.id, event_type="sample_disposition_approved",
+        location=sample.current_location,
+        notes=f"Disposition #{item.id} independently approved for {'whole sample' if item.aliquot_id is None else f'aliquot id={item.aliquot_id}'}; action={item.action}; requested_by={item.requested_by}",
+        actor_user_id=actor.id,
+    ))
     await write_audit(
         db, actor_user_id=actor.id, action="sample.disposition.approve",
         entity_type="sample_disposition", entity_id=str(item.id),
