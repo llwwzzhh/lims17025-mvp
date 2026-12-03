@@ -33,6 +33,8 @@ from app.api.semiconductor_quality import (
     _validate_reliability_report_revision,
     _validate_reliability_report_technical_review,
     _validate_reliability_report_approval,
+    _seal_ic_report_snapshot,
+    _verify_ic_report_snapshot,
 )
 
 
@@ -351,3 +353,28 @@ class SemiconductorQualityValidationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ICReportSnapshotDigestTests(unittest.TestCase):
+    def test_snapshot_digest_detects_nested_tampering(self):
+        content = {"study": {"number": "REL-001"}, "observations": [{"values": {"VF": 1.2}}]}
+        digest = _seal_ic_report_snapshot(content)
+        self.assertEqual(len(digest), 64)
+        self.assertEqual(_verify_ic_report_snapshot(content), digest)
+        content["observations"][0]["values"]["VF"] = 9.9
+        with self.assertRaisesRegex(HTTPException, "integrity verification failed"):
+            _verify_ic_report_snapshot(content)
+
+    def test_snapshot_digest_cannot_be_omitted_or_forged(self):
+        with self.assertRaisesRegex(HTTPException, "no valid integrity seal"):
+            _verify_ic_report_snapshot({"study": {"number": "REL-002"}})
+        content = {"study": {"number": "REL-003"}}
+        _seal_ic_report_snapshot(content)
+        content["snapshot_sha256"] = "0" * 64
+        with self.assertRaisesRegex(HTTPException, "integrity verification failed"):
+            _verify_ic_report_snapshot(content)
+
+    def test_sealing_same_snapshot_is_deterministic(self):
+        first = {"b": 2, "a": {"x": 1}}
+        second = {"a": {"x": 1}, "b": 2}
+        self.assertEqual(_seal_ic_report_snapshot(first), _seal_ic_report_snapshot(second))
