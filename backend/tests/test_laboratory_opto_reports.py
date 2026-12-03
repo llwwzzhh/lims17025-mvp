@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from fastapi import HTTPException
 from types import SimpleNamespace
 
-from app.api.laboratory_opto_reports import (build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance, _report_content_digest, _verify_report_snapshot, _verify_delivery_artifact_integrity, _locked_report_query, _locked_report_snapshot_source_query, check_legacy_snapshot_verification, check_legacy_delivery_artifact_verification)
+from app.api.laboratory_opto_reports import (build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance, _report_content_digest, _verify_report_snapshot, _verify_delivery_artifact_integrity, _locked_report_query, _locked_report_snapshot_source_query, check_legacy_snapshot_verification, check_legacy_delivery_artifact_verification, check_replacement_delivery, check_supersession_notice, check_notice_recipient, check_report_business_identity)
 
 
 class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
@@ -265,6 +265,74 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
             evidence_reference="PORTAL-ACK-001",
         )
         self.assertEqual(payload.channel, "portal")
+
+    def test_replacement_delivery_must_match_exact_predecessor_and_recipient(self):
+        valid = dict(
+            report_status="approved", supersedes_report_id=10, replaces_delivery_id=20,
+            predecessor_delivery_report_id=10, old_recipient_name="Customer QA",
+            new_recipient_name="customer qa", old_recipient_email="qa@example.com",
+            new_recipient_email="QA@example.com", already_replaced=False,
+        )
+        check_replacement_delivery(**valid)
+        for changed, expected in (
+            ({"replaces_delivery_id": None}, 422),
+            ({"predecessor_delivery_report_id": 11}, 422),
+            ({"new_recipient_name": "Other recipient"}, 422),
+            ({"new_recipient_email": "other@example.com"}, 422),
+            ({"already_replaced": True}, 409),
+            ({"report_status": "draft"}, 409),
+        ):
+            with self.subTest(changed=changed):
+                with self.assertRaises(HTTPException) as ctx:
+                    check_replacement_delivery(**(valid | changed))
+                self.assertEqual(ctx.exception.status_code, expected)
+
+    def test_supersession_notice_requires_approved_replacement_and_customer_delivery(self):
+        valid = dict(
+            original_status="superseded", replacement_status="approved",
+            original_report_id=10, replacement_predecessor_id=10,
+            original_report_code="R-001", replacement_report_code="R-001",
+            original_delivery_report_id=10, replacement_delivery_exists=True,
+            notice_exists=False,
+        )
+        check_supersession_notice(**valid)
+        for changed, expected in (
+            ({"replacement_status": "draft"}, 409),
+            ({"replacement_predecessor_id": 11}, 422),
+            ({"replacement_report_code": "R-002"}, 422),
+            ({"original_delivery_report_id": 11}, 422),
+            ({"replacement_delivery_exists": False}, 409),
+            ({"notice_exists": True}, 409),
+        ):
+            with self.subTest(changed=changed):
+                with self.assertRaises(HTTPException) as ctx:
+                    check_supersession_notice(**(valid | changed))
+                self.assertEqual(ctx.exception.status_code, expected)
+
+    def test_customer_notice_must_preserve_original_recipient_identity(self):
+        check_notice_recipient(
+            original_recipient_name="Customer QA", original_recipient_email="qa@example.com",
+            replacement_recipient_name="customer qa", replacement_recipient_email="QA@example.com",
+        )
+        with self.assertRaises(HTTPException) as ctx:
+            check_notice_recipient(
+                original_recipient_name="Customer QA", original_recipient_email="qa@example.com",
+                replacement_recipient_name="Other QA", replacement_recipient_email="qa@example.com",
+            )
+        self.assertEqual(ctx.exception.status_code, 422)
+
+    def test_replacement_report_must_preserve_customer_sample_and_product(self):
+        original = {
+            "customer": {"id": 1}, "sample": {"id": 2}, "product": {"id": 3},
+        }
+        check_report_business_identity(original_content=original, replacement_content=original)
+        for section in ("customer", "sample", "product"):
+            replacement = {key: dict(value) for key, value in original.items()}
+            replacement[section]["id"] += 100
+            with self.subTest(section=section):
+                with self.assertRaises(HTTPException) as ctx:
+                    check_report_business_identity(original_content=original, replacement_content=replacement)
+                self.assertEqual(ctx.exception.status_code, 422)
 
     def test_only_approved_report_can_be_revised(self):
         with self.assertRaises(HTTPException) as ctx:
