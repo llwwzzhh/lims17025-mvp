@@ -1,6 +1,6 @@
 """Raw data, review, report, nonconformity, audit and validation endpoints."""
 
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 import hashlib
 import json
 import os
@@ -22,6 +22,8 @@ from app.api.personnel import require_current_authorization
 from app.models.identity import AuditLog, Role, User
 from app.models.quality import CAPAAction, DataCorrection, Nonconformity, NonconformityEvent, NonconformityEvidence, CAPADueDateExtension, CAPAEvidenceLink, CAPAReminder, RawDataRecord, Report, SystemValidationRecord, WorkflowReview
 from app.models.laboratory_reliability import LaboratoryReliabilityObservationCorrection
+from app.models.laboratory_external_providers import LaboratoryExternalProvider, LaboratoryExternalProviderEvaluation
+from app.models.external_test_results import ExternalTestResultSubmission, ExternalTestResultReview
 from app.schemas_quality import (
     AuditView, CAPAActionApproval, CAPAActionCreate, CAPAActionImplementation, CAPAActionVerification, CAPAActionView, CAPADueDateExtensionCreate, CAPADueDateExtensionReview, CAPADueDateExtensionView, CAPAEvidenceLinkCreate, CAPAEvidenceLinkView, CAPAReminderView, CAPAEscalationReviewCreate, FailureAnalysisRecordCreate, FailureAnalysisReviewCreate, FailureAnalysisCapaLinkCreate, DataCorrectionCreate, DataCorrectionView, NonconformityCreate,
     NonconformityEffectivenessVerification, NonconformityReopen, NonconformityUpdate, NonconformityView, RawDataCreate, RawDataView,
@@ -30,6 +32,17 @@ from app.schemas_quality import (
 )
 
 router = APIRouter(prefix="/api", tags=["records and quality"])
+
+
+def _validate_external_report_ready(*, provider_id: int | None, provider_status: str | None = None, evaluation_result: str | None = None, next_review_date=None, submission_exists: bool = False, review_decision: str | None = None, today=None) -> None:
+    if provider_id is None:
+        return
+    if provider_status != "approved" or evaluation_result != "acceptable":
+        raise HTTPException(409, "Outsourced report requires a currently approved provider with an acceptable evaluation")
+    if next_review_date is not None and next_review_date < (today or date.today()):
+        raise HTTPException(409, "External provider evaluation is overdue")
+    if not submission_exists or review_decision != "accepted":
+        raise HTTPException(409, "An externally submitted report must be independently accepted before laboratory report creation")
 
 
 def _locked_task_query(task_id: int):
@@ -638,6 +651,48 @@ async def create_report(payload: ReportCreate, actor: Annotated[User, Depends(re
         select(WorkflowReview).where(WorkflowReview.task_id == task.id)
         .order_by(WorkflowReview.reviewed_at, WorkflowReview.id).with_for_update()
     )).all())
+    external_result_snapshot = None
+    if task.external_provider_id is not None:
+        provider = await db.scalar(select(LaboratoryExternalProvider).where(
+            LaboratoryExternalProvider.id == task.external_provider_id
+        ).with_for_update())
+        latest_evaluation = await db.scalar(select(LaboratoryExternalProviderEvaluation).where(
+            LaboratoryExternalProviderEvaluation.provider_id == task.external_provider_id
+        ).order_by(LaboratoryExternalProviderEvaluation.evaluation_date.desc(), LaboratoryExternalProviderEvaluation.id.desc()).limit(1))
+        latest_submission = await db.scalar(select(ExternalTestResultSubmission).where(
+            ExternalTestResultSubmission.task_id == task.id
+        ).order_by(ExternalTestResultSubmission.received_at.desc(), ExternalTestResultSubmission.id.desc()).limit(1))
+        latest_external_review = await db.scalar(select(ExternalTestResultReview).where(
+            ExternalTestResultReview.submission_id == latest_submission.id
+        ).order_by(ExternalTestResultReview.reviewed_at.desc(), ExternalTestResultReview.id.desc()).limit(1)) if latest_submission else None
+        _validate_external_report_ready(
+            provider_id=task.external_provider_id,
+            provider_status=provider.status if provider else None,
+            evaluation_result=latest_evaluation.result if latest_evaluation else None,
+            next_review_date=latest_evaluation.next_review_date if latest_evaluation else None,
+            submission_exists=latest_submission is not None,
+            review_decision=latest_external_review.decision if latest_external_review else None,
+        )
+        external_result_snapshot = {
+            "provider_id": provider.id,
+            "provider_code": provider.provider_code,
+            "provider_name": provider.provider_name,
+            "service_category": provider.service_category,
+            "submission_id": latest_submission.id,
+            "report_number": latest_submission.report_number,
+            "report_date": latest_submission.report_date,
+            "archive_reference": latest_submission.archive_reference,
+            "file_name": latest_submission.file_name,
+            "file_sha256": latest_submission.file_sha256,
+            "result_summary": latest_submission.result_summary,
+            "received_by": latest_submission.received_by,
+            "received_at": latest_submission.received_at,
+            "review_id": latest_external_review.id,
+            "review_decision": latest_external_review.decision,
+            "review_notes": latest_external_review.review_notes,
+            "reviewed_by": latest_external_review.reviewed_by,
+            "reviewed_at": latest_external_review.reviewed_at,
+        }
     latest_technical_review = await db.scalar(_latest_technical_review_query(task.id))
     if latest_technical_review is None or latest_technical_review.decision != "accepted":
         raise HTTPException(409, "The latest recorded technical review must be accepted before report creation")
@@ -658,6 +713,9 @@ async def create_report(payload: ReportCreate, actor: Annotated[User, Depends(re
         snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str
     ).encode("utf-8")).hexdigest()
     content = dict(payload.content)
+    if external_result_snapshot is not None:
+        snapshot["external_test_result"] = external_result_snapshot
+        snapshot_digest = hashlib.sha256(json.dumps(snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")).hexdigest()
     content["source_snapshot"] = snapshot
     content["source_snapshot_sha256"] = snapshot_digest
     item = Report(report_code=payload.report_code, task_id=task.id, content=content, created_by=actor.id)
