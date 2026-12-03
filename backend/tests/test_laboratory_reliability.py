@@ -93,6 +93,14 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
             equipment_id=1, method_document_id=1, method_version="1.0",
         )
         self.assertEqual(payload.aliquot_id, 9)
+        legacy_payload = ReliabilityStudyCreate(
+            study_number="REL-2026-LEGACY", sample_id=1, product_id=1,
+            sample_quantity=3, test_standard="IEC 60749", test_type="temperature_cycle",
+            stress_conditions={"cycles": 100}, planned_duration_hours=100,
+            planned_observation_hours=[0, 100], specification_revision="A",
+            equipment_id=1, method_document_id=1, method_version="1.0",
+        )
+        self.assertIsNone(legacy_payload.aliquot_id)
 
     def test_invalid_reliability_specimen_allocation_is_rejected(self):
         for received, reserved, requested in [(0, 0, 1), (10, -1, 2), (10, 0, 0)]:
