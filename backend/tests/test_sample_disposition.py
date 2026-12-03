@@ -4,7 +4,7 @@ from pydantic import ValidationError
 
 from app.api.core import (
     _validate_sample_disposition_approval, _validate_sample_disposition_completion,
-    _validate_sample_disposition_parent_eligibility,
+    _validate_sample_disposition_parent_eligibility, _validate_sample_disposition_rejection,
     _validate_no_open_reliability_studies, _validate_no_active_retention_for_disposition,
 )
 from app.schemas_core import SampleDispositionCreate, SampleDispositionComplete
@@ -65,6 +65,17 @@ class SampleDispositionTests(unittest.TestCase):
                     _validate_sample_disposition_parent_eligibility(
                         receipt_status=receipt_status, sample_status=sample_status,
                     )
+
+    def test_rejection_requires_pending_request_and_independent_reviewer(self):
+        _validate_sample_disposition_rejection(status="requested", requested_by=7, actor_id=8)
+        with self.assertRaises(HTTPException) as context:
+            _validate_sample_disposition_rejection(status="requested", requested_by=7, actor_id=7)
+        self.assertEqual(context.exception.status_code, 403)
+        for status in ("approved", "completed", "rejected"):
+            with self.subTest(status=status):
+                with self.assertRaises(HTTPException) as context:
+                    _validate_sample_disposition_rejection(status=status, requested_by=7, actor_id=8)
+                self.assertEqual(context.exception.status_code, 409)
 
     def test_disposition_rejection_fields_are_present_and_required_by_api_schema(self):
         from app.schemas_core import SampleDispositionReject
