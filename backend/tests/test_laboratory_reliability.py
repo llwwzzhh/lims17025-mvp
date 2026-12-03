@@ -12,6 +12,7 @@ from app.api.laboratory_reliability import (
     _validate_reliability_sample_allocation,
     _validate_reliability_aliquot_allocation,
     _validate_reliability_unaliquoted_allocation,
+    _validate_reliability_retention_conflict,
     ReliabilityInterruptionRequest,
     _finite_tree,
     _parse_reliability_rows,
@@ -75,6 +76,13 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
         _validate_reliability_unaliquoted_allocation(30, 20, 5, 5)
         with self.assertRaises(HTTPException):
             _validate_reliability_unaliquoted_allocation(30, 20, 6, 5)
+
+    def test_reliability_study_cannot_overlap_whole_sample_or_target_aliquot_retention(self):
+        _validate_reliability_retention_conflict(False, False)
+        for whole, target in [(True, False), (False, True), (True, True)]:
+            with self.subTest(whole=whole, target=target):
+                with self.assertRaises(HTTPException):
+                    _validate_reliability_retention_conflict(whole, target)
 
     def test_reliability_study_can_reference_an_aliquot(self):
         payload = ReliabilityStudyCreate(
