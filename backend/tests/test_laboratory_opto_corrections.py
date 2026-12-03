@@ -2,7 +2,7 @@ import unittest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from app.api.laboratory_opto_corrections import CorrectionCreate, CorrectionReview, check_correction_review, check_correction_source_consistency, check_correction_snapshot_values, check_report_snapshot_integrity
+from app.api.laboratory_opto_corrections import CorrectionCreate, CorrectionReview, check_correction_review, check_correction_source_consistency, check_correction_snapshot_values, check_report_snapshot_integrity, check_correction_complaint_status
 
 
 class OptocouplerDataCorrectionTests(unittest.TestCase):
@@ -31,6 +31,15 @@ class OptocouplerDataCorrectionTests(unittest.TestCase):
                 check_correction_review(**args, actor_id=actor)
             self.assertEqual(ctx.exception.status_code, 403)
         check_correction_review(**args, actor_id=14)
+
+    def test_complaint_must_remain_closed_or_response_approved_during_review(self):
+        for status in ("response_approved", "response_sent", "closed"):
+            check_correction_complaint_status(status)
+        for status in ("open", "investigating", "response_pending", "reopened"):
+            with self.subTest(status=status):
+                with self.assertRaises(HTTPException) as ctx:
+                    check_correction_complaint_status(status)
+                self.assertEqual(ctx.exception.status_code, 409)
 
     def test_only_pending_correction_can_be_reviewed(self):
         with self.assertRaises(HTTPException) as ctx:
