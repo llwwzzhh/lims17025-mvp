@@ -20,10 +20,28 @@ from app.api.laboratory_opto_imports import (
     _validate_template_mapping,
     _verified_source_content,
     _verify_import_batch_integrity,
+    _required_import_authorization_types,
 )
 
 
 class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
+
+    def test_import_requires_each_parameter_competence_scope(self):
+        rows = [
+            {"parameter_code": "VCE"},
+            {"parameter_code": "CTR"},
+            {"parameter_code": "OPERATING_TEMPERATURE"},
+            {"parameter_code": "PACKAGE_DIMENSION"},
+            {"parameter_code": "VISUAL"},
+            {"parameter_code": "CUSTOM_PARAMETER"},
+        ]
+        self.assertEqual(
+            _required_import_authorization_types(rows),
+            ["electrical", "final", "other", "package", "reliability"],
+        )
+
+    def test_empty_import_rows_have_no_derived_authorization_scope(self):
+        self.assertEqual(_required_import_authorization_types([]), [])
 
     def test_import_batch_confirmation_uses_row_lock(self):
         from sqlalchemy.dialects import postgresql
