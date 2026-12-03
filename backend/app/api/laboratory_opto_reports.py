@@ -187,6 +187,30 @@ def _build_report_scope_assessment(*, records, product_family: str, active_scope
     }
 
 
+def _invalidate_corrected_scope_assessment(content: dict[str, Any], corrected_record_id: int) -> None:
+    """Do not reuse a scope match calculated from a measurement that was later corrected."""
+    assessment = content.get("technical_scope_assessment")
+    if not isinstance(assessment, dict):
+        return
+    previous = json.loads(json.dumps(assessment, ensure_ascii=False))
+    assessment["superseded_assessment"] = previous
+    assessment["assessment_status"] = "reassessment_required_after_data_correction"
+    for observation in assessment.get("observations", []):
+        if observation.get("record_id") == corrected_record_id:
+            observation["covered"] = False
+            observation["matched_scopes"] = []
+            observation["reassessment_required"] = True
+    observations = assessment.get("observations", [])
+    covered = sum(1 for row in observations if row.get("covered"))
+    assessment["covered_record_count"] = covered
+    assessment["uncovered_record_count"] = len(observations) - covered
+    assessment["disclaimer"] = (
+        "Internal technical-scope matching only; this assessment does not establish CNAS or other "
+        "accreditation. The corrected observation requires a fresh scope assessment before relying "
+        "on a match; its previous assessment is retained as superseded history."
+    )
+
+
 def _report_content_digest(content: dict[str, Any]) -> str:
     payload = {key: value for key, value in content.items() if key != "snapshot_sha256"}
     canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
@@ -924,6 +948,7 @@ async def create_report_revision(
         "reviewed_by": correction.reviewed_by,
         "reviewed_at": correction.reviewed_at.isoformat() if correction.reviewed_at else None,
     }]
+    _invalidate_corrected_scope_assessment(corrected_content, correction.test_record_id)
     _seal_report_content(corrected_content)
     item = LaboratoryOptocouplerReport(
         report_code=original.report_code, version=original.version + 1,
