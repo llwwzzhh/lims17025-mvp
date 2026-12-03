@@ -17,25 +17,39 @@ from app.models.core import SampleDisposition, _guard_sample_disposition_update
 class SampleDispositionOverlapQueryTests(unittest.IsolatedAsyncioTestCase):
     async def test_whole_sample_disposition_query_covers_every_open_aliquot_request(self):
         class Result:
+            statement = None
             async def scalar(self, query):
+                self.statement = str(query.compile(compile_kwargs={"literal_binds": True}))
                 return 41
+        db = Result()
         with self.assertRaises(HTTPException) as context:
-            await _ensure_no_overlapping_open_disposition(Result(), 5, None)
+            await _ensure_no_overlapping_open_disposition(db, 5, None)
         self.assertEqual(context.exception.status_code, 409)
+        self.assertNotIn("aliquot_id =", db.statement)
 
     async def test_aliquot_disposition_query_rejects_whole_sample_conflict(self):
         class Result:
+            statement = None
             async def scalar(self, query):
+                self.statement = str(query.compile(compile_kwargs={"literal_binds": True}))
                 return 42
+        db = Result()
         with self.assertRaises(HTTPException) as context:
-            await _ensure_no_overlapping_open_disposition(Result(), 5, 9)
+            await _ensure_no_overlapping_open_disposition(db, 5, 9)
         self.assertEqual(context.exception.status_code, 409)
+        self.assertIn("aliquot_id IS NULL", db.statement)
+        self.assertIn("aliquot_id = 9", db.statement)
 
     async def test_sibling_aliquot_disposition_can_proceed_without_conflict(self):
         class Result:
+            statement = None
             async def scalar(self, query):
+                self.statement = str(query.compile(compile_kwargs={"literal_binds": True}))
                 return None
-        self.assertIsNone(await _ensure_no_overlapping_open_disposition(Result(), 5, 10))
+        db = Result()
+        self.assertIsNone(await _ensure_no_overlapping_open_disposition(db, 5, 10))
+        self.assertIn("aliquot_id IS NULL", db.statement)
+        self.assertIn("aliquot_id = 10", db.statement)
 
 
 class SampleDispositionTests(unittest.TestCase):
