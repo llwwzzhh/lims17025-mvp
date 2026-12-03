@@ -299,6 +299,13 @@ class SampleRetentionPlan(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    release_requested_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    release_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    release_request_reason: Mapped[str | None] = mapped_column(Text)
+    release_request_evidence: Mapped[str | None] = mapped_column(String(1000))
+    released_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    release_approval_evidence: Mapped[str | None] = mapped_column(String(1000))
 
 
 class SampleDisposition(Base):
