@@ -746,6 +746,30 @@ async def list_sample_preparation_methods(
     ]
 
 
+def _validate_no_whole_sample_lifecycle_reservation(*, has_retention: bool, has_disposition: bool) -> None:
+    if has_retention:
+        raise HTTPException(409, "A whole-sample retention plan reserves this sample and prevents new aliquot preparation")
+    if has_disposition:
+        raise HTTPException(409, "A whole-sample disposition request is open and prevents new aliquot preparation")
+
+
+async def _ensure_no_whole_sample_lifecycle_reservation(db: AsyncSession, sample_id: int) -> None:
+    retention_id = await db.scalar(select(SampleRetentionPlan.id).where(
+        SampleRetentionPlan.sample_id == sample_id,
+        SampleRetentionPlan.aliquot_id.is_(None),
+        SampleRetentionPlan.status.in_(["draft", "active"]),
+    ).limit(1))
+    disposition_id = await db.scalar(select(SampleDisposition.id).where(
+        SampleDisposition.sample_id == sample_id,
+        SampleDisposition.aliquot_id.is_(None),
+        SampleDisposition.status.in_(["requested", "approved"]),
+    ).limit(1))
+    _validate_no_whole_sample_lifecycle_reservation(
+        has_retention=retention_id is not None,
+        has_disposition=disposition_id is not None,
+    )
+
+
 async def _validate_sample_aliquot_method(db: AsyncSession, document_id: int, version: str) -> ControlledDocument:
     document = await db.get(ControlledDocument, document_id)
     if document is None or document.status != "active" or document.current_version != version:
@@ -773,6 +797,7 @@ async def create_sample_aliquot(
     if sample.receipt_status != "accepted" or sample.status in {"rejected", "quarantined", "destroyed", "returned"}:
         raise HTTPException(409, "Only accepted samples can be prepared into aliquots")
     await _ensure_no_pending_custody_transfer(db, sample.id)
+    await _ensure_no_whole_sample_lifecycle_reservation(db, sample.id)
     if await db.scalar(select(SampleAliquot.id).where(SampleAliquot.aliquot_code == payload.aliquot_code)):
         raise HTTPException(409, "Aliquot code already exists")
     await _validate_sample_aliquot_method(db, payload.preparation_method_document_id, payload.preparation_method_version)
@@ -821,6 +846,7 @@ async def approve_sample_aliquot(
     if sample.receipt_status != "accepted" or sample.status in {"rejected", "quarantined", "destroyed", "returned"}:
         raise HTTPException(409, "Parent sample is not eligible for aliquot approval")
     await _ensure_no_pending_custody_transfer(db, sample.id)
+    await _ensure_no_whole_sample_lifecycle_reservation(db, sample.id)
     await _validate_sample_aliquot_method(db, item.preparation_method_document_id, item.preparation_method_version)
     item.status = "available"
     item.approved_by = actor.id
