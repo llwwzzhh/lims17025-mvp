@@ -597,6 +597,30 @@ def _parse_reliability_rows(headers: list[str], rows: list[list[Any]], mapping: 
     return parsed
 
 
+def _validate_reliability_import_preview_integrity(batch: LaboratoryReliabilityImportBatch, planned_observation_hours: list[float]) -> None:
+    """Verify that persisted preview rows still match the immutable uploaded source file."""
+    raw_data = batch.raw_file_data
+    if len(raw_data) != batch.file_size or hashlib.sha256(raw_data).hexdigest() != batch.sha256:
+        raise HTTPException(409, "可靠性导入原始文件与预览记录不一致，请重新上传并预览")
+    try:
+        headers, source_rows = _read_export_file(batch.original_filename, raw_data)
+        reparsed = _parse_reliability_rows(headers, source_rows, batch.column_mapping)
+    except Exception as exc:
+        raise HTTPException(409, "可靠性导入原始文件无法按预览配置重新解析，请重新预览") from exc
+    if headers != batch.source_headers or len(reparsed) != batch.row_count or len(batch.parsed_rows) != batch.row_count:
+        raise HTTPException(409, "可靠性导入预览结构与原始文件不一致，请重新预览")
+    for expected, stored in zip(reparsed, batch.parsed_rows):
+        matched_timepoint = _match_planned_reliability_timepoint(
+            planned_observation_hours, expected["observation_time_hours"]
+        ) if not expected["errors"] else None
+        if matched_timepoint is not None:
+            expected["observation_time_hours"] = matched_timepoint
+        expected_source_fields = {key: value for key, value in expected.items() if key != "errors"}
+        stored_source_fields = {key: value for key, value in stored.items() if key != "errors"}
+        if stored_source_fields != expected_source_fields:
+            raise HTTPException(409, "可靠性导入解析数据已偏离原始文件，请重新预览")
+
+
 def _study_view(study: LaboratoryReliabilityStudy) -> dict[str, Any]:
     return {
         "id": study.id, "study_number": study.study_number, "sample_id": study.sample_id,
@@ -1128,6 +1152,7 @@ async def commit_laboratory_reliability_import(
     if study is None or study.status != "in_progress":
         raise HTTPException(409, "可靠性试验已不处于进行中状态")
     await _validate_study_context(db, study, actor)
+    _validate_reliability_import_preview_integrity(batch, study.planned_observation_hours)
     if batch.invalid_count or batch.valid_count != batch.row_count:
         raise HTTPException(422, "导入批次存在校验错误，不能部分写入；请修正导出文件后重新预览")
     prior = await db.scalar(select(LaboratoryReliabilityImportBatch.id).where(LaboratoryReliabilityImportBatch.study_id == study.id, LaboratoryReliabilityImportBatch.sha256 == batch.sha256, LaboratoryReliabilityImportBatch.status == "committed", LaboratoryReliabilityImportBatch.id != batch.id))
