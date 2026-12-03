@@ -23,8 +23,8 @@ def _locked_provider_query(provider_id: int):
 
 
 def _validate_provider_approval(*, status: str, created_by: int, actor_id: int, latest_result: str | None) -> None:
-    if status != "pending":
-        raise HTTPException(409, "Only pending external providers can be approved")
+    if status not in {"pending", "suspended"}:
+        raise HTTPException(409, "Only pending or suspended external providers can be approved or reinstated")
     if created_by == actor_id:
         raise HTTPException(403, "Provider creator cannot approve the same provider")
     if latest_result != "acceptable":
@@ -108,7 +108,7 @@ class ExternalProviderEvaluationView(BaseModel):
     provider_id: int
     result: str
     evaluation_date: datetime
-    next_review_date: datetime.date | None
+    next_review_date: date | None
     criteria_summary: str
     evidence_reference: str | None
     evaluated_by: int
