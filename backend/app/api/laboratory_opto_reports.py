@@ -740,6 +740,7 @@ async def create_report_revision(
     if original is None:
         raise HTTPException(404, "Optocoupler laboratory report not found")
     check_revision(status=original.status, reason=payload.reason)
+    _verify_report_snapshot(original)
     latest = await db.scalar(select(LaboratoryOptocouplerReport).where(
         LaboratoryOptocouplerReport.report_code == original.report_code
     ).order_by(LaboratoryOptocouplerReport.version.desc()).limit(1))
@@ -758,11 +759,12 @@ async def create_report_revision(
     target = next((row for row in observations if row.get("record_id") == correction.test_record_id), None)
     if target is None:
         raise HTTPException(409, "The corrected source observation is missing from the predecessor snapshot")
-    if target.get("measured_value") != correction.previous_values.get("measured_value"):
-        raise HTTPException(409, "The predecessor snapshot no longer matches the approved correction's original value")
+    if (target.get("measured_value") != correction.previous_values.get("measured_value")
+            or target.get("verdict") != correction.previous_values.get("verdict")):
+        raise HTTPException(409, "The predecessor snapshot no longer matches the approved correction's original value and verdict")
     measured_value = correction.corrected_values.get("measured_value")
-    if isinstance(measured_value, bool) or not isinstance(measured_value, (int, float)):
-        raise HTTPException(422, "Approved corrected measurement is invalid")
+    if isinstance(measured_value, bool) or not isinstance(measured_value, (int, float)) or not math.isfinite(measured_value):
+        raise HTTPException(422, "Approved corrected measurement must be a finite number")
     lower, upper = target.get("lower_limit"), target.get("upper_limit")
     verdict = "pass"
     if lower is not None and measured_value < lower:
