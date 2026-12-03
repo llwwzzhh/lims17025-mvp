@@ -91,6 +91,14 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
             )
         self.assertEqual(ctx.exception.status_code, 409)
         batch.product_id = 8
+        batch.committed_by = None
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_report_record_provenance(
+                record=record, sample_id=4, product_id=8,
+                method=SimpleNamespace(id=15), equipment=SimpleNamespace(id=12), import_batch=batch,
+            )
+        self.assertEqual(ctx.exception.status_code, 409)
+        batch.committed_by = 99
         batch.parsed_rows[0]["measured_value"] = 126.0
         with self.assertRaises(HTTPException) as ctx:
             _validate_report_record_provenance(
