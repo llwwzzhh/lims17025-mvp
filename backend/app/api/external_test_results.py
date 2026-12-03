@@ -587,6 +587,11 @@ async def create_external_result_nonconformity(
         risk_assessment=payload.risk_assessment,
         due_at=payload.due_at,
     )
+    verified_file = await db.scalar(select(ExternalTestResultFile.id).where(
+        ExternalTestResultFile.submission_id == submission.id
+    ).limit(1))
+    if verified_file is None:
+        raise HTTPException(409, "A server-verified original report file is required before opening a provider nonconformity")
     existing_link = await db.scalar(select(ExternalTestResultNonconformityLink.id).where(
         ExternalTestResultNonconformityLink.submission_id == submission.id
     ).limit(1))
