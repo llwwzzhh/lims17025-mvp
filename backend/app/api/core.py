@@ -1069,7 +1069,7 @@ async def create_sample_aliquot(
     db.add(SampleEvent(
         sample_id=sample.id, event_type="aliquot_prepared",
         location=payload.storage_location,
-        notes=f"Aliquot {item.aliquot_code} prepared: {item.quantity} pcs; awaiting independent review",
+        notes=f"Aliquot {item.aliquot_code} prepared: {item.quantity} {item.unit}; awaiting independent review",
         actor_user_id=actor.id,
     ))
     await write_audit(
@@ -1109,7 +1109,7 @@ async def approve_sample_aliquot(
     db.add(SampleEvent(
         sample_id=sample.id, event_type="aliquot_approved",
         location=item.storage_location,
-        notes=f"Aliquot {item.aliquot_code} independently approved and available",
+        notes=f"Aliquot {item.aliquot_code} independently approved and available: {item.quantity} {item.unit}; storage={item.storage_location}",
         actor_user_id=actor.id,
     ))
     await write_audit(
