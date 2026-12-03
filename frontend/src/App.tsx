@@ -1491,6 +1491,10 @@ function SampleReceiptWorkspace({ token, canManage, samples, userId, onReviewed 
   const [retentionConditions, setRetentionConditions] = useState('');
   const [retentionOwnerId, setRetentionOwnerId] = useState('');
   const [retentionReason, setRetentionReason] = useState('');
+  const [retentionReleaseReason, setRetentionReleaseReason] = useState('');
+  const [retentionReleaseRequestEvidence, setRetentionReleaseRequestEvidence] = useState('');
+  const [retentionReleaseApprovalEvidence, setRetentionReleaseApprovalEvidence] = useState('');
+  const [retentionReleaseRejectionReason, setRetentionReleaseRejectionReason] = useState('');
   const [prepMethods, setPrepMethods] = useState<SamplePreparationMethod[]>([]);
   const [aliquotCode, setAliquotCode] = useState('');
   const [aliquotQuantity, setAliquotQuantity] = useState('1');
@@ -1689,6 +1693,48 @@ function SampleReceiptWorkspace({ token, canManage, samples, userId, onReviewed 
     } catch(e) { setError(e instanceof Error ? e.message : '样品留存计划批准失败'); }
     finally { setBusy(false); }
   }
+  async function requestRetentionRelease(planId: number) {
+    if (!selected || !retentionReleaseReason.trim() || !retentionReleaseRequestEvidence.trim()) return;
+    setBusy(true); setError('');
+    try {
+      await api('/api/samples/'+selected.id+'/retention-plans/'+planId+'/request-release',token,{
+        method:'POST', body:JSON.stringify({reason:retentionReleaseReason,evidence_reference:retentionReleaseRequestEvidence}),
+      });
+      setRetentionReleaseReason(''); setRetentionReleaseRequestEvidence('');
+      setRetentionPlans(await api<SampleRetentionPlan[]>('/api/samples/'+selected.id+'/retention-plans',token));
+      setRetentionDue(await api<SampleRetentionPlan[]>('/api/sample-retention-due?within_days=30',token));
+      onReviewed();
+    } catch(e) { setError(e instanceof Error ? e.message : '留样释放申请失败'); }
+    finally { setBusy(false); }
+  }
+  async function approveRetentionRelease(planId: number) {
+    if (!selected || !retentionReleaseApprovalEvidence.trim()) return;
+    setBusy(true); setError('');
+    try {
+      await api('/api/samples/'+selected.id+'/retention-plans/'+planId+'/approve-release',token,{
+        method:'POST', body:JSON.stringify({evidence_reference:retentionReleaseApprovalEvidence}),
+      });
+      setRetentionReleaseApprovalEvidence('');
+      setRetentionPlans(await api<SampleRetentionPlan[]>('/api/samples/'+selected.id+'/retention-plans',token));
+      setRetentionDue(await api<SampleRetentionPlan[]>('/api/sample-retention-due?within_days=30',token));
+      onReviewed();
+    } catch(e) { setError(e instanceof Error ? e.message : '留样释放批准失败'); }
+    finally { setBusy(false); }
+  }
+  async function rejectRetentionRelease(planId: number) {
+    if (!selected || !retentionReleaseRejectionReason.trim()) return;
+    setBusy(true); setError('');
+    try {
+      await api('/api/samples/'+selected.id+'/retention-plans/'+planId+'/reject-release',token,{
+        method:'POST', body:JSON.stringify({reason:retentionReleaseRejectionReason}),
+      });
+      setRetentionReleaseRejectionReason('');
+      setRetentionPlans(await api<SampleRetentionPlan[]>('/api/samples/'+selected.id+'/retention-plans',token));
+      setRetentionDue(await api<SampleRetentionPlan[]>('/api/sample-retention-due?within_days=30',token));
+      onReviewed();
+    } catch(e) { setError(e instanceof Error ? e.message : '留样释放驳回失败'); }
+    finally { setBusy(false); }
+  }
   const incomingPending = transfers.filter(x=>x.status==='pending' && x.recipient_user_id===userId);
   const aliquotAllocated = aliquots.reduce((total,x)=>total+x.quantity,0);
   const aliquotRemaining = selected ? selected.quantity-aliquotAllocated : 0;
@@ -1773,6 +1819,19 @@ function SampleReceiptWorkspace({ token, canManage, samples, userId, onReviewed 
       </form>}
       <DataTable columns={['修订','对象','留存截止','位置','保管责任人','状态','制订人','批准人']} rows={retentionPlans.map(x=>[String(x.revision),x.aliquot_id?('分样 #'+x.aliquot_id):'母样',new Date(x.retention_until).toLocaleString(),x.storage_location,String(x.responsible_user_id),label(x.status),String(x.created_by),x.approved_by?String(x.approved_by):'待独立批准'])} empty="尚未建立留存计划"/>
       {retentionPlans.filter(x=>x.status==='draft' && x.created_by!==userId).map(x=><button key={x.id} className="secondary" disabled={!canManage || busy} onClick={()=>approveRetentionPlan(x.id)}>独立批准留存计划 R{x.revision}</button>)}
+      {retentionPlans.filter(x=>x.status==='active' && new Date(x.retention_until).getTime()<=Date.now() && x.created_by!==userId && x.approved_by!==userId).map(x=><div className="form-grid" key={'release-request-'+x.id}>
+        <p className="wide muted">留样计划 R{x.revision} 已到期。释放申请需由非计划制订人、非原批准人提出，并附申请依据。</p>
+        <label className="wide">释放申请原因<textarea rows={2} maxLength={2000} value={retentionReleaseReason} onChange={e=>setRetentionReleaseReason(e.target.value)} placeholder="说明留样期满及拟释放原因"/></label>
+        <label className="wide">申请证据引用<input maxLength={1000} value={retentionReleaseRequestEvidence} onChange={e=>setRetentionReleaseRequestEvidence(e.target.value)} placeholder="客户确认、合同条款或批准记录编号"/></label>
+        <button className="secondary" disabled={!canManage || busy || !retentionReleaseReason.trim() || !retentionReleaseRequestEvidence.trim()} onClick={()=>requestRetentionRelease(x.id)}>提交释放审核 R{x.revision}</button>
+      </div>)}
+      {retentionPlans.filter(x=>x.status==='release_requested' && x.created_by!==userId && x.approved_by!==userId && x.release_requested_by!==userId).map(x=><div className="form-grid" key={'release-review-'+x.id}>
+        <p className="wide muted">释放申请待独立审核：原因 {x.release_request_reason || '—'}；申请依据 {x.release_request_evidence || '—'}；申请人 #{x.release_requested_by}</p>
+        <label className="wide">批准证据引用<input maxLength={1000} value={retentionReleaseApprovalEvidence} onChange={e=>setRetentionReleaseApprovalEvidence(e.target.value)} placeholder="独立审核记录 / 客户授权编号"/></label>
+        <button className="secondary" disabled={!canManage || busy || !retentionReleaseApprovalEvidence.trim()} onClick={()=>approveRetentionRelease(x.id)}>独立批准释放 R{x.revision}</button>
+        <label className="wide">驳回原因<textarea rows={2} maxLength={2000} value={retentionReleaseRejectionReason} onChange={e=>setRetentionReleaseRejectionReason(e.target.value)} placeholder="说明不批准释放的原因"/></label>
+        <button className="secondary" disabled={!canManage || busy || !retentionReleaseRejectionReason.trim()} onClick={()=>rejectRetentionRelease(x.id)}>驳回释放申请 R{x.revision}</button>
+      </div>)}
       <h3>未来 30 天到期 / 已逾期计划</h3>
       <DataTable columns={['样品 ID','计划修订','留存截止','存放位置','责任人','状态']} rows={retentionDue.map(x=>[String(x.sample_id),'R'+x.revision,new Date(x.retention_until).toLocaleString(),x.storage_location,String(x.responsible_user_id),new Date(x.retention_until).getTime()<Date.now()?'已逾期':'即将到期'])} empty="暂无即将到期或逾期的有效留存计划"/>
       {!selected && <p className="muted">请选择样品以制定或查看其留存计划。</p>}
