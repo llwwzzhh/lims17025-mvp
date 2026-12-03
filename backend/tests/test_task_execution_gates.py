@@ -25,7 +25,7 @@ def test_task_start_rejects_missing_or_stale_method_revision(task_version, templ
 
 
 def test_environmental_gate_is_opt_in_and_parses_explicit_template_scope():
-    assert _task_environmental_requirements(__TestTemplate(parameters={})) is None
+    assert _task_environmental_requirements(_TestTemplate(parameters={})) is None
     template = _TestTemplate(parameters={
         "environmental_requirements": {
             "location": "Reliability lab",
