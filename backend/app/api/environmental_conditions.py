@@ -3,6 +3,7 @@ from datetime import datetime,timezone
 from typing import Annotated
 from fastapi import APIRouter,Depends,HTTPException
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
 from app.core.security import require_permission
@@ -12,13 +13,43 @@ from app.models.environmental_conditions import EnvironmentalConditionLimit,Envi
 from app.models.quality import Nonconformity,NonconformityEvent
 from app.schemas_environmental_conditions import EnvironmentalLimitCreate,EnvironmentalLimitReview,EnvironmentalLimitView,EnvironmentalReadingCreate,EnvironmentalReadingView
 router=APIRouter(prefix="/api/environmental-conditions",tags=["laboratory environment monitoring"])
+
+
+
+def _locked_environmental_limit_scope_query(location: str, parameter: str):
+ return select(EnvironmentalConditionLimit).where(
+  EnvironmentalConditionLimit.location==location,
+  EnvironmentalConditionLimit.parameter==parameter,
+ ).order_by(EnvironmentalConditionLimit.id).with_for_update()
+
+
+def _overlapping_approved_environmental_limits_query(item: EnvironmentalConditionLimit):
+ conditions=[
+  EnvironmentalConditionLimit.location==item.location,
+  EnvironmentalConditionLimit.parameter==item.parameter,
+  EnvironmentalConditionLimit.status=="approved",
+  EnvironmentalConditionLimit.id!=item.id,
+  (EnvironmentalConditionLimit.effective_until.is_(None) | (EnvironmentalConditionLimit.effective_until>item.effective_from)),
+ ]
+ if item.effective_until is not None:
+  conditions.append(EnvironmentalConditionLimit.effective_from<item.effective_until)
+ return select(EnvironmentalConditionLimit).where(*conditions).order_by(
+  EnvironmentalConditionLimit.id
+ )
+
+
 def as_utc(value:datetime)->datetime:
  return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
 @router.post("/limits",response_model=EnvironmentalLimitView,status_code=201)
 async def create_limit(payload:EnvironmentalLimitCreate,actor:Annotated[User,Depends(require_permission("laboratory.environment.manage"))],db:Annotated[AsyncSession,Depends(get_db)]):
  if await db.scalar(select(EnvironmentalConditionLimit.id).where(EnvironmentalConditionLimit.limit_code==payload.limit_code)):raise HTTPException(409,"Limit code already exists")
  item=EnvironmentalConditionLimit(**payload.model_dump(),created_by=actor.id,status="draft")
- db.add(item);await db.flush()
+ db.add(item)
+ try:
+  await db.flush()
+ except IntegrityError as exc:
+  await db.rollback()
+  raise HTTPException(409,"Limit code already exists") from exc
  await write_audit(db,actor_user_id=actor.id,action="laboratory.environment.limit.create",entity_type="environmental_limit",entity_id=str(item.id),details={"code":item.limit_code,"location":item.location,"parameter":item.parameter})
  await db.commit();await db.refresh(item);return item
 @router.get("/limits",response_model=list[EnvironmentalLimitView])
@@ -26,10 +57,16 @@ async def list_limits(_:Annotated[User,Depends(require_permission("laboratory.en
  return list((await db.scalars(select(EnvironmentalConditionLimit).order_by(EnvironmentalConditionLimit.location,EnvironmentalConditionLimit.parameter).limit(500))).all())
 @router.post("/limits/{limit_id}/review",response_model=EnvironmentalLimitView)
 async def review_limit(limit_id:int,payload:EnvironmentalLimitReview,actor:Annotated[User,Depends(require_permission("laboratory.environment.review"))],db:Annotated[AsyncSession,Depends(get_db)]):
- item=await db.get(EnvironmentalConditionLimit,limit_id,with_for_update=True)
+ candidate=await db.get(EnvironmentalConditionLimit,limit_id)
+ if candidate is None:raise HTTPException(404,"Environmental limit not found")
+ scope_rows=list((await db.scalars(_locked_environmental_limit_scope_query(candidate.location,candidate.parameter))).all())
+ item=next((row for row in scope_rows if row.id==limit_id),None)
  if item is None:raise HTTPException(404,"Environmental limit not found")
  if item.status!="draft":raise HTTPException(409,"Only draft limits can be reviewed")
  if actor.id==item.created_by:raise HTTPException(403,"Limit author cannot independently approve the limit")
+ if payload.status=="approved":
+  overlaps=list((await db.scalars(_overlapping_approved_environmental_limits_query(item))).all())
+  if overlaps:raise HTTPException(409,"An approved environmental limit already overlaps this location and parameter period")
  item.status=payload.status;item.reviewed_by=actor.id;item.reviewed_at=datetime.now(timezone.utc);item.review_conclusion=payload.conclusion
  await write_audit(db,actor_user_id=actor.id,action="laboratory.environment.limit.review",entity_type="environmental_limit",entity_id=str(item.id),details={"status":item.status,"conclusion":payload.conclusion})
  await db.commit();await db.refresh(item);return item
