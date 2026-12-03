@@ -7,6 +7,7 @@ from app.api.laboratory_external_providers import (
     _validate_provider_evaluation,
     ExternalProviderCreate,
     _provider_evaluation_alert,
+    calculate_provider_quality_score,
 )
 from app.models.laboratory_external_providers import LaboratoryExternalProviderEvaluation, _block_provider_evaluation_mutation
 
@@ -71,6 +72,17 @@ class ExternalProviderControlTests(unittest.TestCase):
         self.assertIsNone(_provider_evaluation_alert(status="approved", next_review_date=date(2027, 2, 1), today=today, days_ahead=30))
         self.assertEqual(_provider_evaluation_alert(status="approved", next_review_date=None, today=today, days_ahead=30), "no_review_date")
         self.assertIsNone(_provider_evaluation_alert(status="pending", next_review_date=None, today=today, days_ahead=30))
+
+    def test_provider_quality_score_is_transparent_capped_and_advisory(self):
+        result = calculate_provider_quality_score(rejected_reports=1, overdue_deliveries=2,
+            linked_nonconformities=1, overdue_capa_actions=1, failed_capa_verifications=1)
+        self.assertEqual(result["score"], 61)
+        self.assertEqual(result["risk_grade"], "medium")
+        self.assertTrue(result["is_advisory"])
+        capped = calculate_provider_quality_score(rejected_reports=99, overdue_deliveries=99,
+            linked_nonconformities=99, overdue_capa_actions=99, failed_capa_verifications=99)
+        self.assertEqual(capped["score"], 0)
+        self.assertEqual(capped["risk_grade"], "high")
 
     def test_provider_evaluation_is_append_only(self):
         item = LaboratoryExternalProviderEvaluation(
