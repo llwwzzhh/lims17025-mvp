@@ -450,7 +450,7 @@ def _validate_import_rows(rows: list[dict[str, Any]], spec: ICOptocouplerSpecifi
 
 
 def _verify_import_batch_integrity(batch: LaboratoryOptocouplerImportBatch) -> None:
-    _verified_source_content(batch.raw_file_data, batch.sha256)
+    source = _verified_source_content(batch.raw_file_data, batch.sha256)
     rows = batch.parsed_rows
     if not isinstance(rows, list) or batch.row_count != len(rows):
         raise HTTPException(409, "导入批次解析行数与原始预览记录不一致，已阻止提交")
@@ -462,6 +462,27 @@ def _verify_import_batch_integrity(batch: LaboratoryOptocouplerImportBatch) -> N
     source_rows = [row.get("source_row") for row in rows]
     if any(isinstance(number, bool) or not isinstance(number, int) or number < 2 for number in source_rows) or len(source_rows) != len(set(source_rows)):
         raise HTTPException(409, "导入批次源文件行号异常或重复，已阻止提交")
+    try:
+        headers, source_data_rows = _read_export_file(batch.original_filename, source)
+        if headers != batch.source_headers:
+            raise ValueError("source headers changed")
+        reparsed = _map_export_rows(headers, source_data_rows, batch.column_mapping)
+        source_fields = (
+            "source_row", "unit_identifier", "parameter_code", "measured_value",
+            "raw_readings", "measured_at", "measurement_time_basis", "source_verdict",
+            "unit", "test_conditions",
+        )
+        if len(reparsed) != len(rows):
+            raise ValueError("parsed row count changed")
+        for original, stored in zip(reparsed, rows, strict=True):
+            expected = {key: original.get(key) for key in source_fields}
+            actual = {key: stored.get(key) for key in source_fields}
+            expected_json = json.dumps(expected, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+            actual_json = json.dumps(actual, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+            if expected_json != actual_json:
+                raise ValueError("stored preview differs from source row")
+    except Exception as exc:
+        raise HTTPException(409, "导入预览数据与原始文件重新解析结果不一致，已阻止提交") from exc
 
 
 def _verified_source_content(data: bytes, expected_sha256: str) -> bytes:
