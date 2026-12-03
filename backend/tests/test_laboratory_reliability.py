@@ -34,6 +34,9 @@ from app.api.laboratory_reliability import (
     _locked_reliability_study_query,
     _locked_reliability_report_query,
     _locked_reliability_report_series_query,
+    _locked_reliability_specification_query,
+    _locked_reliability_method_query,
+    _locked_reliability_equipment_query,
     _validate_no_pending_sample_custody_transfer,
     _validate_no_open_ordinary_test_tasks,
     _ensure_no_open_sample_disposition,
@@ -46,6 +49,20 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as context:
             _validate_no_pending_sample_custody_transfer(True)
         self.assertEqual(context.exception.status_code, 409)
+
+    def test_reliability_readiness_gates_lock_specification_method_and_equipment(self):
+        from sqlalchemy.dialects import postgresql
+
+        queries = [
+            (_locked_reliability_specification_query(3, "REV-B"), "IC_OPTOCOUPLER_SPECIFICATIONS"),
+            (_locked_reliability_method_query(8), "CONTROLLED_DOCUMENTS"),
+            (_locked_reliability_equipment_query(12), "EQUIPMENT"),
+        ]
+        for query, table in queries:
+            sql = str(query.compile(dialect=postgresql.dialect())).upper()
+            with self.subTest(table=table):
+                self.assertIn("FOR UPDATE", sql)
+                self.assertIn(table, sql)
 
     def test_study_and_report_lifecycle_queries_use_database_row_locks(self):
         from sqlalchemy.dialects import postgresql
