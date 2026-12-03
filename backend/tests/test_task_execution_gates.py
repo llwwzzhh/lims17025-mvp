@@ -2,7 +2,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.api.core import _task_environmental_requirements, _validate_task_assignee, _validate_task_method_revision
-from app.models.core import TestTemplate
+from app.models.core import TestTemplate as _TestTemplate
 
 
 def test_task_method_revision_must_match_current_controlled_revision():
@@ -25,7 +25,7 @@ def test_task_start_rejects_missing_or_stale_method_revision(task_version, templ
 
 
 def test_environmental_gate_is_opt_in_and_parses_explicit_template_scope():
-    assert _task_environmental_requirements(TestTemplate(parameters={})) is None
+    assert _task_environmental_requirements(_TestTemplate(parameters={})) is None
     template = TestTemplate(parameters={
         "environmental_requirements": {
             "location": "Reliability lab",
