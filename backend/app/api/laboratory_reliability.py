@@ -1210,6 +1210,25 @@ async def commit_laboratory_reliability_import(
     return {"id": batch.id, "study_id": study.id, "status": batch.status, "imported_count": batch.row_count, "sha256": batch.sha256}
 
 
+def _validate_reliability_completion_observations(
+    observations: list[Any],
+    sample_quantity: int,
+    planned_observation_hours: list[float],
+) -> None:
+    """Require exactly the planned unit/timepoint matrix before closing a study."""
+    units = {row.unit_identifier for row in observations}
+    if len(units) != sample_quantity:
+        raise HTTPException(409, f"已观察 {len(units)} 颗样品，计划要求 {sample_quantity} 颗")
+    expected = {(unit, point) for unit in units for point in planned_observation_hours}
+    recorded = {(row.unit_identifier, row.observation_time_hours) for row in observations}
+    missing = expected - recorded
+    if missing:
+        raise HTTPException(409, f"尚有 {len(missing)} 个计划观察时间点未记录")
+    unexpected = recorded - expected
+    if unexpected or len(recorded) != len(observations):
+        raise HTTPException(409, "存在不属于批准计划的观察时间点或重复观察记录，不能完成试验")
+
+
 @router.post("/studies/{study_id}/complete")
 async def complete_laboratory_reliability_study(
     study_id: int,
@@ -1221,13 +1240,9 @@ async def complete_laboratory_reliability_study(
         raise HTTPException(409, "只有进行中的可靠性试验可以完成")
     await _validate_study_context(db, study, actor)
     observations = list((await db.scalars(select(LaboratoryReliabilityObservation).where(LaboratoryReliabilityObservation.study_id == study.id))).all())
-    units = {row.unit_identifier for row in observations}
-    if len(units) != study.sample_quantity:
-        raise HTTPException(409, f"已观察 {len(units)} 颗样品，计划要求 {study.sample_quantity} 颗")
-    recorded = {(row.unit_identifier, row.observation_time_hours) for row in observations}
-    missing = [(unit, point) for unit in units for point in study.planned_observation_hours if (unit, point) not in recorded]
-    if missing:
-        raise HTTPException(409, f"尚有 {len(missing)} 个计划观察时间点未记录")
+    _validate_reliability_completion_observations(
+        observations, study.sample_quantity, study.planned_observation_hours
+    )
     study.status, study.completed_at = "completed", datetime.now(timezone.utc)
     await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.study.complete", entity_type="laboratory_reliability_study", entity_id=str(study.id), details={"observation_count": len(observations), "fail_count": sum(1 for row in observations if row.result == "fail")})
     await db.commit()
