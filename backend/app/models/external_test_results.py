@@ -1,0 +1,50 @@
+"""Immutable external laboratory test result submissions and independent reviews."""
+from datetime import datetime, timezone
+
+from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, event
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.models.base import Base
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class ExternalTestResultSubmission(Base):
+    __tablename__ = "external_test_result_submissions"
+    __table_args__ = (UniqueConstraint("task_id", "report_number", name="uq_external_result_task_report"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    task_id: Mapped[int] = mapped_column(ForeignKey("test_tasks.id", ondelete="RESTRICT"), index=True)
+    provider_id: Mapped[int] = mapped_column(ForeignKey("laboratory_external_providers.id", ondelete="RESTRICT"), index=True)
+    report_number: Mapped[str] = mapped_column(String(120))
+    report_date: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    archive_reference: Mapped[str] = mapped_column(String(500))
+    file_name: Mapped[str] = mapped_column(String(255))
+    file_sha256: Mapped[str] = mapped_column(String(64))
+    result_summary: Mapped[str] = mapped_column(Text)
+    received_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ExternalTestResultReview(Base):
+    __tablename__ = "external_test_result_reviews"
+    __table_args__ = (UniqueConstraint("submission_id", name="uq_external_result_review_submission"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    submission_id: Mapped[int] = mapped_column(ForeignKey("external_test_result_submissions.id", ondelete="RESTRICT"), index=True)
+    decision: Mapped[str] = mapped_column(String(20))
+    review_notes: Mapped[str] = mapped_column(Text)
+    reviewed_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    reviewed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+def _immutable_external_result(mapper, connection, target):
+    raise ValueError("External test result records are append-only")
+
+
+event.listen(ExternalTestResultSubmission, "before_update", _immutable_external_result)
+event.listen(ExternalTestResultSubmission, "before_delete", _immutable_external_result)
+event.listen(ExternalTestResultReview, "before_update", _immutable_external_result)
+event.listen(ExternalTestResultReview, "before_delete", _immutable_external_result)
