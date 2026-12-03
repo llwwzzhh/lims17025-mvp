@@ -1,6 +1,6 @@
 """Laboratory-wide risks and opportunities under ISO/IEC 17025."""
 from datetime import datetime, timezone
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, JSON, event
 from sqlalchemy.orm import Mapped, mapped_column
 from app.models.base import Base
 
@@ -30,3 +30,26 @@ class LaboratoryRiskOpportunity(Base):
     reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class LaboratoryRiskOpportunityEvent(Base):
+    """Append-only history of risk and opportunity lifecycle changes."""
+    __tablename__ = "laboratory_risk_opportunity_events"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    risk_opportunity_id: Mapped[int] = mapped_column(ForeignKey("laboratory_risk_opportunities.id", ondelete="RESTRICT"), index=True)
+    event_type: Mapped[str] = mapped_column(String(40))
+    details: Mapped[dict] = mapped_column(JSON, default=dict)
+    actor_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+def _block_risk_opportunity_event_mutation(mapper, connection, target):
+    raise ValueError("LaboratoryRiskOpportunityEvent is append-only and cannot be updated")
+
+
+def _block_risk_opportunity_event_delete(mapper, connection, target):
+    raise ValueError("LaboratoryRiskOpportunityEvent is append-only and cannot be deleted")
+
+
+event.listen(LaboratoryRiskOpportunityEvent, "before_update", _block_risk_opportunity_event_mutation)
+event.listen(LaboratoryRiskOpportunityEvent, "before_delete", _block_risk_opportunity_event_delete)
