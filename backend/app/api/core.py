@@ -44,6 +44,11 @@ def _locked_equipment_query(equipment_id: int):
     return select(Equipment).where(Equipment.id == equipment_id).with_for_update()
 
 
+def _validate_task_assignee(assigned_to: int | None, actor_id: int) -> None:
+    if assigned_to is not None and assigned_to != actor_id:
+        raise HTTPException(403, "Only the assigned task executor can start this task")
+
+
 def _validate_task_method_revision(task_version: str | None, template_version: str | None, current_version: str) -> str:
     """Resolve and validate the controlled method revision to snapshot on task start."""
     pinned = template_version or task_version
@@ -986,6 +991,7 @@ async def start_task(task_id: int, actor: Annotated[User, Depends(require_permis
         raise HTTPException(404, "Task not found")
     if item.status != "planned":
         raise HTTPException(409, "Only planned tasks can be started")
+    _validate_task_assignee(item.assigned_to, actor.id)
     sample = await db.scalar(_locked_sample_query(item.sample_id))
     if sample is None or sample.receipt_status != "accepted" or sample.status not in {"accepted_for_testing", "in_testing"}:
         raise HTTPException(409, "Sample must remain accepted and in laboratory custody before testing")
