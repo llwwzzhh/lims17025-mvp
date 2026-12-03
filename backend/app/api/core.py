@@ -340,6 +340,30 @@ def _validate_no_open_disposition_for_retention(has_open_disposition: bool) -> N
         raise HTTPException(409, "An open return or destruction request already reserves this sample or aliquot")
 
 
+async def _ensure_no_overlapping_open_disposition(
+    db: AsyncSession, sample_id: int, aliquot_id: int | None, *, exclude_id: int | None = None
+) -> None:
+    query = select(SampleDisposition.id).where(
+        SampleDisposition.sample_id == sample_id,
+        SampleDisposition.status.in_(["requested", "approved"]),
+    )
+    if aliquot_id is None:
+        # A whole-sample disposition conflicts with every aliquot disposition.
+        pass
+    else:
+        # An aliquot disposition conflicts with a whole-sample request and
+        # another open request for the same aliquot, but not sibling aliquots.
+        query = query.where(
+            (SampleDisposition.aliquot_id.is_(None))
+            | (SampleDisposition.aliquot_id == aliquot_id)
+        )
+    if exclude_id is not None:
+        query = query.where(SampleDisposition.id != exclude_id)
+    conflict_id = await db.scalar(query.limit(1))
+    if conflict_id is not None:
+        raise HTTPException(409, "An overlapping whole-sample or aliquot disposition is already open")
+
+
 async def _ensure_no_open_disposition_for_retention(
     db: AsyncSession, sample_id: int, aliquot_id: int | None
 ) -> None:
@@ -478,13 +502,7 @@ async def create_sample_disposition(
         witness = await db.get(User, payload.witness_user_id)
         if witness is None or not witness.is_active or witness.id == actor.id:
             raise HTTPException(422, "Disposition witness must be another active laboratory user")
-    open_request = await db.scalar(select(SampleDisposition.id).where(
-        SampleDisposition.sample_id == sample.id,
-        SampleDisposition.aliquot_id == payload.aliquot_id,
-        SampleDisposition.status.in_(["requested", "approved"]),
-    ).limit(1))
-    if open_request is not None:
-        raise HTTPException(409, "A disposition request is already open for this target")
+    await _ensure_no_overlapping_open_disposition(db, sample.id, payload.aliquot_id)
     item = SampleDisposition(sample_id=sample.id, requested_by=actor.id, status="requested", **payload.model_dump())
     db.add(item)
     await db.flush()
@@ -547,9 +565,13 @@ async def approve_sample_disposition(
     _validate_sample_disposition_approval(status=item.status, requested_by=item.requested_by, actor_id=actor.id)
     _validate_sample_disposition_parent_eligibility(receipt_status=sample.receipt_status, sample_status=sample.status)
     await _ensure_no_open_sample_tasks(db, sample.id)
+    await _ensure_no_overlapping_open_disposition(db, sample.id, item.aliquot_id, exclude_id=item.id)
     await _ensure_no_active_retention_for_disposition(db, sample.id, item.aliquot_id)
     if item.aliquot_id is not None:
-        aliquot = await db.get(SampleAliquot, item.aliquot_id)
+        aliquot = await db.scalar(select(SampleAliquot).where(
+            SampleAliquot.id == item.aliquot_id,
+            SampleAliquot.sample_id == sample.id,
+        ).with_for_update())
         if aliquot is None or aliquot.status != "available":
             raise HTTPException(409, "Aliquot is no longer available for disposition")
     if item.witness_user_id is not None:
