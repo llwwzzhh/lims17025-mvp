@@ -9,6 +9,7 @@ from app.api.core import (
     _locked_document_query,
     _locked_equipment_query,
     _locked_sample_query,
+    _locked_sample_aliquot_query,
     _locked_task_query,
 )
 
@@ -24,6 +25,9 @@ class CoreWorkflowRowLockTests(unittest.TestCase):
 
     def test_sample_lifecycle_transitions_lock_sample(self):
         self.assert_for_update(_locked_sample_query(20), "SAMPLES")
+
+    def test_sample_aliquot_approval_locks_aliquot_row(self):
+        self.assert_for_update(_locked_sample_aliquot_query(21), "SAMPLE_ALIQUOTS")
 
     def test_task_start_locks_task(self):
         self.assert_for_update(_locked_task_query(30), "TEST_TASKS")
