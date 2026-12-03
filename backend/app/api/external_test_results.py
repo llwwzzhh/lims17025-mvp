@@ -486,6 +486,8 @@ async def upload_external_test_result_file(
             actual_sha256=digest.hexdigest(),
             expected_sha256=submission.file_sha256,
         )
+        if safe_name != Path(submission.file_name.replace("\\\\", "/")).name.strip():
+            raise HTTPException(409, "Uploaded filename does not match the external report submission")
         content_type = mimetypes.guess_type(safe_name)[0] or "application/octet-stream"
         item = ExternalTestResultFile(
             submission_id=submission.id, storage_key=storage_key,
