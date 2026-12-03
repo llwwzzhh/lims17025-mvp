@@ -54,6 +54,11 @@ def _validate_whole_sample_retention_eligibility(
         )
 
 
+def _validate_aliquot_retention_eligibility(has_whole_sample_retention: bool) -> None:
+    if has_whole_sample_retention:
+        raise HTTPException(409, "Whole-sample retention already reserves this sample")
+
+
 def _locked_task_query(task_id: int):
     return select(TestTask).where(TestTask.id == task_id).with_for_update()
 
@@ -538,8 +543,7 @@ async def create_sample_retention_plan(
             SampleRetentionPlan.aliquot_id.is_(None),
             SampleRetentionPlan.status.in_(["draft", "active"]),
         ).limit(1))
-        if whole_sample_plan is not None:
-            raise HTTPException(409, "Whole-sample retention already reserves this sample")
+        _validate_aliquot_retention_eligibility(whole_sample_plan is not None)
     if payload.aliquot_id is not None:
         aliquot = await db.get(SampleAliquot, payload.aliquot_id)
         if aliquot is None or aliquot.sample_id != sample.id or aliquot.status != "available":
