@@ -597,6 +597,25 @@ def _parse_reliability_rows(headers: list[str], rows: list[list[Any]], mapping: 
     return parsed
 
 
+def _normalize_and_validate_reliability_import_rows(
+    rows: list[dict[str, Any]],
+    planned_observation_hours: list[float],
+    existing_keys: set[tuple[str, float]],
+) -> None:
+    """Normalize planned timepoints before checking duplicates across old and new rows."""
+    for row in rows:
+        matched_timepoint = _match_planned_reliability_timepoint(
+            planned_observation_hours, row["observation_time_hours"]
+        )
+        if matched_timepoint is None:
+            raise HTTPException(409, "批次中的观察时间点已不符合当前试验计划")
+        row["observation_time_hours"] = matched_timepoint
+        key = (row["unit_identifier"], matched_timepoint)
+        if key in existing_keys:
+            raise HTTPException(409, "预览后该单颗样品时间点已被其他记录占用，请重新预览")
+        existing_keys.add(key)
+
+
 def _validate_reliability_import_preview_integrity(batch: LaboratoryReliabilityImportBatch, planned_observation_hours: list[float]) -> None:
     """Verify that persisted preview rows still match the immutable uploaded source file."""
     raw_data = batch.raw_file_data
@@ -1168,19 +1187,9 @@ async def commit_laboratory_reliability_import(
             LaboratoryReliabilityObservation.observation_time_hours,
         ).where(LaboratoryReliabilityObservation.study_id == study.id))).all()
     }
-    for row in batch.parsed_rows:
-        matched_timepoint = _match_planned_reliability_timepoint(
-            study.planned_observation_hours, row["observation_time_hours"]
-        )
-        if matched_timepoint is None:
-            raise HTTPException(409, "批次中的观察时间点已不符合当前试验计划")
-        # Normalize before duplicate detection so near-equal values cannot collide
-        # only after the database uniqueness constraint is reached.
-        row["observation_time_hours"] = matched_timepoint
-        key = (row["unit_identifier"], matched_timepoint)
-        if key in existing_keys:
-            raise HTTPException(409, "预览后该单颗样品时间点已被其他记录占用，请重新预览")
-        existing_keys.add(key)
+    _normalize_and_validate_reliability_import_rows(
+        batch.parsed_rows, study.planned_observation_hours, existing_keys
+    )
     now = datetime.now(timezone.utc)
     for row in batch.parsed_rows:
         observed_at = datetime.fromisoformat(row["observed_at"]) if row.get("observed_at") else now
