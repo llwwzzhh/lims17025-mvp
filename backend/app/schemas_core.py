@@ -506,6 +506,7 @@ class TaskCreate(BaseModel):
     template_id: int
     equipment_id: int | None = None
     external_provider_id: int | None = None
+    external_due_at: datetime | None = None
     method_version: str | None = None
     assigned_to: int | None = None
     notes: str | None = None
@@ -518,6 +519,7 @@ class TaskView(ORMModel):
     template_id: int
     equipment_id: int | None
     external_provider_id: int | None
+    external_due_at: datetime | None
     method_version: str | None
     status: str
     assigned_to: int | None
