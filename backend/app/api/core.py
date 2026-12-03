@@ -47,7 +47,11 @@ def _validate_no_pending_custody_transfer(has_pending_transfer: bool) -> None:
 
 
 async def _ensure_no_pending_custody_transfer(db: AsyncSession, sample_id: int) -> None:
-    await _ensure_no_pending_custody_transfer(db, sample_id)
+    pending_transfer = await db.scalar(select(SampleCustodyTransfer.id).where(
+        SampleCustodyTransfer.sample_id == sample_id,
+        SampleCustodyTransfer.status == "pending",
+    ).limit(1))
+    _validate_no_pending_custody_transfer(pending_transfer is not None)
 
 
 def _validate_whole_sample_retention_eligibility(
