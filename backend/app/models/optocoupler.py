@@ -63,6 +63,7 @@ class ICOptocouplerTestRecord(Base):
     lot_id: Mapped[int] = mapped_column(ForeignKey("ic_lots.id"), index=True)
     unit_identifier: Mapped[str] = mapped_column(String(120), index=True)
     parameter_code: Mapped[str] = mapped_column(String(60), index=True)
+    test_stage: Mapped[str] = mapped_column(String(30), default="other", nullable=False, index=True)
     measured_value: Mapped[float] = mapped_column(Float)
     unit: Mapped[str] = mapped_column(String(30))
     lower_limit: Mapped[float | None] = mapped_column(Float)
