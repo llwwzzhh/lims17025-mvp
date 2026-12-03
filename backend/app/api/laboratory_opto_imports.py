@@ -70,10 +70,15 @@ def _locked_import_specification_query(product_id: int, revision: str):
 
 
 def _required_import_authorization_types(rows: list[dict[str, Any]]) -> list[str]:
-    """Resolve every imported parameter to its laboratory competence scope."""
+    """Resolve parseable rows to their laboratory competence scopes.
+
+    Invalid source rows remain visible in preview and block commit, but must not
+    require a competence scope for a result that cannot be imported.
+    """
     return sorted({
         _authorization_test_type(str(row.get("parameter_code") or ""))
         for row in rows
+        if not row.get("errors") and str(row.get("parameter_code") or "").strip()
     })
 
 MAX_FILE_SIZE = 20 * 1024 * 1024
