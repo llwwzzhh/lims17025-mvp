@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
 from app.core.security import require_permission
@@ -31,7 +32,12 @@ async def create_action(payload:ManagementReviewActionCreate,actor:Annotated[Use
     if await db.scalar(select(ManagementReviewAction.id).where(ManagementReviewAction.action_code==payload.action_code)):
         raise HTTPException(409,"Action code already exists")
     item=ManagementReviewAction(**payload.model_dump(),created_by=actor.id)
-    db.add(item); await db.flush()
+    db.add(item)
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(409,"Action code already exists") from exc
     db.add(ManagementReviewActionEvent(action_id=item.id,event_type="created",details={"review_id":review.id,"owner_id":owner.id,"due_at":payload.due_at.isoformat()},actor_id=actor.id))
     await write_audit(db,actor_user_id=actor.id,action="quality.management_review.action.create",entity_type="management_review_action",entity_id=str(item.id),details={"action_code":item.action_code})
     await db.commit(); await db.refresh(item); return item
@@ -44,8 +50,14 @@ async def list_actions(_:Annotated[User,Depends(require_permission("laboratory.m
 
 @router.post("/{action_id}/update",response_model=ManagementReviewActionView)
 async def update_action(action_id:int,payload:ManagementReviewActionUpdate,actor:Annotated[User,Depends(require_permission("laboratory.management_review.manage"))],db:Annotated[AsyncSession,Depends(get_db)]):
+    candidate=await db.get(ManagementReviewAction,action_id)
+    if candidate is None: raise HTTPException(404,"Action not found")
+    review=await db.scalar(_locked_management_review_query(candidate.review_id))
+    if review is None or review.status!="approved":
+        raise HTTPException(409,"Only actions belonging to an approved management review may be updated")
     item=await db.scalar(_locked_management_review_action_query(action_id))
-    if item is None: raise HTTPException(404,"Action not found")
+    if item is None or item.review_id!=review.id:
+        raise HTTPException(409,"Management review action relationship changed during update")
     if item.status in {"completed","cancelled"}: raise HTTPException(409,"Closed actions cannot be overwritten")
     if actor.id!=item.owner_id and not any("*" in (r.permissions or []) for r in actor.roles): raise HTTPException(403,"Only the assigned owner or system administrator may update this action")
     if payload.status=="completed" and not payload.completion_evidence.strip(): raise HTTPException(422,"Completion evidence is required")
