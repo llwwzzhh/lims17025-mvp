@@ -431,6 +431,28 @@ def _locked_reliability_report_series_query(report_code: str):
     ).with_for_update()
 
 
+def _locked_reliability_specification_query(product_id: int, revision: str):
+    """Keep the approved product specification stable while a study gate is checked."""
+    return select(ICOptocouplerSpecification).where(
+        ICOptocouplerSpecification.product_id == product_id,
+        ICOptocouplerSpecification.specification_revision == revision,
+    ).with_for_update()
+
+
+def _locked_reliability_method_query(document_id: int):
+    """Serialize method-version checks with controlled-document changes."""
+    return select(ControlledDocument).where(
+        ControlledDocument.id == document_id
+    ).with_for_update()
+
+
+def _locked_reliability_equipment_query(equipment_id: int):
+    """Serialize equipment readiness checks with maintenance/calibration state changes."""
+    return select(Equipment).where(
+        Equipment.id == equipment_id
+    ).with_for_update()
+
+
 async def _validate_study_context(db: AsyncSession, study: LaboratoryReliabilityStudy, actor: User, *, authorize: bool = True):
     sample = await db.scalar(select(Sample).where(Sample.id == study.sample_id).with_for_update())
     product = await db.get(ICProduct, study.product_id)
@@ -484,20 +506,13 @@ async def _validate_study_context(db: AsyncSession, study: LaboratoryReliability
         ).limit(1))
         if retained is not None:
             raise HTTPException(409, "可靠性试验关联分样已进入留样流程")
-    spec = await db.scalar(select(ICOptocouplerSpecification).where(
-        ICOptocouplerSpecification.product_id == product.id,
-        ICOptocouplerSpecification.specification_revision == study.specification_revision,
-    ).with_for_update())
+    spec = await db.scalar(_locked_reliability_specification_query(product.id, study.specification_revision))
     if spec is None or spec.status != "approved":
         raise HTTPException(409, "可靠性试验必须引用当前有效的已批准规格版本")
-    method = await db.scalar(select(ControlledDocument).where(
-        ControlledDocument.id == study.method_document_id,
-    ).with_for_update())
+    method = await db.scalar(_locked_reliability_method_query(study.method_document_id))
     if method is None or method.status != "active" or method.current_version != study.method_version:
         raise HTTPException(409, "可靠性试验方法必须是版本完全匹配的有效受控文件")
-    equipment = await db.scalar(select(Equipment).where(
-        Equipment.id == study.equipment_id,
-    ).with_for_update())
+    equipment = await db.scalar(_locked_reliability_equipment_query(study.equipment_id))
     now = datetime.now(timezone.utc)
     due = _as_utc(equipment.calibration_due_at) if equipment else None
     maintenance = _as_utc(equipment.maintenance_due_at) if equipment else None
