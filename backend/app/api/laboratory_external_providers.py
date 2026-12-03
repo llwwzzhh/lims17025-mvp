@@ -220,7 +220,7 @@ async def approve_external_provider(
     provider.suspended_by = None
     provider.suspended_at = None
     provider.suspension_reason = None
-    await write_audit(db, actor_user_id=actor.id, action="laboratory.external_provider.approve", entity_type="laboratory_external_provider", entity_id=str(provider.id), details={"provider_code": provider.provider_code, "evaluation_result": latest})
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.external_provider.approve", entity_type="laboratory_external_provider", entity_id=str(provider.id), details={"provider_code": provider.provider_code, "evaluation_result": latest.result})
     await db.commit()
     await db.refresh(provider)
     return provider
