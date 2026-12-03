@@ -42,6 +42,7 @@ from app.api.laboratory_reliability import (
     _ensure_no_open_sample_disposition,
     _match_planned_reliability_timepoint,
     _validate_reliability_import_preview_integrity,
+    _normalize_and_validate_reliability_import_rows,
 )
 
 
@@ -658,4 +659,32 @@ class ReliabilityImportPreviewIntegrityTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as context:
             _validate_reliability_import_preview_integrity(batch, [0.0, 24.0])
         self.assertEqual(context.exception.status_code, 409)
+
+
+
+class ReliabilityImportDuplicateNormalizationTests(unittest.TestCase):
+    def test_near_equal_times_in_same_batch_are_rejected_after_normalization(self):
+        rows = [
+            {"unit_identifier": "U001", "observation_time_hours": 24.0},
+            {"unit_identifier": "U001", "observation_time_hours": 24.0000005},
+        ]
+        with self.assertRaises(HTTPException) as context:
+            _normalize_and_validate_reliability_import_rows(rows, [0.0, 24.0], set())
+        self.assertEqual(context.exception.status_code, 409)
+        self.assertEqual(rows[0]["observation_time_hours"], 24.0)
+        self.assertEqual(rows[1]["observation_time_hours"], 24.0)
+
+    def test_near_equal_time_cannot_duplicate_existing_observation(self):
+        rows = [{"unit_identifier": "U001", "observation_time_hours": 24.0000005}]
+        with self.assertRaises(HTTPException) as context:
+            _normalize_and_validate_reliability_import_rows(rows, [0.0, 24.0], {("U001", 24.0)})
+        self.assertEqual(context.exception.status_code, 409)
+
+    def test_distinct_planned_timepoints_are_kept(self):
+        rows = [
+            {"unit_identifier": "U001", "observation_time_hours": 24.0000005},
+            {"unit_identifier": "U001", "observation_time_hours": 168.0},
+        ]
+        _normalize_and_validate_reliability_import_rows(rows, [0.0, 24.0, 168.0], set())
+        self.assertEqual([row["observation_time_hours"] for row in rows], [24.0, 168.0])
 
