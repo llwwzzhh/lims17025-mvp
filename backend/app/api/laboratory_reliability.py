@@ -29,7 +29,7 @@ from app.api.personnel import require_current_authorization
 from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
-from app.models.core import Contract, ControlledDocument, Equipment, Sample
+from app.models.core import Contract, ControlledDocument, Equipment, Sample, SampleAliquot, SampleRetentionPlan
 from app.models.identity import User
 from app.models.optocoupler import ICOptocouplerSpecification
 from app.models.quality import Nonconformity
@@ -245,6 +245,7 @@ class ReliabilityReportNoticeAcknowledgement(BaseModel):
 class ReliabilityStudyCreate(BaseModel):
     study_number: str = Field(min_length=3, max_length=100)
     sample_id: int = Field(gt=0)
+    aliquot_id: int | None = Field(default=None, gt=0)
     product_id: int = Field(gt=0)
     sample_quantity: int = Field(gt=0)
     test_standard: str = Field(min_length=2, max_length=120)
@@ -326,6 +327,28 @@ def _validate_reliability_sample_allocation(
         )
 
 
+def _validate_reliability_aliquot_allocation(
+    aliquot_quantity: int, reserved_quantity: int, requested_quantity: int
+) -> None:
+    """Keep reliability reservations within one approved physical aliquot."""
+    _validate_reliability_sample_allocation(
+        aliquot_quantity, reserved_quantity, requested_quantity
+    )
+
+
+def _validate_reliability_unaliquoted_allocation(
+    sample_quantity: int, aliquot_allocated_quantity: int,
+    reserved_quantity: int, requested_quantity: int,
+) -> None:
+    """Reserve only specimens not already assigned to any physical aliquot."""
+    if aliquot_allocated_quantity < 0 or aliquot_allocated_quantity > sample_quantity:
+        raise HTTPException(409, "母样品分样数量汇总异常，无法分配可靠性试验样品")
+    _validate_reliability_sample_allocation(
+        sample_quantity - aliquot_allocated_quantity,
+        reserved_quantity, requested_quantity,
+    )
+
+
 def _as_utc(value: datetime | None) -> datetime | None:
     if value is not None and value.tzinfo is None:
         return value.replace(tzinfo=timezone.utc)
@@ -369,6 +392,20 @@ async def _validate_study_context(db: AsyncSession, study: LaboratoryReliability
         raise HTTPException(422, "可靠性试验产品必须与客户送检的光电耦合器型号一致")
     if study.sample_quantity > sample.quantity:
         raise HTTPException(409, "可靠性试验样品数量超过客户实际送检数量")
+    if study.aliquot_id is not None:
+        aliquot = await db.scalar(select(SampleAliquot).where(
+            SampleAliquot.id == study.aliquot_id,
+            SampleAliquot.sample_id == sample.id,
+        ).with_for_update())
+        if aliquot is None or aliquot.status != "available":
+            raise HTTPException(409, "可靠性试验关联分样已不存在或不再可用")
+        retained = await db.scalar(select(SampleRetentionPlan.id).where(
+            SampleRetentionPlan.sample_id == sample.id,
+            SampleRetentionPlan.aliquot_id == aliquot.id,
+            SampleRetentionPlan.status.in_(["draft", "active"]),
+        ).limit(1))
+        if retained is not None:
+            raise HTTPException(409, "可靠性试验关联分样已进入留样流程")
     spec = await db.scalar(select(ICOptocouplerSpecification).where(
         ICOptocouplerSpecification.product_id == product.id,
         ICOptocouplerSpecification.specification_revision == study.specification_revision,
@@ -458,6 +495,7 @@ def _parse_reliability_rows(headers: list[str], rows: list[list[Any]], mapping: 
 def _study_view(study: LaboratoryReliabilityStudy) -> dict[str, Any]:
     return {
         "id": study.id, "study_number": study.study_number, "sample_id": study.sample_id,
+        "aliquot_id": study.aliquot_id,
         "product_id": study.product_id, "sample_quantity": study.sample_quantity,
         "test_standard": study.test_standard, "test_type": study.test_type,
         "stress_conditions": study.stress_conditions, "planned_duration_hours": study.planned_duration_hours,
@@ -494,15 +532,49 @@ async def create_laboratory_reliability_study(
     if spec is None:
         raise HTTPException(409, "必须选择已批准的光电耦合器规格版本")
     _validate_reliability_specimen_quantity(sample.quantity, payload.sample_quantity, spec.required_sample_quantity)
-    reserved_quantity = int(await db.scalar(
-        select(func.coalesce(func.sum(LaboratoryReliabilityStudy.sample_quantity), 0)).where(
-            LaboratoryReliabilityStudy.sample_id == sample.id,
-            LaboratoryReliabilityStudy.status.in_(["planned", "in_progress", "paused"]),
+    open_statuses = ["planned", "in_progress", "paused"]
+    if payload.aliquot_id is not None:
+        aliquot = await db.scalar(
+            select(SampleAliquot).where(
+                SampleAliquot.id == payload.aliquot_id,
+                SampleAliquot.sample_id == sample.id,
+            ).with_for_update()
         )
-    ) or 0)
-    _validate_reliability_sample_allocation(
-        sample.quantity, reserved_quantity, payload.sample_quantity
-    )
+        if aliquot is None or aliquot.status != "available":
+            raise HTTPException(409, "可靠性试验必须关联同一母样品下已批准且可用的分样")
+        retained = await db.scalar(select(SampleRetentionPlan.id).where(
+            SampleRetentionPlan.sample_id == sample.id,
+            SampleRetentionPlan.aliquot_id == aliquot.id,
+            SampleRetentionPlan.status.in_(["draft", "active"]),
+        ).limit(1))
+        if retained is not None:
+            raise HTTPException(409, "该分样已有留样计划，不可重复分配给可靠性试验")
+        reserved_quantity = int(await db.scalar(
+            select(func.coalesce(func.sum(LaboratoryReliabilityStudy.sample_quantity), 0)).where(
+                LaboratoryReliabilityStudy.aliquot_id == aliquot.id,
+                LaboratoryReliabilityStudy.status.in_(open_statuses),
+            )
+        ) or 0)
+        _validate_reliability_aliquot_allocation(
+            aliquot.quantity, reserved_quantity, payload.sample_quantity
+        )
+    else:
+        aliquot_allocated_quantity = int(await db.scalar(
+            select(func.coalesce(func.sum(SampleAliquot.quantity), 0)).where(
+                SampleAliquot.sample_id == sample.id
+            )
+        ) or 0)
+        reserved_quantity = int(await db.scalar(
+            select(func.coalesce(func.sum(LaboratoryReliabilityStudy.sample_quantity), 0)).where(
+                LaboratoryReliabilityStudy.sample_id == sample.id,
+                LaboratoryReliabilityStudy.aliquot_id.is_(None),
+                LaboratoryReliabilityStudy.status.in_(open_statuses),
+            )
+        ) or 0)
+        _validate_reliability_unaliquoted_allocation(
+            sample.quantity, aliquot_allocated_quantity,
+            reserved_quantity, payload.sample_quantity,
+        )
     method = await db.scalar(select(ControlledDocument).where(ControlledDocument.id == payload.method_document_id).with_for_update())
     if method is None or method.status != "active" or method.current_version != payload.method_version:
         raise HTTPException(409, "必须选择版本完全匹配的有效受控试验方法")
