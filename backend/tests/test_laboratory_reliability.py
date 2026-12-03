@@ -15,6 +15,7 @@ from app.api.laboratory_reliability import (
     ReliabilityReportDecision,
     ReliabilityReportRevisionRequest,
     _build_reliability_report_pdf,
+    _validate_reliability_report_snapshot,
     _build_reliability_revision_content,
     _apply_approved_reliability_corrections,
     ReliabilityObservationCorrectionCreate,
@@ -125,6 +126,61 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as context:
             _build_reliability_report_pdf(report)
         self.assertEqual(context.exception.status_code, 409)
+
+    def test_reliability_report_snapshot_checks_counts_ids_and_source_traceability(self):
+        content = {
+            "study": {"id": 7},
+            "pass_count": 1,
+            "fail_count": 0,
+            "observations": [{
+                "id": 11, "unit_identifier": "U001",
+                "observation_time_hours": 168, "result": "pass",
+                "measurements": {"CTR": 82.5},
+                "import_batch_id": 4, "source_file_row": 2,
+                "source_filename": "reliability.csv",
+                "source_file_sha256": "a" * 64,
+            }],
+            "events": [{"id": 21, "event_type": "started"}],
+        }
+        import hashlib
+        import json
+        digest = hashlib.sha256(json.dumps(
+            content, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")).hexdigest()
+        report = SimpleNamespace(study_id=7, content=content, snapshot_sha256=digest)
+        self.assertEqual(_validate_reliability_report_snapshot(report), digest)
+
+        content["pass_count"] = 0
+        report.snapshot_sha256 = hashlib.sha256(json.dumps(
+            content, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")).hexdigest()
+        with self.assertRaises(HTTPException) as mismatch:
+            _validate_reliability_report_snapshot(report)
+        self.assertEqual(mismatch.exception.status_code, 409)
+
+        content["pass_count"] = 1
+        content["observations"].append(dict(content["observations"][0]))
+        report.snapshot_sha256 = hashlib.sha256(json.dumps(
+            content, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")).hexdigest()
+        with self.assertRaises(HTTPException) as duplicate:
+            _validate_reliability_report_snapshot(report)
+        self.assertEqual(duplicate.exception.status_code, 409)
+
+        content["observations"] = [{
+            "id": 11, "unit_identifier": "U001",
+            "observation_time_hours": 168, "result": "pass",
+            "measurements": {"CTR": 82.5},
+            "import_batch_id": 4, "source_file_row": None,
+            "source_filename": "reliability.csv",
+            "source_file_sha256": "a" * 64,
+        }]
+        report.snapshot_sha256 = hashlib.sha256(json.dumps(
+            content, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")).hexdigest()
+        with self.assertRaises(HTTPException) as provenance:
+            _validate_reliability_report_snapshot(report)
+        self.assertEqual(provenance.exception.status_code, 409)
 
     def test_revision_snapshot_explicitly_declares_observation_data_unchanged(self):
         original = SimpleNamespace(id=10, report_code="REL-001-RPT", version=1)
