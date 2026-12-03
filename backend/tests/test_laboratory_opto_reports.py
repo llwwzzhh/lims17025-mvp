@@ -8,6 +8,30 @@ from app.api.laboratory_opto_reports import (build_report_pdf, check_approval, c
 
 
 class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
+    def test_report_scope_assessment_is_per_observation_and_disclaims_accreditation(self):
+        from app.api.laboratory_opto_reports import _build_report_scope_assessment
+        scope = SimpleNamespace(
+            id=3, status="active", product_family="Optocoupler", test_stage="final",
+            parameter_code="CTR", method_document_id=9, method_version="A",
+            unit="%", range_min=0.0, range_max=600.0, scope_code="OPTO-CTR",
+            revision=2, test_item="Current transfer ratio", facility="Lab-1",
+            measurement_uncertainty="2%", decision_rule="simple acceptance",
+        )
+        records = [
+            SimpleNamespace(id=11, test_stage="final", parameter_code="CTR",
+                method_document_id=9, method_version="A", unit="%", measured_value=120.0),
+            SimpleNamespace(id=12, test_stage="reliability", parameter_code="CTR",
+                method_document_id=9, method_version="A", unit="%", measured_value=120.0),
+        ]
+        result = _build_report_scope_assessment(
+            records=records, product_family="Optocoupler", active_scopes=[scope],
+        )
+        self.assertEqual(result["covered_record_count"], 1)
+        self.assertEqual(result["uncovered_record_count"], 1)
+        self.assertFalse(result["accreditation_claim"])
+        self.assertEqual(result["observations"][0]["matched_scopes"][0]["scope_id"], 3)
+        self.assertFalse(result["observations"][1]["covered"])
+
     def test_report_preparation_requires_accepted_sample_receipt(self):
         from app.api.laboratory_opto_reports import _validate_report_sample_receipt
 
