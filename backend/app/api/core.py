@@ -776,9 +776,9 @@ async def list_sample_preparation_methods(
 
 def _validate_no_whole_sample_lifecycle_reservation(*, has_retention: bool, has_disposition: bool) -> None:
     if has_retention:
-        raise HTTPException(409, "A whole-sample retention plan reserves this sample and prevents new aliquot preparation")
+        raise HTTPException(409, "A whole-sample retention plan reserves this sample and prevents new testing or aliquot preparation")
     if has_disposition:
-        raise HTTPException(409, "A whole-sample disposition request is open and prevents new aliquot preparation")
+        raise HTTPException(409, "A whole-sample disposition request is open and prevents new testing or aliquot preparation")
 
 
 async def _ensure_no_whole_sample_lifecycle_reservation(db: AsyncSession, sample_id: int) -> None:
