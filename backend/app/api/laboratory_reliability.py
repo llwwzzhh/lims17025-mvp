@@ -1216,11 +1216,28 @@ def _validate_reliability_completion_observations(
     planned_observation_hours: list[float],
 ) -> None:
     """Require exactly the planned unit/timepoint matrix before closing a study."""
-    units = {row.unit_identifier for row in observations}
+    if sample_quantity <= 0 or not planned_observation_hours:
+        raise HTTPException(409, "可靠性试验样品数量或观察计划无效，不能完成试验")
+    if (
+        any(not isinstance(point, (int, float)) or isinstance(point, bool) or not math.isfinite(point) or point < 0 for point in planned_observation_hours)
+        or planned_observation_hours != sorted(set(planned_observation_hours))
+    ):
+        raise HTTPException(409, "可靠性试验批准观察计划存在无效、重复或未排序的时间点")
+    for row in observations:
+        if (
+            not isinstance(row.unit_identifier, str)
+            or not row.unit_identifier.strip()
+            or not isinstance(row.observation_time_hours, (int, float))
+            or isinstance(row.observation_time_hours, bool)
+            or not math.isfinite(row.observation_time_hours)
+            or row.result not in {"pass", "fail"}
+        ):
+            raise HTTPException(409, "可靠性观察记录存在无效样品编号、时间点或试验结论")
+    units = {row.unit_identifier.strip() for row in observations}
     if len(units) != sample_quantity:
         raise HTTPException(409, f"已观察 {len(units)} 颗样品，计划要求 {sample_quantity} 颗")
     expected = {(unit, point) for unit in units for point in planned_observation_hours}
-    recorded = {(row.unit_identifier, row.observation_time_hours) for row in observations}
+    recorded = {(row.unit_identifier.strip(), row.observation_time_hours) for row in observations}
     missing = expected - recorded
     if missing:
         raise HTTPException(409, f"尚有 {len(missing)} 个计划观察时间点未记录")
