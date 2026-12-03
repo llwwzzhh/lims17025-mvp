@@ -205,10 +205,15 @@ async def approve_external_provider(
     provider = await db.scalar(_locked_provider_query(provider_id))
     if provider is None:
         raise HTTPException(404, "External provider not found")
-    latest = await db.scalar(select(LaboratoryExternalProviderEvaluation.result).where(
+    latest = await db.scalar(select(LaboratoryExternalProviderEvaluation).where(
         LaboratoryExternalProviderEvaluation.provider_id == provider.id
     ).order_by(LaboratoryExternalProviderEvaluation.evaluation_date.desc(), LaboratoryExternalProviderEvaluation.id.desc()).limit(1))
-    _validate_provider_approval(status=provider.status, created_by=provider.created_by, actor_id=actor.id, latest_result=latest)
+    _validate_provider_approval(
+        status=provider.status, created_by=provider.created_by, actor_id=actor.id,
+        latest_result=latest.result if latest else None,
+        latest_evaluation_date=latest.evaluation_date if latest else None,
+        suspended_at=provider.suspended_at,
+    )
     provider.status = "approved"
     provider.approved_by = actor.id
     provider.approved_at = datetime.now(timezone.utc)
