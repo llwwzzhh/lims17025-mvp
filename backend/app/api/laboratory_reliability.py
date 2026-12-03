@@ -1392,6 +1392,8 @@ def _validate_reliability_report_snapshot(report: LaboratoryReliabilityReport) -
         raise HTTPException(409, "报告快照中的试验身份与报告关联不一致")
     if not isinstance(observations, list) or not isinstance(events, list):
         raise HTTPException(409, "报告快照缺少观察记录或事件记录清单")
+    if not observations:
+        raise HTTPException(409, "可靠性报告快照至少需要一条有效观察记录")
     observation_ids: set[int] = set()
     pass_count = fail_count = 0
     for row in observations:
