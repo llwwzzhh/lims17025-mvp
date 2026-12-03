@@ -32,6 +32,30 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
         self.assertEqual(result["observations"][0]["matched_scopes"][0]["scope_id"], 3)
         self.assertFalse(result["observations"][1]["covered"])
 
+    def test_report_revision_invalidates_scope_match_for_corrected_observation(self):
+        from app.api.laboratory_opto_reports import _invalidate_corrected_scope_assessment
+
+        content = {"technical_scope_assessment": {
+            "assessment_status": "completed",
+            "accreditation_claim": False,
+            "covered_record_count": 2,
+            "uncovered_record_count": 0,
+            "observations": [
+                {"record_id": 11, "covered": True, "matched_scopes": [{"scope_id": 3}]},
+                {"record_id": 12, "covered": True, "matched_scopes": [{"scope_id": 4}]},
+            ],
+        }}
+        _invalidate_corrected_scope_assessment(content, 11)
+        assessment = content["technical_scope_assessment"]
+        self.assertEqual(assessment["assessment_status"], "reassessment_required_after_data_correction")
+        self.assertEqual(assessment["covered_record_count"], 1)
+        self.assertEqual(assessment["uncovered_record_count"], 1)
+        self.assertFalse(assessment["observations"][0]["covered"])
+        self.assertEqual(assessment["observations"][0]["matched_scopes"], [])
+        self.assertTrue(assessment["observations"][0]["reassessment_required"])
+        self.assertTrue(assessment["superseded_assessment"]["observations"][0]["covered"])
+        self.assertFalse(assessment["accreditation_claim"])
+
     def test_report_preparation_requires_accepted_sample_receipt(self):
         from app.api.laboratory_opto_reports import _validate_report_sample_receipt
 
