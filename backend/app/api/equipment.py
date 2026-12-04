@@ -316,6 +316,18 @@ class CalibrationReportRestrictionAcknowledgement(BaseModel):
         return value
 
 
+def _validate_calibration_report_restriction_approval(
+    *, action_type: str, action_status: str, action_report_id: int,
+    restriction_report_id: int, report_status: str,
+) -> None:
+    if action_type != "restrict" or action_status != "planned":
+        raise HTTPException(409, "The linked calibration report action must remain a planned restriction")
+    if action_report_id != restriction_report_id:
+        raise HTTPException(409, "Restriction report no longer matches its disposition action")
+    if report_status not in {"approved", "superseded"}:
+        raise HTTPException(409, "Only an issued report can receive an active use restriction")
+
+
 def _validate_report_restriction_approval(*, status: str, created_by: int, actor_id: int) -> None:
     if status != "pending":
         raise HTTPException(409, "Only pending report restrictions can be approved")
@@ -1447,6 +1459,15 @@ async def approve_calibration_report_restriction(
     if item is None:
         raise HTTPException(404, "Report restriction not found")
     _validate_report_restriction_approval(status=item.status, created_by=item.created_by, actor_id=actor.id)
+    action = await db.scalar(_locked_calibration_report_action_query(item.report_action_id))
+    report = await db.get(LaboratoryOptocouplerReport, item.report_id, with_for_update=True)
+    if action is None or report is None:
+        raise HTTPException(409, "The restriction action or issued report is no longer available")
+    _validate_calibration_report_restriction_approval(
+        action_type=action.action_type, action_status=action.status,
+        action_report_id=action.report_id, restriction_report_id=item.report_id,
+        report_status=report.status,
+    )
     if item.expires_at is not None and _as_utc(item.expires_at) <= datetime.now(timezone.utc):
         raise HTTPException(409, "An expired restriction proposal cannot be approved")
     item.status = "active"
