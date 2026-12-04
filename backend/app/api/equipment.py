@@ -525,8 +525,6 @@ async def add_calibration(
     equipment = await db.get(Equipment, equipment_id, with_for_update=True)
     if equipment is None:
         raise HTTPException(404, "Equipment not found")
-    if payload.valid_until <= payload.calibrated_at:
-        raise HTTPException(422, "Calibration validity must end after calibration date")
     item = EquipmentCalibration(**payload.model_dump(), equipment_id=equipment.id, recorded_by=actor.id)
     db.add(item)
     if payload.result == "pass":
