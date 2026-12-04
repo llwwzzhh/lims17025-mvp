@@ -24,6 +24,7 @@ from app.models.quality import CAPAAction, DataCorrection, Nonconformity, Noncon
 from app.models.laboratory_reliability import LaboratoryReliabilityObservationCorrection
 from app.models.laboratory_external_providers import LaboratoryExternalProvider, LaboratoryExternalProviderEvaluation
 from app.models.external_test_results import ExternalTestResultSubmission, ExternalTestResultReview, ExternalTestResultFile
+from app.api.external_test_results import normalize_external_report_filename, validate_external_result_hash, verify_external_report_file_integrity
 from app.schemas_quality import (
     AuditView, CAPAActionApproval, CAPAActionCreate, CAPAActionImplementation, CAPAActionVerification, CAPAActionView, CAPADueDateExtensionCreate, CAPADueDateExtensionReview, CAPADueDateExtensionView, CAPAEvidenceLinkCreate, CAPAEvidenceLinkView, CAPAReminderView, CAPAEscalationReviewCreate, FailureAnalysisRecordCreate, FailureAnalysisReviewCreate, FailureAnalysisCapaLinkCreate, DataCorrectionCreate, DataCorrectionReview, DataCorrectionView, NonconformityCreate,
     NonconformityEffectivenessVerification, NonconformityReopen, NonconformityUpdate, NonconformityView, RawDataCreate, RawDataView,
@@ -34,17 +35,21 @@ from app.schemas_quality import (
 router = APIRouter(prefix="/api", tags=["records and quality"])
 
 
-def _validate_external_report_ready(*, provider_id: int | None, provider_status: str | None = None, evaluation_result: str | None = None, next_review_date=None, submission_exists: bool = False, review_decision: str | None = None, file_attached: bool = False, today=None) -> None:
+def _validate_external_report_ready(*, provider_id: int | None, provider_status: str | None = None, evaluation_result: str | None = None, next_review_date=None, submission_exists: bool = False, review_decision: str | None = None, file_attached: bool = False, file_integrity_valid: bool = False, today=None) -> None:
     if provider_id is None:
         return
     if provider_status != "approved" or evaluation_result != "acceptable":
         raise HTTPException(409, "Outsourced report requires a currently approved provider with an acceptable evaluation")
-    if next_review_date is not None and next_review_date < (today or date.today()):
+    if next_review_date is None:
+        raise HTTPException(409, "A documented next review date is required for the current provider evaluation")
+    if next_review_date < (today or date.today()):
         raise HTTPException(409, "External provider evaluation is overdue")
     if not submission_exists or review_decision != "accepted":
         raise HTTPException(409, "An externally submitted report must be independently accepted before laboratory report creation")
     if not file_attached:
         raise HTTPException(409, "The external report binary must be uploaded and its SHA-256 verified before laboratory report creation")
+    if not file_integrity_valid:
+        raise HTTPException(409, "The archived external report failed its integrity check; laboratory report creation is blocked")
 
 
 def _locked_task_query(task_id: int):
@@ -795,6 +800,20 @@ async def create_report(payload: ReportCreate, actor: Annotated[User, Depends(re
         external_file = await db.scalar(select(ExternalTestResultFile).where(
             ExternalTestResultFile.submission_id == latest_submission.id
         )) if latest_submission else None
+        external_file_integrity_valid = False
+        if latest_submission is not None and external_file is not None:
+            external_storage_root = Path(settings.attachment_storage_root).expanduser().resolve() / "external-results"
+            external_archived_path = (external_storage_root / external_file.storage_key).resolve()
+            external_file_integrity_valid = (
+                external_archived_path.parent == external_storage_root
+                and external_file.sha256 == validate_external_result_hash(latest_submission.file_sha256)
+                and external_file.file_name == normalize_external_report_filename(latest_submission.file_name)
+                and verify_external_report_file_integrity(
+                    external_archived_path,
+                    expected_sha256=external_file.sha256,
+                    expected_size=external_file.size_bytes,
+                )
+            )
         _validate_external_report_ready(
             provider_id=task.external_provider_id,
             provider_status=provider.status if provider else None,
@@ -803,6 +822,7 @@ async def create_report(payload: ReportCreate, actor: Annotated[User, Depends(re
             submission_exists=latest_submission is not None,
             review_decision=latest_external_review.decision if latest_external_review else None,
             file_attached=external_file is not None,
+            file_integrity_valid=external_file_integrity_valid,
         )
         external_result_snapshot = {
             "provider_id": provider.id,
