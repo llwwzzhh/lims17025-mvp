@@ -297,6 +297,75 @@ class OptocouplerHistoryProtectionTests(unittest.TestCase):
                 self.assertEqual(foreign_key.ondelete, "RESTRICT")
 
 
+    def test_laboratory_report_status_transitions_are_enforced_at_model_layer(self):
+        from datetime import datetime, timezone
+        from sqlalchemy.orm.attributes import set_committed_value
+        from app.models.optocoupler import (
+            LaboratoryOptocouplerReport,
+            _guard_laboratory_opto_report_update,
+        )
+
+        now = datetime.now(timezone.utc)
+
+        def transition(old_status, new_status, **changes):
+            report = LaboratoryOptocouplerReport(created_by=1)
+            baseline = {
+                "status": old_status,
+                "technical_reviewed_by": 2,
+                "technical_reviewed_at": now,
+                "approved_by": 3,
+                "approved_at": now,
+                "revision_reason": None,
+                "recall_reason": None,
+            }
+            for field, value in baseline.items():
+                set_committed_value(report, field, value)
+            report.status = new_status
+            for field, value in changes.items():
+                setattr(report, field, value)
+            _guard_laboratory_opto_report_update(None, None, report)
+
+        valid = (
+            ("draft", "technical_review", {}),
+            ("technical_review", "draft", {"revision_reason": "Please correct the report"}),
+            ("technical_review", "technically_reviewed", {
+                "technical_reviewed_by": 4, "technical_reviewed_at": now,
+            }),
+            ("technically_reviewed", "approved", {"approved_by": 5, "approved_at": now}),
+            ("approved", "superseded", {}),
+            ("approved", "recalled", {"recall_reason": "Customer data integrity concern"}),
+            ("superseded", "recalled", {"recall_reason": "Customer data integrity concern"}),
+        )
+        for old_status, new_status, changes in valid:
+            with self.subTest(old=old_status, new=new_status):
+                transition(old_status, new_status, **changes)
+
+        invalid = (
+            ("approved", "draft", {}),
+            ("approved", "technical_review", {}),
+            ("recalled", "approved", {}),
+            ("superseded", "draft", {}),
+            ("draft", "approved", {"approved_by": 5, "approved_at": now}),
+            ("technically_reviewed", "approved", {"approved_by": 1, "approved_at": now}),
+            ("technical_review", "technically_reviewed", {
+                "technical_reviewed_by": 1, "technical_reviewed_at": now,
+            }),
+            ("approved", "recalled", {"recall_reason": "bad"}),
+        )
+        for old_status, new_status, changes in invalid:
+            with self.subTest(old=old_status, new=new_status):
+                with self.assertRaises(ValueError):
+                    transition(old_status, new_status, **changes)
+
+        report = LaboratoryOptocouplerReport(created_by=1)
+        set_committed_value(report, "status", "approved")
+        set_committed_value(report, "approved_by", 5)
+        set_committed_value(report, "approved_at", now)
+        report.approved_by = 6
+        with self.assertRaisesRegex(ValueError, "only with a valid status transition"):
+            _guard_laboratory_opto_report_update(None, None, report)
+
+
 class OptocouplerImportBatchProtectionTests(unittest.TestCase):
     def test_import_batch_source_fields_are_immutable_but_commit_state_can_change(self):
         from app.models.optocoupler import (
