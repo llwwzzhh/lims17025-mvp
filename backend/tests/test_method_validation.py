@@ -46,3 +46,19 @@ def test_method_validation_code_is_database_unique():
         if index.unique
     }
     assert ("validation_code",) in constraint_columns | unique_indexes
+
+
+def test_method_validation_rejects_whitespace_only_required_text():
+    payload = {
+        "validation_code": "MV-OPTO-002", "method_document_id": 1,
+        "method_version": "2.0", "activity_type": "validation",
+        "intended_use": "Validate optocoupler electrical test method under the intended range.",
+        "product_family": "Optocoupler", "test_stage": "electrical",
+        "characteristics": {"linearity": "evaluate across measurement range"},
+        "acceptance_criteria": {"linearity": "within approved tolerance"},
+        "protocol_reference": "PRO-MV-002", "evidence_references": ["raw-data.csv"],
+    }
+    from pydantic import ValidationError
+    for field in ("validation_code", "method_version", "intended_use", "product_family", "test_stage", "protocol_reference"):
+        with pytest.raises(ValidationError):
+            MethodValidationCreate(**{**payload, field: "   "})
