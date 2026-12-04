@@ -919,8 +919,10 @@ async def create_report(
             DocumentVersion.version == row.method_version,
         ).with_for_update())
         equipment = await db.scalar(_locked_report_snapshot_source_query(Equipment, row.equipment_id))
-        task = await db.scalar(select(TestTask).where(TestTask.id == row.task_id).with_for_update()) if row.task_id is not None else None
-        task_template = await db.scalar(select(TestTemplate).where(TestTemplate.id == task.template_id).with_for_update()) if task is not None else None
+        # Report preparation already holds the sample/record locks. Read task evidence
+        # without acquiring a reverse-order task lock (task execution locks task before sample).
+        task = await db.scalar(select(TestTask).where(TestTask.id == row.task_id)) if row.task_id is not None else None
+        task_template = await db.scalar(select(TestTemplate).where(TestTemplate.id == task.template_id)) if task is not None else None
         task_evidence = _validate_report_task_link(
             record=row, task=task, template=task_template, sample_id=sample.id,
         )
