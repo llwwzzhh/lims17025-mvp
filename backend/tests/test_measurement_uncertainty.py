@@ -242,3 +242,33 @@ def test_uncertainty_assessment_code_is_database_unique():
     from app.models.measurement_uncertainty import MeasurementUncertaintyAssessment
 
     assert MeasurementUncertaintyAssessment.__table__.c.assessment_code.unique is True
+
+
+def test_uncertainty_requires_current_active_controlled_method_version():
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from app.api.measurement_uncertainty import _validate_current_method_version
+
+    method = SimpleNamespace(method_version="3")
+    _validate_current_method_version(
+        method=method, document=SimpleNamespace(status="active", current_version="3")
+    )
+    for document in (
+        None,
+        SimpleNamespace(status="obsolete", current_version="3"),
+        SimpleNamespace(status="active", current_version="4"),
+    ):
+        with pytest.raises(HTTPException) as ctx:
+            _validate_current_method_version(method=method, document=document)
+        assert ctx.value.status_code == 409
+
+
+def test_uncertainty_controlled_method_document_query_uses_row_lock():
+    from sqlalchemy.dialects import postgresql
+    from app.api.measurement_uncertainty import _locked_method_document_query
+
+    sql = str(_locked_method_document_query(12).compile(
+        dialect=postgresql.dialect()
+    )).lower()
+    assert "controlled_documents" in sql
+    assert "for update" in sql
