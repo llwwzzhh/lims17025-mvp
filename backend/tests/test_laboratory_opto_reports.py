@@ -619,7 +619,7 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
         self.assertIn("laboratory_optocoupler_reports.id", str(statement))
 
     def test_legacy_attestations_and_replacement_links_are_database_unique_and_restricted(self):
-        from sqlalchemy import ForeignKey, UniqueConstraint
+        from sqlalchemy import UniqueConstraint
         from app.models.optocoupler import (
             LaboratoryOptocouplerReportDelivery,
             LaboratoryOptocouplerLegacySnapshotVerification,
