@@ -1228,16 +1228,31 @@ async def list_audit_logs(
     db: Annotated[AsyncSession, Depends(get_db)],
     entity_type: str | None = None,
     entity_id: str | None = None,
+    action: str | None = None,
+    actor_user_id: int | None = Query(default=None, ge=1),
     since: datetime | None = None,
+    until: datetime | None = None,
+    before_id: int | None = Query(default=None, ge=1),
     limit: int = Query(default=100, ge=1, le=500),
 ):
-    query = select(AuditLog).order_by(AuditLog.created_at.desc()).limit(limit)
+    if since and until and since > until:
+        raise HTTPException(422, "Audit log start time must not be later than end time")
+    query = select(AuditLog)
     if entity_type:
         query = query.where(AuditLog.entity_type == entity_type)
     if entity_id:
         query = query.where(AuditLog.entity_id == entity_id)
+    if action:
+        query = query.where(AuditLog.action == action)
+    if actor_user_id is not None:
+        query = query.where(AuditLog.actor_user_id == actor_user_id)
     if since:
         query = query.where(AuditLog.created_at >= since)
+    if until:
+        query = query.where(AuditLog.created_at <= until)
+    if before_id is not None:
+        query = query.where(AuditLog.id < before_id)
+    query = query.order_by(AuditLog.created_at.desc(), AuditLog.id.desc()).limit(limit)
     return list((await db.scalars(query)).all())
 
 
