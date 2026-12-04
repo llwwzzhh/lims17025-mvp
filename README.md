@@ -22,6 +22,8 @@ The API container applies the checked-in Alembic revision before starting FastAP
 Web UI: http://localhost:5173  
 API docs: http://localhost:8000/docs
 
+By default, PostgreSQL, API, and web ports bind to `127.0.0.1` only, so they are not exposed directly on external network interfaces. If a reverse proxy or remote access is intentionally required, set the corresponding `POSTGRES_BIND`, `API_BIND`, or `WEB_BIND` to an explicitly chosen interface in `.env` and protect the service with network controls and TLS. Do not expose PostgreSQL publicly.
+
 The frontend is a React/TypeScript operational dashboard. Use `docker compose exec api python -m app.bootstrap_admin` to create the initial administrator, then sign in through the web UI.
 
 ## Database migrations
