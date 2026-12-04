@@ -229,6 +229,25 @@ def _check_nonconformity_sample_consistency(*, complaint_sample_id: int | None, 
         raise HTTPException(422, "Linked nonconformity sample must match the complaint sample")
 
 
+def _check_recalled_report_closure(*, report_status: str, deliveries: list, notices: list) -> None:
+    """A recalled report complaint cannot close until every original recipient is notified."""
+    if report_status != "recalled":
+        return
+    if not deliveries:
+        raise HTTPException(409, "Recalled report has no delivery history; closure is blocked pending traceability review")
+    delivery_ids = {item.id for item in deliveries}
+    recalled_notices = {
+        item.original_delivery_id
+        for item in notices
+        if item.notice_type == "recalled"
+        and item.replacement_report_id is None
+        and item.replacement_delivery_id is None
+    }
+    missing = delivery_ids - recalled_notices
+    if missing:
+        raise HTTPException(409, f"Recall notice is missing for {len(missing)} original delivery record(s)")
+
+
 def _check_superseded_report_closure(*, report_status: str, deliveries: list, notices: list) -> None:
     """A superseded report complaint cannot close until every old recipient is notified."""
     if report_status != "superseded":
@@ -456,7 +475,7 @@ async def close_complaint(
         ).with_for_update())
         if linked_report is None:
             raise HTTPException(409, "Linked optocoupler report is missing; complaint closure is blocked")
-        if linked_report.status == "superseded":
+        if linked_report.status in {"superseded", "recalled"}:
             deliveries = list((await db.scalars(select(LaboratoryOptocouplerReportDelivery).where(
                 LaboratoryOptocouplerReportDelivery.report_id == linked_report.id
             ))).all())
@@ -467,7 +486,10 @@ async def close_complaint(
                     LaboratoryOptocouplerReportNotice.original_report_id == linked_report.id,
                     LaboratoryOptocouplerReportNotice.original_delivery_id.in_(delivery_ids),
                 ))).all())
-            _check_superseded_report_closure(report_status=linked_report.status, deliveries=deliveries, notices=notices)
+            if linked_report.status == "superseded":
+                _check_superseded_report_closure(report_status=linked_report.status, deliveries=deliveries, notices=notices)
+            else:
+                _check_recalled_report_closure(report_status=linked_report.status, deliveries=deliveries, notices=notices)
     old = item.status
     item.status = "closed"
     item.closure_notes = payload.closure_notes
