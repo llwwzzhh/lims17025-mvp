@@ -268,3 +268,50 @@ def test_task_cancellation_schema_requires_a_meaningful_reason():
     for reason in ("", "   ", "too short"):
         with pytest.raises(ValidationError):
             TaskCancel(cancellation_reason=reason)
+
+
+def test_test_task_orm_guard_allows_only_valid_terminal_transitions():
+    from app.models.core import TestTask, _guard_test_task_lifecycle
+    from sqlalchemy.orm.attributes import set_committed_value
+
+    item = TestTask(
+        id=71, task_code="TASK-71", sample_id=5, template_id=8,
+        created_by=17, status="planned",
+    )
+    for column in item.__table__.columns:
+        set_committed_value(item, column.key, getattr(item, column.key))
+    set_committed_value(item, "status", "planned")
+    item.status = "cancelled"
+    item.cancelled_at = datetime.now(timezone.utc)
+    item.cancellation_reason = "Sample preparation was stopped due to a documented safety concern"
+    _guard_test_task_lifecycle(None, None, item)
+
+
+def test_test_task_orm_guard_rejects_completion_without_evidence_and_terminal_edits():
+    from app.models.core import TestTask, _guard_test_task_lifecycle
+    from sqlalchemy.orm.attributes import set_committed_value
+
+    item = TestTask(
+        id=72, task_code="TASK-72", sample_id=5, template_id=8,
+        created_by=17, status="planned",
+    )
+    for column in item.__table__.columns:
+        set_committed_value(item, column.key, getattr(item, column.key))
+    set_committed_value(item, "status", "planned")
+    item.status = "completed"
+    item.started_at = datetime.now(timezone.utc)
+    item.completed_at = datetime.now(timezone.utc)
+    with pytest.raises(ValueError, match="requires start time"):
+        _guard_test_task_lifecycle(None, None, item)
+
+    terminal = TestTask(
+        id=73, task_code="TASK-73", sample_id=5, template_id=8,
+        created_by=17, status="cancelled",
+        cancelled_at=datetime.now(timezone.utc),
+        cancellation_reason="A complete cancellation reason is retained",
+    )
+    for column in terminal.__table__.columns:
+        set_committed_value(terminal, column.key, getattr(terminal, column.key))
+    terminal.cancellation_reason = "Edited after cancellation"
+    with pytest.raises(ValueError, match="evidence is immutable"):
+        _guard_test_task_lifecycle(None, None, terminal)
