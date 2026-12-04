@@ -8,16 +8,16 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.create_unique_constraint(
-        "uq_lab_rel_notice_replacement_delivery",
-        "laboratory_reliability_report_notices",
-        ["replacement_delivery_id"],
-    )
+    with op.batch_alter_table("laboratory_reliability_report_notices") as batch_op:
+        batch_op.create_unique_constraint(
+            "uq_lab_rel_notice_replacement_delivery",
+            ["replacement_delivery_id"],
+        )
 
 
 def downgrade() -> None:
-    op.drop_constraint(
-        "uq_lab_rel_notice_replacement_delivery",
-        "laboratory_reliability_report_notices",
-        type_="unique",
-    )
+    with op.batch_alter_table("laboratory_reliability_report_notices") as batch_op:
+        batch_op.drop_constraint(
+            "uq_lab_rel_notice_replacement_delivery",
+            type_="unique",
+        )
