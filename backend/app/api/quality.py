@@ -247,6 +247,25 @@ def _build_report_source_snapshot(
     }
 
 
+
+
+async def _ensure_no_pending_data_corrections(db: AsyncSession, raw_data_ids: list[int]) -> None:
+    if not raw_data_ids:
+        return
+    pending = list((await db.scalars(
+        select(DataCorrection).where(
+            DataCorrection.raw_data_id.in_(raw_data_ids),
+            DataCorrection.status == "pending",
+        ).order_by(DataCorrection.raw_data_id, DataCorrection.id).with_for_update()
+    )).all())
+    if pending:
+        correction_ids = [row.id for row in pending]
+        raise HTTPException(
+            409,
+            f"Report creation, approval, or revision is blocked while data corrections await independent review: {correction_ids}",
+        )
+
+
 def _verify_report_source_snapshot(content: dict[str, Any]) -> bool:
     snapshot = content.get("source_snapshot")
     digest = content.get("source_snapshot_sha256")
@@ -718,6 +737,7 @@ async def create_report(payload: ReportCreate, actor: Annotated[User, Depends(re
         .order_by(RawDataRecord.recorded_at, RawDataRecord.id).with_for_update()
     )).all())
     raw_record_ids = [row.id for row in raw_records]
+    await _ensure_no_pending_data_corrections(db, raw_record_ids)
     corrections = list((await db.scalars(
         select(DataCorrection).where(DataCorrection.raw_data_id.in_(raw_record_ids), DataCorrection.status == "approved")
         .order_by(DataCorrection.corrected_at, DataCorrection.id).with_for_update()
@@ -830,6 +850,16 @@ async def approve_report(report_id: int, actor: Annotated[User, Depends(require_
     if technical_review.reviewer_id == actor.id:
         raise HTTPException(403, "The technical reviewer cannot approve the report they reviewed")
     snapshot_verified = _require_report_source_snapshot(item.content or {})
+    snapshot = item.content.get("source_snapshot") or {}
+    raw_data_ids = [row.get("id") for row in snapshot.get("raw_data", []) if isinstance(row, dict) and row.get("id") is not None]
+    if raw_data_ids:
+        locked_raw_records = list((await db.scalars(
+            select(RawDataRecord).where(RawDataRecord.id.in_(raw_data_ids))
+            .order_by(RawDataRecord.id).with_for_update()
+        )).all())
+        if {row.id for row in locked_raw_records} != set(raw_data_ids):
+            raise HTTPException(409, "One or more report source raw data records are no longer available")
+        await _ensure_no_pending_data_corrections(db, raw_data_ids)
     item.status = "approved"
     item.approved_by = actor.id
     item.approved_at = datetime.now(timezone.utc)
@@ -868,6 +898,7 @@ async def revise_report(report_id: int, payload: ReportRevisionCreate, actor: An
         )).all())
         if {row.id for row in locked_raw_records} != set(raw_data_ids):
             raise HTTPException(409, "One or more original raw data records are no longer available")
+        await _ensure_no_pending_data_corrections(db, raw_data_ids)
         corrections = list((await db.scalars(
             select(DataCorrection).where(DataCorrection.raw_data_id.in_(raw_data_ids), DataCorrection.status == "approved")
             .order_by(DataCorrection.corrected_at, DataCorrection.id).with_for_update()
