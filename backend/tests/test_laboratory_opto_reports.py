@@ -618,6 +618,41 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
         self.assertTrue(statement._for_update_arg is not None)
         self.assertIn("laboratory_optocoupler_reports.id", str(statement))
 
+    def test_legacy_attestations_and_replacement_links_are_database_unique_and_restricted(self):
+        from sqlalchemy import ForeignKey, UniqueConstraint
+        from app.models.optocoupler import (
+            LaboratoryOptocouplerReportDelivery,
+            LaboratoryOptocouplerLegacySnapshotVerification,
+            LaboratoryOptocouplerLegacyDeliveryArtifact,
+            LaboratoryOptocouplerReportArtifact,
+        )
+
+        unique_columns = lambda model: {
+            tuple(column.name for column in constraint.columns)
+            for constraint in model.__table__.constraints
+            if isinstance(constraint, UniqueConstraint)
+        }
+        self.assertIn(("report_id",), unique_columns(LaboratoryOptocouplerLegacySnapshotVerification))
+        self.assertIn(("delivery_id",), unique_columns(LaboratoryOptocouplerLegacyDeliveryArtifact))
+        self.assertIn(("delivery_id",), unique_columns(LaboratoryOptocouplerReportArtifact))
+        self.assertIn(("replaces_delivery_id",), unique_columns(LaboratoryOptocouplerReportDelivery))
+
+        expected = (
+            (LaboratoryOptocouplerLegacySnapshotVerification, "report_id"),
+            (LaboratoryOptocouplerLegacySnapshotVerification, "verified_by"),
+            (LaboratoryOptocouplerLegacyDeliveryArtifact, "delivery_id"),
+            (LaboratoryOptocouplerLegacyDeliveryArtifact, "report_id"),
+            (LaboratoryOptocouplerLegacyDeliveryArtifact, "verified_by"),
+            (LaboratoryOptocouplerReportDelivery, "replaces_delivery_id"),
+        )
+        for model, column_name in expected:
+            with self.subTest(model=model.__name__, column=column_name):
+                foreign_key = next(
+                    fk for fk in model.__table__.foreign_keys
+                    if fk.parent.name == column_name
+                )
+                self.assertEqual(foreign_key.ondelete, "RESTRICT")
+
     def test_delivery_artifacts_enforce_matching_delivery_and_report_foreign_keys(self):
         from sqlalchemy import ForeignKeyConstraint, UniqueConstraint
         from app.models.optocoupler import (
