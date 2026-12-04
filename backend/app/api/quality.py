@@ -25,7 +25,7 @@ from app.models.laboratory_reliability import LaboratoryReliabilityObservationCo
 from app.models.laboratory_external_providers import LaboratoryExternalProvider, LaboratoryExternalProviderEvaluation
 from app.models.external_test_results import ExternalTestResultSubmission, ExternalTestResultReview, ExternalTestResultFile
 from app.schemas_quality import (
-    AuditView, CAPAActionApproval, CAPAActionCreate, CAPAActionImplementation, CAPAActionVerification, CAPAActionView, CAPADueDateExtensionCreate, CAPADueDateExtensionReview, CAPADueDateExtensionView, CAPAEvidenceLinkCreate, CAPAEvidenceLinkView, CAPAReminderView, CAPAEscalationReviewCreate, FailureAnalysisRecordCreate, FailureAnalysisReviewCreate, FailureAnalysisCapaLinkCreate, DataCorrectionCreate, DataCorrectionView, NonconformityCreate,
+    AuditView, CAPAActionApproval, CAPAActionCreate, CAPAActionImplementation, CAPAActionVerification, CAPAActionView, CAPADueDateExtensionCreate, CAPADueDateExtensionReview, CAPADueDateExtensionView, CAPAEvidenceLinkCreate, CAPAEvidenceLinkView, CAPAReminderView, CAPAEscalationReviewCreate, FailureAnalysisRecordCreate, FailureAnalysisReviewCreate, FailureAnalysisCapaLinkCreate, DataCorrectionCreate, DataCorrectionReview, DataCorrectionView, NonconformityCreate,
     NonconformityEffectivenessVerification, NonconformityReopen, NonconformityUpdate, NonconformityView, RawDataCreate, RawDataView,
     ReportCreate, ReportRevisionCreate, ReportView, ReviewCreate, ReviewView, NonconformityEventView,
     ValidationCreate, ValidationView,
@@ -103,6 +103,8 @@ def _data_correction_snapshot(row: Any) -> dict[str, Any]:
         "previous_values_sha256": row.previous_values_sha256,
         "corrected_values_sha256": row.corrected_values_sha256,
         "reason": row.reason, "corrected_by": row.corrected_by,
+        "status": row.status, "reviewed_by": row.reviewed_by,
+        "reviewed_at": _snapshot_time(row.reviewed_at), "review_notes": row.review_notes,
         "corrected_at": _snapshot_time(row.corrected_at),
     }
 
@@ -568,10 +570,41 @@ async def correct_raw_data(record_id: int, payload: DataCorrectionCreate, actor:
         corrected_values_sha256=_canonical_values_digest(corrected_values),
         reason=payload.reason,
         corrected_by=actor.id,
+        status="pending",
     )
     # Keep the original raw record immutable. The correction is a separate, attributable event.
     db.add(correction)
     await write_audit(db, actor_user_id=actor.id, action="raw_data.correct", entity_type="raw_data", entity_id=str(record.id), details={"correction_reason": payload.reason})
+    await db.commit()
+    await db.refresh(correction)
+    return correction
+
+
+
+def _check_data_correction_review(*, status_value: str, corrected_by: int, actor_id: int) -> None:
+    if status_value != "pending":
+        raise HTTPException(409, "Only pending data corrections can be reviewed")
+    if corrected_by == actor_id:
+        raise HTTPException(403, "Data correction reviewer must be independent of the person who submitted the correction")
+
+
+@router.post("/data-corrections/{correction_id}/review", response_model=DataCorrectionView)
+async def review_data_correction(correction_id: int, payload: DataCorrectionReview, actor: Annotated[User, Depends(require_permission("data.correct.review"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    candidate = await db.get(DataCorrection, correction_id)
+    if candidate is None:
+        raise HTTPException(404, "Data correction not found")
+    record = await db.scalar(_locked_raw_data_query(candidate.raw_data_id))
+    if record is None:
+        raise HTTPException(409, "Original raw data record is no longer available")
+    correction = await db.scalar(select(DataCorrection).where(DataCorrection.id == correction_id).with_for_update())
+    if correction is None or correction.raw_data_id != record.id:
+        raise HTTPException(409, "Data correction relationship changed during review")
+    _check_data_correction_review(status_value=correction.status, corrected_by=correction.corrected_by, actor_id=actor.id)
+    correction.status = payload.decision
+    correction.reviewed_by = actor.id
+    correction.reviewed_at = datetime.now(timezone.utc)
+    correction.review_notes = payload.notes
+    await write_audit(db, actor_user_id=actor.id, action="raw_data.correction_review", entity_type="data_correction", entity_id=str(correction.id), details={"raw_data_id": record.id, "decision": payload.decision, "notes": payload.notes})
     await db.commit()
     await db.refresh(correction)
     return correction
@@ -686,7 +719,7 @@ async def create_report(payload: ReportCreate, actor: Annotated[User, Depends(re
     )).all())
     raw_record_ids = [row.id for row in raw_records]
     corrections = list((await db.scalars(
-        select(DataCorrection).where(DataCorrection.raw_data_id.in_(raw_record_ids))
+        select(DataCorrection).where(DataCorrection.raw_data_id.in_(raw_record_ids), DataCorrection.status == "approved")
         .order_by(DataCorrection.corrected_at, DataCorrection.id).with_for_update()
     )).all()) if raw_record_ids else []
     reviews = list((await db.scalars(
@@ -836,7 +869,7 @@ async def revise_report(report_id: int, payload: ReportRevisionCreate, actor: An
         if {row.id for row in locked_raw_records} != set(raw_data_ids):
             raise HTTPException(409, "One or more original raw data records are no longer available")
         corrections = list((await db.scalars(
-            select(DataCorrection).where(DataCorrection.raw_data_id.in_(raw_data_ids))
+            select(DataCorrection).where(DataCorrection.raw_data_id.in_(raw_data_ids), DataCorrection.status == "approved")
             .order_by(DataCorrection.corrected_at, DataCorrection.id).with_for_update()
         )).all())
     else:
