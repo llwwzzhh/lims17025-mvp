@@ -535,5 +535,6 @@ class TaskView(ORMModel):
     created_by: int
     started_at: datetime | None
     completed_at: datetime | None
+    completion_evidence: str | None
     notes: str | None
     created_at: datetime
