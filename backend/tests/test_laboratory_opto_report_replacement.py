@@ -82,6 +82,16 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
             )
         self.assertEqual(ctx.exception.status_code, 422)
 
+    def test_supersession_notice_reports_must_share_report_series(self):
+        check_supersession_report_series(
+            original_report_code="OPTO-001", replacement_report_code="OPTO-001",
+        )
+        with self.assertRaises(HTTPException) as ctx:
+            check_supersession_report_series(
+                original_report_code="OPTO-001", replacement_report_code="OPTO-002",
+            )
+        self.assertEqual(ctx.exception.status_code, 422)
+
     def test_customer_notice_requires_approved_replacement_and_matching_deliveries(self):
         args = dict(original_status="superseded", replacement_status="approved",
                     original_report_id=10, replacement_predecessor_id=10,
