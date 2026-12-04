@@ -754,7 +754,7 @@ async def preview_test_system_export(
     if retest_of_record_id is not None:
         retest_target = await db.scalar(select(LaboratoryOptocouplerTestRecord).where(
             LaboratoryOptocouplerTestRecord.id == retest_of_record_id,
-        ))
+        ).with_for_update())
         if retest_target is None:
             raise HTTPException(404, "首次检测记录不存在")
         if retest_target.sample_id != sample_id or retest_target.product_id != product_id:
