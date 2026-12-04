@@ -40,6 +40,20 @@ def _validate_external_submission_task_provider(*, task_id: int, assigned_provid
         raise HTTPException(409, "The outsourced report submission must belong to the task's currently assigned provider")
 
 
+def _build_external_provider_evaluation_snapshot(evaluation):
+    if evaluation is None:
+        raise HTTPException(409, "An approved external-provider evaluation is required for report traceability")
+    return {
+        "evaluation_id": evaluation.id,
+        "result": evaluation.result,
+        "evaluation_date": evaluation.evaluation_date,
+        "next_review_date": evaluation.next_review_date,
+        "evaluated_by": evaluation.evaluated_by,
+        "criteria_summary": evaluation.criteria_summary,
+        "evidence_reference": evaluation.evidence_reference,
+    }
+
+
 def _locked_latest_external_submission_query(task_id: int):
     return select(ExternalTestResultSubmission).where(
         ExternalTestResultSubmission.task_id == task_id
@@ -865,6 +879,10 @@ async def create_report(payload: ReportCreate, actor: Annotated[User, Depends(re
             "provider_code": provider.provider_code,
             "provider_name": provider.provider_name,
             "service_category": provider.service_category,
+            "provider_status": provider.status,
+            "provider_approved_by": provider.approved_by,
+            "provider_approved_at": provider.approved_at,
+            "provider_evaluation": _build_external_provider_evaluation_snapshot(latest_evaluation),
             "submission_id": latest_submission.id,
             "report_number": latest_submission.report_number,
             "report_date": latest_submission.report_date,
