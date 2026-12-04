@@ -7,7 +7,7 @@ from sqlalchemy.dialects import postgresql
 
 from app.api.external_test_results import is_external_report_number_conflict, validate_current_provider_evaluation, validate_external_result_file_for_review, validate_external_result_hash, validate_external_result_review, classify_external_task_deadline, validate_external_result_nonconformity_task, validate_external_report_upload, validate_external_result_nc_creation, verify_external_report_file_integrity, normalize_external_report_filename
 from app.api.quality import _validate_external_report_ready, _validate_external_submission_task_provider, _build_external_provider_evaluation_snapshot
-from app.api.external_test_results import _locked_external_result_task_query, _locked_external_result_submission_query, is_nonconformity_code_conflict
+from app.api.external_test_results import _locked_external_result_task_query, _locked_external_result_submission_query, is_nonconformity_code_conflict, verify_external_result_submission_file
 
 
 def test_external_result_hash_requires_sha256_hex():
@@ -293,3 +293,34 @@ def test_final_report_external_provider_evaluation_snapshot_preserves_approval_e
     with pytest.raises(HTTPException) as exc:
         _build_external_provider_evaluation_snapshot(None)
     assert exc.value.status_code == 409
+
+
+
+def test_submission_archive_verification_binds_file_to_immutable_metadata(tmp_path):
+    from types import SimpleNamespace
+
+    root = tmp_path / "external-results"
+    root.mkdir()
+    content = b"verified supplier report bytes"
+    digest = hashlib.sha256(content).hexdigest()
+    (root / "stored-report").write_bytes(content)
+    submission = SimpleNamespace(file_sha256=digest, file_name="supplier-report.pdf")
+    file_item = SimpleNamespace(
+        storage_key="stored-report", sha256=digest,
+        file_name="supplier-report.pdf", size_bytes=len(content),
+    )
+    assert verify_external_result_submission_file(
+        submission=submission, file_item=file_item, storage_root=root
+    )
+    file_item.file_name = "different-report.pdf"
+    assert not verify_external_result_submission_file(
+        submission=submission, file_item=file_item, storage_root=root
+    )
+    file_item.file_name = "supplier-report.pdf"
+    file_item.storage_key = "../outside-report"
+    assert not verify_external_result_submission_file(
+        submission=submission, file_item=file_item, storage_root=root
+    )
+    assert not verify_external_result_submission_file(
+        submission=submission, file_item=None, storage_root=root
+    )
