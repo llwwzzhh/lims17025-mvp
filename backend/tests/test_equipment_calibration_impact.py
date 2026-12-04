@@ -19,6 +19,7 @@ from app.api.equipment import (
     _locked_calibration_retest_work_item_query,
     _reports_referencing_test_records,
     _validate_impact_assessment_review,
+    _validate_calibration_report_restriction_approval,
     _validate_calibration_impact_snapshot,
     _validate_calibration_impact_nc_link,
     _validate_calibration_report_action,
@@ -161,6 +162,26 @@ class EquipmentCalibrationImpactQueryTests(unittest.TestCase):
             _validate_calibration_impact_nc_link(assessment_status="reviewed", nc_status="open", already_linked=True)
         self.assertEqual(duplicate.exception.status_code, 409)
         _validate_calibration_impact_nc_link(assessment_status="reviewed", nc_status="open", already_linked=False)
+
+    def test_report_restriction_approval_requires_live_planned_action_and_issued_report(self):
+        valid = dict(
+            action_type="restrict", action_status="planned", action_report_id=10,
+            restriction_report_id=10, report_status="approved",
+        )
+        _validate_calibration_report_restriction_approval(**valid)
+        for field, value in (
+            ("action_status", "completed"),
+            ("action_type", "revise"),
+            ("action_report_id", 11),
+            ("report_status", "draft"),
+            ("report_status", "recalled"),
+        ):
+            with self.subTest(field=field, value=value):
+                invalid = dict(valid)
+                invalid[field] = value
+                with self.assertRaises(HTTPException) as conflict:
+                    _validate_calibration_report_restriction_approval(**invalid)
+                self.assertEqual(conflict.exception.status_code, 409)
 
     def test_report_action_must_match_reviewed_disposition_and_candidate(self):
         with self.assertRaises(HTTPException) as pending:
