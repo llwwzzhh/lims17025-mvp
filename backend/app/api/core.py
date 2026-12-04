@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
 from app.core.security import current_user, require_permission
 from app.db import get_db
-from app.models.core import Contract, ControlledDocument, Customer, DocumentVersion, Equipment, Sample, SampleEvent, SampleReceiptInspection, SampleCustodyTransfer, SampleAliquot, SampleRetentionPlan, SampleDisposition, TestTask, TestTemplate
+from app.models.core import Contract, ControlledDocument, Customer, DocumentVersion, Equipment, Sample, SampleEvent, SampleReceiptInspection, SampleCustodyTransfer, SampleAliquot, SampleRetentionPlan, SampleDisposition, TestTask, TestTemplate, EquipmentUsageRecord
 from app.models.laboratory_reliability import LaboratoryReliabilityStudy
 from app.models.optocoupler import LaboratoryOptocouplerTestRecord
 from app.models.external_test_results import ExternalTestResultSubmission, ExternalTestResultReview
@@ -1654,8 +1654,15 @@ async def start_task(task_id: int, actor: Annotated[User, Depends(require_permis
         )
     await _require_current_task_environment(db, template, now)
     item.status = "in_progress"
-    item.started_at = datetime.now(timezone.utc)
-    await write_audit(db, actor_user_id=actor.id, action="task.start", entity_type="test_task", entity_id=str(item.id))
+    item.started_at = now
+    if item.equipment_id is not None:
+        db.add(EquipmentUsageRecord(
+            equipment_id=item.equipment_id, task_id=item.id,
+            operator_user_id=actor.id, started_at=now,
+            purpose=f"Laboratory test task {item.task_code}",
+        ))
+    await write_audit(db, actor_user_id=actor.id, action="task.start", entity_type="test_task", entity_id=str(item.id),
+        details={"equipment_id": item.equipment_id, "started_at": now.isoformat()})
     await db.commit()
     await db.refresh(item)
     return item
@@ -1710,6 +1717,17 @@ async def complete_task(
                 record=record, task=item, template=template, now=now,
             )
         evidence_ids = [record.id for record in records]
+    if item.equipment_id is not None:
+        usage = await db.scalar(select(EquipmentUsageRecord).where(
+            EquipmentUsageRecord.task_id == item.id,
+            EquipmentUsageRecord.equipment_id == item.equipment_id,
+        ).with_for_update())
+        if usage is None or usage.ended_at is not None:
+            raise HTTPException(409, "An open equipment usage record is required to complete this equipment task")
+        if usage.operator_user_id != actor.id:
+            raise HTTPException(409, "Equipment usage operator does not match the task executor")
+        usage.ended_at = now
+        usage.end_status = "completed"
     item.status = "completed"
     item.completed_at = now
     item.completion_evidence = payload.completion_evidence
@@ -1745,6 +1763,17 @@ async def cancel_task(
     _validate_task_cancellation_state(item.status)
     _validate_task_assignee(item.assigned_to, actor.id)
     now = datetime.now(timezone.utc)
+    if item.started_at is not None and item.equipment_id is not None:
+        usage = await db.scalar(select(EquipmentUsageRecord).where(
+            EquipmentUsageRecord.task_id == item.id,
+            EquipmentUsageRecord.equipment_id == item.equipment_id,
+        ).with_for_update())
+        if usage is None or usage.ended_at is not None:
+            raise HTTPException(409, "An open equipment usage record is required to cancel this active equipment task")
+        if usage.operator_user_id != actor.id:
+            raise HTTPException(409, "Equipment usage operator does not match the task executor")
+        usage.ended_at = now
+        usage.end_status = "cancelled"
     item.status = "cancelled"
     item.cancelled_at = now
     item.cancellation_reason = payload.cancellation_reason
