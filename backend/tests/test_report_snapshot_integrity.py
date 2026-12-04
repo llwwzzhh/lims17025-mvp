@@ -55,7 +55,7 @@ class GenericReportSnapshotTests(unittest.TestCase):
         )
         raw = SimpleNamespace(
             id=11, record_type="measurement", values={"VF": 1.2},
-            source_filename="export.csv", source_sha256="a" * 64, recorded_by=4,
+            source_filename="export.csv", source_sha256="a" * 64, values_sha256="b" * 64, recorded_by=4,
             recorded_at=now,
         )
         correction = SimpleNamespace(
@@ -78,6 +78,7 @@ class GenericReportSnapshotTests(unittest.TestCase):
         self.assertEqual(snapshot["method"]["current_version"], "M2")
         self.assertEqual(snapshot["equipment"]["equipment_code"], "EQ-1")
         self.assertEqual(snapshot["raw_data"][0]["source_sha256"], "a" * 64)
+        self.assertEqual(snapshot["raw_data"][0]["values_sha256"], "b" * 64)
         self.assertEqual(snapshot["technical_reviews"][0]["decision"], "accepted")
         self.assertEqual(snapshot["data_corrections"][0]["corrected_by"], 6)
 
