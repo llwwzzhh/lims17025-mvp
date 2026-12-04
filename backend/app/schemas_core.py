@@ -521,6 +521,15 @@ class TaskComplete(BaseModel):
         return value.strip() if isinstance(value, str) else value
 
 
+class TaskCancel(BaseModel):
+    cancellation_reason: str = Field(min_length=10, max_length=4000)
+
+    @field_validator("cancellation_reason", mode="before")
+    @classmethod
+    def trim_cancellation_reason(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
 class TaskView(ORMModel):
     id: int
     task_code: str
@@ -536,5 +545,7 @@ class TaskView(ORMModel):
     started_at: datetime | None
     completed_at: datetime | None
     completion_evidence: str | None
+    cancelled_at: datetime | None
+    cancellation_reason: str | None
     notes: str | None
     created_at: datetime
