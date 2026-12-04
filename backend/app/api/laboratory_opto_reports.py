@@ -221,6 +221,28 @@ def _invalidate_corrected_scope_assessment(content: dict[str, Any], corrected_re
     )
 
 
+def _scope_reassessment_rows(content: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return corrected scope rows only after validating both linked snapshot collections."""
+    assessment = (content or {}).get("technical_scope_assessment")
+    if not isinstance(assessment, dict):
+        raise HTTPException(409, "This report has no valid technical-scope assessment to reassess")
+    assessment_rows = assessment.get("observations")
+    source_rows = (content or {}).get("observations")
+    if (not isinstance(assessment_rows, list) or not assessment_rows
+            or any(not isinstance(row, dict) for row in assessment_rows)):
+        raise HTTPException(409, "The technical-scope assessment observations are malformed")
+    if not isinstance(source_rows, list) or any(not isinstance(row, dict) for row in source_rows):
+        raise HTTPException(409, "The report source observations are malformed")
+    source_ids = [row.get("record_id") for row in source_rows]
+    if len(source_ids) != len(set(source_ids)):
+        raise HTTPException(409, "The report contains duplicate source observation identifiers")
+    pending = [row for row in assessment_rows if row.get("reassessment_required")]
+    for row in pending:
+        if row.get("record_id") not in source_ids:
+            raise HTTPException(409, "A corrected observation is missing from the report snapshot")
+    return pending
+
+
 def _has_pending_scope_reassessment(content: dict[str, Any]) -> bool:
     """Fail closed when a present internal-scope assessment is incomplete or inconsistent."""
     assessment = (content or {}).get("technical_scope_assessment")
@@ -953,7 +975,7 @@ async def reassess_report_technical_scope(
     assessment = content.get("technical_scope_assessment")
     if not isinstance(assessment, dict):
         raise HTTPException(409, "This report has no technical-scope assessment to reassess")
-    pending = [row for row in assessment.get("observations", []) if row.get("reassessment_required")]
+    pending = _scope_reassessment_rows(content)
     if not pending:
         raise HTTPException(409, "No corrected observation is awaiting reassessment")
     product = await db.get(ICProduct, item.product_id)
@@ -963,10 +985,8 @@ async def reassess_report_technical_scope(
         LaboratoryTechnicalScope.status == "active"
     ).with_for_update())).all())
     for row in pending:
-        observation = next((entry for entry in content.get("observations", [])
-                            if entry.get("record_id") == row.get("record_id")), None)
-        if observation is None:
-            raise HTTPException(409, "A corrected observation is missing from the report snapshot")
+        observation = next(entry for entry in content["observations"]
+                            if entry.get("record_id") == row.get("record_id"))
         record = SimpleNamespace(
             test_stage=observation.get("test_stage", row.get("test_stage", "other")),
             parameter_code=observation.get("parameter_code"),
