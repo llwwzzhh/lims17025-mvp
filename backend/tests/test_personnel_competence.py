@@ -113,3 +113,19 @@ def test_competence_review_due_query_returns_latest_assessment_only_for_active_u
     assert "not (exists" in compiled
     assert "personnel_competence_assessments.method_code" in compiled
     assert "order by personnel_competence_assessments.review_due_at asc" in compiled
+
+
+def test_authorization_expiry_query_lists_only_active_personnel_and_orders_by_expiry():
+    from sqlalchemy.dialects import postgresql
+    from app.api.personnel import _authorization_expiry_query
+
+    statement = _authorization_expiry_query(cutoff=datetime.now(timezone.utc))
+    compiled = str(statement.compile(dialect=postgresql.dialect())).lower()
+    assert "join users" in compiled
+    assert "users.is_active is true" in compiled
+    assert "personnel_authorizations.status = 'active'" in compiled
+    assert "personnel_authorizations.valid_until is not null" in compiled
+    assert "personnel_authorizations.valid_until <=" in compiled
+    assert "personnel_authorizations.valid_from <=" in compiled
+    assert "order by personnel_authorizations.valid_until asc" in compiled
+    assert "limit" in compiled
