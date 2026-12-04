@@ -73,3 +73,22 @@ def test_impartiality_risk_code_has_database_uniqueness_guard():
     from app.models.laboratory_governance import LaboratoryImpartialityRisk
 
     assert LaboratoryImpartialityRisk.__table__.c.risk_code.unique is True
+
+
+def test_impartiality_risk_optional_text_normalizes_blank_values():
+    from app.api.laboratory_governance import ImpartialityRiskCreate
+
+    payload = ImpartialityRiskCreate(
+        risk_code="IMP-OPT-001",
+        category="conflict_of_interest",
+        activity_scope="Optocoupler reliability testing",
+        risk_source="Commercial pressure",
+        risk_description="A customer may influence independent test conclusions.",
+        affected_party="   ",
+        inherent_likelihood=2,
+        inherent_impact=4,
+        existing_controls="Independent technical review and authorization.",
+        proposed_actions="  ",
+    )
+    assert payload.affected_party is None
+    assert payload.proposed_actions is None
