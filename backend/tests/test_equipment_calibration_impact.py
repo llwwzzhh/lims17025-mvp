@@ -19,6 +19,7 @@ from app.api.equipment import (
     _locked_calibration_retest_work_item_query,
     _reports_referencing_test_records,
     _validate_impact_assessment_review,
+    _validate_calibration_impact_snapshot,
     _validate_calibration_impact_nc_link,
     _validate_calibration_report_action,
     _validate_replacement_report,
@@ -88,6 +89,27 @@ class EquipmentCalibrationImpactQueryTests(unittest.TestCase):
         self.assertEqual(matches[0]["report_id"], 11)
         self.assertEqual(matches[0]["linked_test_record_ids"], [101])
         self.assertTrue(matches[0]["review_required"])
+
+    def test_impact_assessment_review_rejects_changed_locked_evidence_scope(self):
+        baseline = dict(
+            recorded_test_ids=[1, 2], current_test_ids={1, 2},
+            recorded_usage_ids=[3], current_usage_ids={3},
+            recorded_task_ids=[4], current_task_ids={4},
+            recorded_report_ids=[5], current_report_ids={5},
+        )
+        _validate_calibration_impact_snapshot(**baseline)
+        for field, changed in (
+            ("current_test_ids", {1, 2, 9}),
+            ("current_usage_ids", {3, 8}),
+            ("current_task_ids", {4, 7}),
+            ("current_report_ids", {5, 6}),
+        ):
+            with self.subTest(field=field):
+                values = dict(baseline)
+                values[field] = changed
+                with self.assertRaises(HTTPException) as conflict:
+                    _validate_calibration_impact_snapshot(**values)
+                self.assertEqual(conflict.exception.status_code, 409)
 
     def test_impact_assessment_requires_independent_review(self):
         with self.assertRaises(HTTPException) as same_actor:
