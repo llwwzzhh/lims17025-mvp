@@ -27,7 +27,7 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
-from app.models.core import Contract, Customer, Equipment, Sample, SampleDisposition, ControlledDocument, EquipmentCalibrationReportRestriction
+from app.models.core import Contract, Customer, Equipment, Sample, SampleDisposition, ControlledDocument, DocumentVersion, EquipmentCalibrationReportRestriction
 from app.models.identity import User
 from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportArtifact, LaboratoryOptocouplerLegacyDeliveryArtifact, LaboratoryOptocouplerLegacySnapshotVerification, LaboratoryOptocouplerDataCorrection, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerImportBatch, LaboratoryOptocouplerRetest
 from app.models.laboratory_complaints import LaboratoryComplaint
@@ -667,12 +667,18 @@ def _validate_report_sample_receipt(sample) -> None:
         raise HTTPException(409, "A sample with an unaccepted or pending receipt disposition cannot enter report preparation")
 
 
-def _validate_report_record_provenance(*, record, sample_id: int, product_id: int, method, equipment, import_batch) -> None:
+def _validate_report_record_provenance(*, record, sample_id: int, product_id: int, method, method_version_record, equipment, import_batch) -> None:
     """Reject report observations whose source links are absent or inconsistent."""
     if record.sample_id != sample_id or record.product_id != product_id:
         raise HTTPException(409, f"Test record #{record.id} does not belong to the report sample and product")
-    if method is None or equipment is None:
-        raise HTTPException(409, f"Test record #{record.id} is missing its controlled method or equipment reference")
+    if method is None or equipment is None or method_version_record is None:
+        raise HTTPException(409, f"Test record #{record.id} is missing its controlled method, approved method version or equipment reference")
+    if (method_version_record.document_id != method.id
+            or method_version_record.version != record.method_version
+            or method_version_record.status != "approved"
+            or method_version_record.approved_by is None
+            or method_version_record.approved_at is None):
+        raise HTTPException(409, f"Test record #{record.id} does not reference an independently approved controlled method version")
     if not record.method_version or not record.specification_revision:
         raise HTTPException(409, f"Test record #{record.id} is missing its method or specification revision")
 
@@ -819,6 +825,10 @@ async def create_report(
     records_by_id = {item.id: item for item in records}
     for row in records:
         method = await db.scalar(_locked_report_snapshot_source_query(ControlledDocument, row.method_document_id))
+        method_version_record = await db.scalar(select(DocumentVersion).where(
+            DocumentVersion.document_id == row.method_document_id,
+            DocumentVersion.version == row.method_version,
+        ).with_for_update())
         equipment = await db.scalar(_locked_report_snapshot_source_query(Equipment, row.equipment_id))
         import_batch = await db.scalar(_locked_report_snapshot_source_query(LaboratoryOptocouplerImportBatch, row.import_batch_id)) if row.import_batch_id else None
         retest_link = await db.scalar(select(LaboratoryOptocouplerRetest).where(LaboratoryOptocouplerRetest.retest_test_record_id == row.id).with_for_update())
@@ -828,7 +838,8 @@ async def create_report(
         )
         _validate_report_record_provenance(
             record=row, sample_id=sample.id, product_id=product.id,
-            method=method, equipment=equipment, import_batch=import_batch,
+            method=method, method_version_record=method_version_record,
+            equipment=equipment, import_batch=import_batch,
         )
         observations.append({
             "record_id": row.id,
