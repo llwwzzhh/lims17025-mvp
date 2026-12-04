@@ -94,6 +94,13 @@ class ExternalProviderEvaluationCreate(BaseModel):
     criteria_summary: str = Field(min_length=5, max_length=4000)
     evidence_reference: str | None = Field(default=None, max_length=500)
 
+    @field_validator("evaluation_date")
+    @classmethod
+    def require_timezone_aware_evaluation_date(cls, value):
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("evaluation_date must include a timezone")
+        return value
+
     @field_validator("criteria_summary", mode="before")
     @classmethod
     def trim_criteria_summary(cls, value):
@@ -191,8 +198,6 @@ async def evaluate_external_provider(
     if provider is None:
         raise HTTPException(404, "External provider not found")
     evaluation_date = payload.evaluation_date
-    if evaluation_date.tzinfo is None:
-        evaluation_date = evaluation_date.replace(tzinfo=timezone.utc)
     _validate_provider_evaluation(status=provider.status, result=payload.result, next_review_date=payload.next_review_date, evaluation_date=evaluation_date)
     item = LaboratoryExternalProviderEvaluation(
         provider_id=provider.id, result=payload.result, evaluation_date=evaluation_date,
