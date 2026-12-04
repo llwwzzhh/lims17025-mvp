@@ -804,3 +804,25 @@ class PersonnelCompetenceEvidenceProtectionTests(unittest.TestCase):
                 if fk.parent.name == column_name
             )
             self.assertEqual(foreign_key.ondelete, "RESTRICT")
+
+    def test_laboratory_reliability_events_are_append_only_and_restrict_history_parents(self):
+        from app.models.laboratory_reliability import (
+            LaboratoryReliabilityEvent,
+            _block_reliability_event_mutation,
+            _block_reliability_event_delete,
+        )
+
+        item = LaboratoryReliabilityEvent()
+        with self.assertRaisesRegex(ValueError, "append-only"):
+            _block_reliability_event_mutation(None, None, item)
+        with self.assertRaisesRegex(ValueError, "append-only"):
+            _block_reliability_event_delete(None, None, item)
+
+        expected = {"study_id": "RESTRICT", "actor_user_id": "RESTRICT"}
+        for column_name, ondelete in expected.items():
+            foreign_key = next(
+                fk for fk in LaboratoryReliabilityEvent.__table__.foreign_keys
+                if fk.parent.name == column_name
+            )
+            self.assertEqual(foreign_key.ondelete, ondelete)
+
