@@ -15,8 +15,15 @@ class AuthorizationCreate(BaseModel):
 
     @model_validator(mode="after")
     def validate_period(self):
-        if self.valid_until and self.valid_until <= self.valid_from:
-            raise ValueError("valid_until must be later than valid_from")
+        if self.valid_until is not None:
+            valid_from = self.valid_from
+            valid_until = self.valid_until
+            if valid_from.tzinfo is None:
+                valid_from = valid_from.replace(tzinfo=timezone.utc)
+            if valid_until.tzinfo is None:
+                valid_until = valid_until.replace(tzinfo=timezone.utc)
+            if valid_until <= valid_from:
+                raise ValueError("valid_until must be later than valid_from")
         return self
 
 
