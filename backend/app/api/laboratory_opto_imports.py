@@ -532,7 +532,28 @@ def _ensure_source_parse_errors_preserved(reparsed: list[dict[str, Any]], stored
             raise HTTPException(409, "原始文件解析错误已从预览记录中丢失或被标记为有效，已阻止提交")
 
 
+def _validate_template_snapshot(batch: LaboratoryOptocouplerImportBatch) -> None:
+    snapshot = batch.template_snapshot
+    if batch.template_id is None:
+        if snapshot:
+            raise HTTPException(409, "无模板导入批次包含异常模板快照，已阻止提交")
+        return
+    if not isinstance(snapshot, dict) or snapshot.get("id") != batch.template_id:
+        raise HTTPException(409, "导入模板快照与批次模板编号不一致，已阻止提交")
+    if not isinstance(snapshot.get("version"), int) or isinstance(snapshot.get("version"), bool) or snapshot["version"] < 1:
+        raise HTTPException(409, "导入模板版本快照无效，已阻止提交")
+    if "column_mapping" in snapshot:
+        mapping = snapshot.get("column_mapping")
+        if not isinstance(mapping, dict) or mapping != batch.column_mapping:
+            raise HTTPException(409, "导入模板列映射快照与批次映射不一致，已阻止提交")
+        canonical = json.dumps(mapping, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        expected_digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        if snapshot.get("column_mapping_sha256") != expected_digest:
+            raise HTTPException(409, "导入模板列映射摘要校验失败，已阻止提交")
+
+
 def _verify_import_batch_integrity(batch: LaboratoryOptocouplerImportBatch) -> None:
+    _validate_template_snapshot(batch)
     source = _verified_source_content(batch.raw_file_data, batch.sha256)
     rows = batch.parsed_rows
     if not isinstance(rows, list) or batch.row_count != len(rows):
@@ -752,7 +773,15 @@ async def preview_test_system_export(
         file_size=len(data), sha256=hashlib.sha256(data).hexdigest(), raw_file_data=data,
         column_mapping={**DEFAULT_MAPPING, **mapping}, source_headers=headers,
         template_id=template.id if template else None,
-        template_snapshot=({"id": template.id, "template_code": template.template_code, "name": template.name, "source_system": template.source_system, "file_format": template.file_format, "version": template.version} if template else {}),
+        template_snapshot=({
+            "id": template.id, "template_code": template.template_code, "name": template.name,
+            "source_system": template.source_system, "file_format": template.file_format,
+            "version": template.version, "column_mapping": mapping,
+            "column_mapping_sha256": hashlib.sha256(json.dumps(
+                mapping, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
+            ).encode("utf-8")).hexdigest(),
+            "activated_by": template.activated_by, "activated_at": template.activated_at.isoformat() if template.activated_at else None,
+        } if template else {}),
         retest_of_record_id=retest_target.id if retest_target else None,
         retest_reason=retest_reason.strip() if retest_reason else None,
         sample_id=sample_id, product_id=product_id,
