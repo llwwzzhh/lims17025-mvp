@@ -864,6 +864,10 @@ async def approve_report(report_id: int, actor: Annotated[User, Depends(require_
     snapshot_verified = _require_report_source_snapshot(item.content or {})
     snapshot = item.content.get("source_snapshot") or {}
     raw_data_ids = [row.get("id") for row in snapshot.get("raw_data", []) if isinstance(row, dict) and row.get("id") is not None]
+    expected_correction_ids = {
+        row.get("id") for row in snapshot.get("data_corrections", [])
+        if isinstance(row, dict) and row.get("id") is not None
+    }
     if raw_data_ids:
         locked_raw_records = list((await db.scalars(
             select(RawDataRecord).where(RawDataRecord.id.in_(raw_data_ids))
@@ -871,10 +875,6 @@ async def approve_report(report_id: int, actor: Annotated[User, Depends(require_
         )).all())
         if {row.id for row in locked_raw_records} != set(raw_data_ids):
             raise HTTPException(409, "One or more report source raw data records are no longer available")
-        expected_correction_ids = {
-        row.get("id") for row in snapshot.get("data_corrections", [])
-        if isinstance(row, dict) and row.get("id") is not None
-    }
     await _ensure_no_pending_data_corrections(db, raw_data_ids, expected_correction_ids)
     item.status = "approved"
     item.approved_by = actor.id
