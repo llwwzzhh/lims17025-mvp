@@ -142,3 +142,22 @@ class ExternalProviderControlTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_external_provider_code_has_database_unique_constraint():
+    from app.models.laboratory_external_providers import LaboratoryExternalProvider
+
+    column = LaboratoryExternalProvider.__table__.c.provider_code
+    assert column.unique is True
+    assert column.index is True
+
+
+def test_external_provider_evaluation_optional_evidence_normalizes_blank_to_none():
+    payload = ExternalProviderEvaluationCreate(
+        result="acceptable",
+        evaluation_date=datetime(2026, 12, 4, tzinfo=timezone.utc),
+        next_review_date=date(2027, 1, 1),
+        criteria_summary="Traceability and scope reviewed",
+        evidence_reference="   ",
+    )
+    assert payload.evidence_reference == ""
