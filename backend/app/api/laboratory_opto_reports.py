@@ -465,6 +465,25 @@ def _locked_report_query(report_id: int):
     ).with_for_update()
 
 
+def _locked_report_series_query(report_code: str):
+    """Lock every version in a stable order before changing report lineage."""
+    return select(LaboratoryOptocouplerReport).where(
+        LaboratoryOptocouplerReport.report_code == report_code
+    ).order_by(
+        LaboratoryOptocouplerReport.version,
+        LaboratoryOptocouplerReport.id,
+    ).with_for_update()
+
+
+def _require_latest_approved_report(series: list[LaboratoryOptocouplerReport], report_id: int) -> LaboratoryOptocouplerReport:
+    report = next((row for row in series if row.id == report_id), None)
+    if report is None:
+        raise HTTPException(404, "Optocoupler laboratory report not found")
+    if report.status != "approved" or not series or series[-1].id != report.id:
+        raise HTTPException(409, "Only the latest approved report revision can be revised")
+    return report
+
+
 def _locked_report_snapshot_source_query(model: Any, source_id: int):
     """Lock mutable provenance rows while a report snapshot is assembled."""
     return select(model).where(model.id == source_id).with_for_update()
@@ -1090,7 +1109,11 @@ async def approve_report(
     actor: Annotated[User, Depends(require_permission("reports.approve"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    item = await db.scalar(select(LaboratoryOptocouplerReport).where(LaboratoryOptocouplerReport.id == report_id).with_for_update())
+    candidate = await db.get(LaboratoryOptocouplerReport, report_id)
+    if candidate is None:
+        raise HTTPException(404, "Optocoupler laboratory report not found")
+    series = list((await db.scalars(_locked_report_series_query(candidate.report_code))).all())
+    item = next((row for row in series if row.id == report_id), None)
     if item is None:
         raise HTTPException(404, "Optocoupler laboratory report not found")
     check_approval(status=item.status, created_by=item.created_by, technical_reviewer_id=item.technical_reviewed_by, actor_id=actor.id)
@@ -1205,16 +1228,13 @@ async def create_report_revision(
     actor: Annotated[User, Depends(require_permission("reports.create"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    original = await db.scalar(select(LaboratoryOptocouplerReport).where(LaboratoryOptocouplerReport.id == report_id).with_for_update())
-    if original is None:
+    candidate = await db.get(LaboratoryOptocouplerReport, report_id)
+    if candidate is None:
         raise HTTPException(404, "Optocoupler laboratory report not found")
+    series = list((await db.scalars(_locked_report_series_query(candidate.report_code))).all())
+    original = _require_latest_approved_report(series, report_id)
     check_revision(status=original.status, reason=payload.reason)
     _verify_report_snapshot(original)
-    latest = await db.scalar(select(LaboratoryOptocouplerReport).where(
-        LaboratoryOptocouplerReport.report_code == original.report_code
-    ).order_by(LaboratoryOptocouplerReport.version.desc()).limit(1))
-    if latest is None or latest.id != original.id:
-        raise HTTPException(409, "A newer report revision already exists")
     correction = await db.scalar(select(LaboratoryOptocouplerDataCorrection).where(LaboratoryOptocouplerDataCorrection.id == payload.correction_request_id).with_for_update())
     if correction is None or correction.status != "approved":
         raise HTTPException(409, "A separately approved source-data correction is required before report revision")
