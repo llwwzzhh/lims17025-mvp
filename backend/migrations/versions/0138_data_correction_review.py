@@ -21,6 +21,7 @@ def upgrade() -> None:
     if "review_notes" not in columns:
         op.add_column("data_corrections", sa.Column("review_notes", sa.Text(), nullable=True))
     op.execute("UPDATE data_corrections SET status = 'approved' WHERE status IS NULL")
+    op.alter_column("data_corrections", "status", server_default="pending")
     indexes = {item["name"] for item in sa.inspect(bind).get_indexes("data_corrections")}
     if "ix_data_corrections_status" not in indexes:
         op.create_index("ix_data_corrections_status", "data_corrections", ["status"], unique=False)
