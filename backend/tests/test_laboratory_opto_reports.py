@@ -41,6 +41,16 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
         pending["technical_scope_assessment"]["observations"][0]["reassessment_required"] = False
         self.assertFalse(_has_pending_scope_reassessment(pending))
         self.assertFalse(_has_pending_scope_reassessment({"observations": []}))
+        self.assertFalse(_has_pending_scope_reassessment({"technical_scope_assessment": None}))
+        for malformed in (
+            {"technical_scope_assessment": []},
+            {"technical_scope_assessment": {}},
+            {"technical_scope_assessment": {"observations": []}},
+            {"technical_scope_assessment": {"observations": [None]}},
+            {"technical_scope_assessment": {"observations": "not-a-list"}},
+        ):
+            with self.subTest(malformed=malformed):
+                self.assertTrue(_has_pending_scope_reassessment(malformed))
 
     def test_report_revision_invalidates_scope_match_for_corrected_observation(self):
         from app.api.laboratory_opto_reports import _invalidate_corrected_scope_assessment
