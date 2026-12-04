@@ -166,6 +166,44 @@ class TestTask(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+def _guard_test_task_lifecycle(mapper, connection, target):
+    state = inspect(target)
+    status_history = state.attrs.status.history
+    if status_history.has_changes():
+        previous = status_history.deleted[0] if status_history.deleted else None
+        current = status_history.added[0] if status_history.added else target.status
+        allowed = {
+            "planned": {"in_progress", "cancelled"},
+            "in_progress": {"completed", "cancelled"},
+        }
+        if current not in allowed.get(previous, set()):
+            raise ValueError("TestTask status transition is not permitted")
+        if current == "completed" and (
+            target.started_at is None or target.completed_at is None
+            or not (target.completion_evidence or "").strip()
+        ):
+            raise ValueError("Completed TestTask requires start time, completion time and evidence")
+        if current == "cancelled" and (
+            target.cancelled_at is None or len((target.cancellation_reason or "").strip()) < 10
+        ):
+            raise ValueError("Cancelled TestTask requires cancellation time and a meaningful reason")
+        if current == "completed" and (target.cancelled_at is not None or target.cancellation_reason is not None):
+            raise ValueError("A completed TestTask cannot contain cancellation metadata")
+        if current == "cancelled" and (target.completed_at is not None or target.completion_evidence is not None):
+            raise ValueError("A cancelled TestTask cannot contain completion metadata")
+        return
+    protected = (
+        "completed_at", "completion_evidence", "cancelled_at", "cancellation_reason",
+    )
+    if target.status in {"completed", "cancelled"} and any(
+        state.attrs[name].history.has_changes() for name in protected
+    ):
+        raise ValueError("Terminal TestTask evidence is immutable")
+
+
+event.listen(TestTask, "before_update", _guard_test_task_lifecycle)
+
+
 
 class EquipmentCalibration(Base):
     __tablename__ = "equipment_calibrations"
