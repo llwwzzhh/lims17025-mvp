@@ -8,6 +8,14 @@ from app.api.laboratory_opto_reports import (_retest_report_time_label, check_re
 
 
 class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
+    def test_unified_customer_notice_history_route_is_registered(self):
+        from app.api.laboratory_opto_reports import router
+        route = next(
+            item for item in router.routes
+            if getattr(item, "path", None) == "/api/laboratory/optocoupler-tests/reports/{report_id}/notices"
+        )
+        self.assertIn("GET", route.methods)
+
     def test_report_scope_assessment_is_per_observation_and_disclaims_accreditation(self):
         from app.api.laboratory_opto_reports import _build_report_scope_assessment
         scope = SimpleNamespace(
