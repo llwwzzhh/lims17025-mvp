@@ -129,3 +129,37 @@ def test_authorization_expiry_query_lists_only_active_personnel_and_orders_by_ex
     assert "personnel_authorizations.valid_from <=" in compiled
     assert "order by personnel_authorizations.valid_until asc" in compiled
     assert "limit" in compiled
+
+
+def test_authorization_period_compares_naive_and_aware_datetimes_as_utc():
+    from app.schemas_personnel import AuthorizationCreate
+
+    naive_start = datetime(2026, 12, 1, 9, 0, 0)
+    aware_before_end = datetime(2026, 12, 1, 8, 0, 0, tzinfo=timezone.utc)
+    with unittest.TestCase().assertRaises(ValidationError):
+        AuthorizationCreate(
+            user_id=12, test_type="final", method_code="OPTO-FINAL-01",
+            scope_description="光耦最终测试受控项目",
+            valid_from=naive_start, valid_until=aware_before_end,
+        )
+
+    aware_start = datetime(2026, 12, 1, 9, 0, 0, tzinfo=timezone.utc)
+    naive_before_end = datetime(2026, 12, 1, 8, 0, 0)
+    with unittest.TestCase().assertRaises(ValidationError):
+        AuthorizationCreate(
+            user_id=12, test_type="final", method_code="OPTO-FINAL-01",
+            scope_description="光耦最终测试受控项目",
+            valid_from=aware_start, valid_until=naive_before_end,
+        )
+
+
+def test_authorization_period_accepts_mixed_timezones_when_ordered_in_utc():
+    from app.schemas_personnel import AuthorizationCreate
+
+    item = AuthorizationCreate(
+        user_id=12, test_type="final", method_code="OPTO-FINAL-01",
+        scope_description="光耦最终测试受控项目",
+        valid_from=datetime(2026, 12, 1, 9, 0, 0),
+        valid_until=datetime(2026, 12, 1, 10, 0, 0, tzinfo=timezone.utc),
+    )
+    assert item.valid_until is not None
