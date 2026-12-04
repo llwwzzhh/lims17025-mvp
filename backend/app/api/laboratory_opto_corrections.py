@@ -146,7 +146,6 @@ async def request_result_correction(
         raise HTTPException(409, "Corrections can only be requested for a currently approved report")
     check_report_snapshot_integrity(report.content or {})
     report_customer_id = (report.content or {}).get("customer", {}).get("id")
-    check_report_snapshot_integrity(report.content or {})
     snapshot_rows = (report.content or {}).get("observations", [])
     snapshot = next((row for row in snapshot_rows if row.get("record_id") == record.id), None)
     check_correction_source_consistency(
@@ -239,6 +238,7 @@ async def review_result_correction(
     ).with_for_update().limit(1))
     if delivery_id is None:
         raise HTTPException(409, "The approved report must retain documented customer delivery during correction review")
+    check_report_snapshot_integrity(report.content or {})
     snapshot_rows = (report.content or {}).get("observations", [])
     check_correction_source_consistency(
         complaint_report_id=complaint.laboratory_report_id, complaint_sample_id=complaint.sample_id,
