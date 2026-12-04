@@ -16,6 +16,25 @@ from app.api.equipment import (
 )
 
 
+class EquipmentStatusTransitionTests(unittest.TestCase):
+    def test_out_of_service_equipment_cannot_bypass_return_workflow(self):
+        from app.api.core import _validate_equipment_status_transition
+
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_equipment_status_transition(old_status="out_of_service", new_status="available")
+        self.assertEqual(ctx.exception.status_code, 409)
+
+        _validate_equipment_status_transition(old_status="out_of_service", new_status="retired")
+
+    def test_retired_equipment_cannot_be_reactivated(self):
+        from app.api.core import _validate_equipment_status_transition
+
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_equipment_status_transition(old_status="retired", new_status="available")
+        self.assertEqual(ctx.exception.status_code, 409)
+        _validate_equipment_status_transition(old_status="retired", new_status="retired")
+
+
 class EquipmentReturnToServiceTests(unittest.TestCase):
     def setUp(self):
         self.now = datetime.now(timezone.utc)
