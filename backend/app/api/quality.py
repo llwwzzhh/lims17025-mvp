@@ -249,21 +249,33 @@ def _build_report_source_snapshot(
 
 
 
-async def _ensure_no_pending_data_corrections(db: AsyncSession, raw_data_ids: list[int]) -> None:
+async def _ensure_no_pending_data_corrections(
+    db: AsyncSession,
+    raw_data_ids: list[int],
+    expected_approved_ids: set[int] | None = None,
+) -> None:
     if not raw_data_ids:
+        if expected_approved_ids:
+            raise HTTPException(409, "Report snapshot references corrections without source raw data")
         return
-    pending = list((await db.scalars(
+    corrections = list((await db.scalars(
         select(DataCorrection).where(
             DataCorrection.raw_data_id.in_(raw_data_ids),
-            DataCorrection.status == "pending",
         ).order_by(DataCorrection.raw_data_id, DataCorrection.id).with_for_update()
     )).all())
-    if pending:
-        correction_ids = [row.id for row in pending]
+    pending_ids = [row.id for row in corrections if row.status == "pending"]
+    if pending_ids:
         raise HTTPException(
             409,
-            f"Report creation, approval, or revision is blocked while data corrections await independent review: {correction_ids}",
+            f"Report creation, approval, or revision is blocked while data corrections await independent review: {pending_ids}",
         )
+    if expected_approved_ids is not None:
+        current_approved_ids = {row.id for row in corrections if row.status == "approved"}
+        if current_approved_ids != expected_approved_ids:
+            raise HTTPException(
+                409,
+                "Approved data corrections changed after the report snapshot was created; create a controlled report revision before approval",
+            )
 
 
 def _verify_report_source_snapshot(content: dict[str, Any]) -> bool:
@@ -859,7 +871,11 @@ async def approve_report(report_id: int, actor: Annotated[User, Depends(require_
         )).all())
         if {row.id for row in locked_raw_records} != set(raw_data_ids):
             raise HTTPException(409, "One or more report source raw data records are no longer available")
-        await _ensure_no_pending_data_corrections(db, raw_data_ids)
+        expected_correction_ids = {
+        row.get("id") for row in snapshot.get("data_corrections", [])
+        if isinstance(row, dict) and row.get("id") is not None
+    }
+    await _ensure_no_pending_data_corrections(db, raw_data_ids, expected_correction_ids)
     item.status = "approved"
     item.approved_by = actor.id
     item.approved_at = datetime.now(timezone.utc)
