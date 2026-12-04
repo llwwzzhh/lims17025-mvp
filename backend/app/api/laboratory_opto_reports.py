@@ -1391,6 +1391,11 @@ def check_report_business_identity(*, original_content: dict, replacement_conten
             raise HTTPException(422, f"Replacement report {section} identity does not match the original report")
 
 
+def check_supersession_report_series(*, original_report_code: str, replacement_report_code: str) -> None:
+    if original_report_code != replacement_report_code:
+        raise HTTPException(422, "Original and replacement reports must belong to the same report series")
+
+
 def check_supersession_notice(*, original_status: str, replacement_status: str,
                               original_report_id: int, replacement_predecessor_id: int | None,
                               original_report_code: str, replacement_report_code: str,
@@ -1657,8 +1662,10 @@ async def record_report_supersession_notice(
     replacement_candidate = await db.get(LaboratoryOptocouplerReport, payload.replacement_report_id)
     if replacement_candidate is None:
         raise HTTPException(404, "Optocoupler laboratory report not found")
-    if original_candidate.report_code != replacement_candidate.report_code:
-        raise HTTPException(422, "Original and replacement reports must belong to the same report series")
+    check_supersession_report_series(
+        original_report_code=original_candidate.report_code,
+        replacement_report_code=replacement_candidate.report_code,
+    )
     series = list((await db.scalars(_locked_report_series_query(original_candidate.report_code))).all())
     reports_by_id = {row.id: row for row in series}
     original = reports_by_id.get(report_id)
