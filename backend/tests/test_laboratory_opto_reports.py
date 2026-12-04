@@ -967,6 +967,81 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
         self.assertNotIn(("original_delivery_id",), unique_constraints)
 
 
+def test_report_task_evidence_requires_completed_matching_controlled_task():
+    from app.api.laboratory_opto_reports import _validate_report_task_link
+
+    record = SimpleNamespace(
+        id=90, task_id=12, sample_id=5, equipment_id=7, recorded_by=22,
+        method_document_id=31, method_version="V2", test_stage="reliability",
+    )
+    task = SimpleNamespace(
+        id=12, sample_id=5, equipment_id=7, assigned_to=22, created_by=19,
+        status="completed", completed_at=datetime(2026, 12, 4, 10, tzinfo=timezone.utc),
+        started_at=datetime(2026, 12, 4, 9, tzinfo=timezone.utc),
+        external_provider_id=None, template_id=44, task_code="TASK-12",
+        method_version="V2",
+    )
+    template = SimpleNamespace(
+        id=44, is_active=True, method_document_id=31, method_version="V2",
+        test_type="reliability", template_code="OPTO-REL",
+    )
+    evidence = _validate_report_task_link(
+        record=record, task=task, template=template, sample_id=5,
+    )
+    assert evidence["task_id"] == 12
+    assert evidence["task_code"] == "TASK-12"
+    assert evidence["task_completed_at"] == task.completed_at.isoformat()
+    assert evidence["task_template_code"] == "OPTO-REL"
+
+
+def test_report_task_evidence_rejects_incomplete_or_mismatched_task_links():
+    from app.api.laboratory_opto_reports import _validate_report_task_link
+
+    record = SimpleNamespace(
+        id=90, task_id=12, sample_id=5, equipment_id=7, recorded_by=22,
+        method_document_id=31, method_version="V2", test_stage="reliability",
+    )
+    task = SimpleNamespace(
+        id=12, sample_id=5, equipment_id=7, assigned_to=22, created_by=19,
+        status="completed", completed_at=datetime(2026, 12, 4, 10, tzinfo=timezone.utc),
+        started_at=datetime(2026, 12, 4, 9, tzinfo=timezone.utc),
+        external_provider_id=None, template_id=44, task_code="TASK-12",
+        method_version="V2",
+    )
+    template = SimpleNamespace(
+        id=44, is_active=True, method_document_id=31, method_version="V2",
+        test_type="reliability", template_code="OPTO-REL",
+    )
+    invalid = [
+        (task, template, 6),
+        (task, template, 5, {"status": "in_progress"}),
+        (task, template, 5, {"equipment_id": 8}),
+        (task, template, 5, {"assigned_to": 23}),
+        (task, template, 5, {"external_provider_id": 3}),
+        (task, template, 5, {"method_version": "V1"}),
+        (task, template, 5, {"template_id": 45}),
+    ]
+    for case in invalid:
+        candidate_task, candidate_template, sample_id, *changes = case
+        if changes:
+            candidate_task = SimpleNamespace(**(vars(candidate_task) | changes[0]))
+        with unittest.TestCase().subTest(sample_id=sample_id, changes=changes):
+            with unittest.TestCase().assertRaises(HTTPException):
+                _validate_report_task_link(
+                    record=record, task=candidate_task,
+                    template=candidate_template, sample_id=sample_id,
+                )
+
+
+def test_report_task_evidence_keeps_legacy_unlinked_records_explicitly_unlinked():
+    from app.api.laboratory_opto_reports import _validate_report_task_link
+
+    record = SimpleNamespace(task_id=None)
+    assert _validate_report_task_link(
+        record=record, task=None, template=None, sample_id=5,
+    ) is None
+
+
 if __name__ == "__main__":
     unittest.main()
 
