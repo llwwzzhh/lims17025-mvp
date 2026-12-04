@@ -150,6 +150,8 @@ class ExternalProviderControlTests(unittest.TestCase):
         start, end = _provider_recurrence_window(days=30, now=now)
         self.assertEqual(end, now)
         self.assertEqual((end - start).days, 30)
+        self.assertEqual(start.isoformat(), "2026-11-05T07:30:00+00:00")
+        self.assertEqual(end.isoformat(), "2026-12-05T07:30:00+00:00")
         with self.assertRaises(ValueError):
             _provider_recurrence_window(days=30, now=datetime(2026, 12, 5, 7, 30))
         with self.assertRaises(HTTPException):
