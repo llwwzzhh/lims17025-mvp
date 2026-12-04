@@ -12,7 +12,7 @@ from app.api.personnel import require_current_authorization
 from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
-from app.models.core import Contract, ControlledDocument, Equipment, Sample
+from app.models.core import Contract, ControlledDocument, DocumentVersion, Equipment, Sample
 from app.models.identity import User
 from app.models.optocoupler import ICOptocouplerSpecification, LaboratoryOptocouplerRetest, LaboratoryOptocouplerTestRecord
 from app.models.quality import Nonconformity
@@ -209,11 +209,28 @@ def _locked_opto_specification_query(product_id: int, revision: str):
     ).with_for_update()
 
 
-async def _active_method(db: AsyncSession, document_id: int, version: str) -> ControlledDocument:
-    method = await db.scalar(_locked_opto_method_query(document_id))
+def _validate_active_method_version(method: ControlledDocument | None, version_record: DocumentVersion | None, version: str) -> ControlledDocument:
     if method is None or method.status != "active" or method.current_version != version:
         raise HTTPException(409, "An active controlled method with the exact current version is required")
+    if (
+        version_record is None
+        or version_record.document_id != method.id
+        or version_record.version != version
+        or version_record.status != "approved"
+        or version_record.approved_by is None
+        or version_record.approved_at is None
+    ):
+        raise HTTPException(409, "The exact controlled method version must have completed independent approval")
     return method
+
+
+async def _active_method(db: AsyncSession, document_id: int, version: str) -> ControlledDocument:
+    method = await db.scalar(_locked_opto_method_query(document_id))
+    version_record = await db.scalar(select(DocumentVersion).where(
+        DocumentVersion.document_id == document_id,
+        DocumentVersion.version == version,
+    ).with_for_update())
+    return _validate_active_method_version(method, version_record, version)
 
 
 @router.post("", response_model=LaboratoryOptocouplerTestView, status_code=201)
