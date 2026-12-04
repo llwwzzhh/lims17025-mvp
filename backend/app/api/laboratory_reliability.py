@@ -1492,6 +1492,44 @@ def _verify_reliability_delivery_artifact(
     return actual_pdf_digest
 
 
+def _validate_reliability_notice_state(notice: LaboratoryReliabilityReportNotice) -> None:
+    """Require persisted evidence fields to agree with the notice lifecycle state."""
+    notified_fields = (
+        notice.notified_at,
+        notice.notification_evidence_reference,
+        notice.notified_by,
+    )
+    acknowledged_fields = (
+        notice.acknowledged_at,
+        notice.acknowledgement_reference,
+        notice.acknowledged_by,
+    )
+    if notice.status == "pending_notification":
+        if any(value is not None for value in (*notified_fields, *acknowledged_fields)):
+            raise HTTPException(409, "待通知记录包含不应存在的通知或客户确认信息")
+        if notice.replacement_delivery_id is not None:
+            raise HTTPException(409, "尚未通知客户的记录不能关联替代报告交付")
+        return
+    if notice.status not in {"notified", "acknowledged"}:
+        raise HTTPException(409, "客户替代通知状态无效")
+    if (
+        notice.notified_at is None
+        or not isinstance(notice.notification_evidence_reference, str)
+        or not notice.notification_evidence_reference.strip()
+        or notice.notified_by is None
+    ):
+        raise HTTPException(409, "已通知记录缺少通知时间、凭证或操作人")
+    if notice.status == "notified" and any(value is not None for value in acknowledged_fields):
+        raise HTTPException(409, "尚未确认的通知记录包含客户确认信息")
+    if notice.status == "acknowledged" and (
+        notice.acknowledged_at is None
+        or not isinstance(notice.acknowledgement_reference, str)
+        or not notice.acknowledgement_reference.strip()
+        or notice.acknowledged_by is None
+    ):
+        raise HTTPException(409, "客户已确认状态缺少确认时间、凭证或操作人")
+
+
 def _validate_reliability_notice_linkage(
     notice: LaboratoryReliabilityReportNotice,
     original: LaboratoryReliabilityReport,
@@ -1499,6 +1537,7 @@ def _validate_reliability_notice_linkage(
     original_delivery: LaboratoryReliabilityReportDelivery,
 ) -> None:
     """Fail closed if notice, predecessor, replacement or customer delivery drift apart."""
+    _validate_reliability_notice_state(notice)
     if (
         notice.original_report_id != original.id
         or notice.replacement_report_id != replacement.id
