@@ -134,8 +134,6 @@ class IndependentLaboratoryComplaintTests(unittest.TestCase):
         _check_complaint_closure(status="response_sent", created_by=1, assigned_to=2, reviewed_by=3, sent_by=4, actor_id=5)
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
     def test_recalled_report_closure_requires_notice_for_every_original_recipient(self):
@@ -168,3 +166,7 @@ if __name__ == "__main__":
         with self.assertRaises(HTTPException) as ctx:
             _check_recalled_report_closure(report_status="recalled", deliveries=[], notices=[])
         self.assertEqual(ctx.exception.status_code, 409)
+
+
+if __name__ == "__main__":
+    unittest.main()
