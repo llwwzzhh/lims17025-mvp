@@ -119,6 +119,27 @@ def _overlapping_active_authorization_query(*, user_id: int, test_type: str, met
     ).with_for_update()
 
 
+def _as_utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+
+def _authorization_and_assessment_are_current(
+    *, authorization: PersonnelAuthorization,
+    assessment: PersonnelCompetenceAssessment | None,
+    at: datetime,
+) -> bool:
+    now = _as_utc(at)
+    valid_from = _as_utc(authorization.valid_from)
+    valid_until = _as_utc(authorization.valid_until) if authorization.valid_until is not None else None
+    if authorization.status != "active" or valid_from > now or (valid_until is not None and valid_until <= now):
+        return False
+    if assessment is None or assessment.outcome != "competent":
+        return False
+    assessed_at = _as_utc(assessment.assessed_at)
+    review_due = _as_utc(assessment.review_due_at) if assessment.review_due_at is not None else None
+    return assessed_at <= now and assessed_at <= valid_from and (review_due is None or review_due > now)
+
+
 async def require_current_authorization(db: AsyncSession, *, user_id: int, test_type: str, method_code: str, at: datetime | None = None) -> PersonnelAuthorization:
     """Return a matching, currently effective authorization or raise 403."""
     person = await db.get(User, user_id, with_for_update=True)
@@ -131,29 +152,13 @@ async def require_current_authorization(db: AsyncSession, *, user_id: int, test_
         )
     )
     for authorization in rows:
-        valid_until = authorization.valid_until
-        if valid_until is not None:
-            if valid_until.tzinfo is None:
-                valid_until = valid_until.replace(tzinfo=timezone.utc)
-            if valid_until <= now:
-                continue
         latest_assessment = await db.scalar(
             _latest_competence_assessment_query(user_id=user_id, test_type=test_type, method_code=method_code)
         )
-        if latest_assessment is None or latest_assessment.outcome != "competent":
-            continue
-        assessed_at = latest_assessment.assessed_at
-        if assessed_at.tzinfo is None:
-            assessed_at = assessed_at.replace(tzinfo=timezone.utc)
-        review_due = latest_assessment.review_due_at
-        if review_due is not None and review_due.tzinfo is None:
-            review_due = review_due.replace(tzinfo=timezone.utc)
-        valid_from = authorization.valid_from
-        if valid_from.tzinfo is None:
-            valid_from = valid_from.replace(tzinfo=timezone.utc)
-        if assessed_at > now or assessed_at > valid_from or (review_due is not None and review_due <= now):
-            continue
-        return authorization
+        if _authorization_and_assessment_are_current(
+            authorization=authorization, assessment=latest_assessment, at=now,
+        ):
+            return authorization
     raise HTTPException(status_code=403, detail="No current authorization supported by a current competent assessment")
 
 
