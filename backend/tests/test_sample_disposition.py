@@ -8,7 +8,7 @@ from app.api.core import (
     _validate_sample_disposition_approval, _validate_sample_disposition_completion,
     _validate_sample_disposition_parent_eligibility, _validate_sample_disposition_rejection,
     _validate_no_open_reliability_studies, _validate_no_active_retention_for_disposition,
-    _ensure_no_overlapping_open_disposition,
+    _validate_whole_sample_disposition_eligibility, _ensure_no_overlapping_open_disposition,
 )
 from app.schemas_core import SampleDispositionCreate, SampleDispositionComplete
 from app.models.core import SampleDisposition, _guard_sample_disposition_update
@@ -69,6 +69,14 @@ class SampleDispositionTests(unittest.TestCase):
     def test_completed_or_absent_reliability_studies_allow_disposition_gate(self):
         _validate_no_open_reliability_studies([])
         _validate_no_open_reliability_studies(["completed", "completed"])
+
+    def test_whole_sample_disposition_rechecks_aliquots_and_reliability_at_approval(self):
+        _validate_whole_sample_disposition_eligibility(0, 0)
+        for aliquots, studies in ((1, 0), (0, 1), (2, 3), (-1, 0), (0, -1)):
+            with self.subTest(aliquots=aliquots, studies=studies):
+                with self.assertRaises(HTTPException) as context:
+                    _validate_whole_sample_disposition_eligibility(aliquots, studies)
+                self.assertEqual(context.exception.status_code, 409)
     def test_return_requires_customer_recipient(self):
         with self.assertRaises(ValidationError):
             SampleDispositionCreate(
