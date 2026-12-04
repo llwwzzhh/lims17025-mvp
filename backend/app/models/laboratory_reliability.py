@@ -140,6 +140,20 @@ class LaboratoryReliabilityReportDelivery(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
+class LaboratoryReliabilityReportArtifact(Base):
+    """Immutable exact PDF bytes issued for one reliability-report delivery."""
+    __tablename__ = "laboratory_reliability_report_artifacts"
+    __table_args__ = (UniqueConstraint("delivery_id", name="uq_lab_reliability_report_artifact_delivery"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    delivery_id: Mapped[int] = mapped_column(ForeignKey("laboratory_reliability_report_deliveries.id", ondelete="RESTRICT"), nullable=False)
+    report_id: Mapped[int] = mapped_column(ForeignKey("laboratory_reliability_reports.id", ondelete="RESTRICT"), nullable=False, index=True)
+    snapshot_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    pdf_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    pdf_content: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
 class LaboratoryReliabilityObservationCorrection(Base):
     """Append-only controlled correction proposal for a report observation."""
     __tablename__ = "laboratory_reliability_observation_corrections"
