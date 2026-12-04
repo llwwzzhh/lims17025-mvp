@@ -424,14 +424,23 @@ def validate_external_report_upload(*, file_name: str, size_bytes: int, actual_s
 
 
 def verify_external_report_file_integrity(path: Path, *, expected_sha256: str, expected_size: int) -> bool:
-    """Verify archived bytes without loading the entire file into memory."""
-    if expected_size <= 0 or path.stat().st_size != expected_size:
+    """Verify archived bytes without loading the entire file into memory.
+
+    Missing or temporarily inaccessible archive files are integrity failures,
+    not unhandled server errors.
+    """
+    if expected_size <= 0:
         return False
-    digest = hashlib.sha256()
-    with path.open("rb") as source:
-        for chunk in iter(lambda: source.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest() == validate_external_result_hash(expected_sha256)
+    try:
+        if path.stat().st_size != expected_size:
+            return False
+        digest = hashlib.sha256()
+        with path.open("rb") as source:
+            for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest() == validate_external_result_hash(expected_sha256)
+    except OSError:
+        return False
 
 
 
