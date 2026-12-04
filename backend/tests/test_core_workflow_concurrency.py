@@ -39,6 +39,29 @@ class CoreWorkflowRowLockTests(unittest.TestCase):
     def test_controlled_document_approval_locks_document(self):
         self.assert_for_update(_locked_document_query(40), "CONTROLLED_DOCUMENTS")
 
+
+    def test_document_version_approval_requires_current_draft_and_independent_reviewer(self):
+        from fastapi import HTTPException
+        from app.api.core import _validate_document_version_approval
+
+        _validate_document_version_approval(
+            document_current_version="2", version="2", version_status="draft",
+            created_by=10, actor_id=11,
+        )
+        cases = [
+            ({"document_current_version": "2", "version": "1", "version_status": "draft",
+              "created_by": 10, "actor_id": 11}, 409),
+            ({"document_current_version": "2", "version": "2", "version_status": "approved",
+              "created_by": 10, "actor_id": 11}, 409),
+            ({"document_current_version": "2", "version": "2", "version_status": "draft",
+              "created_by": 10, "actor_id": 10}, 403),
+        ]
+        for kwargs, expected_status in cases:
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(HTTPException) as ctx:
+                    _validate_document_version_approval(**kwargs)
+                self.assertEqual(ctx.exception.status_code, expected_status)
+
     def test_equipment_status_checks_lock_equipment(self):
         self.assert_for_update(_locked_equipment_query(50), "EQUIPMENT")
 
