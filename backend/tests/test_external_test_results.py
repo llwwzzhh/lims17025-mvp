@@ -6,7 +6,7 @@ from fastapi import HTTPException
 from sqlalchemy.dialects import postgresql
 
 from app.api.external_test_results import is_external_report_number_conflict, validate_current_provider_evaluation, validate_external_result_file_for_review, validate_external_result_hash, validate_external_result_review, classify_external_task_deadline, validate_external_result_nonconformity_task, validate_external_report_upload, validate_external_result_nc_creation, verify_external_report_file_integrity, normalize_external_report_filename
-from app.api.quality import _validate_external_report_ready, _validate_external_submission_task_provider
+from app.api.quality import _validate_external_report_ready, _validate_external_submission_task_provider, _build_external_provider_evaluation_snapshot
 from app.api.external_test_results import _locked_external_result_task_query, _locked_external_result_submission_query, is_nonconformity_code_conflict
 
 
@@ -267,3 +267,29 @@ def test_duplicate_provider_nonconformity_code_conflict_is_classified():
     assert not is_nonconformity_code_conflict(
         IntegrityError("insert", {}, Exception("foreign key constraint failed"))
     )
+
+
+
+def test_final_report_external_provider_evaluation_snapshot_preserves_approval_evidence():
+    from types import SimpleNamespace
+    from datetime import date
+
+    evaluation = SimpleNamespace(
+        id=77, result="acceptable", evaluation_date=datetime(2026, 12, 4, tzinfo=timezone.utc),
+        next_review_date=date(2027, 6, 4), evaluated_by=12,
+        criteria_summary="Scope and competence reviewed",
+        evidence_reference="provider-audit-2026",
+    )
+    snapshot = _build_external_provider_evaluation_snapshot(evaluation)
+    assert snapshot == {
+        "evaluation_id": 77,
+        "result": "acceptable",
+        "evaluation_date": evaluation.evaluation_date,
+        "next_review_date": date(2027, 6, 4),
+        "evaluated_by": 12,
+        "criteria_summary": "Scope and competence reviewed",
+        "evidence_reference": "provider-audit-2026",
+    }
+    with pytest.raises(HTTPException) as exc:
+        _build_external_provider_evaluation_snapshot(None)
+    assert exc.value.status_code == 409
