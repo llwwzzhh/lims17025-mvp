@@ -25,7 +25,7 @@ from app.api.personnel import require_current_authorization
 from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
-from app.models.core import Contract, ControlledDocument, Equipment, Sample
+from app.models.core import Contract, ControlledDocument, DocumentVersion, Equipment, Sample
 from app.models.identity import User
 from app.models.optocoupler import (
     ICOptocouplerSpecification,
@@ -394,6 +394,21 @@ def _map_export_rows(headers: list[str], rows: list[list[Any]], mapping: dict[st
     return result
 
 
+def _validate_import_method_version(method: ControlledDocument | None, version_record: DocumentVersion | None, version: str) -> ControlledDocument:
+    if method is None or method.status != "active" or method.current_version != version:
+        raise HTTPException(409, "检测方法必须为有效受控文件且版本完全匹配")
+    if (
+        version_record is None
+        or version_record.document_id != method.id
+        or version_record.version != version
+        or version_record.status != "approved"
+        or version_record.approved_by is None
+        or version_record.approved_at is None
+    ):
+        raise HTTPException(409, "导入结果所依据的检测方法版本必须完成独立审批")
+    return method
+
+
 async def _validate_batch_context(db: AsyncSession, batch: LaboratoryOptocouplerImportBatch, actor: User):
     sample = await db.scalar(_locked_import_sample_query(batch.sample_id))
     product = await db.get(ICProduct, batch.product_id)
@@ -407,8 +422,11 @@ async def _validate_batch_context(db: AsyncSession, batch: LaboratoryOptocoupler
     if "opto" not in product.device_family.casefold() or sample.model.strip().casefold() not in {product.product_code.strip().casefold(), product.product_name.strip().casefold()}:
         raise HTTPException(422, "产品目录与客户样品型号不匹配，或不是光电耦合器")
     method = await db.scalar(_locked_import_method_query(batch.method_document_id))
-    if method is None or method.status != "active" or method.current_version != batch.method_version:
-        raise HTTPException(409, "检测方法必须为有效受控文件且版本完全匹配")
+    method_version = await db.scalar(select(DocumentVersion).where(
+        DocumentVersion.document_id == batch.method_document_id,
+        DocumentVersion.version == batch.method_version,
+    ).with_for_update())
+    method = _validate_import_method_version(method, method_version, batch.method_version)
     for test_type in _required_import_authorization_types(batch.parsed_rows):
         await require_current_authorization(
             db, user_id=actor.id, test_type=test_type, method_code=method.document_code
