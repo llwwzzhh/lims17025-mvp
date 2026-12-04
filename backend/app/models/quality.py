@@ -40,6 +40,33 @@ class DataCorrection(Base):
     reason: Mapped[str] = mapped_column(Text)
     corrected_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     corrected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False, index=True)
+    reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    review_notes: Mapped[str | None] = mapped_column(Text)
+
+
+def _protect_data_correction_review(mapper, connection, target) -> None:
+    state = inspect(target)
+    changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
+    allowed = {"status", "reviewed_by", "reviewed_at", "review_notes"}
+    status_history = state.attrs.status.history
+    if (
+        changed
+        and changed.issubset(allowed)
+        and status_history.deleted == ["pending"]
+        and len(status_history.added) == 1
+        and status_history.added[0] in {"approved", "rejected"}
+        and target.reviewed_by is not None
+        and target.reviewed_at is not None
+        and target.review_notes
+    ):
+        return
+    raise ValueError("DataCorrection is immutable except for one pending-to-final independent review")
+
+
+event.listen(DataCorrection, "before_update", _protect_data_correction_review)
+event.listen(DataCorrection, "before_delete", _block_append_only_delete)
 
 
 class WorkflowReview(Base):
