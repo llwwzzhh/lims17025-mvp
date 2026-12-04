@@ -25,6 +25,7 @@ from app.api.equipment import (
     _validate_calibration_report_restriction_approval,
     _locked_report_restriction_delivery_query,
     _locked_report_restriction_notice_query,
+    _locked_report_restriction_report_query,
     _validate_calibration_impact_snapshot,
     _validate_calibration_impact_nc_link,
     _validate_calibration_report_action,
@@ -228,6 +229,7 @@ class EquipmentCalibrationImpactQueryTests(unittest.TestCase):
 
     def test_report_restriction_release_locks_delivery_and_notice_coverage_rows(self):
         statements = [
+            (_locked_report_restriction_report_query(40), "laboratory_optocoupler_reports"),
             (_locked_report_restriction_delivery_query(41), "laboratory_optocoupler_report_deliveries"),
             (_locked_report_restriction_notice_query(42), "equipment_calibration_report_restriction_notices"),
         ]
