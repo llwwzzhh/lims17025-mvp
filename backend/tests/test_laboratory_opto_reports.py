@@ -249,14 +249,28 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
             method_document_id=15, method_version="B", specification_revision="C",
             measurement_time_basis="manual_entry", source_file_row=None, import_batch_id=None,
         )
+        approved_method_version = SimpleNamespace(
+            document_id=15, version="B", status="approved", approved_by=99,
+            approved_at=datetime.now(timezone.utc),
+        )
         _validate_report_record_provenance(
             record=record, sample_id=4, product_id=8,
-            method=SimpleNamespace(id=15), equipment=SimpleNamespace(id=12), import_batch=None,
+            method=SimpleNamespace(id=15), method_version_record=approved_method_version,
+            equipment=SimpleNamespace(id=12), import_batch=None,
         )
         with self.assertRaises(HTTPException) as ctx:
             _validate_report_record_provenance(
                 record=record, sample_id=4, product_id=8,
-                method=None, equipment=SimpleNamespace(id=12), import_batch=None,
+                method=SimpleNamespace(id=15),
+                method_version_record=SimpleNamespace(
+                    document_id=15, version="B", status="draft", approved_by=None, approved_at=None,
+                ), equipment=SimpleNamespace(id=12), import_batch=None,
+            )
+        self.assertEqual(ctx.exception.status_code, 409)
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_report_record_provenance(
+                record=record, sample_id=4, product_id=8,
+                method=None, method_version_record=approved_method_version, equipment=SimpleNamespace(id=12), import_batch=None,
             )
         self.assertEqual(ctx.exception.status_code, 409)
 
@@ -292,13 +306,13 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
         record.source_verdict = "pass"
         _validate_report_record_provenance(
             record=record, sample_id=4, product_id=8,
-            method=SimpleNamespace(id=15), equipment=SimpleNamespace(id=12), import_batch=batch,
+            method=SimpleNamespace(id=15), method_version_record=approved_method_version, equipment=SimpleNamespace(id=12), import_batch=batch,
         )
         batch.product_id = 9
         with self.assertRaises(HTTPException) as ctx:
             _validate_report_record_provenance(
                 record=record, sample_id=4, product_id=8,
-                method=SimpleNamespace(id=15), equipment=SimpleNamespace(id=12), import_batch=batch,
+                method=SimpleNamespace(id=15), method_version_record=approved_method_version, equipment=SimpleNamespace(id=12), import_batch=batch,
             )
         self.assertEqual(ctx.exception.status_code, 409)
         batch.product_id = 8
@@ -306,7 +320,7 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as ctx:
             _validate_report_record_provenance(
                 record=record, sample_id=4, product_id=8,
-                method=SimpleNamespace(id=15), equipment=SimpleNamespace(id=12), import_batch=batch,
+                method=SimpleNamespace(id=15), method_version_record=approved_method_version, equipment=SimpleNamespace(id=12), import_batch=batch,
             )
         self.assertEqual(ctx.exception.status_code, 409)
         batch.committed_by = 99
@@ -314,7 +328,7 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as ctx:
             _validate_report_record_provenance(
                 record=record, sample_id=4, product_id=8,
-                method=SimpleNamespace(id=15), equipment=SimpleNamespace(id=12), import_batch=batch,
+                method=SimpleNamespace(id=15), method_version_record=approved_method_version, equipment=SimpleNamespace(id=12), import_batch=batch,
             )
         self.assertEqual(ctx.exception.status_code, 409)
         batch.parsed_rows[0]["measured_value"] = 125.0
@@ -322,7 +336,7 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as ctx:
             _validate_report_record_provenance(
                 record=record, sample_id=4, product_id=8,
-                method=SimpleNamespace(id=15), equipment=SimpleNamespace(id=12), import_batch=batch,
+                method=SimpleNamespace(id=15), method_version_record=approved_method_version, equipment=SimpleNamespace(id=12), import_batch=batch,
             )
         self.assertEqual(ctx.exception.status_code, 409)
         batch.parsed_rows[0]["measured_at"] = "2026-12-01T14:30:00+08:00"
@@ -330,7 +344,7 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as ctx:
             _validate_report_record_provenance(
                 record=record, sample_id=4, product_id=8,
-                method=SimpleNamespace(id=15), equipment=SimpleNamespace(id=12), import_batch=batch,
+                method=SimpleNamespace(id=15), method_version_record=approved_method_version, equipment=SimpleNamespace(id=12), import_batch=batch,
             )
         self.assertEqual(ctx.exception.status_code, 409)
 
