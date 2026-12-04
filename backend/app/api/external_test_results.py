@@ -90,7 +90,7 @@ def validate_current_provider_evaluation(*, result: str, next_review_date: date 
         raise HTTPException(409, "A current acceptable provider evaluation is required")
     if next_review_date is None:
         raise HTTPException(409, "A documented next review date is required for the current provider evaluation")
-    if next_review_date < (today or date.today()):
+    if next_review_date < (today or datetime.now(timezone.utc).date()):
         raise HTTPException(409, "External provider evaluation is overdue")
 
 
