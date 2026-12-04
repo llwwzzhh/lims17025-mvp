@@ -673,6 +673,50 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
             self.assertEqual([element.column.name for element in composite[0].elements], ["id", "report_id"])
             self.assertEqual(composite[0].ondelete, "RESTRICT")
 
+
+    def test_customer_notice_enforces_delivery_report_identity_and_replacement_pair(self):
+        from sqlalchemy import CheckConstraint, ForeignKeyConstraint
+        from app.models.optocoupler import (
+            LaboratoryOptocouplerReportNotice,
+            LaboratoryOptocouplerReportDelivery,
+        )
+        parent_unique = {
+            tuple(column.name for column in constraint.columns)
+            for constraint in LaboratoryOptocouplerReportDelivery.__table__.constraints
+            if constraint.__class__.__name__ == "UniqueConstraint"
+        }
+        self.assertIn(("id", "report_id"), parent_unique)
+
+        foreign_keys = [
+            constraint for constraint in LaboratoryOptocouplerReportNotice.__table__.constraints
+            if isinstance(constraint, ForeignKeyConstraint)
+        ]
+        expected = {
+            ("original_delivery_id", "original_report_id"): (
+                "fk_lab_opto_notice_original_delivery_report", ["id", "report_id"]
+            ),
+            ("replacement_delivery_id", "replacement_report_id"): (
+                "fk_lab_opto_notice_replacement_delivery_report", ["id", "report_id"]
+            ),
+        }
+        for columns, (name, referred_columns) in expected.items():
+            matches = [fk for fk in foreign_keys if tuple(fk.column_keys) == columns]
+            self.assertEqual(len(matches), 1, columns)
+            self.assertEqual(matches[0].name, name)
+            self.assertEqual([element.column.name for element in matches[0].elements], referred_columns)
+            self.assertEqual(matches[0].ondelete, "RESTRICT")
+
+        checks = [
+            constraint for constraint in LaboratoryOptocouplerReportNotice.__table__.constraints
+            if isinstance(constraint, CheckConstraint)
+        ]
+        self.assertTrue(any(
+            constraint.name == "ck_lab_opto_notice_replacement_pair"
+            and "recalled" in str(constraint.sqltext)
+            and "superseded" in str(constraint.sqltext)
+            for constraint in checks
+        ))
+
     def test_retained_delivery_pdf_must_match_report_snapshot_and_file_digest(self):
         report = SimpleNamespace(id=17, content={"observations": [{"measured_value": 12.5}]})
         report.content["snapshot_sha256"] = _report_content_digest(report.content)
