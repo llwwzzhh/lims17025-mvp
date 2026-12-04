@@ -605,7 +605,15 @@ async def link_complaint_nonconformity(
     )
     db.add(link)
     await db.flush()
-    await write_audit(db, actor_user_id=actor.id, action="laboratory.complaint.nonconformity_link", entity_type="laboratory_complaint", entity_id=str(complaint.id), details={"nonconformity_id": nc.id, "nc_code": nc.nc_code, "linkage_reason": payload.linkage_reason})
+    # Keep relationship changes in the append-only complaint event stream
+    # as well as the central audit log. No unlink endpoint is exposed.
+    link_event_notes = json.dumps({
+        "nonconformity_id": nc.id,
+        "nc_code": nc.nc_code,
+        "linkage_reason": payload.linkage_reason,
+        "link_id": link.id,
+    }, ensure_ascii=False)
+    await _event(db, complaint, actor.id, "nonconformity_linked", complaint.status, link_event_notes)
     await db.commit()
     await db.refresh(link)
     return link
