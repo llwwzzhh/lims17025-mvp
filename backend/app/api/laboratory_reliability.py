@@ -41,6 +41,7 @@ from app.models.laboratory_reliability import (
     LaboratoryReliabilityEvent,
     LaboratoryReliabilityReport,
     LaboratoryReliabilityReportDelivery,
+    LaboratoryReliabilityReportArtifact,
     LaboratoryReliabilityObservationCorrection,
     LaboratoryReliabilityReportNotice,
 )
@@ -2122,6 +2123,9 @@ async def record_reliability_report_delivery(
         raise HTTPException(404, "可靠性报告不存在")
     if report.status != "approved":
         raise HTTPException(409, "只有已批准且当前有效的可靠性报告可以登记交付")
+    snapshot_digest = _validate_reliability_report_snapshot(report)
+    pdf_content = _build_reliability_report_pdf(report)
+    pdf_digest = hashlib.sha256(pdf_content).hexdigest()
     delivery = LaboratoryReliabilityReportDelivery(
         report_id=report.id, channel=payload.channel, recipient_name=payload.recipient_name,
         recipient_email=payload.recipient_email, evidence_reference=payload.evidence_reference,
@@ -2129,12 +2133,67 @@ async def record_reliability_report_delivery(
     )
     db.add(delivery)
     await db.flush()
-    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.report.deliver", entity_type="laboratory_reliability_report_delivery", entity_id=str(delivery.id), details={"report_id": report.id, "report_code": report.report_code, "version": report.version, "channel": payload.channel, "recipient_name": payload.recipient_name, "evidence_reference": payload.evidence_reference})
+    artifact = LaboratoryReliabilityReportArtifact(
+        delivery_id=delivery.id, report_id=report.id,
+        snapshot_sha256=snapshot_digest, pdf_sha256=pdf_digest,
+        pdf_content=pdf_content,
+    )
+    db.add(artifact)
+    await db.flush()
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.report.deliver", entity_type="laboratory_reliability_report_delivery", entity_id=str(delivery.id), details={"report_id": report.id, "report_code": report.report_code, "version": report.version, "channel": payload.channel, "recipient_name": payload.recipient_name, "evidence_reference": payload.evidence_reference, "artifact_id": artifact.id, "snapshot_sha256": snapshot_digest, "pdf_sha256": pdf_digest})
     await db.commit()
     await db.refresh(delivery)
     return _reliability_report_delivery_view(delivery)
 
 
+
+
+@router.get("/reports/{report_id}/deliveries/{delivery_id}/pdf")
+async def download_issued_reliability_report_pdf(
+    report_id: int,
+    delivery_id: int,
+    actor: Annotated[User, Depends(require_permission("reports.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    report = await db.scalar(select(LaboratoryReliabilityReport).where(
+        LaboratoryReliabilityReport.id == report_id
+    ).with_for_update())
+    if report is None:
+        raise HTTPException(404, "可靠性报告不存在")
+    delivery = await db.scalar(select(LaboratoryReliabilityReportDelivery).where(
+        LaboratoryReliabilityReportDelivery.id == delivery_id,
+        LaboratoryReliabilityReportDelivery.report_id == report.id,
+    ).with_for_update())
+    if delivery is None:
+        raise HTTPException(404, "可靠性报告交付记录不存在")
+    artifact = await db.scalar(select(LaboratoryReliabilityReportArtifact).where(
+        LaboratoryReliabilityReportArtifact.delivery_id == delivery.id
+    ).with_for_update())
+    if artifact is None:
+        raise HTTPException(409, "该历史交付尚无系统留存的原始 PDF 文件")
+    current_snapshot = _validate_reliability_report_snapshot(report)
+    actual_pdf_digest = hashlib.sha256(artifact.pdf_content).hexdigest()
+    if (artifact.report_id != report.id
+            or artifact.delivery_id != delivery.id
+            or artifact.snapshot_sha256 != current_snapshot
+            or artifact.pdf_sha256 != actual_pdf_digest):
+        raise HTTPException(409, "交付 PDF 与报告快照或文件哈希不一致，已阻止下载")
+    await write_audit(
+        db, actor_user_id=actor.id,
+        action="laboratory.reliability.report.delivery_pdf.download",
+        entity_type="laboratory_reliability_report_delivery",
+        entity_id=str(delivery.id),
+        details={"report_id": report.id, "report_code": report.report_code,
+                 "version": report.version, "artifact_id": artifact.id,
+                 "snapshot_sha256": artifact.snapshot_sha256,
+                 "pdf_sha256": artifact.pdf_sha256},
+    )
+    await db.commit()
+    return Response(
+        content=artifact.pdf_content,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{report.report_code}-v{report.version}-delivery-{delivery.id}.pdf"'},
+    )
 
 
 @router.get("/reports/{report_id}/notices")
