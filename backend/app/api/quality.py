@@ -65,6 +65,26 @@ def _locked_report_series_query(report_code: str):
     ).with_for_update()
 
 
+def _validate_report_revision_approval(series: list[Report], item: Report) -> Report | None:
+    """Require a revision to supersede its immediate, currently approved predecessor."""
+    parent_report_id = (item.content or {}).get("source_snapshot_parent_report_id")
+    if parent_report_id is None:
+        if item.version != 1:
+            raise HTTPException(409, "A non-initial report version must identify its approved predecessor before approval")
+        return None
+    predecessor = next((row for row in series if row.id == parent_report_id), None)
+    if (
+        predecessor is None
+        or predecessor.report_code != item.report_code
+        or predecessor.version != item.version - 1
+        or predecessor.status != "approved"
+        or not series
+        or series[-1].id != item.id
+    ):
+        raise HTTPException(409, "A report revision can only be approved when its immediate predecessor is still the latest approved version")
+    return predecessor
+
+
 def _locked_quality_method_query(document_id: int):
     return select(ControlledDocument).where(
         ControlledDocument.id == document_id
@@ -865,21 +885,7 @@ async def approve_report(report_id: int, actor: Annotated[User, Depends(require_
         raise HTTPException(409, "The latest technical review must be accepted for report approval")
     if technical_review.reviewer_id == actor.id:
         raise HTTPException(403, "The technical reviewer cannot approve the report they reviewed")
-    parent_report_id = (item.content or {}).get("source_snapshot_parent_report_id")
-    predecessor = None
-    if parent_report_id is not None:
-        predecessor = next((row for row in series if row.id == parent_report_id), None)
-        if (
-            predecessor is None
-            or predecessor.report_code != item.report_code
-            or predecessor.version != item.version - 1
-            or predecessor.status != "approved"
-            or not series
-            or series[-1].id != item.id
-        ):
-            raise HTTPException(409, "A report revision can only be approved when its immediate predecessor is still the latest approved version")
-    elif item.version != 1:
-        raise HTTPException(409, "A non-initial report version must identify its approved predecessor before approval")
+    predecessor = _validate_report_revision_approval(series, item)
     snapshot_verified = _require_report_source_snapshot(item.content or {})
     snapshot = item.content.get("source_snapshot") or {}
     raw_data_ids = [row.get("id") for row in snapshot.get("raw_data", []) if isinstance(row, dict) and row.get("id") is not None]
