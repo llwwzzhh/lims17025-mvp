@@ -48,6 +48,15 @@ def is_external_report_number_conflict(error: Exception) -> bool:
     )
 
 
+def is_nonconformity_code_conflict(error: Exception) -> bool:
+    message = str(error).lower()
+    return (
+        "ix_nonconformities_nc_code" in message
+        or "nonconformities.nc_code" in message
+        or "key (nc_code)" in message
+    )
+
+
 def validate_external_result_hash(value: str) -> str:
     value = value.strip().lower()
     if not re.fullmatch(r"[0-9a-f]{64}", value):
@@ -706,7 +715,13 @@ async def create_external_result_nonconformity(
         risk_assessment=payload.risk_assessment, created_by=actor.id,
     )
     db.add(nc)
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        if is_nonconformity_code_conflict(exc):
+            raise HTTPException(409, "Nonconformity code already exists") from exc
+        raise
     link = ExternalTestResultNonconformityLink(
         submission_id=submission.id, nonconformity_id=nc.id,
         rationale=payload.rationale, linked_by=actor.id,
