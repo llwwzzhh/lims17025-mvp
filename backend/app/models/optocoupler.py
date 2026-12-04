@@ -150,7 +150,15 @@ class LaboratoryOptocouplerTestRecord(Base):
 class LaboratoryOptocouplerReport(Base):
     """Immutable, revision-controlled test report for a customer-submitted sample."""
     __tablename__ = "laboratory_optocoupler_reports"
-    __table_args__ = (UniqueConstraint("report_code", "version", name="uq_laboratory_opto_report_code_version"),)
+    __table_args__ = (
+        UniqueConstraint("report_code", "version", name="uq_laboratory_opto_report_code_version"),
+        UniqueConstraint("id", "report_code", name="uq_lab_opto_report_id_code"),
+        ForeignKeyConstraint(
+            ["supersedes_report_id", "report_code"],
+            ["laboratory_optocoupler_reports.id", "laboratory_optocoupler_reports.report_code"],
+            name="fk_lab_opto_report_predecessor_code", ondelete="RESTRICT",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     report_code: Mapped[str] = mapped_column(String(80), index=True)
