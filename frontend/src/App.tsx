@@ -2256,12 +2256,16 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
         {report.content?.technical_scope_assessment&&<div className="wide panel">
           <h3>内部技术能力范围核查</h3>
           <p>已覆盖 {report.content.technical_scope_assessment.covered_record_count??0} 条；未覆盖 {report.content.technical_scope_assessment.uncovered_record_count??0} 条；共 {report.content.technical_scope_assessment.observation_count??report.content.technical_scope_assessment.observations?.length??0} 条</p>
-          <DataTable columns={['记录 ID','检测阶段','参数','实测值','核查结果','匹配范围']} rows={(report.content.technical_scope_assessment.observations??[]).map((row:any)=>[
+          <DataTable columns={['记录 ID','检测阶段','参数','实测值','核查结果','匹配范围','重新核查时间','操作人 ID']} rows={(report.content.technical_scope_assessment.observations??[]).map((row:any)=>[
             String(row.record_id),row.test_stage??'—',row.parameter_code??'—',String(row.measured_value??'—')+' '+(row.unit??''),
             row.reassessment_required?'需重新核查':row.covered?'已匹配':'未匹配',
-            (row.matched_scopes??[]).map((scope:any)=>scope.scope_code+' r'+scope.revision+' · '+scope.test_item).join('；')||'无匹配范围'
+            (row.matched_scopes??[]).map((scope:any)=>scope.scope_code+' r'+scope.revision+' · '+scope.test_item).join('；')||'无匹配范围',
+            row.reassessed_at?new Date(row.reassessed_at).toLocaleString():'—',row.reassessed_by?String(row.reassessed_by):'—'
           ])} empty="无范围核查明细"/>
-          {report.content.technical_scope_assessment.assessment_status==='reassessed'&&<p className="muted">最近重新核查：{report.content.technical_scope_assessment.reassessment_note??'已完成'}；逐条核查时间及操作人保存在报告快照中。</p>}
+          {report.content.technical_scope_assessment.superseded_assessment&&<><h4>历史核查快照（更正前）</h4><DataTable columns={['记录 ID','原核查结果','原匹配范围']} rows={(report.content.technical_scope_assessment.superseded_assessment.observations??[]).map((row:any)=>[
+            String(row.record_id),row.covered?'已匹配':'未匹配',(row.matched_scopes??[]).map((scope:any)=>scope.scope_code+' r'+scope.revision+' · '+scope.test_item).join('；')||'无匹配范围'
+          ])} empty="无历史核查记录"/></>}
+          {report.content.technical_scope_assessment.assessment_status==='reassessed'&&<p className="muted">最近重新核查：{report.content.technical_scope_assessment.reassessment_note??'已完成'}；操作人和逐条核查时间记录在报告快照中。</p>}
           <p className="muted">仅供实验室内部技术能力匹配参考，不代表 CNAS 或其他认可机构的认可范围或认可资格。</p>
           {report.status==='draft'&&report.supersedes_report_id&&canCreateReport&&(report.content.technical_scope_assessment.observations??[]).some((row:any)=>row.reassessment_required)&&<button className="primary" type="button" disabled={busy} onClick={async()=>{if(!window.confirm('将按当前有效的内部技术能力范围重新核查更正后的检测记录，并更新修订报告快照。继续？'))return;setBusy(true);setError('');try{await api<LabOptoReport>('/api/laboratory/optocoupler-tests/reports/'+report.id+'/reassess-technical-scope',token,{method:'POST'});await loadReports(sampleId);}catch(e){setError(e instanceof Error?e.message:'重新核查技术能力范围失败');}finally{setBusy(false);}}}>重新核查能力范围</button>}
         </div>}
