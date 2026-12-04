@@ -456,6 +456,13 @@ async def optocoupler_repeated_failure_trends(
     ]
 
 
+def _retest_record_flags(record_id: int, verdict: str, links: list[Any]) -> tuple[bool, bool]:
+    """Distinguish an original failed result from a failed result that is itself a retest."""
+    is_retest_record = any(link.retest_test_record_id == record_id for link in links)
+    is_original_failed_record = verdict == "fail" and not is_retest_record
+    return is_original_failed_record, is_retest_record
+
+
 @router.get("/retests/{record_id}")
 async def get_laboratory_optocoupler_retest_history(
     record_id: int,
@@ -469,8 +476,12 @@ async def get_laboratory_optocoupler_retest_history(
         (LaboratoryOptocouplerRetest.original_test_record_id == record_id)
         | (LaboratoryOptocouplerRetest.retest_test_record_id == record_id)
     ).order_by(LaboratoryOptocouplerRetest.created_at, LaboratoryOptocouplerRetest.id))
+    link_items = links.all()
+    is_original_failed_record, is_retest_record = _retest_record_flags(
+        record_id, record.verdict, link_items,
+    )
     result = []
-    for link in links.all():
+    for link in link_items:
         original = await db.get(LaboratoryOptocouplerTestRecord, link.original_test_record_id)
         retest = await db.get(LaboratoryOptocouplerTestRecord, link.retest_test_record_id)
         result.append({
@@ -484,7 +495,12 @@ async def get_laboratory_optocoupler_retest_history(
             "retest_import_batch_id": retest.import_batch_id if retest else None,
             "retest_source_file_row": retest.source_file_row if retest else None,
         })
-    return {"record_id": record_id, "is_original_failed_record": record.verdict == "fail", "retests": result}
+    return {
+        "record_id": record_id,
+        "is_original_failed_record": is_original_failed_record,
+        "is_retest_record": is_retest_record,
+        "retests": result,
+    }
 
 
 @router.get("", response_model=list[LaboratoryOptocouplerTestView])
