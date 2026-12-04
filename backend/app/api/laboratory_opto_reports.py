@@ -1591,7 +1591,7 @@ async def record_report_supersession_notice(
         replacement_delivery = await db.scalar(select(LaboratoryOptocouplerReportDelivery).where(
             LaboratoryOptocouplerReportDelivery.replaces_delivery_id == original_delivery.id,
             LaboratoryOptocouplerReportDelivery.report_id == replacement.id,
-        ))
+        ).with_for_update())
         existing = await db.scalar(select(LaboratoryOptocouplerReportNotice.id).where(
             LaboratoryOptocouplerReportNotice.original_delivery_id == original_delivery.id,
             LaboratoryOptocouplerReportNotice.notice_type == "superseded"
