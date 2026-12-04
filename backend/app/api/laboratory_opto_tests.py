@@ -278,12 +278,22 @@ async def create_laboratory_optocoupler_test(
     actor: Annotated[User, Depends(require_permission("laboratory.opto_tests.execute"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
+    task = None
+    task_template = None
+    if payload.task_id is not None:
+        task = await db.scalar(select(TestTask).where(TestTask.id == payload.task_id).with_for_update())
+        if task is None:
+            raise HTTPException(409, "The linked laboratory test task no longer exists")
     sample = await db.scalar(select(Sample).where(Sample.id == payload.sample_id).with_for_update())
     product = await db.get(ICProduct, payload.product_id)
     if sample is None or product is None:
         raise HTTPException(404, "Customer sample or laboratory product catalogue entry not found")
     if sample.receipt_status != "accepted" or sample.status not in {"accepted_for_testing", "in_testing"}:
         raise HTTPException(409, "Only samples independently accepted for testing may be tested")
+    if task is not None:
+        task_template = await db.scalar(select(TestTemplate).where(TestTemplate.id == task.template_id).with_for_update())
+        if task_template is None:
+            raise HTTPException(409, "The linked laboratory test template no longer exists")
     contract = await db.get(Contract, sample.contract_id)
     if contract is None or contract.customer_id != sample.customer_id or contract.review_status != "accepted":
         raise HTTPException(409, "The customer contract must remain accepted for this sample")
@@ -320,11 +330,9 @@ async def create_laboratory_optocoupler_test(
         status=equipment.status, calibration_due_at=equipment.calibration_due_at,
         maintenance_due_at=equipment.maintenance_due_at, now=now,
     )
-    if payload.task_id is not None:
-        task = await db.scalar(select(TestTask).where(TestTask.id == payload.task_id).with_for_update())
-        template = await db.scalar(select(TestTemplate).where(TestTemplate.id == task.template_id).with_for_update()) if task is not None else None
+    if task is not None:
         _validate_laboratory_test_task_link(
-            task=task, template=template, actor_id=actor.id, sample_id=sample.id,
+            task=task, template=task_template, actor_id=actor.id, sample_id=sample.id,
             equipment_id=equipment.id, method_document_id=method.id,
             method_version=payload.method_version, test_type=authorization_test_type,
         )
