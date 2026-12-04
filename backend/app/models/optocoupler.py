@@ -346,6 +346,10 @@ class LaboratoryOptocouplerRetest(Base):
     __tablename__ = "laboratory_optocoupler_retests"
     __table_args__ = (
         UniqueConstraint("retest_test_record_id", name="uq_lab_opto_retest_record"),
+        CheckConstraint(
+            "original_test_record_id != retest_test_record_id",
+            name="ck_lab_opto_retest_not_self",
+        ),
         Index("ix_lab_opto_retest_original", "original_test_record_id"),
     )
 
