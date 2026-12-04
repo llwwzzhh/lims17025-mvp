@@ -10,6 +10,7 @@ from app.api.laboratory_external_providers import (
     _provider_evaluation_alert,
     calculate_provider_quality_score,
     _classify_provider_recurrence,
+    _provider_recurrence_window,
 )
 from app.models.laboratory_external_providers import LaboratoryExternalProviderEvaluation, _block_provider_evaluation_mutation, _block_provider_evaluation_delete
 
@@ -143,6 +144,16 @@ class ExternalProviderControlTests(unittest.TestCase):
         self.assertEqual(_classify_provider_recurrence(1), "isolated")
         self.assertEqual(_classify_provider_recurrence(2), "recurring")
         self.assertEqual(_classify_provider_recurrence(4), "repeated")
+
+    def test_supplier_recurrence_window_is_utc_and_excludes_future_records(self):
+        now = datetime(2026, 12, 5, 7, 30, tzinfo=timezone.utc)
+        start, end = _provider_recurrence_window(days=30, now=now)
+        self.assertEqual(end, now)
+        self.assertEqual((end - start).days, 30)
+        with self.assertRaises(ValueError):
+            _provider_recurrence_window(days=30, now=datetime(2026, 12, 5, 7, 30))
+        with self.assertRaises(HTTPException):
+            _provider_recurrence_window(days=29, now=now)
 
     def test_provider_evaluation_is_append_only(self):
         item = LaboratoryExternalProviderEvaluation(
