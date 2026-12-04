@@ -214,6 +214,24 @@ def _complaint_nonconformity_link_event_notes(*, link_id: int, nonconformity_id:
     }, ensure_ascii=False)
 
 
+def _is_duplicate_complaint_nonconformity_link_error(exc: IntegrityError) -> bool:
+    """Recognize only the named relationship uniqueness violation across DB drivers."""
+    pending = [getattr(exc, "orig", None)]
+    seen = set()
+    while pending:
+        error = pending.pop()
+        if error is None or id(error) in seen:
+            continue
+        seen.add(id(error))
+        diag = getattr(error, "diag", None)
+        if getattr(diag, "constraint_name", None) == "uq_lab_complaint_nonconformity":
+            return True
+        if "uq_lab_complaint_nonconformity" in str(error):
+            return True
+        pending.extend((getattr(error, "__cause__", None), getattr(error, "__context__", None)))
+    return False
+
+
 def _closed_cycle_snapshot(item: LaboratoryComplaint) -> dict[str, Any]:
     """Capture every mutable workflow field before a complaint is reopened."""
     return {
@@ -614,17 +632,23 @@ async def link_complaint_nonconformity(
         linkage_reason=payload.linkage_reason, linked_by=actor.id,
     )
     db.add(link)
-    await db.flush()
-    # Keep relationship changes in the append-only complaint event stream
-    # as well as the central audit log. No unlink endpoint is exposed.
-    link_event_notes = _complaint_nonconformity_link_event_notes(
-        link_id=link.id,
-        nonconformity_id=nc.id,
-        nc_code=nc.nc_code,
-        linkage_reason=payload.linkage_reason,
-    )
-    await _event(db, complaint, actor.id, "nonconformity_linked", complaint.status, link_event_notes)
-    await db.commit()
+    try:
+        await db.flush()
+        # Keep relationship changes in the append-only complaint event stream
+        # as well as the central audit log. No unlink endpoint is exposed.
+        link_event_notes = _complaint_nonconformity_link_event_notes(
+            link_id=link.id,
+            nonconformity_id=nc.id,
+            nc_code=nc.nc_code,
+            linkage_reason=payload.linkage_reason,
+        )
+        await _event(db, complaint, actor.id, "nonconformity_linked", complaint.status, link_event_notes)
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        if _is_duplicate_complaint_nonconformity_link_error(exc):
+            raise HTTPException(409, "This nonconformity is already linked to the complaint") from exc
+        raise
     await db.refresh(link)
     return link
 
