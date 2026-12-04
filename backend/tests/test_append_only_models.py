@@ -743,13 +743,45 @@ class DocumentReadHistoryProtectionTests(unittest.TestCase):
 
 
 class ComplaintLinkHistoryProtectionTests(unittest.TestCase):
-    def test_complaint_nonconformity_link_restricts_parent_deletion(self):
-        from app.models.laboratory_complaints import LaboratoryComplaintNonconformity
-        foreign_key = next(
-            fk for fk in LaboratoryComplaintNonconformity.__table__.foreign_keys
-            if fk.parent.name == "complaint_id"
+    def test_complaint_nonconformity_links_are_append_only(self):
+        from app.models.laboratory_complaints import (
+            LaboratoryComplaintNonconformity,
+            _block_complaint_nonconformity_link_mutation,
+            _block_complaint_nonconformity_link_delete,
         )
-        self.assertEqual(foreign_key.ondelete, "RESTRICT")
+        item = LaboratoryComplaintNonconformity()
+        with self.assertRaisesRegex(ValueError, "append-only"):
+            _block_complaint_nonconformity_link_mutation(None, None, item)
+        with self.assertRaisesRegex(ValueError, "cannot be deleted"):
+            _block_complaint_nonconformity_link_delete(None, None, item)
+
+    def test_complaint_nonconformity_link_constraints_preserve_both_parents_and_uniqueness(self):
+        from app.models.laboratory_complaints import LaboratoryComplaintNonconformity
+        model = LaboratoryComplaintNonconformity
+        for column_name in ("complaint_id", "nonconformity_id"):
+            with self.subTest(column=column_name):
+                foreign_key = next(
+                    fk for fk in model.__table__.foreign_keys
+                    if fk.parent.name == column_name
+                )
+                self.assertEqual(foreign_key.ondelete, "RESTRICT")
+        unique_constraints = {
+            tuple(column.name for column in constraint.columns)
+            for constraint in model.__table__.constraints
+            if constraint.__class__.__name__ == "UniqueConstraint"
+        }
+        self.assertIn(("complaint_id", "nonconformity_id"), unique_constraints)
+
+    def test_complaint_event_actor_and_parent_references_are_restricted(self):
+        from app.models.laboratory_complaints import LaboratoryComplaintEvent
+        checks = (("complaint_id", "RESTRICT"), ("actor_user_id", "RESTRICT"))
+        for column_name, expected in checks:
+            with self.subTest(column=column_name):
+                foreign_key = next(
+                    fk for fk in LaboratoryComplaintEvent.__table__.foreign_keys
+                    if fk.parent.name == column_name
+                )
+                self.assertEqual(foreign_key.ondelete, expected)
 
 class PersonnelCompetenceEvidenceProtectionTests(unittest.TestCase):
     def test_competence_assessments_are_append_only(self):
