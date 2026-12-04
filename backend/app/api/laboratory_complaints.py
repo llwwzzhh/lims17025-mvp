@@ -204,6 +204,27 @@ def _check_complaint_closure(*, status: str, created_by: int, assigned_to: int |
         raise HTTPException(403, "Complaint closure requires an independent person")
 
 
+def _closed_cycle_snapshot(item: LaboratoryComplaint) -> dict[str, Any]:
+    """Capture every mutable workflow field before a complaint is reopened."""
+    return {
+        "assigned_to": item.assigned_to,
+        "investigation_summary": item.investigation_summary,
+        "root_cause": item.root_cause,
+        "corrective_action": item.corrective_action,
+        "proposed_response": item.proposed_response,
+        "response_reviewed_by": item.response_reviewed_by,
+        "response_reviewed_at": item.response_reviewed_at.isoformat() if item.response_reviewed_at else None,
+        "response_review_notes": item.response_review_notes,
+        "response_sent_by": item.response_sent_by,
+        "response_sent_at": item.response_sent_at.isoformat() if item.response_sent_at else None,
+        "response_delivery_method": item.response_delivery_method,
+        "response_evidence_reference": item.response_evidence_reference,
+        "closure_notes": item.closure_notes,
+        "closed_by": item.closed_by,
+        "closed_at": item.closed_at.isoformat() if item.closed_at else None,
+    }
+
+
 def _check_complaint_reopen(*, status: str, created_by: int, assigned_to: int | None, reviewed_by: int | None, sent_by: int | None, closed_by: int | None, actor_id: int) -> None:
     if status != "closed":
         raise HTTPException(409, "Only a closed complaint can be reopened")
@@ -527,24 +548,8 @@ async def reopen_complaint(
         closed_by=item.closed_by, actor_id=actor.id,
     )
     old = item.status
-    # Store the complete closed-cycle snapshot in the append-only event before resetting active fields.
-    previous_cycle = {
-        "assigned_to": item.assigned_to,
-        "investigation_summary": item.investigation_summary,
-        "root_cause": item.root_cause,
-        "corrective_action": item.corrective_action,
-        "proposed_response": item.proposed_response,
-        "response_reviewed_by": item.response_reviewed_by,
-        "response_reviewed_at": item.response_reviewed_at.isoformat() if item.response_reviewed_at else None,
-        "response_review_notes": item.response_review_notes,
-        "response_sent_by": item.response_sent_by,
-        "response_sent_at": item.response_sent_at.isoformat() if item.response_sent_at else None,
-        "response_delivery_method": item.response_delivery_method,
-        "response_evidence_reference": item.response_evidence_reference,
-        "closure_notes": item.closure_notes,
-        "closed_by": item.closed_by,
-        "closed_at": item.closed_at.isoformat() if item.closed_at else None,
-    }
+    # Preserve this cycle in the append-only event before resetting active fields.
+    previous_cycle = _closed_cycle_snapshot(item)
     reopen_event_notes = json.dumps({"reason": payload.reason, "previous_closed_cycle": previous_cycle}, ensure_ascii=False)
     item.status = "received"
     item.assigned_to = None
