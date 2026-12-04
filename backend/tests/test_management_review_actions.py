@@ -9,12 +9,19 @@ def test_management_review_action_requires_timezone_and_traceable_fields():
     with pytest.raises(ValidationError):
         ManagementReviewActionCreate(review_id=1,action_code="MR-ACT-002",description="Validate the optocoupler reliability method and retain evidence.",owner_id=2,due_at=datetime(2026,12,31))
 
-def test_action_update_requires_evidence_and_valid_state():
+def test_action_update_requires_evidence_only_when_completed():
     ManagementReviewActionUpdate(status="completed",completion_evidence="Approved validation protocol and raw evidence archived.")
     with pytest.raises(ValidationError):
         ManagementReviewActionUpdate(status="completed",completion_evidence="short")
     with pytest.raises(ValidationError):
+        ManagementReviewActionUpdate(status="completed")
+    with pytest.raises(ValidationError):
         ManagementReviewActionUpdate(status="done",completion_evidence="A sufficiently long evidence description.")
+
+    in_progress = ManagementReviewActionUpdate(status="in_progress")
+    assert in_progress.completion_evidence is None
+    cancelled = ManagementReviewActionUpdate(status="cancelled",completion_evidence="   ")
+    assert cancelled.completion_evidence is None
 
 
 def test_management_review_action_and_parent_review_queries_are_locked():
