@@ -4,7 +4,7 @@ from pathlib import Path
 from datetime import date, datetime, timezone, timedelta
 from fastapi import HTTPException
 
-from app.api.external_test_results import validate_current_provider_evaluation, validate_external_result_hash, validate_external_result_review, classify_external_task_deadline, validate_external_result_nonconformity_task, validate_external_report_upload, validate_external_result_nc_creation, verify_external_report_file_integrity, normalize_external_report_filename
+from app.api.external_test_results import validate_current_provider_evaluation, validate_external_result_file_for_review, validate_external_result_hash, validate_external_result_review, classify_external_task_deadline, validate_external_result_nonconformity_task, validate_external_report_upload, validate_external_result_nc_creation, verify_external_report_file_integrity, normalize_external_report_filename
 from app.api.quality import _validate_external_report_ready
 
 
@@ -191,3 +191,16 @@ def test_current_external_provider_evaluation_requires_acceptable_result_and_rev
                 result=result, next_review_date=review_date, today=date(2026, 12, 4)
             )
         assert exc.value.status_code == 409
+
+
+
+def test_external_result_review_requires_verified_archived_file():
+    with pytest.raises(HTTPException) as missing:
+        validate_external_result_file_for_review(file_attached=False)
+    assert missing.value.status_code == 409
+
+    with pytest.raises(HTTPException) as corrupted:
+        validate_external_result_file_for_review(file_attached=True, file_integrity_valid=False)
+    assert corrupted.value.status_code == 409
+
+    validate_external_result_file_for_review(file_attached=True, file_integrity_valid=True)
