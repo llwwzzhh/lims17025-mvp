@@ -255,14 +255,22 @@ def _check_superseded_report_closure(*, report_status: str, deliveries: list, no
     if not deliveries:
         raise HTTPException(409, "Superseded report has no delivery history; closure is blocked pending traceability review")
     delivery_ids = {item.id for item in deliveries}
-    notified_ids = {item.original_delivery_id for item in notices}
+    notified_ids = {
+        item.original_delivery_id for item in notices
+        if item.notice_type == "superseded"
+    }
     missing = delivery_ids - notified_ids
     if missing:
         raise HTTPException(409, f"Customer supersession notice is missing for {len(missing)} original delivery record(s)")
     for delivery in deliveries:
         if delivery.replaces_delivery_id is None:
             raise HTTPException(409, "Every original delivery must be linked to a replacement report delivery before complaint closure")
-        if not any(item.original_delivery_id == delivery.id and item.replacement_delivery_id == delivery.replaces_delivery_id for item in notices):
+        if not any(
+            item.notice_type == "superseded"
+            and item.original_delivery_id == delivery.id
+            and item.replacement_delivery_id == delivery.replaces_delivery_id
+            for item in notices
+        ):
             raise HTTPException(409, "Supersession notice must reference the exact replacement delivery for every original recipient")
 
 
