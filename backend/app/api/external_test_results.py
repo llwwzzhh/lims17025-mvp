@@ -47,6 +47,13 @@ def validate_external_result_review(*, received_by: int, reviewer_id: int, decis
         raise HTTPException(422, "Review notes are required")
 
 
+def validate_external_result_file_for_review(*, file_attached: bool, file_integrity_valid: bool = True) -> None:
+    if not file_attached:
+        raise HTTPException(409, "A server-verified original report file is required before independent review")
+    if not file_integrity_valid:
+        raise HTTPException(409, "The archived external report failed its integrity check; review is blocked")
+
+
 def validate_current_provider_evaluation(*, result: str, next_review_date: date | None, today: date | None = None) -> None:
     if result != "acceptable":
         raise HTTPException(409, "A current acceptable provider evaluation is required")
@@ -202,6 +209,24 @@ async def review_external_test_result(
         raise HTTPException(404, "External test result not found")
     validate_external_result_review(received_by=submission.received_by, reviewer_id=actor.id,
         decision=payload.decision, review_notes=payload.review_notes)
+    file_item = await db.scalar(select(ExternalTestResultFile).where(
+        ExternalTestResultFile.submission_id == submission.id
+    ))
+    if file_item is None:
+        validate_external_result_file_for_review(file_attached=False)
+    storage_root = Path(settings.attachment_storage_root).expanduser().resolve() / "external-results"
+    archived_path = (storage_root / file_item.storage_key).resolve()
+    file_integrity_valid = (
+        archived_path.parent == storage_root.resolve()
+        and verify_external_report_file_integrity(
+            archived_path, expected_sha256=file_item.sha256, expected_size=file_item.size_bytes
+        )
+        and file_item.sha256 == validate_external_result_hash(submission.file_sha256)
+        and file_item.file_name == normalize_external_report_filename(submission.file_name)
+    )
+    validate_external_result_file_for_review(
+        file_attached=True, file_integrity_valid=file_integrity_valid
+    )
     existing = await db.scalar(select(ExternalTestResultReview.id).where(
         ExternalTestResultReview.submission_id == submission.id
     ).limit(1))
