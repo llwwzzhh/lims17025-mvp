@@ -247,3 +247,24 @@ def test_task_completion_evidence_schema_requires_nonblank_audit_note():
     for value in ("", "   ", "short"):
         with pytest.raises(ValidationError):
             TaskComplete(completion_evidence=value)
+
+
+def test_task_cancellation_only_accepts_planned_or_in_progress_state():
+    from app.api.core import _validate_task_cancellation_state
+
+    for state in ("planned", "in_progress"):
+        _validate_task_cancellation_state(state)
+    for state in ("completed", "cancelled", "failed", "unknown"):
+        with pytest.raises(HTTPException) as exc:
+            _validate_task_cancellation_state(state)
+        assert exc.value.status_code == 409
+
+
+def test_task_cancellation_schema_requires_a_meaningful_reason():
+    from pydantic import ValidationError
+    from app.schemas_core import TaskCancel
+
+    assert TaskCancel(cancellation_reason="Equipment became unavailable").cancellation_reason == "Equipment became unavailable"
+    for reason in ("", "   ", "too short"):
+        with pytest.raises(ValidationError):
+            TaskCancel(cancellation_reason=reason)
