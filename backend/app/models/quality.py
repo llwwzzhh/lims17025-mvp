@@ -35,6 +35,8 @@ class DataCorrection(Base):
     raw_data_id: Mapped[int] = mapped_column(ForeignKey("raw_data_records.id"), index=True)
     previous_values: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
     corrected_values: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    previous_values_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    corrected_values_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
     reason: Mapped[str] = mapped_column(Text)
     corrected_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     corrected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
