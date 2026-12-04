@@ -13,6 +13,9 @@ from app.api.quality import (
     _locked_report_source_query,
     _locked_report_method_version_query,
     _latest_technical_review_query,
+    _locked_latest_external_submission_query,
+    _locked_latest_external_review_query,
+    _locked_external_file_query,
     _require_report_source_snapshot,
     _verify_report_source_snapshot,
     _check_data_correction_review,
@@ -164,3 +167,20 @@ class GenericReportSnapshotTests(unittest.TestCase):
         self.assertIn("WORKFLOW_REVIEWS", sql)
         self.assertIn("ORDER BY", sql)
         self.assertNotIn("DECISION =", sql)
+
+
+
+class OutsourcedReportSnapshotLockTests(unittest.TestCase):
+    def test_external_submission_review_and_file_are_locked_for_report_snapshot(self):
+        queries = (
+            _locked_latest_external_submission_query(21),
+            _locked_latest_external_review_query(31),
+            _locked_external_file_query(41),
+        )
+        compiled = [str(query.compile(dialect=postgresql.dialect())).upper() for query in queries]
+        for sql in compiled:
+            self.assertIn("FOR UPDATE", sql)
+        self.assertIn("EXTERNAL_TEST_RESULT_SUBMISSIONS", compiled[0])
+        self.assertIn("ORDER BY", compiled[0])
+        self.assertIn("EXTERNAL_TEST_RESULT_REVIEWS", compiled[1])
+        self.assertIn("EXTERNAL_TEST_RESULT_FILES", compiled[2])
