@@ -161,6 +161,13 @@ def test_archived_external_report_integrity_is_streamed_and_checks_size(tmp_path
 
 
 
+def test_missing_archived_external_report_is_an_integrity_failure(tmp_path):
+    missing_path = tmp_path / "missing-report.pdf"
+    assert not verify_external_report_file_integrity(
+        missing_path, expected_sha256="a" * 64, expected_size=100
+    )
+
+
 def test_external_report_filename_normalizes_windows_and_unix_paths():
     assert normalize_external_report_filename(r"C:\supplier\reports\result.pdf") == "result.pdf"
     assert normalize_external_report_filename("/supplier/reports/result.pdf") == "result.pdf"
