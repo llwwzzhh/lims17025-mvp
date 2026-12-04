@@ -556,7 +556,7 @@ def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
             history_rows.append([Paragraph(escape(str(value or "—")), body_style) for value in [
                 row.get("record_id", ""), link.get("original_test_record_id", ""),
                 link.get("reason", ""), "FAIL", str(row.get("verdict", "")).upper(),
-                link.get("created_at", ""),
+                _retest_report_time_label(link),
             ]])
         history_table = Table(history_rows, repeatRows=1, colWidths=[25*mm, 28*mm, 75*mm, 18*mm, 18*mm, 40*mm])
         history_table.setStyle(TableStyle([
@@ -745,6 +745,11 @@ def _validate_report_record_provenance(*, record, sample_id: int, product_id: in
         raise HTTPException(409, f"Test record #{record.id} source timestamp basis is inconsistent with its import row")
 
 
+def _retest_report_time_label(link: dict[str, Any]) -> str:
+    """Prefer the actual measurement time; retain compatibility with older snapshots."""
+    return str(link.get("measured_at") or link.get("created_at") or "")
+
+
 def _validate_report_retest_link(*, retest_record, original_record, retest_link) -> None:
     """Ensure a report's retest history points to the exact failed source observation."""
     if retest_link is None:
@@ -853,7 +858,13 @@ async def create_report(
             "source_file_sha256": import_batch.sha256 if import_batch else None,
             "source_template": import_batch.template_snapshot if import_batch else {},
             "source_file_row": row.source_file_row,
-            "retest_link": ({"original_test_record_id": retest_link.original_test_record_id, "reason": retest_link.reason, "initiated_by": retest_link.initiated_by, "created_at": retest_link.created_at.isoformat()} if retest_link else None),
+            "retest_link": ({
+                "original_test_record_id": retest_link.original_test_record_id,
+                "reason": retest_link.reason,
+                "initiated_by": retest_link.initiated_by,
+                "created_at": retest_link.created_at.isoformat(),
+                "measured_at": row.measured_at.isoformat() if row.measured_at else None,
+            } if retest_link else None),
             "measurement_time_basis": row.measurement_time_basis,
             "source_verdict": row.source_verdict,
             "unit": row.unit,
