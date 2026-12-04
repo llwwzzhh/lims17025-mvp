@@ -24,6 +24,7 @@ from app.api.laboratory_opto_imports import (
     _validate_import_method_version,
     _ensure_source_parse_errors_preserved,
     _validate_retest_time_order,
+    _validate_template_snapshot,
 )
 
 
@@ -297,6 +298,7 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
             original_filename="source.csv", raw_file_data=source, sha256=digest,
             source_headers=headers, column_mapping={},
             parsed_rows=parsed, row_count=1, valid_count=1, invalid_count=0,
+            template_id=None, template_snapshot={},
         )
         _verify_import_batch_integrity(batch)
 
@@ -322,6 +324,42 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as ctx:
             _verify_import_batch_integrity(batch)
         self.assertEqual(ctx.exception.status_code, 409)
+
+    def test_template_snapshot_binds_batch_to_exact_mapping_and_digest(self):
+        import hashlib
+        import json
+        from fastapi import HTTPException
+
+        mapping = {"unit_identifier": "序列号", "parameter_code": "项目", "measured_value": "结果", "unit": "单位"}
+        canonical = json.dumps(mapping, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        batch = SimpleNamespace(
+            template_id=12, column_mapping=mapping,
+            template_snapshot={"id": 12, "version": 3, "column_mapping": mapping, "column_mapping_sha256": digest},
+        )
+        _validate_template_snapshot(batch)
+
+        batch.template_snapshot["id"] = 13
+        with self.assertRaises(HTTPException) as mismatch:
+            _validate_template_snapshot(batch)
+        self.assertEqual(mismatch.exception.status_code, 409)
+
+        batch.template_snapshot["id"] = 12
+        batch.template_snapshot["column_mapping"] = dict(mapping, unit="mA")
+        with self.assertRaises(HTTPException):
+            _validate_template_snapshot(batch)
+
+        batch.template_snapshot["column_mapping"] = mapping
+        batch.template_snapshot["column_mapping_sha256"] = "0" * 64
+        with self.assertRaises(HTTPException):
+            _validate_template_snapshot(batch)
+
+    def test_batch_without_template_rejects_unexpected_template_snapshot(self):
+        from fastapi import HTTPException
+        batch = SimpleNamespace(template_id=None, template_snapshot={"id": 12})
+        with self.assertRaises(HTTPException) as mismatch:
+            _validate_template_snapshot(batch)
+        self.assertEqual(mismatch.exception.status_code, 409)
 
     def test_original_source_download_integrity_accepts_matching_digest(self):
         import hashlib
