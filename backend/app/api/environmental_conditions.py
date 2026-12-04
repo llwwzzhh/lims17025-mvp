@@ -40,6 +40,14 @@ def _overlapping_approved_environmental_limits_query(item: EnvironmentalConditio
 
 def as_utc(value:datetime)->datetime:
  return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+
+def _is_within_effective_period(measured_at: datetime, effective_from: datetime, effective_until: datetime | None) -> bool:
+ """Use a half-open [effective_from, effective_until) interval consistently."""
+ measured = as_utc(measured_at)
+ start = as_utc(effective_from)
+ end = as_utc(effective_until) if effective_until is not None else None
+ return measured >= start and (end is None or measured < end)
 @router.post("/limits",response_model=EnvironmentalLimitView,status_code=201)
 async def create_limit(payload:EnvironmentalLimitCreate,actor:Annotated[User,Depends(require_permission("laboratory.environment.manage"))],db:Annotated[AsyncSession,Depends(get_db)]):
  if await db.scalar(select(EnvironmentalConditionLimit.id).where(EnvironmentalConditionLimit.limit_code==payload.limit_code)):raise HTTPException(409,"Limit code already exists")
@@ -74,8 +82,7 @@ async def review_limit(limit_id:int,payload:EnvironmentalLimitReview,actor:Annot
 async def record_reading(payload:EnvironmentalReadingCreate,actor:Annotated[User,Depends(require_permission("laboratory.environment.manage"))],db:Annotated[AsyncSession,Depends(get_db)]):
  limit=await db.get(EnvironmentalConditionLimit,payload.limit_id,with_for_update=True)
  if limit is None or limit.status!="approved":raise HTTPException(409,"Reading requires an approved environmental limit")
- measured=as_utc(payload.measured_at);start=as_utc(limit.effective_from)
- if measured<start or (limit.effective_until and measured>as_utc(limit.effective_until)):raise HTTPException(422,"Measurement timestamp is outside the approved limit effective period")
+ if not _is_within_effective_period(payload.measured_at, limit.effective_from, limit.effective_until):raise HTTPException(422,"Measurement timestamp is outside the approved limit effective period")
  within=(limit.minimum_value is None or payload.measured_value>=limit.minimum_value) and (limit.maximum_value is None or payload.measured_value<=limit.maximum_value)
  nc=None
  if not within:
