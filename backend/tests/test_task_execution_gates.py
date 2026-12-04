@@ -5,6 +5,7 @@ from fastapi import HTTPException
 from app.api.core import (
     _task_environmental_requirements,
     _validate_task_assignee,
+    _validate_equipment_available_for_testing,
     _validate_external_provider_for_task,
     _validate_task_method_revision,
     _validate_no_pending_custody_transfer,
@@ -130,3 +131,39 @@ def test_task_external_provider_must_be_approved_and_currently_evaluated():
     with pytest.raises(HTTPException) as missing_review:
         _validate_external_provider_for_task("approved", "acceptable", None, date(2026, 12, 3))
     assert missing_review.value.status_code == 409
+
+
+from datetime import datetime, timedelta, timezone
+
+
+def test_equipment_calibration_and_maintenance_expiry_are_inclusive_at_task_start():
+    now = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
+    valid_due = now + timedelta(seconds=1)
+    _validate_equipment_available_for_testing(
+        status="available", calibration_due_at=valid_due,
+        maintenance_due_at=valid_due, now=now,
+    )
+    for field in ("calibration_due_at", "maintenance_due_at"):
+        values = {
+            "status": "available", "calibration_due_at": valid_due,
+            "maintenance_due_at": valid_due, "now": now,
+        }
+        values[field] = now
+        with pytest.raises(HTTPException) as exc:
+            _validate_equipment_available_for_testing(**values)
+        assert exc.value.status_code == 409
+
+
+def test_equipment_testing_gate_handles_naive_database_deadlines_as_utc():
+    now = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
+    _validate_equipment_available_for_testing(
+        status="available",
+        calibration_due_at=datetime(2026, 12, 4, 12, 0, 1),
+        maintenance_due_at=None, now=now,
+    )
+    with pytest.raises(HTTPException) as exc:
+        _validate_equipment_available_for_testing(
+            status="available", calibration_due_at=datetime(2026, 12, 4, 12, 0),
+            maintenance_due_at=None, now=now,
+        )
+    assert exc.value.status_code == 409
