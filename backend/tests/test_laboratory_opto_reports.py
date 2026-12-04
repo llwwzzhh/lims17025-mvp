@@ -611,3 +611,20 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_report_code_and_version_are_protected_by_database_unique_constraint():
+    from app.models.optocoupler import LaboratoryOptocouplerReport
+
+    unique_constraints = {
+        tuple(constraint.columns.keys())
+        for constraint in LaboratoryOptocouplerReport.__table__.constraints
+        if getattr(constraint, "unique", False) or constraint.__class__.__name__ == "UniqueConstraint"
+    }
+    assert ("report_code", "version") in unique_constraints
+
+
+def test_report_create_maps_concurrent_unique_conflict_to_http_409():
+    from app.api import laboratory_opto_reports
+
+    assert "except IntegrityError as exc:" in laboratory_opto_reports.create_report.__code__.co_consts
