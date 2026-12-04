@@ -5,6 +5,7 @@ from fastapi import HTTPException
 from app.api.laboratory_confidentiality import (
     ConfidentialityRecordCreate,
     _validate_confidentiality_approval,
+    _validate_confidentiality_review_period,
 )
 
 
@@ -42,6 +43,14 @@ class LaboratoryConfidentialityTests(unittest.TestCase):
             _validate_confidentiality_approval(status="draft", created_by=5, actor_id=5)
         self.assertEqual(ctx.exception.status_code, 403)
         _validate_confidentiality_approval(status="draft", created_by=5, actor_id=6)
+
+    def test_expired_confidentiality_record_cannot_be_approved(self):
+        now = datetime.now(timezone.utc)
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_confidentiality_review_period(decision="approved", effective_at=now - timedelta(days=30), expires_at=now - timedelta(seconds=1), now=now)
+        self.assertEqual(ctx.exception.status_code, 409)
+        _validate_confidentiality_review_period(decision="rejected", effective_at=now - timedelta(days=30), expires_at=now - timedelta(seconds=1), now=now)
+        _validate_confidentiality_review_period(decision="approved", effective_at=now, expires_at=now + timedelta(days=1), now=now)
 
     def test_only_draft_can_be_reviewed(self):
         with self.assertRaises(HTTPException) as ctx:
