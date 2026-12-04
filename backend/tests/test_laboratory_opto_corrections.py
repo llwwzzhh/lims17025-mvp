@@ -25,8 +25,10 @@ class OptocouplerDataCorrectionTests(unittest.TestCase):
 
     def test_correction_review_requires_independent_reviewer(self):
         args = dict(status="pending", requested_by=10, complaint_created_by=11,
-                    assigned_to=12, response_reviewed_by=13)
-        for actor in (10, 11, 12, 13):
+                    assigned_to=12, response_reviewed_by=13,
+                    report_created_by=15, report_technical_reviewer_id=16,
+                    report_approver_id=17)
+        for actor in (10, 11, 12, 13, 15, 16, 17):
             with self.assertRaises(HTTPException) as ctx:
                 check_correction_review(**args, actor_id=actor)
             self.assertEqual(ctx.exception.status_code, 403)
