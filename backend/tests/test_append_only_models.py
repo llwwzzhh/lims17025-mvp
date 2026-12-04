@@ -107,6 +107,26 @@ class AppendOnlyModelGuardTests(unittest.TestCase):
             self.assertEqual(foreign_key.ondelete, expected)
 
 
+    def test_failure_analysis_history_actor_foreign_keys_restrict_user_deletion(self):
+        from app.models.semiconductor_quality import (
+            ICFailureAnalysisEvent,
+            ICFailureAnalysisEvidence,
+            ICFailureAnalysisAttachment,
+        )
+        checks = (
+            (ICFailureAnalysisEvent, "actor_user_id"),
+            (ICFailureAnalysisEvidence, "linked_by"),
+            (ICFailureAnalysisAttachment, "uploaded_by"),
+        )
+        for model, column_name in checks:
+            with self.subTest(model=model.__name__, column=column_name):
+                foreign_key = next(
+                    fk for fk in model.__table__.foreign_keys
+                    if fk.parent.name == column_name
+                )
+                self.assertEqual(foreign_key.ondelete, "RESTRICT")
+
+
     def test_document_version_foreign_key_restricts_parent_deletion(self):
         foreign_key = next(
             fk for fk in DocumentVersion.__table__.foreign_keys
