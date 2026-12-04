@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from fastapi import HTTPException
 from types import SimpleNamespace
 
-from app.api.laboratory_opto_reports import (check_report_revision_predecessor, build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance, _report_content_digest, _verify_report_snapshot, _verify_delivery_artifact_integrity, _locked_report_query, _locked_report_snapshot_source_query, check_legacy_snapshot_verification, check_legacy_delivery_artifact_verification, check_replacement_delivery, check_supersession_notice, check_notice_recipient, check_report_business_identity, calculate_corrected_verdict, _has_pending_scope_reassessment)
+from app.api.laboratory_opto_reports import (_retest_report_time_label, check_report_revision_predecessor, build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance, _report_content_digest, _verify_report_snapshot, _verify_delivery_artifact_integrity, _locked_report_query, _locked_report_snapshot_source_query, check_legacy_snapshot_verification, check_legacy_delivery_artifact_verification, check_replacement_delivery, check_supersession_notice, check_notice_recipient, check_report_business_identity, calculate_corrected_verdict, _has_pending_scope_reassessment)
 
 
 class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
@@ -351,6 +351,18 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
                 method=SimpleNamespace(id=15), method_version_record=approved_method_version, equipment=SimpleNamespace(id=12), import_batch=batch,
             )
         self.assertEqual(ctx.exception.status_code, 409)
+
+    def test_retest_report_displays_measurement_time_not_link_creation_time(self):
+        link = {
+            "created_at": "2026-12-01T11:05:00+08:00",
+            "measured_at": "2026-12-01T11:00:00+08:00",
+        }
+        self.assertEqual(_retest_report_time_label(link), "2026-12-01T11:00:00+08:00")
+        # Existing immutable report snapshots without the newer field remain readable.
+        self.assertEqual(
+            _retest_report_time_label({"created_at": "2026-12-01T11:05:00+08:00"}),
+            "2026-12-01T11:05:00+08:00",
+        )
 
     def test_report_retest_link_requires_exact_failed_original_and_chronology(self):
         from app.api.laboratory_opto_reports import _validate_report_retest_link
