@@ -492,6 +492,13 @@ def _as_utc(value: datetime | None) -> datetime | None:
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
 
 
+def _should_apply_calibration_to_equipment_state(
+    *, calibrated_at: datetime, latest_calibrated_at: datetime | None,
+) -> bool:
+    """Only the chronologically latest calibration may change current equipment state."""
+    return latest_calibrated_at is None or _as_utc(calibrated_at) >= _as_utc(latest_calibrated_at)
+
+
 def _validate_equipment_return_to_service(
     *,
     status: str,
@@ -525,12 +532,26 @@ async def add_calibration(
     equipment = await db.get(Equipment, equipment_id, with_for_update=True)
     if equipment is None:
         raise HTTPException(404, "Equipment not found")
+    latest_calibration = await db.scalar(
+        select(EquipmentCalibration)
+        .where(EquipmentCalibration.equipment_id == equipment.id)
+        .order_by(EquipmentCalibration.calibrated_at.desc(), EquipmentCalibration.id.desc())
+        .limit(1)
+        .with_for_update()
+    )
+    updates_current_state = _should_apply_calibration_to_equipment_state(
+        calibrated_at=payload.calibrated_at,
+        latest_calibrated_at=latest_calibration.calibrated_at if latest_calibration else None,
+    )
     item = EquipmentCalibration(**payload.model_dump(), equipment_id=equipment.id, recorded_by=actor.id)
     db.add(item)
-    if payload.result == "pass":
-        equipment.calibration_due_at = payload.valid_until
-    else:
-        equipment.status = "out_of_service"
+    if updates_current_state:
+        if payload.result == "pass" and _as_utc(payload.valid_until) > datetime.now(timezone.utc):
+            equipment.calibration_due_at = payload.valid_until
+        else:
+            equipment.status = "out_of_service"
+            if payload.result == "pass":
+                equipment.calibration_due_at = payload.valid_until
     await db.flush()
     await write_audit(db, actor_user_id=actor.id, action="equipment.calibration.record", entity_type="equipment", entity_id=str(equipment.id), details={"calibration_id": item.id, "result": payload.result, "valid_until": payload.valid_until.isoformat()})
     await db.commit()
