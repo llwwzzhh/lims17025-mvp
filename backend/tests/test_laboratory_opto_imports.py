@@ -22,6 +22,7 @@ from app.api.laboratory_opto_imports import (
     _verify_import_batch_integrity,
     _required_import_authorization_types,
     _validate_import_method_version,
+    _ensure_source_parse_errors_preserved,
     _validate_retest_time_order,
 )
 
@@ -57,6 +58,25 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
             _validate_import_method_version(
                 SimpleNamespace(id=4, status="retired", current_version="A"), approved, "A",
             )
+
+    def test_import_integrity_rejects_removed_source_parse_errors(self):
+        from fastapi import HTTPException
+
+        reparsed = [{"source_row": 2, "errors": ["测量值必须是有限数值"]}]
+        valid_preview = [{"source_row": 2, "errors": ["测量值必须是有限数值"], "valid": False}]
+        _ensure_source_parse_errors_preserved(reparsed, valid_preview)
+
+        tampered_previews = (
+            [{"source_row": 2, "errors": [], "valid": True}],
+            [{"source_row": 2, "errors": ["其他错误"], "valid": False}],
+            [{"source_row": 2, "errors": ["测量值必须是有限数值"], "valid": True}],
+            [{"source_row": 2, "errors": "测量值必须是有限数值", "valid": False}],
+        )
+        for preview in tampered_previews:
+            with self.subTest(preview=preview):
+                with self.assertRaises(HTTPException) as raised:
+                    _ensure_source_parse_errors_preserved(reparsed, preview)
+                self.assertEqual(raised.exception.status_code, 409)
 
     def test_import_requires_each_parameter_competence_scope(self):
         rows = [
