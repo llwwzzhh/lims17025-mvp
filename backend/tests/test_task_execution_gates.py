@@ -1,5 +1,6 @@
 import pytest
-from datetime import date
+from datetime import date, datetime, timezone
+from types import SimpleNamespace
 from fastapi import HTTPException
 
 from app.api.core import (
@@ -198,3 +199,51 @@ def test_outsourced_task_completion_requires_latest_external_report_accepted():
                 external_review_decision=decision,
             )
         assert exc.value.status_code == 409
+
+
+def test_task_completion_rechecks_result_identity_method_operator_and_time_window():
+    from app.api.core import _validate_task_result_matches_execution
+
+    task = SimpleNamespace(
+        sample_id=5, equipment_id=7, method_version="REV-02",
+        assigned_to=17,
+        started_at=datetime(2026, 12, 4, 9, tzinfo=timezone.utc),
+    )
+    template = SimpleNamespace(
+        method_version="REV-02", method_document_id=31, test_type="reliability",
+    )
+    record = SimpleNamespace(
+        sample_id=5, equipment_id=7, method_version="REV-02",
+        method_document_id=31, test_stage="reliability", recorded_by=17,
+        measured_at=datetime(2026, 12, 4, 9, 30, tzinfo=timezone.utc),
+    )
+    now = datetime(2026, 12, 4, 10, tzinfo=timezone.utc)
+    _validate_task_result_matches_execution(record=record, task=task, template=template, now=now)
+    invalid = [
+        {"sample_id": 6},
+        {"equipment_id": 8},
+        {"method_version": "REV-01"},
+        {"method_document_id": 32},
+        {"test_stage": "final"},
+        {"recorded_by": 18},
+        {"measured_at": datetime(2026, 12, 4, 8, 59, tzinfo=timezone.utc)},
+        {"measured_at": datetime(2026, 12, 4, 10, 1, tzinfo=timezone.utc)},
+        {"measured_at": None},
+    ]
+    for changes in invalid:
+        candidate = SimpleNamespace(**(vars(record) | changes))
+        with pytest.raises(HTTPException) as exc:
+            _validate_task_result_matches_execution(
+                record=candidate, task=task, template=template, now=now,
+            )
+        assert exc.value.status_code == 409
+
+
+def test_task_completion_evidence_schema_requires_nonblank_audit_note():
+    from pydantic import ValidationError
+    from app.schemas_core import TaskComplete
+
+    assert TaskComplete(completion_evidence="All required results reviewed").completion_evidence == "All required results reviewed"
+    for value in ("", "   ", "short"):
+        with pytest.raises(ValidationError):
+            TaskComplete(completion_evidence=value)
