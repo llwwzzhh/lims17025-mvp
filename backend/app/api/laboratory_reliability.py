@@ -1475,6 +1475,23 @@ def _validate_reliability_report_snapshot(report: LaboratoryReliabilityReport) -
     return digest
 
 
+def _verify_reliability_delivery_artifact(
+    artifact: LaboratoryReliabilityReportArtifact,
+    report: LaboratoryReliabilityReport,
+    delivery: LaboratoryReliabilityReportDelivery,
+    snapshot_digest: str,
+) -> str:
+    actual_pdf_digest = hashlib.sha256(artifact.pdf_content).hexdigest()
+    if (
+        artifact.report_id != report.id
+        or artifact.delivery_id != delivery.id
+        or artifact.snapshot_sha256 != snapshot_digest
+        or artifact.pdf_sha256 != actual_pdf_digest
+    ):
+        raise HTTPException(409, "交付 PDF 与报告快照或文件哈希不一致，已阻止下载")
+    return actual_pdf_digest
+
+
 def _validate_reliability_replacement_delivery(
     *,
     original_channel: str,
@@ -2172,12 +2189,9 @@ async def download_issued_reliability_report_pdf(
     if artifact is None:
         raise HTTPException(409, "该历史交付尚无系统留存的原始 PDF 文件")
     current_snapshot = _validate_reliability_report_snapshot(report)
-    actual_pdf_digest = hashlib.sha256(artifact.pdf_content).hexdigest()
-    if (artifact.report_id != report.id
-            or artifact.delivery_id != delivery.id
-            or artifact.snapshot_sha256 != current_snapshot
-            or artifact.pdf_sha256 != actual_pdf_digest):
-        raise HTTPException(409, "交付 PDF 与报告快照或文件哈希不一致，已阻止下载")
+    actual_pdf_digest = _verify_reliability_delivery_artifact(
+        artifact, report, delivery, current_snapshot
+    )
     await write_audit(
         db, actor_user_id=actor.id,
         action="laboratory.reliability.report.delivery_pdf.download",
