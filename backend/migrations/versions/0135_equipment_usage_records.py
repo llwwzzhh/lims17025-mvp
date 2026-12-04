@@ -9,7 +9,10 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.create_table(
+    bind = op.get_bind()
+    inspector = sa.inspect(bind)
+    if "equipment_usage_records" not in set(inspector.get_table_names()):
+        op.create_table(
         "equipment_usage_records",
         sa.Column("id", sa.Integer(), primary_key=True),
         sa.Column("equipment_id", sa.Integer(), sa.ForeignKey("equipment.id", ondelete="RESTRICT"), nullable=False),
@@ -22,13 +25,20 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.UniqueConstraint("task_id", name="uq_equipment_usage_task"),
     )
-    op.create_index(
-        "ix_equipment_usage_equipment_started",
-        "equipment_usage_records",
-        ["equipment_id", "started_at"],
-    )
+    indexes = {item["name"] for item in sa.inspect(bind).get_indexes("equipment_usage_records")}
+    if "ix_equipment_usage_equipment_started" not in indexes:
+        op.create_index(
+            "ix_equipment_usage_equipment_started",
+            "equipment_usage_records",
+            ["equipment_id", "started_at"],
+        )
 
 
 def downgrade() -> None:
-    op.drop_index("ix_equipment_usage_equipment_started", table_name="equipment_usage_records")
+    bind = op.get_bind()
+    if "equipment_usage_records" not in set(sa.inspect(bind).get_table_names()):
+        return
+    indexes = {item["name"] for item in sa.inspect(bind).get_indexes("equipment_usage_records")}
+    if "ix_equipment_usage_equipment_started" in indexes:
+        op.drop_index("ix_equipment_usage_equipment_started", table_name="equipment_usage_records")
     op.drop_table("equipment_usage_records")
