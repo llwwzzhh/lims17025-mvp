@@ -11,7 +11,7 @@ from app.api.laboratory_external_providers import (
     calculate_provider_quality_score,
     _classify_provider_recurrence,
 )
-from app.models.laboratory_external_providers import LaboratoryExternalProviderEvaluation, _block_provider_evaluation_mutation
+from app.models.laboratory_external_providers import LaboratoryExternalProviderEvaluation, _block_provider_evaluation_mutation, _block_provider_evaluation_delete
 
 
 class ExternalProviderControlTests(unittest.TestCase):
@@ -127,6 +127,17 @@ class ExternalProviderControlTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "append-only"):
             _block_provider_evaluation_mutation(None, None, item)
+        with self.assertRaisesRegex(ValueError, "append-only"):
+            _block_provider_evaluation_delete(None, None, item)
+
+    def test_provider_evaluation_foreign_keys_restrict_parent_deletion(self):
+        expected = {"provider_id": "RESTRICT", "evaluated_by": "RESTRICT"}
+        for column_name, ondelete in expected.items():
+            foreign_key = next(
+                fk for fk in LaboratoryExternalProviderEvaluation.__table__.foreign_keys
+                if fk.parent.name == column_name
+            )
+            self.assertEqual(foreign_key.ondelete, ondelete)
 
 
 if __name__ == "__main__":
