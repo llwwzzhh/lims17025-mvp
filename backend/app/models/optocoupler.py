@@ -124,6 +124,7 @@ class LaboratoryOptocouplerTestRecord(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     sample_id: Mapped[int] = mapped_column(ForeignKey("samples.id"), index=True)
     product_id: Mapped[int] = mapped_column(ForeignKey("ic_products.id"), index=True)
+    task_id: Mapped[int | None] = mapped_column(ForeignKey("test_tasks.id", ondelete="RESTRICT"), index=True)
     unit_identifier: Mapped[str] = mapped_column(String(120), index=True)
     parameter_code: Mapped[str] = mapped_column(String(60), index=True)
     measured_value: Mapped[float] = mapped_column(Float)
