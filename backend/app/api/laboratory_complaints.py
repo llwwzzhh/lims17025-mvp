@@ -204,6 +204,16 @@ def _check_complaint_closure(*, status: str, created_by: int, assigned_to: int |
         raise HTTPException(403, "Complaint closure requires an independent person")
 
 
+def _complaint_nonconformity_link_event_notes(*, link_id: int, nonconformity_id: int, nc_code: str, linkage_reason: str) -> str:
+    """Serialize immutable relationship details for the complaint event history."""
+    return json.dumps({
+        "link_id": link_id,
+        "nonconformity_id": nonconformity_id,
+        "nc_code": nc_code,
+        "linkage_reason": linkage_reason,
+    }, ensure_ascii=False)
+
+
 def _closed_cycle_snapshot(item: LaboratoryComplaint) -> dict[str, Any]:
     """Capture every mutable workflow field before a complaint is reopened."""
     return {
@@ -607,12 +617,12 @@ async def link_complaint_nonconformity(
     await db.flush()
     # Keep relationship changes in the append-only complaint event stream
     # as well as the central audit log. No unlink endpoint is exposed.
-    link_event_notes = json.dumps({
-        "nonconformity_id": nc.id,
-        "nc_code": nc.nc_code,
-        "linkage_reason": payload.linkage_reason,
-        "link_id": link.id,
-    }, ensure_ascii=False)
+    link_event_notes = _complaint_nonconformity_link_event_notes(
+        link_id=link.id,
+        nonconformity_id=nc.id,
+        nc_code=nc.nc_code,
+        linkage_reason=payload.linkage_reason,
+    )
     await _event(db, complaint, actor.id, "nonconformity_linked", complaint.status, link_event_notes)
     await db.commit()
     await db.refresh(link)
