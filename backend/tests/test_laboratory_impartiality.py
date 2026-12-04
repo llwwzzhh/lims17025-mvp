@@ -67,3 +67,9 @@ class IndependentLaboratoryImpartialityTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_impartiality_risk_code_has_database_uniqueness_guard():
+    from app.models.laboratory_governance import LaboratoryImpartialityRisk
+
+    assert LaboratoryImpartialityRisk.__table__.c.risk_code.unique is True
