@@ -4,7 +4,7 @@ from pydantic import ValidationError
 
 from app.api.laboratory_opto_reports import (
     ReportDeliveryCreate, ReportSupersessionNoticeCreate,
-    check_notice_contact, check_notice_recipient, check_report_business_identity, check_replacement_delivery, check_supersession_notice, check_revision,
+    check_notice_contact, check_notice_recipient, check_report_business_identity, check_replacement_delivery, check_supersession_notice, check_revision, _require_latest_approved_report,
 )
 
 
@@ -19,6 +19,23 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as ctx:
             check_revision(status="approved", reason="   ")
         self.assertEqual(ctx.exception.status_code, 422)
+
+    def test_revision_requires_latest_approved_report_in_locked_series(self):
+        predecessor = type("Report", (), {"id": 10, "status": "approved"})()
+        newer = type("Report", (), {"id": 11, "status": "approved"})()
+        self.assertIs(_require_latest_approved_report([predecessor, newer], 11), newer)
+        with self.assertRaises(HTTPException) as ctx:
+            _require_latest_approved_report([predecessor, newer], 10)
+        self.assertEqual(ctx.exception.status_code, 409)
+
+    def test_revision_rejects_non_approved_or_missing_report(self):
+        draft = type("Report", (), {"id": 12, "status": "draft"})()
+        with self.assertRaises(HTTPException) as ctx:
+            _require_latest_approved_report([draft], 12)
+        self.assertEqual(ctx.exception.status_code, 409)
+        with self.assertRaises(HTTPException) as ctx:
+            _require_latest_approved_report([draft], 99)
+        self.assertEqual(ctx.exception.status_code, 404)
 
     def test_revised_report_delivery_must_link_to_predecessor_delivery(self):
         with self.assertRaises(HTTPException) as ctx:
