@@ -109,6 +109,25 @@ class IndependentLaboratoryOptocouplerTests(unittest.TestCase):
         self.assertFalse(original)
         self.assertFalse(is_retest)
 
+        # A passing retest is still a retest record, even though it is not a
+        # failed original result and should remain visible in the history.
+        passing_retest_link = [
+            SimpleNamespace(original_test_record_id=10, retest_test_record_id=13)
+        ]
+        original, is_retest = _retest_record_flags(13, "pass", passing_retest_link)
+        self.assertFalse(original)
+        self.assertTrue(is_retest)
+
+        # A failed retest may itself become the parent of a later retest.
+        # It must remain classified as a retest, not be relabelled original.
+        chained_links = [
+            SimpleNamespace(original_test_record_id=10, retest_test_record_id=11),
+            SimpleNamespace(original_test_record_id=11, retest_test_record_id=14),
+        ]
+        original, is_retest = _retest_record_flags(11, "fail", chained_links)
+        self.assertFalse(original)
+        self.assertTrue(is_retest)
+
     def test_repeated_failure_query_applies_filters_before_aggregation(self):
         query = _repeated_failure_query(
             min_samples=3, product_id=12, parameter_code=" rise_time_max ",
