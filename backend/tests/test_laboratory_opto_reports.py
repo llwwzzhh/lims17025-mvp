@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from fastapi import HTTPException
 from types import SimpleNamespace
 
-from app.api.laboratory_opto_reports import (_retest_report_time_label, check_report_revision_predecessor, build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance, _report_content_digest, _verify_report_snapshot, _verify_delivery_artifact_integrity, _locked_report_query, _locked_report_snapshot_source_query, check_legacy_snapshot_verification, check_legacy_delivery_artifact_verification, check_replacement_delivery, check_supersession_notice, check_notice_recipient, check_report_business_identity, calculate_corrected_verdict, _has_pending_scope_reassessment, check_report_recall)
+from app.api.laboratory_opto_reports import (_retest_report_time_label, check_report_revision_predecessor, build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance, _report_content_digest, _verify_report_snapshot, _verify_delivery_artifact_integrity, _locked_report_query, _locked_report_snapshot_source_query, check_legacy_snapshot_verification, check_legacy_delivery_artifact_verification, check_replacement_delivery, check_supersession_notice, check_notice_recipient, check_report_business_identity, calculate_corrected_verdict, _has_pending_scope_reassessment, check_report_recall, ReportRecallNoticeCreate, ReportSupersessionNoticeCreate)
 
 
 class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
@@ -678,6 +678,39 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
                 with self.assertRaises(HTTPException) as ctx:
                     check_supersession_notice(**(valid | changed))
                 self.assertEqual(ctx.exception.status_code, expected)
+
+    def test_customer_notice_payloads_reject_invalid_types_channels_and_blank_evidence(self):
+        valid_recall = dict(original_delivery_id=1, channel="email", evidence_reference="MAIL-123")
+        self.assertEqual(ReportRecallNoticeCreate(**valid_recall).channel, "email")
+        for changed in (
+            {"channel": "phone"},
+            {"evidence_reference": "   "},
+            {"original_delivery_id": 0},
+        ):
+            with self.subTest(recall=changed):
+                with self.assertRaises(ValueError):
+                    ReportRecallNoticeCreate(**(valid_recall | changed))
+
+        valid_supersession = dict(
+            replacement_report_id=2, original_delivery_id=1,
+            notice_type="superseded", channel="portal",
+            evidence_reference="PORTAL-123",
+        )
+        self.assertEqual(
+            ReportSupersessionNoticeCreate(**valid_supersession).notice_type,
+            "superseded",
+        )
+        for changed in (
+            {"notice_type": "recalled"},
+            {"notice_type": "unknown"},
+            {"channel": "phone"},
+            {"evidence_reference": "   "},
+            {"replacement_report_id": 0},
+            {"original_delivery_id": 0},
+        ):
+            with self.subTest(supersession=changed):
+                with self.assertRaises(ValueError):
+                    ReportSupersessionNoticeCreate(**(valid_supersession | changed))
 
     def test_customer_notice_must_preserve_original_recipient_identity(self):
         check_notice_recipient(
