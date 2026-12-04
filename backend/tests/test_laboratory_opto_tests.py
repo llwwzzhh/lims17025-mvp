@@ -2,7 +2,7 @@ import unittest
 from pydantic import ValidationError
 from sqlalchemy.dialects import sqlite
 from app.api.laboratory_opto_tests import (
-    LaboratoryOptocouplerTestCreate, _classify_opto_failure, _authorization_test_type,
+    LaboratoryOptocouplerTestCreate, _classify_opto_failure, _authorization_test_type, _required_authorization_test_types,
     _validate_specimen_quantity, _normalize_trend_window, _repeated_failure_query,
     _locked_opto_equipment_query, _locked_opto_method_query, _locked_opto_specification_query,
 )
@@ -137,6 +137,9 @@ class IndependentLaboratoryOptocouplerTests(unittest.TestCase):
         self.assertEqual(_authorization_test_type("VISUAL"), "final")
         self.assertEqual(_authorization_test_type("UNKNOWN_PARAMETER"), "other")
         self.assertEqual(_authorization_test_type("CTR", "fa"), "fa")
+        self.assertEqual(_required_authorization_test_types("CTR", "fa"), ("fa", "electrical"))
+        self.assertEqual(_required_authorization_test_types("VISUAL", "final"), ("final",))
+        self.assertEqual(_required_authorization_test_types("OPERATING_TEMPERATURE", "reliability"), ("reliability",))
 
     def test_personnel_authorization_scope_rejects_unsupported_domain(self):
         from fastapi import HTTPException
