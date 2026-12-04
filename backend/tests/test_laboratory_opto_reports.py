@@ -674,6 +674,29 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
             self.assertEqual(composite[0].ondelete, "RESTRICT")
 
 
+
+    def test_report_revision_predecessor_must_share_report_code_in_database(self):
+        from sqlalchemy import ForeignKeyConstraint, UniqueConstraint
+        from app.models.optocoupler import LaboratoryOptocouplerReport
+        unique = {
+            tuple(column.name for column in constraint.columns)
+            for constraint in LaboratoryOptocouplerReport.__table__.constraints
+            if isinstance(constraint, UniqueConstraint)
+        }
+        self.assertIn(("id", "report_code"), unique)
+        composite = [
+            constraint for constraint in LaboratoryOptocouplerReport.__table__.constraints
+            if isinstance(constraint, ForeignKeyConstraint)
+            and tuple(constraint.column_keys) == ("supersedes_report_id", "report_code")
+        ]
+        self.assertEqual(len(composite), 1)
+        self.assertEqual(composite[0].name, "fk_lab_opto_report_predecessor_code")
+        self.assertEqual(
+            [element.column.name for element in composite[0].elements],
+            ["id", "report_code"],
+        )
+        self.assertEqual(composite[0].ondelete, "RESTRICT")
+
     def test_customer_notice_enforces_delivery_report_identity_and_replacement_pair(self):
         from sqlalchemy import CheckConstraint, ForeignKeyConstraint
         from app.models.optocoupler import (
