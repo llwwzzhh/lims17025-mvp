@@ -85,7 +85,7 @@ def _validate_external_report_ready(*, provider_id: int | None, provider_status:
         raise HTTPException(409, "Outsourced report requires a currently approved provider with an acceptable evaluation")
     if next_review_date is None:
         raise HTTPException(409, "A documented next review date is required for the current provider evaluation")
-    if next_review_date < (today or date.today()):
+    if next_review_date < (today or datetime.now(timezone.utc).date()):
         raise HTTPException(409, "External provider evaluation is overdue")
     if not submission_exists or review_decision != "accepted":
         raise HTTPException(409, "An externally submitted report must be independently accepted before laboratory report creation")
