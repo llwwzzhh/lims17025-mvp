@@ -294,6 +294,65 @@ class OptocouplerImportBatchProtectionTests(unittest.TestCase):
         )
         self.assertEqual(foreign_key.ondelete, "RESTRICT")
 
+
+class OptocouplerImportTemplateProtectionTests(unittest.TestCase):
+    def test_template_mapping_and_identity_are_immutable_during_activation(self):
+        from sqlalchemy.orm.attributes import set_committed_value
+        from app.models.optocoupler import (
+            LaboratoryOptocouplerImportTemplate,
+            _guard_import_template_update,
+        )
+        template = LaboratoryOptocouplerImportTemplate(
+            status="inactive", activated_by=3, activated_at=None,
+            column_mapping={"unit_identifier": "Serial", "parameter_code": "Item"},
+        )
+        for field, value in (
+            ("template_code", "tampered"),
+            ("version", 99),
+            ("column_mapping", {"unit_identifier": "Changed"}),
+            ("source_system", "tampered"),
+        ):
+            candidate = LaboratoryOptocouplerImportTemplate(
+                status="inactive", activated_by=3, activated_at=None,
+                column_mapping={"unit_identifier": "Serial", "parameter_code": "Item"},
+            )
+            set_committed_value(candidate, field, getattr(candidate, field, None))
+            setattr(candidate, field, value)
+            with self.subTest(field=field):
+                with self.assertRaisesRegex(ValueError, "versioned mapping is immutable"):
+                    _guard_import_template_update(None, None, candidate)
+
+        set_committed_value(template, "status", "inactive")
+        set_committed_value(template, "activated_by", 3)
+        set_committed_value(template, "activated_at", None)
+        template.status = "active"
+        template.activated_by = 8
+        from datetime import datetime, timezone
+        template.activated_at = datetime.now(timezone.utc)
+        _guard_import_template_update(None, None, template)
+
+    def test_template_activation_requires_a_single_attributed_transition_and_cannot_be_deleted(self):
+        from sqlalchemy.orm.attributes import set_committed_value
+        from app.models.optocoupler import (
+            LaboratoryOptocouplerImportTemplate,
+            _guard_import_template_update,
+            _block_import_template_delete,
+        )
+        invalid = LaboratoryOptocouplerImportTemplate(status="inactive")
+        set_committed_value(invalid, "status", "inactive")
+        invalid.status = "active"
+        with self.assertRaisesRegex(ValueError, "actor and activation timestamp"):
+            _guard_import_template_update(None, None, invalid)
+
+        unchanged = LaboratoryOptocouplerImportTemplate(status="active")
+        unchanged.name = "mutated"
+        with self.assertRaisesRegex(ValueError, "versioned mapping is immutable"):
+            _guard_import_template_update(None, None, unchanged)
+
+        with self.assertRaisesRegex(ValueError, "cannot be deleted"):
+            _block_import_template_delete(None, None, LaboratoryOptocouplerImportTemplate())
+
+
 class SemiconductorEvidenceProtectionTests(unittest.TestCase):
     def test_reliability_observations_and_fa_evidence_are_append_only(self):
         from app.models.semiconductor_quality import (
