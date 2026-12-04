@@ -149,7 +149,7 @@ class ICFailureAnalysisEvent(Base):
     case_id: Mapped[int] = mapped_column(ForeignKey("ic_failure_analysis_cases.id", ondelete="RESTRICT"), index=True)
     event_type: Mapped[str] = mapped_column(String(40), index=True)
     event_data: Mapped[dict] = mapped_column(NestedMutableDict.as_mutable(JSON), default=dict, nullable=False)
-    actor_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    actor_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -165,7 +165,7 @@ class ICFailureAnalysisEvidence(Base):
     electrical_measurement_id: Mapped[int | None] = mapped_column(ForeignKey("ic_electrical_measurements.id", ondelete="RESTRICT"), index=True)
     package_inspection_id: Mapped[int | None] = mapped_column(ForeignKey("ic_package_inspections.id", ondelete="RESTRICT"), index=True)
     description: Mapped[str] = mapped_column(String(500))
-    linked_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    linked_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     linked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -180,7 +180,7 @@ class ICFailureAnalysisAttachment(Base):
     size_bytes: Mapped[int] = mapped_column(Integer)
     sha256: Mapped[str] = mapped_column(String(64), index=True)
     storage_key: Mapped[str] = mapped_column(String(100), unique=True)
-    uploaded_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    uploaded_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
