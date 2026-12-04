@@ -11,6 +11,7 @@ from app.api.equipment import (
     CheckCreate,
     MaintenanceCreate,
     _validate_equipment_return_to_service,
+    _should_apply_calibration_to_equipment_state,
 )
 
 
@@ -117,3 +118,23 @@ class EquipmentReturnToServiceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_backdated_calibration_does_not_replace_current_calibration_state(self):
+        latest = self.now - timedelta(days=2)
+        older = self.now - timedelta(days=10)
+        self.assertFalse(_should_apply_calibration_to_equipment_state(
+            calibrated_at=older, latest_calibrated_at=latest,
+        ))
+
+    def test_latest_calibration_can_update_current_equipment_state(self):
+        latest = self.now - timedelta(days=2)
+        same_instant = latest.replace(tzinfo=None)
+        self.assertTrue(_should_apply_calibration_to_equipment_state(
+            calibrated_at=same_instant, latest_calibrated_at=latest,
+        ))
+
+    def test_first_calibration_can_update_equipment_state(self):
+        self.assertTrue(_should_apply_calibration_to_equipment_state(
+            calibrated_at=self.now - timedelta(days=1), latest_calibrated_at=None,
+        ))
