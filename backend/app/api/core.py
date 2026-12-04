@@ -1376,11 +1376,27 @@ async def list_documents(_: Annotated[User, Depends(require_permission("document
     return list((await db.scalars(select(ControlledDocument).order_by(ControlledDocument.id.desc()))).all())
 
 
+def _validate_document_version_approval(*, document_current_version: str, version: str,
+                                       version_status: str, created_by: int, actor_id: int) -> None:
+    if version_status != "draft":
+        raise HTTPException(409, "Only draft controlled document versions can be approved")
+    if version != document_current_version:
+        raise HTTPException(409, "Only the current controlled document version can be approved")
+    if actor_id == created_by:
+        raise HTTPException(403, "Document author cannot independently approve the controlled version")
+
+
 @router.post("/documents/{document_id}/versions", response_model=DocumentVersionView, status_code=201)
 async def add_document_version(document_id: int, payload: DocumentVersionCreate, actor: Annotated[User, Depends(require_permission("documents.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
     document = await db.scalar(select(ControlledDocument).where(ControlledDocument.id == document_id).with_for_update())
     if document is None:
         raise HTTPException(404, "Document not found")
+    duplicate_version = await db.scalar(select(DocumentVersion.id).where(
+        DocumentVersion.document_id == document.id,
+        DocumentVersion.version == payload.version,
+    ).limit(1))
+    if duplicate_version is not None:
+        raise HTTPException(409, "This controlled document version already exists")
     item = DocumentVersion(document_id=document.id, created_by=actor.id, **payload.model_dump())
     document.current_version = payload.version
     document.status = "draft"
@@ -1397,6 +1413,13 @@ async def approve_document_version(document_id: int, version_id: int, actor: Ann
     document = await db.scalar(select(ControlledDocument).where(ControlledDocument.id == document_id).with_for_update())
     if item is None or document is None or item.document_id != document_id:
         raise HTTPException(404, "Document version not found")
+    _validate_document_version_approval(
+        document_current_version=document.current_version,
+        version=item.version,
+        version_status=item.status,
+        created_by=item.created_by,
+        actor_id=actor.id,
+    )
     item.status = "approved"
     item.approved_by = actor.id
     item.approved_at = datetime.now(timezone.utc)
