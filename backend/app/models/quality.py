@@ -23,6 +23,7 @@ class RawDataRecord(Base):
     values: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
     source_filename: Mapped[str | None] = mapped_column(String(255))
     source_sha256: Mapped[str | None] = mapped_column(String(64))
+    values_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
     recorded_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
 
