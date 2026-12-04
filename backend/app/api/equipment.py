@@ -365,6 +365,15 @@ def _validate_restriction_notice_recording(
 
 
 
+def _locked_report_restriction_report_query(report_id: int):
+    """Lock the report row to serialize restriction release with new customer deliveries."""
+    return (
+        select(LaboratoryOptocouplerReport)
+        .where(LaboratoryOptocouplerReport.id == report_id)
+        .with_for_update()
+    )
+
+
 def _locked_report_restriction_delivery_query(report_id: int):
     """Lock the report's delivery population while a restriction is being released."""
     return (
@@ -1581,6 +1590,12 @@ async def release_calibration_report_restriction(
     # Lock both sides of the coverage check in stable order. This prevents a
     # concurrent delivery/notice mutation from changing the release decision
     # between reading the required delivery set and committing the release.
+    # The delivery-creation endpoint locks the report row before inserting.
+    # Locking the same parent here prevents a concurrent new delivery from
+    # appearing after the coverage query (a phantom-row race).
+    report = await db.scalar(_locked_report_restriction_report_query(item.report_id))
+    if report is None:
+        raise HTTPException(409, "The restricted report is no longer available")
     original_deliveries = (await db.scalars(
         _locked_report_restriction_delivery_query(item.report_id)
     )).all()
