@@ -162,7 +162,7 @@ def test_archived_external_report_integrity_is_streamed_and_checks_size(tmp_path
 
 
 def test_external_report_filename_normalizes_windows_and_unix_paths():
-    assert normalize_external_report_filename(r"C:\\supplier\\reports\\result.pdf") == "result.pdf"
+    assert normalize_external_report_filename(r"C:\supplier\reports\result.pdf") == "result.pdf"
     assert normalize_external_report_filename("/supplier/reports/result.pdf") == "result.pdf"
     assert normalize_external_report_filename("result.pdf") == "result.pdf"
     assert normalize_external_report_filename("../result.pdf") == "result.pdf"
