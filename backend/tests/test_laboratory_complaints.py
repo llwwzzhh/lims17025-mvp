@@ -6,7 +6,8 @@ from app.api.laboratory_complaints import (
     ComplaintCreate, ComplaintInvestigation, ComplaintResponseReview,
     _check_investigation_assignment, _check_response_review, _check_linked_nonconformities_closed, _check_nonconformity_sample_consistency,
     _check_response_dispatch, _check_complaint_closure, _check_superseded_report_closure, _check_complaint_reopen, ComplaintReopen,
-    _check_optocoupler_report_customer, _check_recalled_report_closure, _closed_cycle_snapshot,\n    _complaint_nonconformity_link_event_notes,
+    _check_optocoupler_report_customer, _check_recalled_report_closure, _closed_cycle_snapshot,
+    _complaint_nonconformity_link_event_notes,
 )
 
 
