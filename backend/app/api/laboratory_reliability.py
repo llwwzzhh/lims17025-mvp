@@ -1509,14 +1509,17 @@ def _validate_reliability_notice_linkage(
     ):
         raise HTTPException(409, "客户替代通知与原报告、原交付或替代报告关联不一致")
     _validate_reliability_revision_link(replacement, original)
-    _validate_reliability_replacement_delivery(
-        original_channel=original_delivery.channel,
-        original_recipient_name=original_delivery.recipient_name,
-        original_recipient_email=original_delivery.recipient_email,
-        replacement_channel=notice.channel,
-        replacement_recipient_name=notice.recipient_name,
-        replacement_recipient_email=notice.recipient_email,
-    )
+    try:
+        _validate_reliability_replacement_delivery(
+            original_channel=original_delivery.channel,
+            original_recipient_name=original_delivery.recipient_name,
+            original_recipient_email=original_delivery.recipient_email,
+            replacement_channel=notice.channel,
+            replacement_recipient_name=notice.recipient_name,
+            replacement_recipient_email=notice.recipient_email,
+        )
+    except HTTPException as exc:
+        raise HTTPException(409, "客户替代通知中的接收渠道或客户信息与原始交付记录不一致") from exc
 
 
 def _validate_reliability_replacement_delivery(
