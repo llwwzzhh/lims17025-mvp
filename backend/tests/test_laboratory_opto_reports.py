@@ -33,10 +33,17 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
         self.assertFalse(result["observations"][1]["covered"])
 
     def test_corrected_report_cannot_be_approved_until_scope_is_reassessed(self):
-        pending = {"technical_scope_assessment": {"observations": [
-            {"record_id": 21, "covered": False, "reassessment_required": True},
-            {"record_id": 22, "covered": True},
-        ]}}
+        pending = {"technical_scope_assessment": {
+            "assessment_type": "internal_technical_scope_match",
+            "accreditation_claim": False,
+            "observation_count": 2,
+            "covered_record_count": 1,
+            "uncovered_record_count": 1,
+            "observations": [
+                {"record_id": 21, "covered": False, "matched_scopes": [], "reassessment_required": True},
+                {"record_id": 22, "covered": True, "matched_scopes": [{"scope_id": 4}]},
+            ],
+        }}
         self.assertTrue(_has_pending_scope_reassessment(pending))
         pending["technical_scope_assessment"]["observations"][0]["reassessment_required"] = False
         self.assertFalse(_has_pending_scope_reassessment(pending))
@@ -48,6 +55,21 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
             {"technical_scope_assessment": {"observations": []}},
             {"technical_scope_assessment": {"observations": [None]}},
             {"technical_scope_assessment": {"observations": "not-a-list"}},
+            {"technical_scope_assessment": {
+                "assessment_type": "internal_technical_scope_match", "accreditation_claim": False,
+                "observation_count": 1, "covered_record_count": 0, "uncovered_record_count": 1,
+                "observations": [{"record_id": 1, "covered": True, "matched_scopes": [{"scope_id": 9}]}],
+            }},
+            {"technical_scope_assessment": {
+                "assessment_type": "internal_technical_scope_match", "accreditation_claim": False,
+                "observation_count": 1, "covered_record_count": 1, "uncovered_record_count": 0,
+                "observations": [{"record_id": 1, "covered": False, "matched_scopes": []}],
+            }},
+            {"technical_scope_assessment": {
+                "assessment_type": "internal_technical_scope_match", "accreditation_claim": True,
+                "observation_count": 1, "covered_record_count": 0, "uncovered_record_count": 1,
+                "observations": [{"record_id": 1, "covered": False, "matched_scopes": []}],
+            }},
         ):
             with self.subTest(malformed=malformed):
                 self.assertTrue(_has_pending_scope_reassessment(malformed))
