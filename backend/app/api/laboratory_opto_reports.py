@@ -1643,6 +1643,23 @@ async def record_report_supersession_notice(
     return item
 
 
+@router.get("/{report_id}/notices")
+async def list_report_customer_notices(
+    report_id: int,
+    _: Annotated[User, Depends(require_permission("reports.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    """List every immutable customer notice for a report, including recalls and replacements."""
+    await _report_or_404(db, report_id)
+    query = select(LaboratoryOptocouplerReportNotice).where(
+        LaboratoryOptocouplerReportNotice.original_report_id == report_id
+    ).order_by(
+        LaboratoryOptocouplerReportNotice.notified_at.desc(),
+        LaboratoryOptocouplerReportNotice.id.desc(),
+    )
+    return list((await db.scalars(query)).all())
+
+
 @router.get("/{report_id}/supersession-notices")
 async def list_report_supersession_notices(
     report_id: int,
