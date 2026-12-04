@@ -216,3 +216,51 @@ def test_personnel_authorization_rejects_reactivation_and_deletion():
         _guard_authorization_update(None, None, item)
     with unittest.TestCase().assertRaisesRegex(ValueError, "cannot be deleted"):
         _block_authorization_delete(None, None, item)
+
+
+def test_authorization_expiry_and_competence_review_boundaries_are_strict():
+    from types import SimpleNamespace
+    from app.api.personnel import _authorization_and_assessment_are_current
+
+    now = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
+    authorization = SimpleNamespace(
+        status="active",
+        valid_from=datetime(2026, 12, 4, 11, 0),
+        valid_until=datetime(2026, 12, 4, 12, 1),
+    )
+    assessment = SimpleNamespace(
+        outcome="competent",
+        assessed_at=datetime(2026, 12, 4, 11, 0),
+        review_due_at=datetime(2026, 12, 4, 12, 1),
+    )
+    assert _authorization_and_assessment_are_current(
+        authorization=authorization, assessment=assessment, at=now,
+    )
+    authorization.valid_until = now
+    assert not _authorization_and_assessment_are_current(
+        authorization=authorization, assessment=assessment, at=now,
+    )
+    authorization.valid_until = now + timedelta(seconds=1)
+    assessment.review_due_at = now
+    assert not _authorization_and_assessment_are_current(
+        authorization=authorization, assessment=assessment, at=now,
+    )
+
+
+def test_authorization_requires_competence_assessed_before_authorization_start():
+    from types import SimpleNamespace
+    from app.api.personnel import _authorization_and_assessment_are_current
+
+    now = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
+    authorization = SimpleNamespace(
+        status="active", valid_from=datetime(2026, 12, 4, 11, 0, tzinfo=timezone.utc),
+        valid_until=None,
+    )
+    assessment = SimpleNamespace(
+        outcome="competent",
+        assessed_at=datetime(2026, 12, 4, 11, 1, tzinfo=timezone.utc),
+        review_due_at=None,
+    )
+    assert not _authorization_and_assessment_are_current(
+        authorization=authorization, assessment=assessment, at=now,
+    )
