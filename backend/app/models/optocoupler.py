@@ -4,7 +4,7 @@ import hashlib
 import json
 
 from sqlalchemy import event, inspect
-from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, JSON, LargeBinary, String, Text, UniqueConstraint
+from sqlalchemy import DateTime, Float, ForeignKey, ForeignKeyConstraint, Index, Integer, JSON, LargeBinary, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 from app.models.mutable_json import NestedMutableDict, NestedMutableList
 
@@ -174,6 +174,7 @@ class LaboratoryOptocouplerReport(Base):
 class LaboratoryOptocouplerReportDelivery(Base):
     """Immutable evidence that an approved customer report was issued."""
     __tablename__ = "laboratory_optocoupler_report_deliveries"
+    __table_args__ = (UniqueConstraint("id", "report_id", name="uq_lab_opto_delivery_id_report"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     report_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_reports.id", ondelete="RESTRICT"))
@@ -206,7 +207,10 @@ class LaboratoryOptocouplerLegacySnapshotVerification(Base):
 class LaboratoryOptocouplerLegacyDeliveryArtifact(Base):
     """Historical customer-issued PDF uploaded later and independently attested."""
     __tablename__ = "laboratory_optocoupler_legacy_delivery_artifacts"
-    __table_args__ = (UniqueConstraint("delivery_id", name="uq_lab_opto_legacy_delivery_artifact"),)
+    __table_args__ = (
+        UniqueConstraint("delivery_id", name="uq_lab_opto_legacy_delivery_artifact"),
+        ForeignKeyConstraint(["delivery_id", "report_id"], ["laboratory_optocoupler_report_deliveries.id", "laboratory_optocoupler_report_deliveries.report_id"], name="fk_lab_opto_legacy_artifact_delivery_report", ondelete="RESTRICT"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     delivery_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_report_deliveries.id", ondelete="RESTRICT"), nullable=False)
@@ -222,7 +226,10 @@ class LaboratoryOptocouplerLegacyDeliveryArtifact(Base):
 class LaboratoryOptocouplerReportArtifact(Base):
     """Exact immutable PDF bytes issued with a customer report delivery."""
     __tablename__ = "laboratory_optocoupler_report_artifacts"
-    __table_args__ = (UniqueConstraint("delivery_id", name="uq_lab_opto_report_artifact_delivery"),)
+    __table_args__ = (
+        UniqueConstraint("delivery_id", name="uq_lab_opto_report_artifact_delivery"),
+        ForeignKeyConstraint(["delivery_id", "report_id"], ["laboratory_optocoupler_report_deliveries.id", "laboratory_optocoupler_report_deliveries.report_id"], name="fk_lab_opto_artifact_delivery_report", ondelete="RESTRICT"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     delivery_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_report_deliveries.id", ondelete="RESTRICT"))
