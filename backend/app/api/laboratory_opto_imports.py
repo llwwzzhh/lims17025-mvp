@@ -806,7 +806,14 @@ async def preview_test_system_export(
     await db.flush()
     batch.valid_count = sum(1 for row in rows if row.get("valid"))
     batch.invalid_count = batch.row_count - batch.valid_count
-    await write_audit(db, actor_user_id=actor.id, action="laboratory.opto_import.preview", entity_type="laboratory_opto_import_batch", entity_id=str(batch.id), details={"filename": filename, "sha256": batch.sha256, "rows": batch.row_count, "valid": batch.valid_count, "invalid": batch.invalid_count})
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.opto_import.preview", entity_type="laboratory_opto_import_batch", entity_id=str(batch.id), details={
+        "filename": filename, "sha256": batch.sha256, "rows": batch.row_count,
+        "valid": batch.valid_count, "invalid": batch.invalid_count,
+        "template_id": batch.template_id,
+        "template_code": batch.template_snapshot.get("template_code") if batch.template_snapshot else None,
+        "template_version": batch.template_snapshot.get("version") if batch.template_snapshot else None,
+        "template_column_mapping_sha256": batch.template_snapshot.get("column_mapping_sha256") if batch.template_snapshot else None,
+    })
     await db.commit()
     await db.refresh(batch)
     return _batch_view(batch)
@@ -950,7 +957,13 @@ async def commit_import_batch(
     batch.status = "committed"
     batch.committed_by = actor.id
     batch.committed_at = now
-    await write_audit(db, actor_user_id=actor.id, action="laboratory.opto_import.commit", entity_type="laboratory_opto_import_batch", entity_id=str(batch.id), details={"sha256": batch.sha256, "rows_imported": batch.row_count, "sample_id": sample.id})
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.opto_import.commit", entity_type="laboratory_opto_import_batch", entity_id=str(batch.id), details={
+        "sha256": batch.sha256, "rows_imported": batch.row_count, "sample_id": sample.id,
+        "template_id": batch.template_id,
+        "template_code": batch.template_snapshot.get("template_code") if batch.template_snapshot else None,
+        "template_version": batch.template_snapshot.get("version") if batch.template_snapshot else None,
+        "template_column_mapping_sha256": batch.template_snapshot.get("column_mapping_sha256") if batch.template_snapshot else None,
+    })
     await db.commit()
     await db.refresh(batch)
     return _batch_view(batch)
