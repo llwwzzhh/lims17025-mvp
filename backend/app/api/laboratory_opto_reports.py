@@ -196,12 +196,18 @@ def _invalidate_corrected_scope_assessment(content: dict[str, Any], corrected_re
     previous = json.loads(json.dumps(assessment, ensure_ascii=False))
     assessment["superseded_assessment"] = previous
     assessment["assessment_status"] = "reassessment_required_after_data_correction"
-    for observation in assessment.get("observations", []):
-        if observation.get("record_id") == corrected_record_id:
+    observations = assessment.get("observations", [])
+    matched_corrected_observation = False
+    for observation in observations:
+        if isinstance(observation, dict) and observation.get("record_id") == corrected_record_id:
             observation["covered"] = False
             observation["matched_scopes"] = []
             observation["reassessment_required"] = True
-    observations = assessment.get("observations", [])
+            matched_corrected_observation = True
+    if not matched_corrected_observation:
+        # Never let a corrected result pass approval when its prior scope assessment
+        # cannot be tied to the corrected source record.
+        assessment["assessment_integrity_error"] = "corrected_record_missing_from_scope_assessment"
     covered = sum(1 for row in observations if row.get("covered"))
     assessment["covered_record_count"] = covered
     assessment["uncovered_record_count"] = len(observations) - covered
@@ -218,6 +224,8 @@ def _has_pending_scope_reassessment(content: dict[str, Any]) -> bool:
     if assessment is None:
         return False  # Legacy reports created before scope assessments were introduced.
     if not isinstance(assessment, dict):
+        return True
+    if assessment.get("assessment_integrity_error"):
         return True
     observations = assessment.get("observations")
     if not isinstance(observations, list) or not observations:
