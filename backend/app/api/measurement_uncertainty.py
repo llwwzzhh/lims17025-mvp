@@ -3,6 +3,7 @@ from datetime import datetime,timezone
 from typing import Annotated
 from fastapi import APIRouter,Depends,HTTPException
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
 from app.core.security import require_permission
@@ -12,13 +13,25 @@ from app.models.method_validation import MethodValidation
 from app.models.measurement_uncertainty import MeasurementUncertaintyAssessment
 from app.schemas_measurement_uncertainty import UncertaintyCreate,UncertaintyReview,UncertaintyView
 router=APIRouter(prefix="/api/measurement-uncertainty",tags=["measurement uncertainty"])
+
+
+def _locked_method_validation_query(validation_id: int):
+    """Serialize uncertainty lifecycle changes with the approved method record."""
+    return select(MethodValidation).where(
+        MethodValidation.id == validation_id
+    ).with_for_update()
 @router.post("",response_model=UncertaintyView,status_code=201)
 async def create_assessment(payload:UncertaintyCreate,actor:Annotated[User,Depends(require_permission("laboratory.uncertainty.manage"))],db:Annotated[AsyncSession,Depends(get_db)]):
- method=await db.get(MethodValidation,payload.method_validation_id)
+ method=await db.scalar(_locked_method_validation_query(payload.method_validation_id))
  if method is None or method.status!="approved":raise HTTPException(409,"Uncertainty assessment requires an approved method validation record")
  if await db.scalar(select(MeasurementUncertaintyAssessment.id).where(MeasurementUncertaintyAssessment.assessment_code==payload.assessment_code)):raise HTTPException(409,"Assessment code already exists")
  item=MeasurementUncertaintyAssessment(**payload.model_dump(),created_by=actor.id,status="draft")
- db.add(item);await db.flush()
+ db.add(item)
+ try:
+  await db.flush()
+ except IntegrityError as exc:
+  await db.rollback()
+  raise HTTPException(409,"Assessment code already exists") from exc
  await write_audit(db,actor_user_id=actor.id,action="laboratory.uncertainty.create",entity_type="measurement_uncertainty",entity_id=str(item.id),details={"code":item.assessment_code,"method_validation_id":method.id,"expanded_uncertainty":item.expanded_uncertainty})
  await db.commit();await db.refresh(item);return item
 @router.get("",response_model=list[UncertaintyView])
@@ -30,7 +43,7 @@ async def review_assessment(assessment_id:int,payload:UncertaintyReview,actor:An
  if item is None:raise HTTPException(404,"Assessment not found")
  if item.status!="draft":raise HTTPException(409,"Only draft uncertainty assessments can be reviewed")
  if actor.id==item.created_by:raise HTTPException(403,"Author cannot independently approve own uncertainty assessment")
- method=await db.get(MethodValidation,item.method_validation_id)
+ method=await db.scalar(_locked_method_validation_query(item.method_validation_id))
  if method is None or method.status!="approved":raise HTTPException(409,"Underlying method validation is no longer approved")
  item.status=payload.status;item.conclusion=payload.conclusion;item.reviewed_by=actor.id;item.reviewed_at=datetime.now(timezone.utc)
  await write_audit(db,actor_user_id=actor.id,action="laboratory.uncertainty.review",entity_type="measurement_uncertainty",entity_id=str(item.id),details={"status":item.status})
