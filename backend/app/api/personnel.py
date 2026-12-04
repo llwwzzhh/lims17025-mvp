@@ -235,7 +235,8 @@ async def list_authorizations_expiring(
     """List active-person method authorizations already expired or expiring soon."""
     if within_days < 0 or within_days > 365:
         raise HTTPException(422, "within_days must be between 0 and 365")
-    cutoff = datetime.now(timezone.utc) + timedelta(days=within_days)
+    now = datetime.now(timezone.utc)
+    cutoff = now + timedelta(days=within_days)
     return list((await db.scalars(_authorization_expiry_query(now=now, cutoff=cutoff))).all())
 
 
