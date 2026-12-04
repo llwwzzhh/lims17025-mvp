@@ -745,6 +745,15 @@ def _validate_report_record_provenance(*, record, sample_id: int, product_id: in
         raise HTTPException(409, f"Test record #{record.id} source timestamp basis is inconsistent with its import row")
 
 
+
+def _verify_report_import_batch_integrity(batch) -> None:
+    """Re-parse the retained source export before relying on it in an issued report."""
+    # Keep this import local: the import API and report API are both route modules.
+    from app.api.laboratory_opto_imports import _verify_import_batch_integrity
+
+    _verify_import_batch_integrity(batch)
+
+
 def _retest_report_time_label(link: dict[str, Any]) -> str:
     """Prefer the actual measurement time; retain compatibility with older snapshots."""
     return str(link.get("measured_at") or link.get("created_at") or "")
@@ -827,6 +836,7 @@ async def create_report(
         records=records, product_family=product.device_family, active_scopes=active_scopes,
     )
     observations = []
+    verified_import_batch_ids: set[int] = set()
     records_by_id = {item.id: item for item in records}
     for row in records:
         method = await db.scalar(_locked_report_snapshot_source_query(ControlledDocument, row.method_document_id))
@@ -836,6 +846,9 @@ async def create_report(
         ).with_for_update())
         equipment = await db.scalar(_locked_report_snapshot_source_query(Equipment, row.equipment_id))
         import_batch = await db.scalar(_locked_report_snapshot_source_query(LaboratoryOptocouplerImportBatch, row.import_batch_id)) if row.import_batch_id else None
+        if import_batch is not None and import_batch.id not in verified_import_batch_ids:
+            _verify_report_import_batch_integrity(import_batch)
+            verified_import_batch_ids.add(import_batch.id)
         retest_link = await db.scalar(select(LaboratoryOptocouplerRetest).where(LaboratoryOptocouplerRetest.retest_test_record_id == row.id).with_for_update())
         original_retest_record = records_by_id.get(retest_link.original_test_record_id) if retest_link else None
         _validate_report_retest_link(
