@@ -1651,15 +1651,19 @@ async def record_report_supersession_notice(
     actor: Annotated[User, Depends(require_permission("reports.deliver"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    original = await db.scalar(select(LaboratoryOptocouplerReport).where(
-        LaboratoryOptocouplerReport.id == report_id
-    ).with_for_update())
-    if original is None:
+    original_candidate = await db.get(LaboratoryOptocouplerReport, report_id)
+    if original_candidate is None:
         raise HTTPException(404, "Optocoupler laboratory report not found")
-    replacement = await db.scalar(select(LaboratoryOptocouplerReport).where(
-        LaboratoryOptocouplerReport.id == payload.replacement_report_id
-    ).with_for_update())
-    if replacement is None:
+    replacement_candidate = await db.get(LaboratoryOptocouplerReport, payload.replacement_report_id)
+    if replacement_candidate is None:
+        raise HTTPException(404, "Optocoupler laboratory report not found")
+    if original_candidate.report_code != replacement_candidate.report_code:
+        raise HTTPException(422, "Original and replacement reports must belong to the same report series")
+    series = list((await db.scalars(_locked_report_series_query(original_candidate.report_code))).all())
+    reports_by_id = {row.id: row for row in series}
+    original = reports_by_id.get(report_id)
+    replacement = reports_by_id.get(payload.replacement_report_id)
+    if original is None or replacement is None:
         raise HTTPException(404, "Optocoupler laboratory report not found")
     original_delivery = await db.get(
         LaboratoryOptocouplerReportDelivery, payload.original_delivery_id, with_for_update=True
