@@ -699,6 +699,31 @@ def _locked_calibration_impact_query(*, equipment_id: int, start_at: datetime | 
     ).with_for_update()
 
 
+def _calibration_impact_usage_query(*, equipment_id: int, start_at: datetime | None, end_at: datetime):
+    """Find equipment sessions overlapping the potentially affected calibration interval."""
+    query = select(EquipmentUsageRecord).where(
+        EquipmentUsageRecord.equipment_id == equipment_id,
+        EquipmentUsageRecord.started_at <= end_at,
+    )
+    if start_at is not None:
+        query = query.where(
+            or_(
+                EquipmentUsageRecord.ended_at.is_(None),
+                EquipmentUsageRecord.ended_at >= start_at,
+            )
+        )
+    return query.order_by(
+        EquipmentUsageRecord.started_at, EquipmentUsageRecord.id
+    )
+
+
+def _locked_calibration_impact_usage_query(*, equipment_id: int, start_at: datetime | None, end_at: datetime):
+    """Lock usage-session evidence while freezing the calibration impact candidate set."""
+    return _calibration_impact_usage_query(
+        equipment_id=equipment_id, start_at=start_at, end_at=end_at
+    ).with_for_update()
+
+
 def _locked_calibration_impact_reports_query(sample_ids: set[int]):
     return select(LaboratoryOptocouplerReport).where(
         LaboratoryOptocouplerReport.sample_id.in_(sample_ids),
@@ -777,6 +802,21 @@ async def calibration_impact_assessment_candidates(
         for row in rows
     ]
     candidate_record_ids = {item["test_record_id"] for item in candidates}
+    usage_records = (await db.scalars(_calibration_impact_usage_query(
+        equipment_id=equipment_id, start_at=start_at, end_at=calibration.calibrated_at,
+    ))).all()
+    candidate_usage_records = [
+        {
+            "usage_record_id": usage.id,
+            "task_id": usage.task_id,
+            "operator_user_id": usage.operator_user_id,
+            "started_at": usage.started_at,
+            "ended_at": usage.ended_at,
+            "end_status": usage.end_status,
+            "purpose": usage.purpose,
+        }
+        for usage in usage_records
+    ]
     candidate_sample_ids = {row.LaboratoryOptocouplerTestRecord.sample_id for row in rows}
     issued_reports = []
     if candidate_sample_ids:
@@ -799,6 +839,8 @@ async def calibration_impact_assessment_candidates(
         "assessment_window_start": start_at,
         "assessment_window_end": calibration.calibrated_at,
         "candidate_count": len(candidates),
+        "candidate_usage_record_count": len(candidate_usage_records),
+        "candidate_usage_records": candidate_usage_records,
         "affected_issued_report_count": len(issued_reports),
         "affected_issued_report_candidates": issued_reports,
         "assessment_status": "technical_review_required",
@@ -934,6 +976,11 @@ async def create_calibration_impact_assessment(
         start_at=previous_pass.calibrated_at if previous_pass else None,
         end_at=calibration.calibrated_at,
     ))).all()
+    usage_records = list((await db.scalars(_locked_calibration_impact_usage_query(
+        equipment_id=equipment_id,
+        start_at=previous_pass.calibrated_at if previous_pass else None,
+        end_at=calibration.calibrated_at,
+    ))).all())
     test_record_ids = sorted({row.LaboratoryOptocouplerTestRecord.id for row in rows})
     sample_ids = {row.LaboratoryOptocouplerTestRecord.sample_id for row in rows}
     report_ids = []
@@ -949,6 +996,8 @@ async def create_calibration_impact_assessment(
         equipment_id=equipment_id,
         calibration_id=calibration_id,
         candidate_test_record_ids=test_record_ids,
+        candidate_usage_record_ids=sorted(item.id for item in usage_records),
+        candidate_task_ids=sorted({item.task_id for item in usage_records}),
         affected_report_ids=report_ids,
         assessment_rationale=payload.assessment_rationale,
         evidence_reference=payload.evidence_reference,
