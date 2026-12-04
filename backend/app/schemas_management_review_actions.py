@@ -1,5 +1,5 @@
 from datetime import datetime
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 class ManagementReviewActionCreate(BaseModel):
     review_id: int
     action_code: str = Field(min_length=3,max_length=80)
@@ -20,12 +20,22 @@ class ManagementReviewActionCreate(BaseModel):
         return value
 class ManagementReviewActionUpdate(BaseModel):
     status: str = Field(pattern="^(in_progress|completed|cancelled)$")
-    completion_evidence: str = Field(min_length=10,max_length=4000)
+    completion_evidence: str | None = Field(default=None, max_length=4000)
 
     @field_validator("completion_evidence", mode="before")
     @classmethod
     def trim_completion_evidence(cls, value):
-        return value.strip() if isinstance(value, str) else value
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
+
+    @model_validator(mode="after")
+    def require_evidence_when_completed(self):
+        if self.status == "completed" and (
+            self.completion_evidence is None or len(self.completion_evidence) < 10
+        ):
+            raise ValueError("Completion evidence must contain at least 10 characters")
+        return self
 class ManagementReviewActionView(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id:int
