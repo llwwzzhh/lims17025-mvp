@@ -325,6 +325,7 @@ class OptocouplerImportTemplateProtectionTests(unittest.TestCase):
         set_committed_value(template, "status", "inactive")
         set_committed_value(template, "activated_by", 3)
         set_committed_value(template, "activated_at", None)
+        set_committed_value(template, "column_mapping", template.column_mapping)
         template.status = "active"
         template.activated_by = 8
         from datetime import datetime, timezone
