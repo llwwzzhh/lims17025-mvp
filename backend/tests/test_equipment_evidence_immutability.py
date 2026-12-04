@@ -4,6 +4,10 @@ from app.models.core import (
     EquipmentCheck,
     EquipmentMaintenance,
     SampleEvent,
+    SampleAliquot,
+    SampleRetentionPlan,
+    SampleDisposition,
+    _block_sample_workflow_delete,
     _block_equipment_evidence_delete,
     _block_equipment_evidence_update,
     _block_sample_event_delete,
@@ -27,6 +31,13 @@ class EquipmentEvidenceImmutabilityTests(unittest.TestCase):
             _block_sample_event_update(None, None, event)
         with self.assertRaisesRegex(ValueError, "cannot be deleted"):
             _block_sample_event_delete(None, None, event)
+
+
+    def test_sample_aliquot_retention_and_disposition_history_cannot_be_deleted(self):
+        for model in (SampleAliquot, SampleRetentionPlan, SampleDisposition):
+            with self.subTest(model=model.__name__):
+                with self.assertRaisesRegex(ValueError, "controlled history and cannot be deleted"):
+                    _block_sample_workflow_delete(None, None, model())
 
 
 if __name__ == "__main__":
