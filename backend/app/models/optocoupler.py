@@ -4,7 +4,7 @@ import hashlib
 import json
 
 from sqlalchemy import event, inspect
-from sqlalchemy import DateTime, Float, ForeignKey, ForeignKeyConstraint, Index, Integer, JSON, LargeBinary, String, Text, UniqueConstraint
+from sqlalchemy import CheckConstraint, DateTime, Float, ForeignKey, ForeignKeyConstraint, Index, Integer, JSON, LargeBinary, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 from app.models.mutable_json import NestedMutableDict, NestedMutableList
 
@@ -267,6 +267,21 @@ class LaboratoryOptocouplerReportNotice(Base):
     __tablename__ = "laboratory_optocoupler_report_notices"
     __table_args__ = (
         UniqueConstraint("original_delivery_id", "notice_type", name="uq_lab_opto_notice_delivery_type"),
+        ForeignKeyConstraint(
+            ["original_delivery_id", "original_report_id"],
+            ["laboratory_optocoupler_report_deliveries.id", "laboratory_optocoupler_report_deliveries.report_id"],
+            name="fk_lab_opto_notice_original_delivery_report", ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["replacement_delivery_id", "replacement_report_id"],
+            ["laboratory_optocoupler_report_deliveries.id", "laboratory_optocoupler_report_deliveries.report_id"],
+            name="fk_lab_opto_notice_replacement_delivery_report", ondelete="RESTRICT",
+        ),
+        CheckConstraint(
+            "(notice_type = 'recalled' AND replacement_report_id IS NULL AND replacement_delivery_id IS NULL) "
+            "OR (notice_type = 'superseded' AND replacement_report_id IS NOT NULL AND replacement_delivery_id IS NOT NULL)",
+            name="ck_lab_opto_notice_replacement_pair",
+        ),
         Index("ix_opto_notice_orig_report", "original_report_id"),
         Index("ix_opto_notice_repl_report", "replacement_report_id"),
         Index("ix_opto_notice_orig_delivery", "original_delivery_id"),
