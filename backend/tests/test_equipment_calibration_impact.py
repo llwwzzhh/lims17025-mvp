@@ -20,6 +20,8 @@ from app.api.equipment import (
     _reports_referencing_test_records,
     _validate_impact_assessment_review,
     _validate_calibration_report_restriction_approval,
+    _locked_report_restriction_delivery_query,
+    _locked_report_restriction_notice_query,
     _validate_calibration_impact_snapshot,
     _validate_calibration_impact_nc_link,
     _validate_calibration_report_action,
@@ -162,6 +164,17 @@ class EquipmentCalibrationImpactQueryTests(unittest.TestCase):
             _validate_calibration_impact_nc_link(assessment_status="reviewed", nc_status="open", already_linked=True)
         self.assertEqual(duplicate.exception.status_code, 409)
         _validate_calibration_impact_nc_link(assessment_status="reviewed", nc_status="open", already_linked=False)
+
+    def test_report_restriction_release_locks_delivery_and_notice_coverage_rows(self):
+        statements = [
+            (_locked_report_restriction_delivery_query(41), "laboratory_optocoupler_report_deliveries"),
+            (_locked_report_restriction_notice_query(42), "equipment_calibration_report_restriction_notices"),
+        ]
+        for statement, table_name in statements:
+            sql = str(statement.compile(dialect=postgresql.dialect())).lower()
+            self.assertIn("for update", sql)
+            self.assertIn(table_name, sql)
+            self.assertIn("order by", sql)
 
     def test_report_restriction_approval_requires_live_planned_action_and_issued_report(self):
         valid = dict(
