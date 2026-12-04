@@ -27,6 +27,16 @@ from app.models.quality import Nonconformity, NonconformityEvent, CAPAAction
 router = APIRouter(prefix="/api/laboratory", tags=["external test results"])
 
 
+def _locked_external_result_task_query(task_id: int):
+    return select(TestTask).where(TestTask.id == task_id).with_for_update()
+
+
+def _locked_external_result_submission_query(submission_id: int):
+    return select(ExternalTestResultSubmission).where(
+        ExternalTestResultSubmission.id == submission_id
+    ).with_for_update()
+
+
 def is_external_report_number_conflict(error: Exception) -> bool:
     message = str(error).lower()
     return (
@@ -648,15 +658,20 @@ async def create_external_result_nonconformity(
     actor: Annotated[User, Depends(require_permission("nonconformities.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    submission = await db.scalar(select(ExternalTestResultSubmission).where(
+    # Lock order is task -> submission, matching report creation and task
+    # completion so concurrent quality workflows cannot deadlock in reverse order.
+    submission_task_id = await db.scalar(select(ExternalTestResultSubmission.task_id).where(
         ExternalTestResultSubmission.id == submission_id
-    ).with_for_update())
+    ))
+    if submission_task_id is None:
+        raise HTTPException(404, "External test result not found")
+    task = await db.scalar(_locked_external_result_task_query(submission_task_id))
+    if task is None:
+        raise HTTPException(409, "External report task no longer exists")
+    submission = await db.scalar(_locked_external_result_submission_query(submission_id))
     if submission is None:
         raise HTTPException(404, "External test result not found")
-    task = await db.scalar(select(TestTask).where(
-        TestTask.id == submission.task_id
-    ).with_for_update())
-    if task is None or task.external_provider_id != submission.provider_id:
+    if submission.task_id != task.id or task.external_provider_id != submission.provider_id:
         raise HTTPException(409, "External report task/provider relationship is no longer valid")
     review = await db.scalar(select(ExternalTestResultReview).where(
         ExternalTestResultReview.submission_id == submission.id
