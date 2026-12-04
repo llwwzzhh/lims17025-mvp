@@ -218,3 +218,8 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local database backups (may contain confidential laboratory/customer data)
+/backups/
+*.dump
+*.dump.sha256
