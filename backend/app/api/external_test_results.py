@@ -47,6 +47,15 @@ def validate_external_result_review(*, received_by: int, reviewer_id: int, decis
         raise HTTPException(422, "Review notes are required")
 
 
+def validate_current_provider_evaluation(*, result: str, next_review_date: date | None, today: date | None = None) -> None:
+    if result != "acceptable":
+        raise HTTPException(409, "A current acceptable provider evaluation is required")
+    if next_review_date is None:
+        raise HTTPException(409, "A documented next review date is required for the current provider evaluation")
+    if next_review_date < (today or date.today()):
+        raise HTTPException(409, "External provider evaluation is overdue")
+
+
 async def _current_approved_provider(db: AsyncSession, provider_id: int):
     provider = await db.scalar(select(LaboratoryExternalProvider).where(
         LaboratoryExternalProvider.id == provider_id
@@ -56,10 +65,11 @@ async def _current_approved_provider(db: AsyncSession, provider_id: int):
     latest = await db.scalar(select(LaboratoryExternalProviderEvaluation).where(
         LaboratoryExternalProviderEvaluation.provider_id == provider_id
     ).order_by(LaboratoryExternalProviderEvaluation.evaluation_date.desc(), LaboratoryExternalProviderEvaluation.id.desc()).limit(1))
-    if latest is None or latest.result != "acceptable":
+    if latest is None:
         raise HTTPException(409, "A current acceptable provider evaluation is required")
-    if latest.next_review_date and latest.next_review_date < date.today():
-        raise HTTPException(409, "External provider evaluation is overdue")
+    validate_current_provider_evaluation(
+        result=latest.result, next_review_date=latest.next_review_date
+    )
     return provider
 
 
