@@ -1,13 +1,14 @@
 import unittest
 from fastapi import HTTPException
 from pydantic import ValidationError
+from sqlalchemy.exc import IntegrityError
 
 from app.api.laboratory_complaints import (
     ComplaintCreate, ComplaintInvestigation, ComplaintResponseReview,
     _check_investigation_assignment, _check_response_review, _check_linked_nonconformities_closed, _check_nonconformity_sample_consistency,
     _check_response_dispatch, _check_complaint_closure, _check_superseded_report_closure, _check_complaint_reopen, ComplaintReopen,
     _check_optocoupler_report_customer, _check_recalled_report_closure, _closed_cycle_snapshot,
-    _complaint_nonconformity_link_event_notes,
+    _complaint_nonconformity_link_event_notes, _is_duplicate_complaint_nonconformity_link_error,
 )
 
 
@@ -166,6 +167,22 @@ class IndependentLaboratoryComplaintTests(unittest.TestCase):
             _check_linked_nonconformities_closed(["closed", "action_pending"])
         self.assertEqual(ctx.exception.status_code, 409)
         _check_linked_nonconformities_closed(["closed", "closed"])
+
+    def test_duplicate_link_integrity_error_matches_only_named_unique_constraint(self):
+        from types import SimpleNamespace
+
+        duplicate = IntegrityError(
+            "INSERT", {}, SimpleNamespace(
+                diag=SimpleNamespace(constraint_name="uq_lab_complaint_nonconformity")
+            )
+        )
+        unrelated = IntegrityError(
+            "INSERT", {}, SimpleNamespace(
+                diag=SimpleNamespace(constraint_name="some_other_constraint")
+            )
+        )
+        self.assertTrue(_is_duplicate_complaint_nonconformity_link_error(duplicate))
+        self.assertFalse(_is_duplicate_complaint_nonconformity_link_error(unrelated))
 
     def test_nonconformity_link_event_snapshot_preserves_traceability_fields(self):
         import json
