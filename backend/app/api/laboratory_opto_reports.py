@@ -404,6 +404,10 @@ def check_technical_review(*, status: str, created_by: int, actor_id: int) -> No
 def check_approval(*, status: str, created_by: int, technical_reviewer_id: int | None, actor_id: int) -> None:
     if status != "technically_reviewed":
         raise HTTPException(409, "Only technically reviewed reports can be approved")
+    if (isinstance(technical_reviewer_id, bool)
+            or not isinstance(technical_reviewer_id, int)
+            or technical_reviewer_id <= 0):
+        raise HTTPException(409, "A valid independent technical reviewer record is required before approval")
     if actor_id in {created_by, technical_reviewer_id}:
         raise HTTPException(403, "The report author and technical reviewer cannot approve this report")
 
