@@ -899,3 +899,16 @@ class ReliabilityDeliveryPdfArchiveTests(unittest.TestCase):
                     )
                 self.assertEqual(context.exception.status_code, 409)
 
+class ReliabilityStudyNumberConstraintTests(unittest.TestCase):
+    def test_study_number_has_database_unique_constraint(self):
+        from sqlalchemy import UniqueConstraint
+        from app.models.laboratory_reliability import LaboratoryReliabilityStudy
+
+        constraints = LaboratoryReliabilityStudy.__table__.constraints
+        unique_columns = {
+            tuple(column.name for column in constraint.columns)
+            for constraint in constraints
+            if isinstance(constraint, UniqueConstraint)
+        }
+        self.assertIn(("study_number",), unique_columns)
+
