@@ -49,3 +49,9 @@ def test_method_change_impact_locks_all_historical_task_and_report_sources():
         dialect=postgresql.dialect()
     )).lower()
     assert "where test_tasks.status" not in task_sql
+
+
+def test_method_change_assessment_change_code_is_database_unique():
+    from app.models.method_change_impact import MethodChangeImpactAssessment
+
+    assert MethodChangeImpactAssessment.__table__.c.change_code.unique is True
