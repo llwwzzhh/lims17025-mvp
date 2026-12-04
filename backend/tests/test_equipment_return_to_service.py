@@ -116,10 +116,6 @@ class EquipmentReturnToServiceTests(unittest.TestCase):
         self.assertEqual(calibration.valid_until, self.now + timedelta(days=30))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_backdated_calibration_does_not_replace_current_calibration_state(self):
         latest = self.now - timedelta(days=2)
         older = self.now - timedelta(days=10)
@@ -138,3 +134,7 @@ if __name__ == "__main__":
         self.assertTrue(_should_apply_calibration_to_equipment_state(
             calibrated_at=self.now - timedelta(days=1), latest_calibrated_at=None,
         ))
+
+
+if __name__ == "__main__":
+    unittest.main()
