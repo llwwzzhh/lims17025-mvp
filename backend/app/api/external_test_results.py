@@ -513,18 +513,21 @@ def verify_external_result_submission_file(*, submission, file_item, storage_roo
     """Verify that archived bytes match both immutable file and submission metadata."""
     if file_item is None:
         return False
-    root = storage_root.expanduser().resolve()
-    archived_path = (root / file_item.storage_key).resolve()
-    return (
-        archived_path.parent == root
-        and file_item.sha256 == validate_external_result_hash(submission.file_sha256)
-        and file_item.file_name == normalize_external_report_filename(submission.file_name)
-        and verify_external_report_file_integrity(
-            archived_path,
-            expected_sha256=file_item.sha256,
-            expected_size=file_item.size_bytes,
+    try:
+        root = storage_root.expanduser().resolve()
+        archived_path = (root / file_item.storage_key).resolve()
+        return (
+            archived_path.parent == root
+            and file_item.sha256 == validate_external_result_hash(submission.file_sha256)
+            and file_item.file_name == normalize_external_report_filename(submission.file_name)
+            and verify_external_report_file_integrity(
+                archived_path,
+                expected_sha256=file_item.sha256,
+                expected_size=file_item.size_bytes,
+            )
         )
-    )
+    except (HTTPException, OSError, ValueError, TypeError):
+        return False
 
 
 
