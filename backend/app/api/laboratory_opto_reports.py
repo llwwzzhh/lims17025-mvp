@@ -213,7 +213,7 @@ def _invalidate_corrected_scope_assessment(content: dict[str, Any], corrected_re
 
 
 def _has_pending_scope_reassessment(content: dict[str, Any]) -> bool:
-    """Fail closed when a present scope assessment is structurally incomplete."""
+    """Fail closed when a present internal-scope assessment is incomplete or inconsistent."""
     assessment = (content or {}).get("technical_scope_assessment")
     if assessment is None:
         return False  # Legacy reports created before scope assessments were introduced.
@@ -222,9 +222,38 @@ def _has_pending_scope_reassessment(content: dict[str, Any]) -> bool:
     observations = assessment.get("observations")
     if not isinstance(observations, list) or not observations:
         return True
-    if any(not isinstance(row, dict) for row in observations):
+    if assessment.get("assessment_type") != "internal_technical_scope_match":
         return True
-    return any(bool(row.get("reassessment_required")) for row in observations)
+    if assessment.get("accreditation_claim") is not False:
+        return True
+    if assessment.get("observation_count") != len(observations):
+        return True
+    covered_count = assessment.get("covered_record_count")
+    uncovered_count = assessment.get("uncovered_record_count")
+    if (isinstance(covered_count, bool) or not isinstance(covered_count, int)
+            or isinstance(uncovered_count, bool) or not isinstance(uncovered_count, int)
+            or covered_count < 0 or uncovered_count < 0
+            or covered_count + uncovered_count != len(observations)):
+        return True
+    record_ids = []
+    actual_covered = 0
+    for row in observations:
+        if not isinstance(row, dict):
+            return True
+        record_id = row.get("record_id")
+        if isinstance(record_id, bool) or not isinstance(record_id, int):
+            return True
+        record_ids.append(record_id)
+        if not isinstance(row.get("covered"), bool) or not isinstance(row.get("matched_scopes"), list):
+            return True
+        if row["covered"] != bool(row["matched_scopes"]):
+            return True
+        actual_covered += int(row["covered"])
+        if row.get("reassessment_required"):
+            return True
+    if len(set(record_ids)) != len(record_ids) or actual_covered != covered_count:
+        return True
+    return False
 
 
 def _report_content_digest(content: dict[str, Any]) -> str:
