@@ -759,6 +759,23 @@ def _retest_report_time_label(link: dict[str, Any]) -> str:
     return str(link.get("measured_at") or link.get("created_at") or "")
 
 
+
+def _validate_report_retest_import_provenance(*, retest_link, import_batch) -> None:
+    """Keep the report's retest edge consistent with its retained import-batch declaration."""
+    if import_batch is None:
+        return
+    batch_original_id = import_batch.retest_of_record_id
+    if retest_link is None:
+        if batch_original_id is not None:
+            raise HTTPException(409, "The import batch declares a retest target but the report observation has no retest relationship")
+        return
+    if batch_original_id != retest_link.original_test_record_id:
+        raise HTTPException(409, "The retest relationship does not match the original record declared by its import batch")
+    batch_reason = import_batch.retest_reason
+    if not isinstance(batch_reason, str) or batch_reason.strip() != (retest_link.reason or "").strip():
+        raise HTTPException(409, "The retest reason does not match the immutable import-batch declaration")
+
+
 def _validate_report_retest_link(*, retest_record, original_record, retest_link) -> None:
     """Ensure a report's retest history points to the exact failed source observation."""
     if retest_link is None:
@@ -853,6 +870,9 @@ async def create_report(
         original_retest_record = records_by_id.get(retest_link.original_test_record_id) if retest_link else None
         _validate_report_retest_link(
             retest_record=row, original_record=original_retest_record, retest_link=retest_link,
+        )
+        _validate_report_retest_import_provenance(
+            retest_link=retest_link, import_batch=import_batch,
         )
         _validate_report_record_provenance(
             record=row, sample_id=sample.id, product_id=product.id,
