@@ -110,6 +110,24 @@ def _validate_task_assignee(assigned_to: int | None, actor_id: int) -> None:
         raise HTTPException(403, "Only the assigned task executor can start this task")
 
 
+def _validate_equipment_available_for_testing(*, status: str, calibration_due_at: datetime | None, maintenance_due_at: datetime | None, now: datetime) -> None:
+    """Reject equipment whose calibration or maintenance expires at or before task execution time."""
+    def as_utc(value: datetime | None) -> datetime | None:
+        if value is None:
+            return None
+        return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+    current = as_utc(now)
+    calibration_due = as_utc(calibration_due_at)
+    maintenance_due = as_utc(maintenance_due_at)
+    if status != "available":
+        raise HTTPException(409, "Equipment is unavailable")
+    if calibration_due is None or calibration_due <= current:
+        raise HTTPException(409, "Equipment has no valid calibration due date or calibration is overdue")
+    if maintenance_due is not None and maintenance_due <= current:
+        raise HTTPException(409, "Equipment maintenance is overdue")
+
+
 def _validate_task_method_revision(task_version: str | None, template_version: str | None, current_version: str) -> str:
     """Resolve and validate the controlled method revision to snapshot on task start."""
     pinned = template_version or task_version
@@ -1525,13 +1543,13 @@ async def create_task(payload: TaskCreate, actor: Annotated[User, Depends(requir
         )
     if payload.equipment_id is not None:
         equipment = await db.scalar(_locked_equipment_query(payload.equipment_id))
-        if equipment is None or equipment.status != "available":
-            raise HTTPException(409, "Equipment is unavailable")
         now = datetime.now(timezone.utc)
-        if equipment.calibration_due_at is None or equipment.calibration_due_at < now:
-            raise HTTPException(409, "Equipment has no valid calibration due date or calibration is overdue")
-        if equipment.maintenance_due_at and equipment.maintenance_due_at < now:
-            raise HTTPException(409, "Equipment maintenance is overdue")
+        if equipment is None:
+            raise HTTPException(409, "Equipment is unavailable")
+        _validate_equipment_available_for_testing(
+            status=equipment.status, calibration_due_at=equipment.calibration_due_at,
+            maintenance_due_at=equipment.maintenance_due_at, now=now,
+        )
     item = TestTask(**payload.model_dump(), created_by=actor.id)
     db.add(item)
     await db.flush()
@@ -1595,8 +1613,12 @@ async def start_task(task_id: int, actor: Annotated[User, Depends(require_permis
         raise HTTPException(409, "This test template requires an assigned, in-calibration equipment item")
     if item.equipment_id:
         equipment = await db.scalar(_locked_equipment_query(item.equipment_id))
-        if equipment is None or equipment.status != "available" or (equipment.calibration_due_at is None or equipment.calibration_due_at < now) or (equipment.maintenance_due_at and equipment.maintenance_due_at < now):
+        if equipment is None:
             raise HTTPException(409, "Equipment is unavailable, uncalibrated or overdue")
+        _validate_equipment_available_for_testing(
+            status=equipment.status, calibration_due_at=equipment.calibration_due_at,
+            maintenance_due_at=equipment.maintenance_due_at, now=now,
+        )
     await _require_current_task_environment(db, template, now)
     item.status = "in_progress"
     item.started_at = datetime.now(timezone.utc)
