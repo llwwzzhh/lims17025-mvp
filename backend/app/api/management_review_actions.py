@@ -85,7 +85,7 @@ async def update_action(action_id:int,payload:ManagementReviewActionUpdate,actor
     if actor.id!=item.owner_id and not any("*" in (r.permissions or []) for r in actor.roles): raise HTTPException(403,"Only the assigned owner or system administrator may update this action")
     if payload.status=="completed" and not payload.completion_evidence.strip(): raise HTTPException(422,"Completion evidence is required")
     previous=item.status
-    item.status=payload.status; item.completion_evidence=payload.completion_evidence.strip(); item.updated_at=datetime.now(timezone.utc)
+    item.status=payload.status; item.completion_evidence=(payload.completion_evidence or "").strip() or None; item.updated_at=datetime.now(timezone.utc)
     db.add(ManagementReviewActionEvent(action_id=item.id,event_type="status_changed",details={"from":previous,"to":item.status,"evidence":item.completion_evidence},actor_id=actor.id))
     await write_audit(db,actor_user_id=actor.id,action="quality.management_review.action.update",entity_type="management_review_action",entity_id=str(item.id),details={"from":previous,"to":item.status})
     await db.commit(); await db.refresh(item); return item
