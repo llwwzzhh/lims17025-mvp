@@ -160,4 +160,4 @@ def test_external_provider_evaluation_optional_evidence_normalizes_blank_to_none
         criteria_summary="Traceability and scope reviewed",
         evidence_reference="   ",
     )
-    assert payload.evidence_reference == ""
+    assert payload.evidence_reference is None
