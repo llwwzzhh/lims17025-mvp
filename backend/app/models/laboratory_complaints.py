@@ -53,7 +53,7 @@ class LaboratoryComplaintEvent(Base):
     from_status: Mapped[str | None] = mapped_column(String(30))
     to_status: Mapped[str] = mapped_column(String(30))
     notes: Mapped[str] = mapped_column(Text)
-    actor_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    actor_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
 
 
