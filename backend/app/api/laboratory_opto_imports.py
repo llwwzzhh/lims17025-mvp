@@ -922,6 +922,7 @@ async def commit_import_batch(
         await db.commit()
         raise HTTPException(409, "预览后数据或样品状态发生变化，批次已重新校验并标记异常，请重新检查")
     now = datetime.now(timezone.utc)
+    imported_record_ids: list[int] = []
     for row in checked:
         item = LaboratoryOptocouplerTestRecord(
             sample_id=sample.id, product_id=batch.product_id, unit_identifier=row["unit_identifier"],
@@ -935,6 +936,7 @@ async def commit_import_batch(
         )
         db.add(item)
         await db.flush()
+        imported_record_ids.append(item.id)
         if retest_target is not None:
             db.add(LaboratoryOptocouplerRetest(
                 original_test_record_id=retest_target.id, retest_test_record_id=item.id,
@@ -959,6 +961,8 @@ async def commit_import_batch(
     batch.committed_at = now
     await write_audit(db, actor_user_id=actor.id, action="laboratory.opto_import.commit", entity_type="laboratory_opto_import_batch", entity_id=str(batch.id), details={
         "sha256": batch.sha256, "rows_imported": batch.row_count, "sample_id": sample.id,
+        "imported_record_ids": imported_record_ids,
+        "source_rows": [row["source_row"] for row in checked],
         "template_id": batch.template_id,
         "template_code": batch.template_snapshot.get("template_code") if batch.template_snapshot else None,
         "template_version": batch.template_snapshot.get("version") if batch.template_snapshot else None,
