@@ -1,5 +1,5 @@
 from datetime import datetime
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 class MethodValidationCreate(BaseModel):
     validation_code:str=Field(min_length=3,max_length=80)
     method_document_id:int
@@ -12,6 +12,12 @@ class MethodValidationCreate(BaseModel):
     acceptance_criteria:dict=Field(min_length=1)
     protocol_reference:str=Field(min_length=3,max_length=1000)
     evidence_references:list[str]=Field(min_length=1)
+
+    @field_validator("validation_code", "method_version", "intended_use", "product_family", "test_stage", "protocol_reference", mode="before")
+    @classmethod
+    def trim_required_text(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
     @model_validator(mode="after")
     def trim_refs(self):
         self.evidence_references=[x.strip() for x in self.evidence_references if x.strip()]
