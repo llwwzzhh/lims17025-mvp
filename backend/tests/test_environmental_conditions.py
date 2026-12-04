@@ -53,3 +53,26 @@ def test_approved_environmental_limit_overlap_query_checks_effective_period():
  assert "effective_until" in sql
  assert "effective_from" in sql
  assert "environmental_condition_limits.id !=" in sql
+
+
+def test_environmental_reading_uses_half_open_limit_effective_period():
+ from datetime import datetime, timezone
+ from app.api.environmental_conditions import _is_within_effective_period
+
+ start = datetime(2026, 12, 1, tzinfo=timezone.utc)
+ end = datetime(2027, 1, 1, tzinfo=timezone.utc)
+ assert not _is_within_effective_period(start.replace(microsecond=0), start.replace(microsecond=1), end)
+ assert _is_within_effective_period(start, start, end)
+ assert _is_within_effective_period(datetime(2026, 12, 31, 23, 59, 59, tzinfo=timezone.utc), start, end)
+ assert not _is_within_effective_period(end, start, end)
+ assert _is_within_effective_period(end, start, None)
+
+
+def test_environmental_reading_effective_period_normalizes_timezone_offsets():
+ from datetime import datetime, timezone, timedelta
+ from app.api.environmental_conditions import _is_within_effective_period
+
+ start = datetime(2026, 12, 1, tzinfo=timezone.utc)
+ end = datetime(2027, 1, 1, tzinfo=timezone.utc)
+ same_as_end = datetime(2027, 1, 1, 9, tzinfo=timezone(timedelta(hours=9)))
+ assert not _is_within_effective_period(same_as_end, start, end)
