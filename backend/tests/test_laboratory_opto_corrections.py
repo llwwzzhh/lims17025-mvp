@@ -47,7 +47,9 @@ class OptocouplerDataCorrectionTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as ctx:
             check_correction_review(status="approved", requested_by=10,
                 complaint_created_by=11, assigned_to=12,
-                response_reviewed_by=13, actor_id=14)
+                response_reviewed_by=13, report_created_by=15,
+                report_technical_reviewer_id=16, report_approver_id=17,
+                actor_id=14)
         self.assertEqual(ctx.exception.status_code, 409)
 
     def test_review_decision_is_limited(self):
