@@ -2289,6 +2289,9 @@ async def deliver_replacement_reliability_report(
         replacement_recipient_name=payload.recipient_name,
         replacement_recipient_email=payload.recipient_email,
     )
+    snapshot_digest = _validate_reliability_report_snapshot(report)
+    pdf_content = _build_reliability_report_pdf(report)
+    pdf_digest = hashlib.sha256(pdf_content).hexdigest()
     delivery = LaboratoryReliabilityReportDelivery(
         report_id=report.id, channel=payload.channel, recipient_name=notice.recipient_name,
         recipient_email=payload.recipient_email or notice.recipient_email,
@@ -2297,8 +2300,15 @@ async def deliver_replacement_reliability_report(
     )
     db.add(delivery)
     await db.flush()
+    artifact = LaboratoryReliabilityReportArtifact(
+        delivery_id=delivery.id, report_id=report.id,
+        snapshot_sha256=snapshot_digest, pdf_sha256=pdf_digest,
+        pdf_content=pdf_content,
+    )
+    db.add(artifact)
+    await db.flush()
     notice.replacement_delivery_id = delivery.id
-    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.report.replacement_deliver", entity_type="laboratory_reliability_report_notice", entity_id=str(notice.id), details={"original_report_id": notice.original_report_id, "replacement_report_id": report.id, "original_delivery_id": notice.original_delivery_id, "replacement_delivery_id": delivery.id, "evidence_reference": payload.evidence_reference})
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.report.replacement_deliver", entity_type="laboratory_reliability_report_notice", entity_id=str(notice.id), details={"original_report_id": notice.original_report_id, "replacement_report_id": report.id, "original_delivery_id": notice.original_delivery_id, "replacement_delivery_id": delivery.id, "evidence_reference": payload.evidence_reference, "artifact_id": artifact.id, "snapshot_sha256": snapshot_digest, "pdf_sha256": pdf_digest})
     await db.commit()
     await db.refresh(notice)
     return {"notice": _reliability_report_notice_view(notice), "delivery": _reliability_report_delivery_view(delivery)}
