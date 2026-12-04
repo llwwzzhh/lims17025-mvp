@@ -44,6 +44,28 @@ def _current_authorizations_query(*, user_id: int, test_type: str, method_code: 
     ).with_for_update()
 
 
+
+def _authorization_expiry_query(*, cutoff: datetime):
+    """Return active-person authorizations that have expired or expire by the cutoff."""
+    return (
+        select(PersonnelAuthorization)
+        .join(User, User.id == PersonnelAuthorization.user_id)
+        .where(
+            User.is_active.is_(True),
+            PersonnelAuthorization.status == "active",
+            PersonnelAuthorization.valid_until.is_not(None),
+            PersonnelAuthorization.valid_until <= cutoff,
+            PersonnelAuthorization.valid_from <= cutoff,
+        )
+        .order_by(
+            PersonnelAuthorization.valid_until.asc(),
+            PersonnelAuthorization.user_id.asc(),
+            PersonnelAuthorization.id.asc(),
+        )
+        .limit(500)
+    )
+
+
 def _competence_review_due_query(*, at: datetime):
     """Return only the latest assessment per active person/method when review is due."""
     newer = aliased(PersonnelCompetenceAssessment)
@@ -196,6 +218,21 @@ async def list_authorizations(
     if user_id is not None:
         query = query.where(PersonnelAuthorization.user_id == user_id)
     return list((await db.scalars(query)).all())
+
+
+
+@router.get("/expiring", response_model=list[AuthorizationView])
+async def list_authorizations_expiring(
+    _: Annotated[User, Depends(require_permission("personnel.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    within_days: int = 30,
+):
+    """List active-person method authorizations already expired or expiring soon."""
+    if within_days < 0 or within_days > 365:
+        raise HTTPException(422, "within_days must be between 0 and 365")
+    cutoff = datetime.now(timezone.utc) + timedelta(days=within_days)
+    return list((await db.scalars(_authorization_expiry_query(cutoff=cutoff))).all())
+
 
 
 @router.post("/{authorization_id}/revoke", response_model=AuthorizationView)
