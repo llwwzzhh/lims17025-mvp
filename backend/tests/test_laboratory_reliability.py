@@ -22,6 +22,7 @@ from app.api.laboratory_reliability import (
     _build_reliability_report_pdf,
     _validate_reliability_report_snapshot,
     _validate_reliability_revision_link,
+    _verify_reliability_delivery_artifact,
     _validate_reliability_replacement_delivery,
     _build_reliability_revision_content,
     _apply_approved_reliability_corrections,
@@ -757,3 +758,50 @@ class ReliabilityImportDuplicateNormalizationTests(unittest.TestCase):
         _normalize_and_validate_reliability_import_rows(rows, [0.0, 24.0, 168.0], set())
         self.assertEqual([row["observation_time_hours"] for row in rows], [24.0, 168.0])
 
+
+
+
+class ReliabilityDeliveryPdfArchiveTests(unittest.TestCase):
+    def test_delivery_pdf_archive_is_bound_to_exact_report_delivery_and_hashes(self):
+        import hashlib
+
+        pdf = b"%PDF-1.7 immutable issued reliability report"
+        pdf_digest = hashlib.sha256(pdf).hexdigest()
+        report = SimpleNamespace(id=12)
+        delivery = SimpleNamespace(id=34)
+        artifact = SimpleNamespace(
+            report_id=12, delivery_id=34,
+            snapshot_sha256="a" * 64, pdf_sha256=pdf_digest,
+            pdf_content=pdf,
+        )
+        self.assertEqual(
+            _verify_reliability_delivery_artifact(
+                artifact, report, delivery, "a" * 64
+            ),
+            pdf_digest,
+        )
+        for field, value in [
+            ("report_id", 99),
+            ("delivery_id", 99),
+            ("snapshot_sha256", "b" * 64),
+            ("pdf_sha256", "c" * 64),
+        ]:
+            tampered = SimpleNamespace(**vars(artifact))
+            setattr(tampered, field, value)
+            with self.subTest(field=field):
+                with self.assertRaises(HTTPException) as context:
+                    _verify_reliability_delivery_artifact(
+                        tampered, report, delivery, "a" * 64
+                    )
+                self.assertEqual(context.exception.status_code, 409)
+
+    def test_delivery_pdf_archive_model_enforces_one_artifact_per_delivery(self):
+        from app.models.laboratory_reliability import LaboratoryReliabilityReportArtifact
+
+        constraints = LaboratoryReliabilityReportArtifact.__table__.constraints
+        unique_columns = {
+            tuple(column.name for column in constraint.columns)
+            for constraint in constraints
+            if getattr(constraint, "unique", False)
+        }
+        self.assertIn(("delivery_id",), unique_columns)
