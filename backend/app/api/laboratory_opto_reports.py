@@ -651,6 +651,7 @@ async def export_approved_report_pdf(
     ).with_for_update())
     if item is None:
         raise HTTPException(404, "Optocoupler laboratory report not found")
+    check_report_pdf_export(status=item.status)
     snapshot_digest = _verify_report_snapshot(item)
     await _assert_report_not_restricted(db, item.id)
     latest_delivery = await db.scalar(select(LaboratoryOptocouplerReportDelivery).where(
@@ -1249,6 +1250,12 @@ def calculate_corrected_verdict(*, measured_value: float, lower_limit: float | N
     if upper_limit is not None and measured_value > upper_limit:
         return "fail"
     return "pass"
+
+
+def check_report_pdf_export(*, status: str) -> None:
+    """Only an approved, current report may be exported as a fresh PDF."""
+    if status != "approved":
+        raise HTTPException(409, "Only an approved current report can be exported as a fresh PDF; use the retained delivery archive for historical copies")
 
 
 def check_replacement_delivery(*, report_status: str, supersedes_report_id: int | None,
