@@ -21,10 +21,41 @@ from app.api.laboratory_opto_imports import (
     _verified_source_content,
     _verify_import_batch_integrity,
     _required_import_authorization_types,
+    _validate_import_method_version,
 )
 
 
 class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
+
+    def test_import_requires_exact_independently_approved_method_version(self):
+        from datetime import datetime, timezone
+        from fastapi import HTTPException
+
+        method = SimpleNamespace(id=4, status="active", current_version="A")
+        approved = SimpleNamespace(
+            document_id=4, version="A", status="approved",
+            approved_by=9, approved_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        )
+        self.assertIs(_validate_import_method_version(method, approved, "A"), method)
+
+        invalid_versions = (
+            None,
+            SimpleNamespace(document_id=4, version="A", status="draft", approved_by=None, approved_at=None),
+            SimpleNamespace(document_id=4, version="A", status="approved", approved_by=None, approved_at=approved.approved_at),
+            SimpleNamespace(document_id=4, version="A", status="approved", approved_by=9, approved_at=None),
+            SimpleNamespace(document_id=5, version="A", status="approved", approved_by=9, approved_at=approved.approved_at),
+            SimpleNamespace(document_id=4, version="B", status="approved", approved_by=9, approved_at=approved.approved_at),
+        )
+        for version_record in invalid_versions:
+            with self.subTest(version_record=version_record):
+                with self.assertRaises(HTTPException) as raised:
+                    _validate_import_method_version(method, version_record, "A")
+                self.assertEqual(raised.exception.status_code, 409)
+
+        with self.assertRaises(HTTPException):
+            _validate_import_method_version(
+                SimpleNamespace(id=4, status="retired", current_version="A"), approved, "A",
+            )
 
     def test_import_requires_each_parameter_competence_scope(self):
         rows = [
