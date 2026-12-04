@@ -297,6 +297,10 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
                 "source_verdict": "pass", "measurement_time_basis": "source_export",
             }],
         )
+        approved_method_version = SimpleNamespace(
+            document_id=15, version="B", status="approved", approved_by=99,
+            approved_at=datetime.now(timezone.utc),
+        )
         record.unit_identifier = "U1"
         record.parameter_code = "CTR"
         record.measured_value = 125.0
