@@ -362,6 +362,27 @@ def _validate_restriction_notice_recording(
 
 
 
+def _locked_report_restriction_delivery_query(report_id: int):
+    """Lock the report's delivery population while a restriction is being released."""
+    return (
+        select(LaboratoryOptocouplerReportDelivery)
+        .where(LaboratoryOptocouplerReportDelivery.report_id == report_id)
+        .order_by(LaboratoryOptocouplerReportDelivery.id.asc())
+        .with_for_update()
+    )
+
+
+def _locked_report_restriction_notice_query(restriction_id: int):
+    """Lock recorded customer notices before validating restriction release."""
+    return (
+        select(EquipmentCalibrationReportRestrictionNotice)
+        .where(EquipmentCalibrationReportRestrictionNotice.restriction_id == restriction_id)
+        .order_by(EquipmentCalibrationReportRestrictionNotice.original_delivery_id.asc(),
+                  EquipmentCalibrationReportRestrictionNotice.id.asc())
+        .with_for_update()
+    )
+
+
 def _validate_restriction_release_customer_notices(
     *, original_delivery_ids: set[int], notified_delivery_ids: set[int],
 ) -> None:
@@ -1498,16 +1519,17 @@ async def release_calibration_report_restriction(
         status=item.status, created_by=item.created_by,
         approved_by=item.approved_by, actor_id=actor.id,
     )
-    original_delivery_ids = set((await db.scalars(
-        select(LaboratoryOptocouplerReportDelivery.id).where(
-            LaboratoryOptocouplerReportDelivery.report_id == item.report_id
-        )
-    )).all())
-    notified_delivery_ids = set((await db.scalars(
-        select(EquipmentCalibrationReportRestrictionNotice.original_delivery_id).where(
-            EquipmentCalibrationReportRestrictionNotice.restriction_id == item.id
-        )
-    )).all())
+    # Lock both sides of the coverage check in stable order. This prevents a
+    # concurrent delivery/notice mutation from changing the release decision
+    # between reading the required delivery set and committing the release.
+    original_deliveries = (await db.scalars(
+        _locked_report_restriction_delivery_query(item.report_id)
+    )).all()
+    recorded_notices = (await db.scalars(
+        _locked_report_restriction_notice_query(item.id)
+    )).all()
+    original_delivery_ids = {delivery.id for delivery in original_deliveries}
+    notified_delivery_ids = {notice.original_delivery_id for notice in recorded_notices}
     _validate_restriction_release_customer_notices(
         original_delivery_ids=original_delivery_ids, notified_delivery_ids=notified_delivery_ids,
     )
