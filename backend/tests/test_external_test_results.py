@@ -324,3 +324,7 @@ def test_submission_archive_verification_binds_file_to_immutable_metadata(tmp_pa
     assert not verify_external_result_submission_file(
         submission=submission, file_item=None, storage_root=root
     )
+    submission.file_sha256 = "not-a-sha256"
+    assert not verify_external_result_submission_file(
+        submission=submission, file_item=file_item, storage_root=root
+    )
