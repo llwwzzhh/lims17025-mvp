@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from fastapi import HTTPException
 from types import SimpleNamespace
 
-from app.api.laboratory_opto_reports import (build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance, _report_content_digest, _verify_report_snapshot, _verify_delivery_artifact_integrity, _locked_report_query, _locked_report_snapshot_source_query, check_legacy_snapshot_verification, check_legacy_delivery_artifact_verification, check_replacement_delivery, check_supersession_notice, check_notice_recipient, check_report_business_identity, calculate_corrected_verdict, _has_pending_scope_reassessment)
+from app.api.laboratory_opto_reports import (check_report_revision_predecessor, build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance, _report_content_digest, _verify_report_snapshot, _verify_delivery_artifact_integrity, _locked_report_query, _locked_report_snapshot_source_query, check_legacy_snapshot_verification, check_legacy_delivery_artifact_verification, check_replacement_delivery, check_supersession_notice, check_notice_recipient, check_report_business_identity, calculate_corrected_verdict, _has_pending_scope_reassessment)
 
 
 class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
@@ -73,6 +73,27 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
         ):
             with self.subTest(malformed=malformed):
                 self.assertTrue(_has_pending_scope_reassessment(malformed))
+
+    def test_revision_approval_requires_matching_predecessor_identity_and_sequential_version(self):
+        valid = dict(report_code="OPTO-001", version=2, sample_id=10, product_id=20,
+                     specification_revision="R3", predecessor_report_code="OPTO-001",
+                     predecessor_version=1, predecessor_sample_id=10,
+                     predecessor_product_id=20, predecessor_specification_revision="R3")
+        check_report_revision_predecessor(**valid)
+        invalid_cases = [
+            {"predecessor_report_code": "OTHER"},
+            {"version": 3},
+            {"predecessor_version": 0},
+            {"predecessor_sample_id": 11},
+            {"predecessor_product_id": 21},
+            {"predecessor_specification_revision": "R2"},
+            {"version": True},
+        ]
+        for change in invalid_cases:
+            with self.subTest(change=change):
+                with self.assertRaises(HTTPException) as error:
+                    check_report_revision_predecessor(**(valid | change))
+                self.assertEqual(error.exception.status_code, 409)
 
     def test_report_revision_invalidates_scope_match_for_corrected_observation(self):
         from app.api.laboratory_opto_reports import _invalidate_corrected_scope_assessment
