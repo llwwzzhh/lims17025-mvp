@@ -98,6 +98,31 @@ def check_report_snapshot_integrity(content: dict) -> str:
     return actual
 
 
+def check_correction_snapshot_observation(content: dict, record_id: int) -> tuple[int | None, dict]:
+    """Validate nested snapshot structures before traversing untrusted JSON fields."""
+    if not isinstance(content, dict):
+        raise HTTPException(409, "The report snapshot structure is invalid")
+    customer = content.get("customer")
+    if customer is not None and not isinstance(customer, dict):
+        raise HTTPException(409, "The report customer snapshot structure is invalid")
+    customer_id = customer.get("id") if isinstance(customer, dict) else None
+    observations = content.get("observations")
+    if not isinstance(observations, list):
+        raise HTTPException(409, "The report observation snapshot structure is invalid")
+    seen: set[int] = set()
+    matched = None
+    for row in observations:
+        if not isinstance(row, dict):
+            raise HTTPException(409, "The report observation snapshot contains an invalid row")
+        row_id = row.get("record_id")
+        if isinstance(row_id, bool) or not isinstance(row_id, int) or row_id <= 0 or row_id in seen:
+            raise HTTPException(409, "The report observation snapshot contains an invalid or duplicate record identifier")
+        seen.add(row_id)
+        if row_id == record_id:
+            matched = row
+    return customer_id, matched
+
+
 def check_correction_snapshot_values(*, previous_values: dict, corrected_values: dict, snapshot_row: dict) -> None:
     original = {"measured_value": snapshot_row.get("measured_value"), "verdict": snapshot_row.get("verdict")}
     if previous_values != original:
@@ -145,9 +170,7 @@ async def request_result_correction(
     if report.status != "approved":
         raise HTTPException(409, "Corrections can only be requested for a currently approved report")
     check_report_snapshot_integrity(report.content or {})
-    report_customer_id = (report.content or {}).get("customer", {}).get("id")
-    snapshot_rows = (report.content or {}).get("observations", [])
-    snapshot = next((row for row in snapshot_rows if row.get("record_id") == record.id), None)
+    report_customer_id, snapshot = check_correction_snapshot_observation(report.content or {}, record.id)
     check_correction_source_consistency(
         complaint_report_id=complaint.laboratory_report_id, complaint_sample_id=complaint.sample_id,
         complaint_customer_id=complaint.customer_id, report_id=report.id, report_sample_id=report.sample_id,
@@ -239,15 +262,14 @@ async def review_result_correction(
     if delivery_id is None:
         raise HTTPException(409, "The approved report must retain documented customer delivery during correction review")
     check_report_snapshot_integrity(report.content or {})
-    snapshot_rows = (report.content or {}).get("observations", [])
+    report_customer_id, current_snapshot = check_correction_snapshot_observation(report.content or {}, record.id)
     check_correction_source_consistency(
         complaint_report_id=complaint.laboratory_report_id, complaint_sample_id=complaint.sample_id,
         complaint_customer_id=complaint.customer_id, report_id=report.id, report_sample_id=report.sample_id,
-        report_customer_id=(report.content or {}).get("customer", {}).get("id"),
+        report_customer_id=report_customer_id,
         record_sample_id=record.sample_id,
-        record_in_snapshot=any(row.get("record_id") == record.id for row in snapshot_rows),
+        record_in_snapshot=current_snapshot is not None,
     )
-    current_snapshot = next((row for row in snapshot_rows if row.get("record_id") == record.id), None)
     if current_snapshot is None:
         raise HTTPException(409, "The original test record is no longer present in the report snapshot")
     check_correction_snapshot_values(
