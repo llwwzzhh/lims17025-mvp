@@ -49,7 +49,7 @@ class LaboratoryReliabilityObservation(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    study_id: Mapped[int] = mapped_column(ForeignKey("laboratory_reliability_studies.id"), index=True)
+    study_id: Mapped[int] = mapped_column(ForeignKey("laboratory_reliability_studies.id", ondelete="RESTRICT"), index=True)
     unit_identifier: Mapped[str] = mapped_column(String(120), index=True)
     observation_time_hours: Mapped[float] = mapped_column(Float)
     result: Mapped[str] = mapped_column(String(20), index=True)
@@ -98,7 +98,7 @@ class LaboratoryReliabilityEvent(Base):
     event_type: Mapped[str] = mapped_column(String(30), index=True)
     reason: Mapped[str | None] = mapped_column(Text)
     event_data: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
-    actor_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    actor_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
@@ -218,3 +218,19 @@ class LaboratoryReliabilityReportNotice(Base):
     acknowledgement_notes: Mapped[str | None] = mapped_column(Text)
     acknowledged_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+# Reliability lifecycle events are permanent audit evidence.
+from sqlalchemy import event
+
+
+def _block_reliability_event_mutation(mapper, connection, target):
+    raise ValueError("Laboratory reliability events are append-only and cannot be modified")
+
+
+def _block_reliability_event_delete(mapper, connection, target):
+    raise ValueError("Laboratory reliability events are append-only and cannot be deleted")
+
+
+event.listen(LaboratoryReliabilityEvent, "before_update", _block_reliability_event_mutation)
+event.listen(LaboratoryReliabilityEvent, "before_delete", _block_reliability_event_delete)
