@@ -197,6 +197,9 @@ def _invalidate_corrected_scope_assessment(content: dict[str, Any], corrected_re
     assessment["superseded_assessment"] = previous
     assessment["assessment_status"] = "reassessment_required_after_data_correction"
     observations = assessment.get("observations", [])
+    if not isinstance(observations, list) or any(not isinstance(row, dict) for row in observations):
+        assessment["assessment_integrity_error"] = "malformed_scope_assessment_observations"
+        return
     matched_corrected_observation = False
     for observation in observations:
         if isinstance(observation, dict) and observation.get("record_id") == corrected_record_id:
