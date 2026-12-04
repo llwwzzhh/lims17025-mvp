@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
-from app.models.core import Equipment, EquipmentCalibration, EquipmentCalibrationImpactAssessment, EquipmentCalibrationImpactNonconformity, EquipmentCalibrationImpactReportAction, EquipmentCalibrationReportRestriction, EquipmentCalibrationReportRestrictionNotice, EquipmentCheck, EquipmentMaintenance, Sample
+from app.models.core import Equipment, EquipmentUsageRecord, EquipmentCalibration, EquipmentCalibrationImpactAssessment, EquipmentCalibrationImpactNonconformity, EquipmentCalibrationImpactReportAction, EquipmentCalibrationReportRestriction, EquipmentCalibrationReportRestrictionNotice, EquipmentCheck, EquipmentMaintenance, Sample
 from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerRetest, LaboratoryOptocouplerImportBatch, EquipmentCalibrationRetestWorkItem
 from app.models.identity import User
 from app.models.quality import Nonconformity
@@ -527,6 +527,23 @@ def _validate_equipment_return_to_service(
         raise HTTPException(409, "The latest intermediate check must pass before return to service")
     if actor_id in {calibration_recorder_id, check_performer_id, maintenance_performer_id}:
         raise HTTPException(403, "Return-to-service approval must be independent of calibration, check and maintenance performers")
+
+
+@router.get("/{equipment_id}/usage")
+async def list_equipment_usage(
+    equipment_id: int,
+    _: Annotated[User, Depends(require_permission("equipment.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    if await db.get(Equipment, equipment_id) is None:
+        raise HTTPException(404, "Equipment not found")
+    rows = await db.scalars(
+        select(EquipmentUsageRecord)
+        .where(EquipmentUsageRecord.equipment_id == equipment_id)
+        .order_by(EquipmentUsageRecord.started_at.desc(), EquipmentUsageRecord.id.desc())
+        .limit(500)
+    )
+    return list(rows.all())
 
 
 @router.post("/{equipment_id}/calibrations", status_code=201)
