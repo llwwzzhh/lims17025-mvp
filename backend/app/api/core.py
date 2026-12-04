@@ -12,6 +12,8 @@ from app.core.security import current_user, require_permission
 from app.db import get_db
 from app.models.core import Contract, ControlledDocument, Customer, DocumentVersion, Equipment, Sample, SampleEvent, SampleReceiptInspection, SampleCustodyTransfer, SampleAliquot, SampleRetentionPlan, SampleDisposition, TestTask, TestTemplate
 from app.models.laboratory_reliability import LaboratoryReliabilityStudy
+from app.models.optocoupler import LaboratoryOptocouplerTestRecord
+from app.models.external_test_results import ExternalTestResultSubmission, ExternalTestResultReview
 from app.models.identity import User
 from app.models.environmental_conditions import EnvironmentalConditionLimit, EnvironmentalConditionReading
 from app.models.laboratory_external_providers import LaboratoryExternalProvider, LaboratoryExternalProviderEvaluation
@@ -20,7 +22,7 @@ from app.schemas_core import (
     ContractCreate, ContractReview, ContractView, CustomerCreate, CustomerView,
     DocumentCreate, DocumentVersionCreate, DocumentVersionView, DocumentView,
     EquipmentCreate, EquipmentStatusUpdate, EquipmentView, SampleCreate,
-    SampleEventCreate, SampleEventView, SampleReceiptInspectionCreate, SampleReceiptInspectionView, SampleCustodyTransferCreate, SampleCustodyTransferDecision, SampleCustodyTransferView, SampleCustodianView, SampleAliquotCreate, SampleAliquotView, SamplePreparationMethodView, SampleRetentionPlanCreate, SampleRetentionPlanView, SampleRetentionReleaseRequest, SampleRetentionReleaseApproval, SampleRetentionReleaseRejection, SampleDispositionCreate, SampleDispositionComplete, SampleDispositionReject, SampleDispositionView, SampleView, TaskCreate, TaskView,
+    SampleEventCreate, SampleEventView, SampleReceiptInspectionCreate, SampleReceiptInspectionView, SampleCustodyTransferCreate, SampleCustodyTransferDecision, SampleCustodyTransferView, SampleCustodianView, SampleAliquotCreate, SampleAliquotView, SamplePreparationMethodView, SampleRetentionPlanCreate, SampleRetentionPlanView, SampleRetentionReleaseRequest, SampleRetentionReleaseApproval, SampleRetentionReleaseRejection, SampleDispositionCreate, SampleDispositionComplete, SampleDispositionReject, SampleDispositionView, SampleView, TaskCreate, TaskComplete, TaskView,
     TemplateCreate, TemplateView,
 )
 
@@ -108,6 +110,16 @@ def _validate_external_provider_for_task(provider_status: str | None, latest_res
 def _validate_task_assignee(assigned_to: int | None, actor_id: int) -> None:
     if assigned_to is not None and assigned_to != actor_id:
         raise HTTPException(403, "Only the assigned task executor can start this task")
+
+
+def _validate_task_completion_requirements(*, external_provider_id: int | None, internal_result_count: int, external_review_decision: str | None) -> None:
+    """Require auditable result evidence before a task can leave the in-progress state."""
+    if external_provider_id is not None:
+        if external_review_decision != "accepted":
+            raise HTTPException(409, "The latest outsourced report must receive an independent accepted review before task completion")
+        return
+    if internal_result_count < 1:
+        raise HTTPException(409, "At least one task-linked laboratory result is required before internal task completion")
 
 
 def _validate_equipment_available_for_testing(*, status: str, calibration_due_at: datetime | None, maintenance_due_at: datetime | None, now: datetime) -> None:
@@ -1623,6 +1635,74 @@ async def start_task(task_id: int, actor: Annotated[User, Depends(require_permis
     item.status = "in_progress"
     item.started_at = datetime.now(timezone.utc)
     await write_audit(db, actor_user_id=actor.id, action="task.start", entity_type="test_task", entity_id=str(item.id))
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+
+@router.post("/tasks/{task_id}/complete", response_model=TaskView)
+async def complete_task(
+    task_id: int,
+    payload: TaskComplete,
+    actor: Annotated[User, Depends(require_permission("tasks.execute"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    item = await db.scalar(select(TestTask).where(TestTask.id == task_id).with_for_update())
+    if item is None:
+        raise HTTPException(404, "Task not found")
+    if item.status != "in_progress" or item.started_at is None:
+        raise HTTPException(409, "Only an in-progress task with a recorded start time can be completed")
+    _validate_task_assignee(item.assigned_to, actor.id)
+    sample = await db.scalar(_locked_sample_query(item.sample_id))
+    if sample is None or sample.receipt_status != "accepted" or sample.status not in {"accepted_for_testing", "in_testing"}:
+        raise HTTPException(409, "Sample must remain accepted and in laboratory custody when the task is completed")
+    now = datetime.now(timezone.utc)
+    evidence_ids: list[int] = []
+    if item.external_provider_id is not None:
+        submission = await db.scalar(select(ExternalTestResultSubmission).where(
+            ExternalTestResultSubmission.task_id == item.id,
+            ExternalTestResultSubmission.provider_id == item.external_provider_id,
+        ).order_by(ExternalTestResultSubmission.received_at.desc(), ExternalTestResultSubmission.id.desc()).limit(1).with_for_update())
+        review = await db.scalar(select(ExternalTestResultReview).where(
+            ExternalTestResultReview.submission_id == submission.id,
+        ).with_for_update()) if submission is not None else None
+        _validate_task_completion_requirements(
+            external_provider_id=item.external_provider_id,
+            internal_result_count=0,
+            external_review_decision=review.decision if review is not None else None,
+        )
+        evidence_ids = [submission.id]
+    else:
+        records = list((await db.scalars(select(LaboratoryOptocouplerTestRecord).where(
+            LaboratoryOptocouplerTestRecord.task_id == item.id,
+        ).order_by(LaboratoryOptocouplerTestRecord.measured_at, LaboratoryOptocouplerTestRecord.id).with_for_update())).all())
+        _validate_task_completion_requirements(
+            external_provider_id=None, internal_result_count=len(records),
+            external_review_decision=None,
+        )
+        started_at = item.started_at.replace(tzinfo=timezone.utc) if item.started_at.tzinfo is None else item.started_at.astimezone(timezone.utc)
+        for record in records:
+            measured_at = record.measured_at
+            measured_at = measured_at.replace(tzinfo=timezone.utc) if measured_at.tzinfo is None else measured_at.astimezone(timezone.utc)
+            if record.sample_id != item.sample_id or record.equipment_id != item.equipment_id:
+                raise HTTPException(409, "A task-linked result no longer matches the task sample or equipment")
+            if measured_at < started_at or measured_at > now:
+                raise HTTPException(409, "A task-linked result timestamp falls outside the task execution window")
+        evidence_ids = [record.id for record in records]
+    item.status = "completed"
+    item.completed_at = now
+    item.completion_evidence = payload.completion_evidence
+    await write_audit(
+        db, actor_user_id=actor.id, action="task.complete",
+        entity_type="test_task", entity_id=str(item.id),
+        details={
+            "task_code": item.task_code, "sample_id": item.sample_id,
+            "external_provider_id": item.external_provider_id,
+            "evidence_type": "external_report_submission" if item.external_provider_id is not None else "laboratory_test_records",
+            "evidence_ids": evidence_ids, "completion_evidence": item.completion_evidence,
+        },
+    )
     await db.commit()
     await db.refresh(item)
     return item
