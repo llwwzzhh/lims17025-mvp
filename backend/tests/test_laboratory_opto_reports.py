@@ -675,6 +675,30 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
 
 
 
+
+    def test_report_and_delivery_chains_reject_self_references(self):
+        from sqlalchemy import CheckConstraint
+        from app.models.optocoupler import (
+            LaboratoryOptocouplerReport,
+            LaboratoryOptocouplerReportDelivery,
+        )
+        expected = (
+            (LaboratoryOptocouplerReport, "ck_lab_opto_report_not_own_predecessor",
+             "supersedes_report_id IS NULL OR supersedes_report_id != id"),
+            (LaboratoryOptocouplerReportDelivery, "ck_lab_opto_delivery_not_own_replacement",
+             "replaces_delivery_id IS NULL OR replaces_delivery_id != id"),
+        )
+        for model, name, expression in expected:
+            with self.subTest(model=model.__name__):
+                checks = [
+                    constraint for constraint in model.__table__.constraints
+                    if isinstance(constraint, CheckConstraint)
+                ]
+                self.assertTrue(any(
+                    constraint.name == name and str(constraint.sqltext) == expression
+                    for constraint in checks
+                ))
+
     def test_report_revision_predecessor_must_share_report_code_in_database(self):
         from sqlalchemy import ForeignKeyConstraint, UniqueConstraint
         from app.models.optocoupler import LaboratoryOptocouplerReport
