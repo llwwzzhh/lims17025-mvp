@@ -153,6 +153,10 @@ class LaboratoryOptocouplerReport(Base):
     __table_args__ = (
         UniqueConstraint("report_code", "version", name="uq_laboratory_opto_report_code_version"),
         UniqueConstraint("id", "report_code", name="uq_lab_opto_report_id_code"),
+        CheckConstraint(
+            "supersedes_report_id IS NULL OR supersedes_report_id != id",
+            name="ck_lab_opto_report_not_own_predecessor",
+        ),
         ForeignKeyConstraint(
             ["supersedes_report_id", "report_code"],
             ["laboratory_optocoupler_reports.id", "laboratory_optocoupler_reports.report_code"],
@@ -182,7 +186,13 @@ class LaboratoryOptocouplerReport(Base):
 class LaboratoryOptocouplerReportDelivery(Base):
     """Immutable evidence that an approved customer report was issued."""
     __tablename__ = "laboratory_optocoupler_report_deliveries"
-    __table_args__ = (UniqueConstraint("id", "report_id", name="uq_lab_opto_delivery_id_report"),)
+    __table_args__ = (
+        UniqueConstraint("id", "report_id", name="uq_lab_opto_delivery_id_report"),
+        CheckConstraint(
+            "replaces_delivery_id IS NULL OR replaces_delivery_id != id",
+            name="ck_lab_opto_delivery_not_own_replacement",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     report_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_reports.id", ondelete="RESTRICT"))
