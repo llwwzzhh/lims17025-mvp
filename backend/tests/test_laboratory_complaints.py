@@ -6,7 +6,7 @@ from app.api.laboratory_complaints import (
     ComplaintCreate, ComplaintInvestigation, ComplaintResponseReview,
     _check_investigation_assignment, _check_response_review, _check_linked_nonconformities_closed, _check_nonconformity_sample_consistency,
     _check_response_dispatch, _check_complaint_closure, _check_superseded_report_closure, _check_complaint_reopen, ComplaintReopen,
-    _check_optocoupler_report_customer, _check_recalled_report_closure, _closed_cycle_snapshot,
+    _check_optocoupler_report_customer, _check_recalled_report_closure, _closed_cycle_snapshot,\n    _complaint_nonconformity_link_event_notes,
 )
 
 
@@ -165,6 +165,21 @@ class IndependentLaboratoryComplaintTests(unittest.TestCase):
             _check_linked_nonconformities_closed(["closed", "action_pending"])
         self.assertEqual(ctx.exception.status_code, 409)
         _check_linked_nonconformities_closed(["closed", "closed"])
+
+    def test_nonconformity_link_event_snapshot_preserves_traceability_fields(self):
+        import json
+
+        notes = _complaint_nonconformity_link_event_notes(
+            link_id=31,
+            nonconformity_id=12,
+            nc_code="NC-2026-0012",
+            linkage_reason="CTR test result deviation requires joint investigation",
+        )
+        event = json.loads(notes)
+        self.assertEqual(event["link_id"], 31)
+        self.assertEqual(event["nonconformity_id"], 12)
+        self.assertEqual(event["nc_code"], "NC-2026-0012")
+        self.assertEqual(event["linkage_reason"], "CTR test result deviation requires joint investigation")
 
     def test_linked_nonconformity_must_match_complaint_sample(self):
         with self.assertRaises(HTTPException) as ctx:
