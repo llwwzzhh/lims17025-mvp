@@ -119,7 +119,7 @@ def test_authorization_expiry_query_lists_only_active_personnel_and_orders_by_ex
     from sqlalchemy.dialects import postgresql
     from app.api.personnel import _authorization_expiry_query
 
-    statement = _authorization_expiry_query(cutoff=datetime.now(timezone.utc))
+    statement = _authorization_expiry_query(now=datetime.now(timezone.utc), cutoff=datetime.now(timezone.utc) + timedelta(days=30))
     compiled = str(statement.compile(dialect=postgresql.dialect())).lower()
     assert "join users" in compiled
     assert "users.is_active is true" in compiled
