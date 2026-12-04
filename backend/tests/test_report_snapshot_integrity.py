@@ -15,6 +15,7 @@ from app.api.quality import (
     _latest_technical_review_query,
     _require_report_source_snapshot,
     _verify_report_source_snapshot,
+    _check_data_correction_review,
 )
 from app.models.core import DocumentVersion, Sample
 
@@ -84,6 +85,15 @@ class GenericReportSnapshotTests(unittest.TestCase):
         self.assertEqual(snapshot["data_corrections"][0]["corrected_by"], 6)
         self.assertEqual(snapshot["data_corrections"][0]["previous_values_sha256"], "c" * 64)
         self.assertEqual(snapshot["data_corrections"][0]["corrected_values_sha256"], "d" * 64)
+
+    def test_data_correction_requires_independent_single_review(self):
+        _check_data_correction_review(status_value="pending", corrected_by=10, actor_id=11)
+        with self.assertRaises(HTTPException) as ctx:
+            _check_data_correction_review(status_value="pending", corrected_by=10, actor_id=10)
+        self.assertEqual(ctx.exception.status_code, 403)
+        with self.assertRaises(HTTPException) as ctx:
+            _check_data_correction_review(status_value="approved", corrected_by=10, actor_id=11)
+        self.assertEqual(ctx.exception.status_code, 409)
 
     def test_snapshot_digest_detects_tampering(self):
         snapshot = {"task": {"id": 1}, "raw_data": [{"id": 2, "values": {"VF": 1.2}}]}
