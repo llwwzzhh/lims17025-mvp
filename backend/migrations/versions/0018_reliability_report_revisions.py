@@ -19,6 +19,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_constraint("fk_ic_reliability_reports_supersedes_report_id", "ic_reliability_reports", type_="foreignkey")
+    # Older installations may have schema drift and lack this optional self-FK.
+    op.execute("ALTER TABLE ic_reliability_reports DROP CONSTRAINT IF EXISTS fk_ic_reliability_reports_supersedes_report_id")
     op.drop_column("ic_reliability_reports", "supersedes_report_id")
     op.drop_column("ic_reliability_reports", "revision_reason")
