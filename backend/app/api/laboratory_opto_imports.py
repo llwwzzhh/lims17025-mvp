@@ -269,6 +269,25 @@ def _normalize_source_verdict(value: Any) -> str | None:
     raise ValueError("测试系统判定列仅支持 PASS/FAIL、OK/NG、合格/不合格")
 
 
+def _validate_retest_time_order(retest_time_value: str | None, original_time: datetime | None) -> None:
+    """Ensure a source-system retest timestamp never predates its linked original failure."""
+    if not retest_time_value:
+        return
+    if original_time is None:
+        raise HTTPException(409, "首次失败记录缺少可核验的测量时间，无法确认复测时间顺序")
+    try:
+        retest_time = datetime.fromisoformat(retest_time_value)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(409, "复测测量时间格式无效，请重新预览源文件") from exc
+    if retest_time.tzinfo is None or retest_time.utcoffset() is None:
+        raise HTTPException(409, "复测测量时间必须包含时区偏移")
+    normalized_original = original_time
+    if normalized_original.tzinfo is None or normalized_original.utcoffset() is None:
+        normalized_original = normalized_original.replace(tzinfo=timezone.utc)
+    if retest_time.astimezone(timezone.utc) < normalized_original.astimezone(timezone.utc):
+        raise HTTPException(409, "复测测试时间不能早于首次失败记录时间")
+
+
 def _parse_source_timestamp(value: Any) -> str | None:
     if value in (None, ""):
         return None
@@ -701,13 +720,7 @@ async def preview_test_system_export(
             raise HTTPException(422, "复测原因至少填写 10 个字符")
         if len(rows) != 1 or (rows[0].get("unit_identifier"), rows[0].get("parameter_code")) != (retest_target.unit_identifier, retest_target.parameter_code):
             raise HTTPException(422, "复测导入文件必须且只能包含与首次失败记录相同单颗编号、检测参数的一条结果")
-        if rows[0].get("measured_at"):
-            retest_time = datetime.fromisoformat(rows[0]["measured_at"])
-            original_time = retest_target.measured_at
-            if original_time.tzinfo is None:
-                original_time = original_time.replace(tzinfo=timezone.utc)
-            if retest_time < original_time:
-                raise HTTPException(422, "复测测试时间不能早于首次失败记录时间")
+        _validate_retest_time_order(rows[0].get("measured_at"), retest_target.measured_at)
     elif retest_reason and retest_reason.strip():
         raise HTTPException(422, "填写复测原因时必须同时指定首次失败记录")
     prior = await db.scalar(select(LaboratoryOptocouplerImportBatch.id).where(
@@ -841,6 +854,7 @@ async def commit_import_batch(
             raise HTTPException(409, "复测批次缺少有效复测原因")
         if len(batch.parsed_rows) != 1 or (batch.parsed_rows[0].get("unit_identifier"), batch.parsed_rows[0].get("parameter_code")) != (retest_target.unit_identifier, retest_target.parameter_code):
             raise HTTPException(409, "复测批次内容与首次失败记录不匹配")
+        _validate_retest_time_order(batch.parsed_rows[0].get("measured_at"), retest_target.measured_at)
         retest_target_key = (retest_target.unit_identifier, retest_target.parameter_code)
     existing_result = await db.execute(select(
         LaboratoryOptocouplerTestRecord.unit_identifier,
