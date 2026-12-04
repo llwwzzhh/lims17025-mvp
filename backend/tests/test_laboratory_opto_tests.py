@@ -5,6 +5,7 @@ from app.api.laboratory_opto_tests import (
     LaboratoryOptocouplerTestCreate, _classify_opto_failure, _authorization_test_type, _required_authorization_test_types,
     _validate_specimen_quantity, _normalize_trend_window, _repeated_failure_query, _validate_active_method_version,
     _locked_opto_equipment_query, _locked_opto_method_query, _locked_opto_specification_query,
+    _retest_record_flags,
 )
 
 
@@ -91,6 +92,22 @@ class IndependentLaboratoryOptocouplerTests(unittest.TestCase):
         self.assertEqual(_classify_opto_failure("PACKAGE_DIMENSION"), "mechanical")
         self.assertEqual(_classify_opto_failure("VISUAL_APPEARANCE"), "visual")
         self.assertEqual(_classify_opto_failure("CUSTOM_PARAMETER"), "other")
+
+    def test_retest_history_distinguishes_failed_retest_from_original_failure(self):
+        from types import SimpleNamespace
+
+        original, is_retest = _retest_record_flags(10, "fail", [])
+        self.assertTrue(original)
+        self.assertFalse(is_retest)
+
+        links = [SimpleNamespace(original_test_record_id=10, retest_test_record_id=11)]
+        original, is_retest = _retest_record_flags(11, "fail", links)
+        self.assertFalse(original)
+        self.assertTrue(is_retest)
+
+        original, is_retest = _retest_record_flags(12, "pass", [])
+        self.assertFalse(original)
+        self.assertFalse(is_retest)
 
     def test_repeated_failure_query_applies_filters_before_aggregation(self):
         query = _repeated_failure_query(
