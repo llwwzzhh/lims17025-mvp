@@ -77,3 +77,46 @@ class SampleCustodyTransferSchemaTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+def test_custody_transfer_allows_only_one_complete_recipient_decision():
+    from datetime import datetime, timezone
+    from sqlalchemy.orm.attributes import set_committed_value
+    from app.models.core import SampleCustodyTransfer, _guard_sample_custody_transfer_update
+
+    item = SampleCustodyTransfer(
+        id=1, sample_id=7, from_location="Cabinet A", to_location="Test Lab",
+        sender_user_id=11, recipient_user_id=12, status="pending",
+        dispatch_condition="ESD sealed",
+    )
+    set_committed_value(item, "status", "pending")
+    item.status = "accepted"
+    item.received_condition = "Seal intact"
+    item.confirmed_at = datetime.now(timezone.utc)
+    _guard_sample_custody_transfer_update(None, None, item)
+
+
+def test_custody_transfer_rejects_route_edits_and_second_decisions():
+    from datetime import datetime, timezone
+    from sqlalchemy.orm.attributes import set_committed_value
+    from app.models.core import SampleCustodyTransfer, _guard_sample_custody_transfer_update
+
+    item = SampleCustodyTransfer(
+        id=1, sample_id=7, from_location="Cabinet A", to_location="Test Lab",
+        sender_user_id=11, recipient_user_id=12, status="pending",
+        dispatch_condition="ESD sealed",
+    )
+    set_committed_value(item, "status", "pending")
+    set_committed_value(item, "to_location", "Test Lab")
+    item.status = "accepted"
+    item.to_location = "Unapproved storage"
+    item.received_condition = "Seal intact"
+    item.confirmed_at = datetime.now(timezone.utc)
+    with unittest.TestCase().assertRaisesRegex(ValueError, "route are immutable"):
+        _guard_sample_custody_transfer_update(None, None, item)
+
+    set_committed_value(item, "status", "accepted")
+    item.status = "rejected"
+    with unittest.TestCase().assertRaisesRegex(ValueError, "pending-to-accepted/rejected"):
+        _guard_sample_custody_transfer_update(None, None, item)
