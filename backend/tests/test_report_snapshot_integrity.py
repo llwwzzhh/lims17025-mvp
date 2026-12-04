@@ -60,7 +60,8 @@ class GenericReportSnapshotTests(unittest.TestCase):
         )
         correction = SimpleNamespace(
             id=13, raw_data_id=11, previous_values={"VF": 1.1},
-            corrected_values={"VF": 1.2}, reason="Verified transcription correction",
+            corrected_values={"VF": 1.2}, previous_values_sha256="c" * 64,
+            corrected_values_sha256="d" * 64, reason="Verified transcription correction",
             corrected_by=6, corrected_at=now,
         )
         review = SimpleNamespace(
@@ -81,6 +82,8 @@ class GenericReportSnapshotTests(unittest.TestCase):
         self.assertEqual(snapshot["raw_data"][0]["values_sha256"], "b" * 64)
         self.assertEqual(snapshot["technical_reviews"][0]["decision"], "accepted")
         self.assertEqual(snapshot["data_corrections"][0]["corrected_by"], 6)
+        self.assertEqual(snapshot["data_corrections"][0]["previous_values_sha256"], "c" * 64)
+        self.assertEqual(snapshot["data_corrections"][0]["corrected_values_sha256"], "d" * 64)
 
     def test_snapshot_digest_detects_tampering(self):
         snapshot = {"task": {"id": 1}, "raw_data": [{"id": 2, "values": {"VF": 1.2}}]}
