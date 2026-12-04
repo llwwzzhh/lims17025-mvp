@@ -63,7 +63,8 @@ class GenericReportSnapshotTests(unittest.TestCase):
             id=13, raw_data_id=11, previous_values={"VF": 1.1},
             corrected_values={"VF": 1.2}, previous_values_sha256="c" * 64,
             corrected_values_sha256="d" * 64, reason="Verified transcription correction",
-            corrected_by=6, corrected_at=now,
+            corrected_by=6, corrected_at=now, status="approved", reviewed_by=7,
+            reviewed_at=now, review_notes="Independently verified",
         )
         review = SimpleNamespace(
             id=12, stage="technical", decision="accepted", comments="checked",
