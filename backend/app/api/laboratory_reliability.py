@@ -1492,6 +1492,33 @@ def _verify_reliability_delivery_artifact(
     return actual_pdf_digest
 
 
+def _validate_reliability_notice_linkage(
+    notice: LaboratoryReliabilityReportNotice,
+    original: LaboratoryReliabilityReport,
+    replacement: LaboratoryReliabilityReport,
+    original_delivery: LaboratoryReliabilityReportDelivery,
+) -> None:
+    """Fail closed if notice, predecessor, replacement or customer delivery drift apart."""
+    if (
+        notice.original_report_id != original.id
+        or notice.replacement_report_id != replacement.id
+        or notice.original_delivery_id != original_delivery.id
+        or original_delivery.report_id != original.id
+        or original.status != "superseded"
+        or replacement.status != "approved"
+    ):
+        raise HTTPException(409, "客户替代通知与原报告、原交付或替代报告关联不一致")
+    _validate_reliability_revision_link(replacement, original)
+    _validate_reliability_replacement_delivery(
+        original_channel=original_delivery.channel,
+        original_recipient_name=original_delivery.recipient_name,
+        original_recipient_email=original_delivery.recipient_email,
+        replacement_channel=notice.channel,
+        replacement_recipient_name=notice.recipient_name,
+        replacement_recipient_email=notice.recipient_email,
+    )
+
+
 def _validate_reliability_replacement_delivery(
     *,
     original_channel: str,
@@ -2245,8 +2272,12 @@ async def record_reliability_report_supersession_notice(
     replacement = await db.scalar(select(LaboratoryReliabilityReport).where(
         LaboratoryReliabilityReport.id == notice.replacement_report_id
     ).with_for_update())
-    if original is None or replacement is None or original.status != "superseded" or replacement.status != "approved":
-        raise HTTPException(409, "原报告或替代报告状态不符合通知条件")
+    original_delivery = await db.scalar(select(LaboratoryReliabilityReportDelivery).where(
+        LaboratoryReliabilityReportDelivery.id == notice.original_delivery_id
+    ).with_for_update())
+    if original is None or replacement is None or original_delivery is None:
+        raise HTTPException(409, "客户替代通知缺少原报告、替代报告或原始交付记录")
+    _validate_reliability_notice_linkage(notice, original, replacement, original_delivery)
     notice.status = "notified"
     notice.notified_at = datetime.now(timezone.utc)
     notice.notification_evidence_reference = payload.evidence_reference
@@ -2281,6 +2312,15 @@ async def deliver_replacement_reliability_report(
     ).with_for_update())
     if report is None or report.status != "approved":
         raise HTTPException(409, "替代报告必须处于已批准状态")
+    original = await db.scalar(select(LaboratoryReliabilityReport).where(
+        LaboratoryReliabilityReport.id == notice.original_report_id
+    ).with_for_update())
+    original_delivery = await db.scalar(select(LaboratoryReliabilityReportDelivery).where(
+        LaboratoryReliabilityReportDelivery.id == notice.original_delivery_id
+    ).with_for_update())
+    if original is None or original_delivery is None:
+        raise HTTPException(409, "客户替代通知缺少原报告或原始交付记录")
+    _validate_reliability_notice_linkage(notice, original, report, original_delivery)
     _validate_reliability_replacement_delivery(
         original_channel=notice.channel,
         original_recipient_name=notice.recipient_name,
@@ -2328,6 +2368,18 @@ async def record_reliability_report_notice_acknowledgement(
         raise HTTPException(404, "客户报告替代通知不存在")
     if notice.status != "notified":
         raise HTTPException(409, "只有已登记通知的记录可以登记客户确认")
+    original = await db.scalar(select(LaboratoryReliabilityReport).where(
+        LaboratoryReliabilityReport.id == notice.original_report_id
+    ).with_for_update())
+    replacement = await db.scalar(select(LaboratoryReliabilityReport).where(
+        LaboratoryReliabilityReport.id == notice.replacement_report_id
+    ).with_for_update())
+    original_delivery = await db.scalar(select(LaboratoryReliabilityReportDelivery).where(
+        LaboratoryReliabilityReportDelivery.id == notice.original_delivery_id
+    ).with_for_update())
+    if original is None or replacement is None or original_delivery is None:
+        raise HTTPException(409, "客户替代通知关联记录不完整，不能登记客户确认")
+    _validate_reliability_notice_linkage(notice, original, replacement, original_delivery)
     notice.status = "acknowledged"
     notice.acknowledged_at = datetime.now(timezone.utc)
     notice.acknowledgement_reference = payload.acknowledgement_reference
