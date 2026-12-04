@@ -95,6 +95,31 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
                     check_report_revision_predecessor(**(valid | change))
                 self.assertEqual(error.exception.status_code, 409)
 
+    def test_revision_snapshot_must_bind_exact_predecessor_id_and_digest(self):
+        from app.api.laboratory_opto_reports import check_report_revision_snapshot_lineage
+
+        content = {
+            "predecessor_snapshot_report_id": 41,
+            "predecessor_snapshot_sha256": "a" * 64,
+        }
+        check_report_revision_snapshot_lineage(
+            content=content, predecessor_report_id=41,
+            predecessor_snapshot_sha256="a" * 64,
+        )
+        invalid_cases = [
+            (content | {"predecessor_snapshot_report_id": 42}, 41, "a" * 64),
+            (content | {"predecessor_snapshot_sha256": "b" * 64}, 41, "a" * 64),
+            ({"predecessor_snapshot_report_id": 41}, 41, "a" * 64),
+        ]
+        for snapshot, predecessor_id, digest in invalid_cases:
+            with self.subTest(snapshot=snapshot):
+                with self.assertRaises(HTTPException) as error:
+                    check_report_revision_snapshot_lineage(
+                        content=snapshot, predecessor_report_id=predecessor_id,
+                        predecessor_snapshot_sha256=digest,
+                    )
+                self.assertEqual(error.exception.status_code, 409)
+
     def test_report_revision_invalidates_scope_match_for_corrected_observation(self):
         from app.api.laboratory_opto_reports import _invalidate_corrected_scope_assessment
 
