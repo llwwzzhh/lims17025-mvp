@@ -5,6 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import write_audit
@@ -94,14 +95,18 @@ async def create_impartiality_risk(
     if not payload.risk_code.strip() or not payload.category.strip() or not payload.activity_scope.strip() or not payload.risk_source.strip() or not payload.risk_description.strip() or not payload.existing_controls.strip():
         raise HTTPException(422, "Required text fields cannot be blank")
     if payload.owner_user_id is not None:
-        owner = await db.get(User, payload.owner_user_id)
+        owner = await db.get(User, payload.owner_user_id, with_for_update=True)
         if owner is None or not owner.is_active:
             raise HTTPException(422, "Risk owner must be an active laboratory user")
     if await db.scalar(select(LaboratoryImpartialityRisk.id).where(LaboratoryImpartialityRisk.risk_code == payload.risk_code)):
         raise HTTPException(409, "Risk code already exists")
     item = LaboratoryImpartialityRisk(**payload.model_dump(), created_by=actor.id)
     db.add(item)
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(409, "Risk code already exists") from exc
     await write_audit(db, actor_user_id=actor.id, action="laboratory.impartiality_risk.create", entity_type="laboratory_impartiality_risk", entity_id=str(item.id), details={"risk_code": item.risk_code, "category": item.category})
     await db.commit()
     await db.refresh(item)
