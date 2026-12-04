@@ -72,11 +72,29 @@ class ExternalProviderControlTests(unittest.TestCase):
         self.assertEqual(payload.next_review_date, date(2027, 1, 1))
 
     def test_provider_evaluation_date_and_status_rules(self):
+        fixed_now = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
         _validate_provider_evaluation(
             status="pending", result="acceptable",
             next_review_date=date(2027, 1, 1),
             evaluation_date=datetime(2026, 12, 3, tzinfo=timezone.utc),
+            now=fixed_now,
         )
+        with self.assertRaises(HTTPException) as future:
+            _validate_provider_evaluation(
+                status="pending", result="acceptable",
+                next_review_date=date(2027, 1, 1),
+                evaluation_date=datetime(2026, 12, 5, tzinfo=timezone.utc),
+                now=fixed_now,
+            )
+        self.assertEqual(future.exception.status_code, 422)
+        with self.assertRaises(HTTPException) as naive:
+            _validate_provider_evaluation(
+                status="pending", result="acceptable",
+                next_review_date=date(2027, 1, 1),
+                evaluation_date=datetime(2026, 12, 3),
+                now=fixed_now,
+            )
+        self.assertEqual(naive.exception.status_code, 422)
         with self.assertRaises(HTTPException):
             _validate_provider_evaluation(
                 status="pending", result="acceptable",
