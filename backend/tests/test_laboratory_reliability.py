@@ -24,6 +24,7 @@ from app.api.laboratory_reliability import (
     _validate_reliability_revision_link,
     _verify_reliability_delivery_artifact,
     _validate_reliability_replacement_delivery,
+    _validate_reliability_notice_linkage,
     _build_reliability_revision_content,
     _apply_approved_reliability_corrections,
     ReliabilityObservationCorrectionCreate,
@@ -820,3 +821,44 @@ class ReliabilityDeliveryPdfArchiveTests(unittest.TestCase):
         }
         self.assertIn(("original_delivery_id",), unique_columns)
         self.assertIn(("replacement_delivery_id",), unique_columns)
+
+    def test_notice_linkage_rejects_crossed_report_delivery_and_recipient(self):
+        original = SimpleNamespace(
+            id=1, status="superseded", report_code="R-001", study_id=5,
+            version=1, snapshot_sha256="a" * 64,
+        )
+        replacement = SimpleNamespace(
+            id=2, status="approved", report_code="R-001", study_id=5,
+            version=2, supersedes_report_id=1,
+            content={"revision": {
+                "report_id": 1, "report_code": "R-001", "version": 1,
+                "previous_snapshot_sha256": "a" * 64,
+            }},
+        )
+        original_delivery = SimpleNamespace(
+            id=3, report_id=1, channel="email",
+            recipient_name="Customer A", recipient_email="a@example.com",
+        )
+        notice = SimpleNamespace(
+            original_report_id=1, replacement_report_id=2,
+            original_delivery_id=3, channel="email",
+            recipient_name="Customer A", recipient_email="a@example.com",
+        )
+        _validate_reliability_notice_linkage(
+            notice, original, replacement, original_delivery
+        )
+        for field, value in [
+            ("original_delivery_id", 99),
+            ("replacement_report_id", 99),
+            ("recipient_email", "other@example.com"),
+            ("recipient_name", "Customer B"),
+        ]:
+            tampered = SimpleNamespace(**vars(notice))
+            setattr(tampered, field, value)
+            with self.subTest(field=field):
+                with self.assertRaises(HTTPException) as context:
+                    _validate_reliability_notice_linkage(
+                        tampered, original, replacement, original_delivery
+                    )
+                self.assertEqual(context.exception.status_code, 409)
+
