@@ -36,6 +36,11 @@ class DataCorrectionCreate(BaseModel):
     reason: str = Field(min_length=3)
 
 
+class DataCorrectionReview(BaseModel):
+    decision: str = Field(pattern="^(approved|rejected)$")
+    notes: str = Field(min_length=5, max_length=2000)
+
+
 class DataCorrectionView(ORMModel):
     id: int
     raw_data_id: int
@@ -46,6 +51,10 @@ class DataCorrectionView(ORMModel):
     reason: str
     corrected_by: int
     corrected_at: datetime
+    status: str = "pending"
+    reviewed_by: int | None = None
+    reviewed_at: datetime | None = None
+    review_notes: str | None = None
 
 
 class ReviewCreate(BaseModel):
