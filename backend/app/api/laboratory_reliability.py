@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER
@@ -761,7 +762,15 @@ async def create_laboratory_reliability_study(
         raise HTTPException(409, "试验设备必须可用、校准有效且处于维护周期内")
     item = LaboratoryReliabilityStudy(**payload.model_dump(), status="planned", created_by=actor.id)
     db.add(item)
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        # The sample row lock serializes allocations for one sample; the database
+        # unique constraint remains the final guard for globally unique study numbers.
+        if "uq_laboratory_reliability_study_number" in str(exc) or "study_number" in str(exc).lower():
+            raise HTTPException(409, "可靠性试验编号已存在") from exc
+        raise
     await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.study.create", entity_type="laboratory_reliability_study", entity_id=str(item.id), details={"study_number": item.study_number, "sample_id": sample.id, "test_type": item.test_type})
     await db.commit()
     await db.refresh(item)
