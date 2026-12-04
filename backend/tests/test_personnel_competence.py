@@ -163,3 +163,54 @@ def test_authorization_period_accepts_mixed_timezones_when_ordered_in_utc():
         valid_until=datetime(2026, 12, 1, 10, 0, 0, tzinfo=timezone.utc),
     )
     assert item.valid_until is not None
+
+
+
+def test_personnel_authorization_allows_only_active_to_revoked_transition():
+    from app.models.personnel import PersonnelAuthorization, _guard_authorization_update
+    from sqlalchemy.orm.attributes import set_committed_value
+
+    item = PersonnelAuthorization(
+        id=1, user_id=12, test_type="final", method_code="OPTO-FINAL-01",
+        scope_description="光耦最终测试", status="active",
+        valid_from=datetime.now(timezone.utc), authorized_by=9,
+    )
+    set_committed_value(item, "status", "active")
+    item.status = "revoked"
+    _guard_authorization_update(None, None, item)
+
+
+def test_personnel_authorization_rejects_scope_edits_even_when_revoked():
+    from app.models.personnel import PersonnelAuthorization, _guard_authorization_update
+    from sqlalchemy.orm.attributes import set_committed_value
+
+    item = PersonnelAuthorization(
+        id=1, user_id=12, test_type="final", method_code="OPTO-FINAL-01",
+        scope_description="光耦最终测试", status="active",
+        valid_from=datetime.now(timezone.utc), authorized_by=9,
+    )
+    set_committed_value(item, "status", "active")
+    set_committed_value(item, "scope_description", "光耦最终测试")
+    item.status = "revoked"
+    item.scope_description = "扩大到可靠性测试"
+    with unittest.TestCase().assertRaisesRegex(ValueError, "scope are immutable"):
+        _guard_authorization_update(None, None, item)
+
+
+def test_personnel_authorization_rejects_reactivation_and_deletion():
+    from app.models.personnel import (
+        PersonnelAuthorization, _guard_authorization_update, _block_authorization_delete,
+    )
+    from sqlalchemy.orm.attributes import set_committed_value
+
+    item = PersonnelAuthorization(
+        id=1, user_id=12, test_type="final", method_code="OPTO-FINAL-01",
+        scope_description="光耦最终测试", status="revoked",
+        valid_from=datetime.now(timezone.utc), authorized_by=9,
+    )
+    set_committed_value(item, "status", "revoked")
+    item.status = "active"
+    with unittest.TestCase().assertRaisesRegex(ValueError, "active-to-revoked"):
+        _guard_authorization_update(None, None, item)
+    with unittest.TestCase().assertRaisesRegex(ValueError, "cannot be deleted"):
+        _block_authorization_delete(None, None, item)
