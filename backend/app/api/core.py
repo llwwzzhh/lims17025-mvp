@@ -534,6 +534,15 @@ def _validate_sample_disposition_parent_eligibility(*, receipt_status: str, samp
         raise HTTPException(409, "Only accepted samples still held by the laboratory can be disposed or returned")
 
 
+def _validate_whole_sample_disposition_eligibility(active_aliquot_count: int, open_reliability_study_count: int) -> None:
+    if active_aliquot_count < 0 or open_reliability_study_count < 0:
+        raise HTTPException(409, "Invalid sample disposition eligibility state")
+    if active_aliquot_count:
+        raise HTTPException(409, "Prepared aliquots must be separately returned or destroyed before whole-sample disposition")
+    if open_reliability_study_count:
+        raise HTTPException(409, "Open reliability studies must be completed before whole-sample disposition")
+
+
 def _validate_sample_disposition_completion(*, status: str, requested_by: int, approved_by: int | None, actor_id: int, witness_user_id: int | None) -> None:
     if status != "approved":
         raise HTTPException(409, "Only approved dispositions can be completed")
@@ -642,6 +651,16 @@ async def approve_sample_disposition(
     await _ensure_no_open_sample_tasks(db, sample.id)
     await _ensure_no_overlapping_open_disposition(db, sample.id, item.aliquot_id, exclude_id=item.id)
     await _ensure_no_active_retention_for_disposition(db, sample.id, item.aliquot_id)
+    if item.aliquot_id is None:
+        active_aliquot_count = int(await db.scalar(select(func.count(SampleAliquot.id)).where(
+            SampleAliquot.sample_id == sample.id,
+            SampleAliquot.status.notin_(["returned", "disposed"]),
+        )) or 0)
+        open_reliability_study_count = int(await db.scalar(select(func.count(LaboratoryReliabilityStudy.id)).where(
+            LaboratoryReliabilityStudy.sample_id == sample.id,
+            LaboratoryReliabilityStudy.status.in_(["planned", "in_progress", "paused"]),
+        )) or 0)
+        _validate_whole_sample_disposition_eligibility(active_aliquot_count, open_reliability_study_count)
     if item.aliquot_id is not None:
         aliquot = await db.scalar(select(SampleAliquot).where(
             SampleAliquot.id == item.aliquot_id,
