@@ -26,6 +26,7 @@ class RawDataView(ORMModel):
     values: dict[str, Any]
     source_filename: str | None
     source_sha256: str | None
+    values_sha256: str | None = None
     recorded_by: int
     recorded_at: datetime
 
