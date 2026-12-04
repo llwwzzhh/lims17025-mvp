@@ -225,3 +225,20 @@ def test_negative_correlation_reduces_combined_variance():
     payload["expanded_uncertainty"] = payload["combined_standard_uncertainty"] * payload["coverage_factor"]
     assessment = UncertaintyCreate(**payload)
     assert assessment.combined_standard_uncertainty == pytest.approx(expected_variance ** 0.5)
+
+
+def test_uncertainty_lifecycle_locks_underlying_method_validation():
+    from sqlalchemy.dialects import postgresql
+    from app.api.measurement_uncertainty import _locked_method_validation_query
+
+    sql = str(_locked_method_validation_query(7).compile(
+        dialect=postgresql.dialect()
+    )).lower()
+    assert "method_validations" in sql
+    assert "for update" in sql
+
+
+def test_uncertainty_assessment_code_is_database_unique():
+    from app.models.measurement_uncertainty import MeasurementUncertaintyAssessment
+
+    assert MeasurementUncertaintyAssessment.__table__.c.assessment_code.unique is True
