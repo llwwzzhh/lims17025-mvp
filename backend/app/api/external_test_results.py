@@ -402,8 +402,13 @@ async def list_external_result_nonconformity_links(
 ALLOWED_EXTERNAL_REPORT_EXTENSIONS = {".pdf", ".xls", ".xlsx", ".csv", ".doc", ".docx", ".png", ".jpg", ".jpeg", ".zip"}
 
 
+def normalize_external_report_filename(file_name: str) -> str:
+    """Normalize client paths to a basename independent of OS conventions."""
+    return Path(file_name.replace("\\", "/")).name.strip()
+
+
 def validate_external_report_upload(*, file_name: str, size_bytes: int, actual_sha256: str, expected_sha256: str) -> str:
-    safe_name = Path(file_name.replace("\\", "/")).name.strip()
+    safe_name = normalize_external_report_filename(file_name)
     if not safe_name or safe_name in {".", ".."}:
         raise HTTPException(422, "A valid report filename is required")
     if Path(safe_name).suffix.lower() not in ALLOWED_EXTERNAL_REPORT_EXTENSIONS:
@@ -416,6 +421,18 @@ def validate_external_report_upload(*, file_name: str, size_bytes: int, actual_s
     if digest != validate_external_result_hash(expected_sha256):
         raise HTTPException(409, "Uploaded file SHA-256 does not match the report submission metadata")
     return safe_name
+
+
+def verify_external_report_file_integrity(path: Path, *, expected_sha256: str, expected_size: int) -> bool:
+    """Verify archived bytes without loading the entire file into memory."""
+    if expected_size <= 0 or path.stat().st_size != expected_size:
+        return False
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest() == validate_external_result_hash(expected_sha256)
+
 
 
 class ExternalTestResultFileView(BaseModel):
@@ -486,7 +503,7 @@ async def upload_external_test_result_file(
             actual_sha256=digest.hexdigest(),
             expected_sha256=submission.file_sha256,
         )
-        if safe_name != Path(submission.file_name.replace("\\\\", "/")).name.strip():
+        if safe_name != normalize_external_report_filename(submission.file_name):
             raise HTTPException(409, "Uploaded filename does not match the external report submission")
         content_type = mimetypes.guess_type(safe_name)[0] or "application/octet-stream"
         item = ExternalTestResultFile(
@@ -524,8 +541,9 @@ async def download_external_test_result_file(
     path = (storage_root / item.storage_key).resolve()
     if path.parent != storage_root.resolve() or not path.is_file():
         raise HTTPException(410, "The archived external report file is unavailable")
-    actual_digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    if actual_digest != item.sha256 or path.stat().st_size != item.size_bytes:
+    if not verify_external_report_file_integrity(
+        path, expected_sha256=item.sha256, expected_size=item.size_bytes
+    ):
         raise HTTPException(410, "The archived external report failed its integrity check")
     await write_audit(db, actor_user_id=actor.id, action="laboratory.external_test_result.file_download",
         entity_type="external_test_result_file", entity_id=str(item.id),
