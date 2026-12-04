@@ -5,7 +5,7 @@ from datetime import date, datetime, timezone, timedelta
 from fastapi import HTTPException
 
 from app.api.external_test_results import is_external_report_number_conflict, validate_current_provider_evaluation, validate_external_result_file_for_review, validate_external_result_hash, validate_external_result_review, classify_external_task_deadline, validate_external_result_nonconformity_task, validate_external_report_upload, validate_external_result_nc_creation, verify_external_report_file_integrity, normalize_external_report_filename
-from app.api.quality import _validate_external_report_ready
+from app.api.quality import _validate_external_report_ready, _validate_external_submission_task_provider
 
 
 def test_external_result_hash_requires_sha256_hex():
@@ -221,3 +221,18 @@ def test_duplicate_external_report_number_conflict_is_classified_as_http_conflic
     assert not is_external_report_number_conflict(
         IntegrityError("insert", {}, Exception("foreign key constraint failed"))
     )
+
+
+
+def test_outsourced_report_submission_must_match_current_task_provider():
+    _validate_external_submission_task_provider(
+        task_id=21, assigned_provider_id=8,
+        submission_task_id=21, submission_provider_id=8,
+    )
+    for values in (
+        {"task_id": 21, "assigned_provider_id": 9, "submission_task_id": 21, "submission_provider_id": 8},
+        {"task_id": 21, "assigned_provider_id": 8, "submission_task_id": 22, "submission_provider_id": 8},
+    ):
+        with pytest.raises(HTTPException) as exc:
+            _validate_external_submission_task_provider(**values)
+        assert exc.value.status_code == 409
