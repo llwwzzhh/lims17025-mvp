@@ -91,7 +91,7 @@ class GenericReportSnapshotTests(unittest.TestCase):
     def test_pending_data_corrections_block_report_lifecycle(self):
         class FakeScalars:
             def all(self):
-                return [SimpleNamespace(id=31)]
+                return [SimpleNamespace(id=31, status="pending")]
         class FakeResult:
             def scalars(self):
                 return FakeScalars()
@@ -101,6 +101,21 @@ class GenericReportSnapshotTests(unittest.TestCase):
         import asyncio
         with self.assertRaises(HTTPException) as ctx:
             asyncio.run(_ensure_no_pending_data_corrections(FakeDB(), [11]))
+        self.assertEqual(ctx.exception.status_code, 409)
+
+    def test_report_approval_requires_snapshot_to_include_new_approved_corrections(self):
+        class FakeScalars:
+            def all(self):
+                return [SimpleNamespace(id=31, status="approved")]
+        class FakeResult:
+            def scalars(self):
+                return FakeScalars()
+        class FakeDB:
+            async def scalars(self, statement):
+                return FakeResult()
+        import asyncio
+        with self.assertRaises(HTTPException) as ctx:
+            asyncio.run(_ensure_no_pending_data_corrections(FakeDB(), [11], set()))
         self.assertEqual(ctx.exception.status_code, 409)
 
     def test_data_correction_requires_independent_single_review(self):
