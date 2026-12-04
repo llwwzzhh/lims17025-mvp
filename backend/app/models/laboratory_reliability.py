@@ -196,6 +196,7 @@ class LaboratoryReliabilityReportNotice(Base):
     __tablename__ = "laboratory_reliability_report_notices"
     __table_args__ = (
         UniqueConstraint("original_delivery_id", name="uq_lab_rel_notice_original_delivery"),
+        UniqueConstraint("replacement_delivery_id", name="uq_lab_rel_notice_replacement_delivery"),
         Index("ix_lab_rel_notice_redelivery_id", "replacement_delivery_id"),
     )
 
