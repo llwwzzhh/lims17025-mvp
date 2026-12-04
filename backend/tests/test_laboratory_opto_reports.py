@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from fastapi import HTTPException
 from types import SimpleNamespace
 
-from app.api.laboratory_opto_reports import (_retest_report_time_label, check_report_revision_predecessor, build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance, _report_content_digest, _verify_report_snapshot, _verify_delivery_artifact_integrity, _locked_report_query, _locked_report_snapshot_source_query, check_legacy_snapshot_verification, check_legacy_delivery_artifact_verification, check_replacement_delivery, check_supersession_notice, check_notice_recipient, check_report_business_identity, calculate_corrected_verdict, _has_pending_scope_reassessment, check_report_recall, ReportRecallNoticeCreate, ReportSupersessionNoticeCreate)
+from app.api.laboratory_opto_reports import (_retest_report_time_label, check_report_revision_predecessor, build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance, _report_content_digest, _verify_report_snapshot, _verify_delivery_artifact_integrity, _locked_report_query, _locked_report_snapshot_source_query, check_legacy_snapshot_verification, check_legacy_delivery_artifact_verification, check_replacement_delivery, check_supersession_notice, check_notice_recipient, check_report_business_identity, calculate_corrected_verdict, _has_pending_scope_reassessment, check_report_recall, check_report_pdf_export, ReportRecallNoticeCreate, ReportSupersessionNoticeCreate)
 
 
 class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
@@ -468,6 +468,14 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
             _validate_report_retest_link(
                 retest_record=retest, original_record=original, retest_link=link,
             )
+
+    def test_fresh_pdf_export_requires_approved_current_report(self):
+        check_report_pdf_export(status="approved")
+        for status in ("draft", "technical_review", "technically_reviewed", "superseded", "recalled"):
+            with self.subTest(status=status):
+                with self.assertRaises(HTTPException) as ctx:
+                    check_report_pdf_export(status=status)
+                self.assertEqual(ctx.exception.status_code, 409)
 
     def test_report_snapshot_digest_detects_nested_content_tampering(self):
         report = SimpleNamespace(content={"observations": [{"measured_value": 125.0}], "metadata": {"method": "A"}})
