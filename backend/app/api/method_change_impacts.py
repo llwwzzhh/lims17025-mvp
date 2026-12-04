@@ -3,6 +3,7 @@ from datetime import datetime,timezone
 from typing import Annotated
 from fastapi import APIRouter,Depends,HTTPException
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
 from app.core.security import require_permission
@@ -53,7 +54,12 @@ async def create_change_impact(payload:MethodChangeImpactCreate,actor:Annotated[
  reports=[]
  if task_ids:reports=list((await db.scalars(_locked_method_change_reports_query(task_ids))).all())
  item=MethodChangeImpactAssessment(change_code=payload.change_code,method_document_id=doc.id,from_version=payload.from_version,to_version=payload.to_version,change_summary=payload.change_summary,technical_change_details=payload.technical_change_details,impact_evaluation=payload.impact_evaluation,evidence_references=payload.evidence_references,affected_template_ids=template_ids,affected_task_ids=task_ids,affected_report_ids=sorted(r.id for r in reports),status="pending",created_by=actor.id)
- db.add(item);await db.flush()
+ db.add(item)
+ try:
+  await db.flush()
+ except IntegrityError as exc:
+  await db.rollback()
+  raise HTTPException(409,"Change code or method version transition already exists") from exc
  db.add(MethodChangeImpactEvent(assessment_id=item.id,event_type="impact_assessment_created",details={"document_code":doc.document_code,"from_version":payload.from_version,"to_version":payload.to_version,"affected_template_ids":template_ids,"affected_task_ids":task_ids,"affected_report_ids":sorted(r.id for r in reports)},actor_id=actor.id))
  await write_audit(db,actor_user_id=actor.id,action="laboratory.method_change_impact.create",entity_type="method_change_impact",entity_id=str(item.id),details={"change_code":item.change_code,"from_version":item.from_version,"to_version":item.to_version,"affected_task_count":len(task_ids),"affected_report_count":len(reports)})
  await db.commit();await db.refresh(item);return item
