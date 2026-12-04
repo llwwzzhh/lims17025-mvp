@@ -592,6 +592,32 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
                     check_legacy_delivery_artifact_verification(**{**args, **changes})
                 self.assertEqual(ctx.exception.status_code, expected)
 
+    def test_delivery_archive_and_legacy_attestations_are_append_only(self):
+        from app.models.optocoupler import (
+            LaboratoryOptocouplerReportArtifact,
+            LaboratoryOptocouplerLegacyDeliveryArtifact,
+            LaboratoryOptocouplerLegacySnapshotVerification,
+            _block_opto_history_mutation,
+            _block_opto_history_delete,
+        )
+        for model in (
+            LaboratoryOptocouplerReportArtifact,
+            LaboratoryOptocouplerLegacyDeliveryArtifact,
+            LaboratoryOptocouplerLegacySnapshotVerification,
+        ):
+            with self.subTest(model=model.__name__):
+                item = model()
+                with self.assertRaisesRegex(ValueError, "append-only"):
+                    _block_opto_history_mutation(None, None, item)
+                with self.assertRaisesRegex(ValueError, "cannot be deleted"):
+                    _block_opto_history_delete(None, None, item)
+
+    def test_delivery_and_legacy_verification_queries_lock_parent_report(self):
+        from app.api.laboratory_opto_reports import _locked_report_query
+        statement = _locked_report_query(41)
+        self.assertTrue(statement._for_update_arg is not None)
+        self.assertIn("laboratory_optocoupler_reports.id", str(statement))
+
     def test_delivery_artifacts_enforce_matching_delivery_and_report_foreign_keys(self):
         from sqlalchemy import ForeignKeyConstraint, UniqueConstraint
         from app.models.optocoupler import (
