@@ -4,7 +4,7 @@ from pathlib import Path
 from datetime import date, datetime, timezone, timedelta
 from fastapi import HTTPException
 
-from app.api.external_test_results import validate_external_result_hash, validate_external_result_review, classify_external_task_deadline, validate_external_result_nonconformity_task, validate_external_report_upload, validate_external_result_nc_creation, verify_external_report_file_integrity
+from app.api.external_test_results import validate_external_result_hash, validate_external_result_review, classify_external_task_deadline, validate_external_result_nonconformity_task, validate_external_report_upload, validate_external_result_nc_creation, verify_external_report_file_integrity, normalize_external_report_filename
 from app.api.quality import _validate_external_report_ready
 
 
@@ -158,3 +158,11 @@ def test_archived_external_report_integrity_is_streamed_and_checks_size(tmp_path
     assert not verify_external_report_file_integrity(
         path, expected_sha256=digest, expected_size=len(content) + len(b"tampered")
     )
+
+
+
+def test_external_report_filename_normalizes_windows_and_unix_paths():
+    assert normalize_external_report_filename(r"C:\\supplier\\reports\\result.pdf") == "result.pdf"
+    assert normalize_external_report_filename("/supplier/reports/result.pdf") == "result.pdf"
+    assert normalize_external_report_filename("result.pdf") == "result.pdf"
+    assert normalize_external_report_filename("../result.pdf") == "result.pdf"
