@@ -21,8 +21,16 @@ def _locked_document_version_query(version_id:int):
 
 def _locked_controlled_document_query(document_id:int):
  return select(ControlledDocument).where(ControlledDocument.id==document_id).with_for_update()
+
+def _validate_document_read_due_at(due_at:datetime|None, *, now:datetime|None=None)->None:
+ if due_at is None:return
+ current=now or datetime.now(timezone.utc)
+ due=due_at.replace(tzinfo=timezone.utc) if due_at.tzinfo is None else due_at.astimezone(timezone.utc)
+ current=current.replace(tzinfo=timezone.utc) if current.tzinfo is None else current.astimezone(timezone.utc)
+ if due<=current:raise HTTPException(422,"Required-reading due date must be in the future")
 @router.post("",response_model=DocumentReadAssignmentView,status_code=201)
 async def assign_reading(payload:DocumentReadAssignmentCreate,actor:Annotated[User,Depends(require_permission("documents.manage"))],db:Annotated[AsyncSession,Depends(get_db)]):
+ _validate_document_read_due_at(payload.due_at)
  candidate=await db.get(DocumentVersion,payload.document_version_id)
  if candidate is None:raise HTTPException(409,"Required reading must reference an approved document version")
  document=await db.scalar(_locked_controlled_document_query(candidate.document_id))
