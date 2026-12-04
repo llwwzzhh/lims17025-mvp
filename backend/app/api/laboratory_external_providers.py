@@ -476,6 +476,16 @@ def _classify_provider_recurrence(occurrences: int) -> str:
     return "isolated"
 
 
+def _provider_recurrence_window(*, days: int, now: datetime | None = None) -> tuple[datetime, datetime]:
+    if days < 30 or days > 1825:
+        raise HTTPException(422, "days must be between 30 and 1825")
+    end = now or datetime.now(timezone.utc)
+    if end.tzinfo is None or end.utcoffset() is None:
+        raise ValueError("now must be timezone-aware")
+    end = end.astimezone(timezone.utc)
+    return end - timedelta(days=days), end
+
+
 @router.get("/external-providers/recurrence-analysis")
 async def list_external_provider_recurrence_analysis(
     _: Annotated[User, Depends(require_permission("laboratory.providers.read"))],
@@ -483,15 +493,13 @@ async def list_external_provider_recurrence_analysis(
     days: int = 365,
 ):
     """Identify repeated supplier NC patterns from linked tasks; never auto-suspend suppliers."""
-    if days < 30 or days > 1825:
-        raise HTTPException(422, "days must be between 30 and 1825")
+    cutoff, window_end = _provider_recurrence_window(days=days)
     providers = list((await db.scalars(
         select(LaboratoryExternalProvider).order_by(LaboratoryExternalProvider.provider_name).limit(1000)
     )).all())
     if not providers:
         return {"window_days": days, "items": []}
     provider_by_id = {item.id: item for item in providers}
-    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
     rows = (await db.execute(
         select(
             TestTask.external_provider_id,
@@ -502,7 +510,8 @@ async def list_external_provider_recurrence_analysis(
         )
         .join(Nonconformity, Nonconformity.task_id == TestTask.id)
         .where(TestTask.external_provider_id.in_(list(provider_by_id)),
-               Nonconformity.created_at >= cutoff)
+               Nonconformity.created_at >= cutoff,
+               Nonconformity.created_at <= window_end)
         .group_by(TestTask.external_provider_id, func.lower(func.trim(Nonconformity.title)))
         .having(func.count(Nonconformity.id) >= 2)
         .order_by(func.count(Nonconformity.id).desc(), TestTask.external_provider_id)
