@@ -15,6 +15,8 @@ def upgrade() -> None:
         op.add_column("data_corrections", sa.Column("status", sa.String(length=20), nullable=False, server_default="approved"))
     if "reviewed_by" not in columns:
         op.add_column("data_corrections", sa.Column("reviewed_by", sa.Integer(), nullable=True))
+    foreign_keys = sa.inspect(bind).get_foreign_keys("data_corrections")
+    if not any(item.get("constrained_columns") == ["reviewed_by"] and item.get("referred_table") == "users" for item in foreign_keys):
         op.create_foreign_key("fk_data_corrections_reviewed_by_users", "data_corrections", "users", ["reviewed_by"], ["id"])
     if "reviewed_at" not in columns:
         op.add_column("data_corrections", sa.Column("reviewed_at", sa.DateTime(timezone=True), nullable=True))
@@ -38,7 +40,10 @@ def downgrade() -> None:
     if "reviewed_at" in columns:
         op.drop_column("data_corrections", "reviewed_at")
     if "reviewed_by" in columns:
-        op.drop_constraint("fk_data_corrections_reviewed_by_users", "data_corrections", type_="foreignkey")
+        foreign_keys = sa.inspect(bind).get_foreign_keys("data_corrections")
+        for foreign_key in foreign_keys:
+            if foreign_key.get("constrained_columns") == ["reviewed_by"] and foreign_key.get("referred_table") == "users" and foreign_key.get("name"):
+                op.drop_constraint(foreign_key["name"], "data_corrections", type_="foreignkey")
         op.drop_column("data_corrections", "reviewed_by")
     if "status" in columns:
         op.drop_column("data_corrections", "status")
