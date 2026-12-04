@@ -798,10 +798,12 @@ class ReliabilityDeliveryPdfArchiveTests(unittest.TestCase):
     def test_delivery_pdf_archive_model_enforces_one_artifact_per_delivery(self):
         from app.models.laboratory_reliability import LaboratoryReliabilityReportArtifact
 
+        from sqlalchemy import UniqueConstraint
+
         constraints = LaboratoryReliabilityReportArtifact.__table__.constraints
         unique_columns = {
             tuple(column.name for column in constraint.columns)
             for constraint in constraints
-            if getattr(constraint, "unique", False)
+            if isinstance(constraint, UniqueConstraint)
         }
         self.assertIn(("delivery_id",), unique_columns)
