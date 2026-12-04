@@ -807,3 +807,16 @@ class ReliabilityDeliveryPdfArchiveTests(unittest.TestCase):
             if isinstance(constraint, UniqueConstraint)
         }
         self.assertIn(("delivery_id",), unique_columns)
+
+    def test_notice_model_prevents_reusing_one_replacement_delivery(self):
+        from app.models.laboratory_reliability import LaboratoryReliabilityReportNotice
+        from sqlalchemy import UniqueConstraint
+
+        constraints = LaboratoryReliabilityReportNotice.__table__.constraints
+        unique_columns = {
+            tuple(column.name for column in constraint.columns)
+            for constraint in constraints
+            if isinstance(constraint, UniqueConstraint)
+        }
+        self.assertIn(("original_delivery_id",), unique_columns)
+        self.assertIn(("replacement_delivery_id",), unique_columns)
