@@ -9,6 +9,7 @@ from app.api.laboratory_complaints import (
     _check_response_dispatch, _check_complaint_closure, _check_superseded_report_closure, _check_complaint_reopen, ComplaintReopen,
     _check_optocoupler_report_customer, _check_recalled_report_closure, _closed_cycle_snapshot,
     _complaint_nonconformity_link_event_notes, _is_duplicate_complaint_nonconformity_link_error,
+    _check_linked_nonconformity_effectiveness,
 )
 
 
@@ -167,6 +168,34 @@ class IndependentLaboratoryComplaintTests(unittest.TestCase):
             _check_linked_nonconformities_closed(["closed", "action_pending"])
         self.assertEqual(ctx.exception.status_code, 409)
         _check_linked_nonconformities_closed(["closed", "closed"])
+
+    def test_linked_nonconformity_requires_passed_independent_effectiveness_evidence(self):
+        from types import SimpleNamespace
+
+        valid = SimpleNamespace(
+            nc_code="NC-OPTO-001", status="closed", effectiveness_outcome="passed",
+            effectiveness_check="No recurrence observed", effectiveness_evidence_reference="EV-001",
+            effectiveness_verified_by=8, effectiveness_verified_at=object(),
+            created_by=2, owner_id=3,
+        )
+        _check_linked_nonconformity_effectiveness([valid])
+
+        valid.effectiveness_outcome = "failed"
+        with self.assertRaises(HTTPException) as ctx:
+            _check_linked_nonconformity_effectiveness([valid])
+        self.assertEqual(ctx.exception.status_code, 409)
+
+        valid.effectiveness_outcome = "passed"
+        valid.effectiveness_verified_by = valid.owner_id
+        with self.assertRaises(HTTPException) as ctx:
+            _check_linked_nonconformity_effectiveness([valid])
+        self.assertEqual(ctx.exception.status_code, 409)
+
+        valid.effectiveness_verified_by = 8
+        valid.effectiveness_evidence_reference = ""
+        with self.assertRaises(HTTPException) as ctx:
+            _check_linked_nonconformity_effectiveness([valid])
+        self.assertEqual(ctx.exception.status_code, 409)
 
     def test_duplicate_link_integrity_error_matches_only_named_unique_constraint(self):
         from types import SimpleNamespace
