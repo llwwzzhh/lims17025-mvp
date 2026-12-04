@@ -66,5 +66,14 @@ class CoreWorkflowRowLockTests(unittest.TestCase):
         self.assert_for_update(_locked_equipment_query(50), "EQUIPMENT")
 
 
+    def test_task_completion_route_is_registered(self):
+        from app.api.core import router
+        route = next(
+            item for item in router.routes
+            if getattr(item, "path", None) == "/api/tasks/{task_id}/complete"
+        )
+        self.assertIn("POST", route.methods)
+
+
 if __name__ == "__main__":
     unittest.main()
