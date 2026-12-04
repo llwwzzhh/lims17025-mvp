@@ -795,16 +795,18 @@ async def create_report(payload: ReportCreate, actor: Annotated[User, Depends(re
         ).with_for_update())
         latest_evaluation = await db.scalar(select(LaboratoryExternalProviderEvaluation).where(
             LaboratoryExternalProviderEvaluation.provider_id == task.external_provider_id
-        ).order_by(LaboratoryExternalProviderEvaluation.evaluation_date.desc(), LaboratoryExternalProviderEvaluation.id.desc()).limit(1))
+        ).order_by(LaboratoryExternalProviderEvaluation.evaluation_date.desc(), LaboratoryExternalProviderEvaluation.id.desc()).limit(1).with_for_update())
+        # Serialize report snapshot creation with receipt, upload and review operations,
+        # all of which lock the immutable submission parent before writing child records.
         latest_submission = await db.scalar(select(ExternalTestResultSubmission).where(
             ExternalTestResultSubmission.task_id == task.id
-        ).order_by(ExternalTestResultSubmission.received_at.desc(), ExternalTestResultSubmission.id.desc()).limit(1))
+        ).order_by(ExternalTestResultSubmission.received_at.desc(), ExternalTestResultSubmission.id.desc()).limit(1).with_for_update())
         latest_external_review = await db.scalar(select(ExternalTestResultReview).where(
             ExternalTestResultReview.submission_id == latest_submission.id
-        ).order_by(ExternalTestResultReview.reviewed_at.desc(), ExternalTestResultReview.id.desc()).limit(1)) if latest_submission else None
+        ).order_by(ExternalTestResultReview.reviewed_at.desc(), ExternalTestResultReview.id.desc()).limit(1).with_for_update()) if latest_submission else None
         external_file = await db.scalar(select(ExternalTestResultFile).where(
             ExternalTestResultFile.submission_id == latest_submission.id
-        )) if latest_submission else None
+        ).with_for_update()) if latest_submission else None
         if latest_submission is not None:
             _validate_external_submission_task_provider(
                 task_id=task.id,
