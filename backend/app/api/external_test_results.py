@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, File, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import write_audit
@@ -24,6 +25,17 @@ from app.models.external_test_results import ExternalTestResultSubmission, Exter
 from app.models.quality import Nonconformity, NonconformityEvent, CAPAAction
 
 router = APIRouter(prefix="/api/laboratory", tags=["external test results"])
+
+
+def is_external_report_number_conflict(error: Exception) -> bool:
+    message = str(error).lower()
+    return (
+        "uq_external_result_task_report" in message
+        or (
+            "external_test_result_submissions.task_id" in message
+            and "external_test_result_submissions.report_number" in message
+        )
+    )
 
 
 def validate_external_result_hash(value: str) -> str:
@@ -160,7 +172,13 @@ async def receive_external_test_result(
         report_date=report_date, received_by=actor.id,
     )
     db.add(item)
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        if is_external_report_number_conflict(exc):
+            raise HTTPException(409, "This external report number is already registered for the task") from exc
+        raise
     await write_audit(db, actor_user_id=actor.id, action="laboratory.external_test_result.receive",
         entity_type="external_test_result_submission", entity_id=str(item.id),
         details={"task_id": task.id, "provider_id": task.external_provider_id, "report_number": item.report_number, "file_sha256": item.file_sha256})
