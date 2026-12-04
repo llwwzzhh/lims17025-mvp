@@ -1165,7 +1165,9 @@ async def create_report_revision(
         raise HTTPException(409, "A separately approved source-data correction is required before report revision")
     if correction.report_id != original.id:
         raise HTTPException(422, "Correction request does not belong to the predecessor report")
-    complaint = await db.get(LaboratoryComplaint, correction.complaint_id)
+    complaint = await db.scalar(select(LaboratoryComplaint).where(
+        LaboratoryComplaint.id == correction.complaint_id
+    ).with_for_update())
     if complaint is None or complaint.laboratory_report_id != original.id or complaint.status not in {"response_approved", "response_sent", "closed"}:
         raise HTTPException(409, "The linked customer complaint must have completed investigation and independent response review")
     corrected_content = json.loads(json.dumps(original.content or {}, ensure_ascii=False))
