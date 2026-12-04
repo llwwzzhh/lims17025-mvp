@@ -6,6 +6,7 @@ from app.api.laboratory_complaints import (
     ComplaintCreate, ComplaintInvestigation, ComplaintResponseReview,
     _check_investigation_assignment, _check_response_review, _check_linked_nonconformities_closed, _check_nonconformity_sample_consistency,
     _check_response_dispatch, _check_complaint_closure, _check_superseded_report_closure, _check_complaint_reopen, ComplaintReopen,
+    _check_optocoupler_report_customer,
 )
 
 
@@ -23,6 +24,14 @@ class IndependentLaboratoryComplaintTests(unittest.TestCase):
                 complaint_code="CMP-002", customer_id=2, source="customer",
                 subject="x", description="   ", received_at="2026-11-30T10:00:00Z",
             )
+
+    def test_optocoupler_report_customer_snapshot_must_be_well_formed_and_match(self):
+        _check_optocoupler_report_customer(content={"customer": {"id": 2}}, customer_id=2)
+        for content in (None, [], {}, {"customer": None}, {"customer": []}, {"customer": {"id": True}}, {"customer": {"id": "2"}}, {"customer": {"id": 3}}):
+            with self.subTest(content=content):
+                with self.assertRaises(HTTPException) as ctx:
+                    _check_optocoupler_report_customer(content=content, customer_id=2)
+                self.assertEqual(ctx.exception.status_code, 422)
 
     def test_complaint_cannot_link_two_report_types(self):
         with self.assertRaises(ValidationError):
