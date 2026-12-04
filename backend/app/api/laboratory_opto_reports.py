@@ -213,8 +213,18 @@ def _invalidate_corrected_scope_assessment(content: dict[str, Any], corrected_re
 
 
 def _has_pending_scope_reassessment(content: dict[str, Any]) -> bool:
-    assessment = (content or {}).get("technical_scope_assessment") or {}
-    return any(row.get("reassessment_required") for row in assessment.get("observations", []))
+    """Fail closed when a present scope assessment is structurally incomplete."""
+    assessment = (content or {}).get("technical_scope_assessment")
+    if assessment is None:
+        return False  # Legacy reports created before scope assessments were introduced.
+    if not isinstance(assessment, dict):
+        return True
+    observations = assessment.get("observations")
+    if not isinstance(observations, list) or not observations:
+        return True
+    if any(not isinstance(row, dict) for row in observations):
+        return True
+    return any(bool(row.get("reassessment_required")) for row in observations)
 
 
 def _report_content_digest(content: dict[str, Any]) -> str:
