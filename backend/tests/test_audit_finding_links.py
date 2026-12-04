@@ -30,3 +30,24 @@ def test_audit_finding_link_has_unique_audit_finding_and_nc_relationships():
     }
     assert ("audit_id","finding_code") in constraints
     assert ("nonconformity_id",) in constraints
+
+
+def test_audit_finding_conversion_rejects_whitespace_only_required_text():
+    with pytest.raises(ValidationError):
+        AuditFindingConvert(
+            nc_code="   ",
+            owner_id=2,
+            due_at="2026-12-20T12:00:00Z",
+            risk_level="high",
+            risk_assessment="Potential impact on test result validity and method execution.",
+            immediate_action="Quarantine affected records and review impacted optocoupler tests.",
+        )
+    with pytest.raises(ValidationError):
+        AuditFindingConvert(
+            nc_code="NC-IA-004",
+            owner_id=2,
+            due_at="2026-12-20T12:00:00Z",
+            risk_level="high",
+            risk_assessment="   ",
+            immediate_action="Quarantine affected records and review impacted optocoupler tests.",
+        )
