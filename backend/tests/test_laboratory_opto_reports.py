@@ -120,6 +120,39 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
         )
         self.assertTrue(_has_pending_scope_reassessment(content))
 
+    def test_scope_reassessment_rejects_malformed_or_unlinked_snapshot_rows(self):
+        from app.api.laboratory_opto_reports import _scope_reassessment_rows
+
+        valid = {
+            "technical_scope_assessment": {
+                "observations": [
+                    {"record_id": 10, "reassessment_required": True},
+                    {"record_id": 11, "reassessment_required": False},
+                ],
+            },
+            "observations": [
+                {"record_id": 10, "measured_value": 1.2},
+                {"record_id": 11, "measured_value": 1.3},
+            ],
+        }
+        self.assertEqual(_scope_reassessment_rows(valid), [
+            {"record_id": 10, "reassessment_required": True},
+        ])
+        invalid_snapshots = (
+            {"technical_scope_assessment": {"observations": [None]}, "observations": []},
+            {"technical_scope_assessment": {"observations": [{"record_id": 10, "reassessment_required": True}]},
+             "observations": [{"record_id": 10}, {"record_id": 10}]},
+            {"technical_scope_assessment": {"observations": [{"record_id": 10, "reassessment_required": True}]},
+             "observations": [{"record_id": {"bad": "id"}}]},
+            {"technical_scope_assessment": {"observations": [{"record_id": 10, "reassessment_required": True}]},
+             "observations": [{"record_id": 11}]},
+        )
+        for snapshot in invalid_snapshots:
+            with self.subTest(snapshot=snapshot):
+                with self.assertRaises(HTTPException) as ctx:
+                    _scope_reassessment_rows(snapshot)
+                self.assertEqual(ctx.exception.status_code, 409)
+
     def test_report_preparation_requires_accepted_sample_receipt(self):
         from app.api.laboratory_opto_reports import _validate_report_sample_receipt
 
