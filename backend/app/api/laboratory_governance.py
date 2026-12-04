@@ -43,10 +43,17 @@ class ImpartialityRiskCreate(BaseModel):
     proposed_actions: str | None = Field(default=None, max_length=4000)
     owner_user_id: int | None = None
 
-    @field_validator("risk_code", "category", "activity_scope", "risk_source", "risk_description", "existing_controls", "affected_party", "proposed_actions", mode="before")
+    @field_validator("risk_code", "category", "activity_scope", "risk_source", "risk_description", "existing_controls", mode="before")
     @classmethod
-    def trim_text(cls, value):
+    def trim_required_text(cls, value):
         return value.strip() if isinstance(value, str) else value
+
+    @field_validator("affected_party", "proposed_actions", mode="before")
+    @classmethod
+    def normalize_optional_text(cls, value):
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
 
 
 class ImpartialityRiskReview(BaseModel):
