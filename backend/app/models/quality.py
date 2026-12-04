@@ -93,6 +93,7 @@ class Report(Base):
     status: Mapped[str] = mapped_column(String(30), default="draft", index=True)
     content: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
     revision_reason: Mapped[str | None] = mapped_column(Text)
+    superseded_by_report_id: Mapped[int | None] = mapped_column(ForeignKey("reports.id", ondelete="RESTRICT"), nullable=True, index=True)
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -104,15 +105,21 @@ def _protect_report_snapshot_update(mapper, connection, target) -> None:
     changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
     if not changed:
         return
-    allowed = {"status", "approved_by", "approved_at"}
     status_history = state.attrs.status.history
-    if (
-        changed.issubset(allowed)
+    approved_transition = (
+        changed.issubset({"status", "approved_by", "approved_at"})
         and status_history.deleted == ["draft"]
         and status_history.added == ["approved"]
         and target.approved_by is not None
         and target.approved_at is not None
-    ):
+    )
+    superseded_transition = (
+        changed.issubset({"status", "superseded_by_report_id"})
+        and status_history.deleted == ["approved"]
+        and status_history.added == ["superseded"]
+        and target.superseded_by_report_id is not None
+    )
+    if approved_transition or superseded_transition:
         return
     raise ValueError("Report content and identity are immutable; create a new report revision instead")
 
