@@ -1001,6 +1001,7 @@ def test_report_task_evidence_rejects_incomplete_or_mismatched_task_links():
     record = SimpleNamespace(
         id=90, task_id=12, sample_id=5, equipment_id=7, recorded_by=22,
         method_document_id=31, method_version="V2", test_stage="reliability",
+        measured_at=datetime(2026, 12, 4, 9, 30, tzinfo=timezone.utc),
     )
     task = SimpleNamespace(
         id=12, sample_id=5, equipment_id=7, assigned_to=22, created_by=19,
