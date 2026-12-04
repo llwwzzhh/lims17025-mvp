@@ -12,7 +12,7 @@ from app.api.personnel import require_current_authorization
 from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
-from app.models.core import Contract, ControlledDocument, DocumentVersion, Equipment, Sample
+from app.models.core import Contract, ControlledDocument, DocumentVersion, Equipment, Sample, TestTask, TestTemplate
 from app.models.identity import User
 from app.models.optocoupler import ICOptocouplerSpecification, LaboratoryOptocouplerRetest, LaboratoryOptocouplerTestRecord
 from app.models.quality import Nonconformity
@@ -95,6 +95,7 @@ def _classify_opto_failure(parameter_code: str) -> str:
 class LaboratoryOptocouplerTestCreate(BaseModel):
     sample_id: int = Field(gt=0)
     product_id: int = Field(gt=0)
+    task_id: int | None = Field(default=None, gt=0)
     unit_identifier: str = Field(min_length=1, max_length=120)
     parameter_code: str = Field(min_length=1, max_length=60)
     test_type: str | None = Field(default=None, pattern="^(final|reliability|fa|electrical|package|other)$")
@@ -172,6 +173,7 @@ class LaboratoryOptocouplerTestView(BaseModel):
     id: int
     sample_id: int
     product_id: int
+    task_id: int | None = None
     unit_identifier: str
     parameter_code: str
     measured_value: float
@@ -192,6 +194,43 @@ class LaboratoryOptocouplerTestView(BaseModel):
     specification_revision: str
     recorded_by: int
     measured_at: datetime
+
+
+
+def _validate_laboratory_test_task_link(*, task, template, actor_id: int, sample_id: int, equipment_id: int, method_document_id: int, method_version: str, test_type: str) -> None:
+    """Ensure a task-linked result is recorded by its executor against the exact assigned scope."""
+    if task is None or template is None:
+        raise HTTPException(409, "The linked laboratory test task or template no longer exists")
+    if task.status != "in_progress":
+        raise HTTPException(409, "A laboratory test result can only be recorded against an in-progress task")
+    if task.assigned_to is not None and task.assigned_to != actor_id:
+        raise HTTPException(403, "Only the assigned task executor may record this result")
+    if task.sample_id != sample_id:
+        raise HTTPException(422, "The test result sample does not match its linked task")
+    if task.equipment_id != equipment_id:
+        raise HTTPException(422, "The test result equipment does not match its linked task")
+    if task.external_provider_id is not None:
+        raise HTTPException(409, "An outsourced task cannot receive an internal laboratory test result")
+    if not template.is_active or template.method_document_id != method_document_id:
+        raise HTTPException(409, "The linked task must retain its active template and controlled method")
+    if task.method_version != method_version or (template.method_version and template.method_version != method_version):
+        raise HTTPException(409, "The test result method revision does not match the task's pinned revision")
+    if template.test_type != test_type:
+        raise HTTPException(422, "The test result category does not match the linked task template")
+
+
+def _validate_opto_equipment_for_test(*, status: str, calibration_due_at: datetime | None, maintenance_due_at: datetime | None, now: datetime) -> None:
+    """Require equipment calibration and maintenance to remain valid beyond the test instant."""
+    def as_utc(value: datetime | None) -> datetime | None:
+        if value is None:
+            return None
+        return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+    current = as_utc(now)
+    due = as_utc(calibration_due_at)
+    maintenance = as_utc(maintenance_due_at)
+    if status != "available" or due is None or due <= current or (maintenance is not None and maintenance <= current):
+        raise HTTPException(409, "Equipment must be available, calibrated and within its maintenance interval")
 
 
 def _locked_opto_equipment_query(equipment_id: int):
@@ -275,14 +314,20 @@ async def create_laboratory_optocoupler_test(
     authorization_test_type = authorization_test_types[0]
     equipment = await db.scalar(_locked_opto_equipment_query(payload.equipment_id))
     now = datetime.now(timezone.utc)
-    due = equipment.calibration_due_at if equipment else None
-    maintenance = equipment.maintenance_due_at if equipment else None
-    if due is not None and due.tzinfo is None:
-        due = due.replace(tzinfo=timezone.utc)
-    if maintenance is not None and maintenance.tzinfo is None:
-        maintenance = maintenance.replace(tzinfo=timezone.utc)
-    if equipment is None or equipment.status != "available" or due is None or due < now or (maintenance and maintenance < now):
+    if equipment is None:
         raise HTTPException(409, "Equipment must be available, calibrated and within its maintenance interval")
+    _validate_opto_equipment_for_test(
+        status=equipment.status, calibration_due_at=equipment.calibration_due_at,
+        maintenance_due_at=equipment.maintenance_due_at, now=now,
+    )
+    if payload.task_id is not None:
+        task = await db.scalar(select(TestTask).where(TestTask.id == payload.task_id).with_for_update())
+        template = await db.scalar(select(TestTemplate).where(TestTemplate.id == task.template_id).with_for_update()) if task is not None else None
+        _validate_laboratory_test_task_link(
+            task=task, template=template, actor_id=actor.id, sample_id=sample.id,
+            equipment_id=equipment.id, method_document_id=method.id,
+            method_version=payload.method_version, test_type=authorization_test_type,
+        )
     spec = await db.scalar(_locked_opto_specification_query(product.id, payload.specification_revision))
     if spec is None or spec.status != "approved":
         raise HTTPException(409, "An approved product specification revision is required")
@@ -308,7 +353,7 @@ async def create_laboratory_optocoupler_test(
     if upper is not None and payload.measured_value > upper:
         verdict = "fail"
     item = LaboratoryOptocouplerTestRecord(
-        sample_id=sample.id, product_id=product.id, unit_identifier=payload.unit_identifier,
+        sample_id=sample.id, product_id=product.id, task_id=payload.task_id, unit_identifier=payload.unit_identifier,
         parameter_code=payload.parameter_code, test_stage=authorization_test_type, measured_value=payload.measured_value, raw_readings=payload.raw_readings, unit=payload.unit,
         lower_limit=lower, upper_limit=upper, verdict=verdict, failure_category=_classify_opto_failure(payload.parameter_code) if verdict == "fail" else "none", test_conditions=payload.test_conditions,
         equipment_id=equipment.id, method_document_id=method.id, method_version=payload.method_version,
