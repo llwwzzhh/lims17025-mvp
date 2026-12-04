@@ -500,6 +500,16 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
             check_approval(status="draft", created_by=10, technical_reviewer_id=None, actor_id=12)
         self.assertEqual(ctx.exception.status_code, 409)
 
+    def test_approval_fails_closed_when_technical_reviewer_record_is_missing_or_invalid(self):
+        for reviewer_id in (None, 0, -1, True, "11"):
+            with self.subTest(reviewer_id=reviewer_id):
+                with self.assertRaises(HTTPException) as ctx:
+                    check_approval(
+                        status="technically_reviewed", created_by=10,
+                        technical_reviewer_id=reviewer_id, actor_id=12,
+                    )
+                self.assertEqual(ctx.exception.status_code, 409)
+
 
     def test_pdf_export_requires_approved_report_and_contains_pdf_signature(self):
         draft = SimpleNamespace(status="draft")
