@@ -252,14 +252,8 @@ async def review_external_test_result(
     if file_item is None:
         validate_external_result_file_for_review(file_attached=False)
     storage_root = Path(settings.attachment_storage_root).expanduser().resolve() / "external-results"
-    archived_path = (storage_root / file_item.storage_key).resolve()
-    file_integrity_valid = (
-        archived_path.parent == storage_root.resolve()
-        and verify_external_report_file_integrity(
-            archived_path, expected_sha256=file_item.sha256, expected_size=file_item.size_bytes
-        )
-        and file_item.sha256 == validate_external_result_hash(submission.file_sha256)
-        and file_item.file_name == normalize_external_report_filename(submission.file_name)
+    file_integrity_valid = verify_external_result_submission_file(
+        submission=submission, file_item=file_item, storage_root=storage_root
     )
     validate_external_result_file_for_review(
         file_attached=True, file_integrity_valid=file_integrity_valid
@@ -515,6 +509,24 @@ def verify_external_report_file_integrity(path: Path, *, expected_sha256: str, e
         return False
 
 
+def verify_external_result_submission_file(*, submission, file_item, storage_root: Path) -> bool:
+    """Verify that archived bytes match both immutable file and submission metadata."""
+    if file_item is None:
+        return False
+    root = storage_root.expanduser().resolve()
+    archived_path = (root / file_item.storage_key).resolve()
+    return (
+        archived_path.parent == root
+        and file_item.sha256 == validate_external_result_hash(submission.file_sha256)
+        and file_item.file_name == normalize_external_report_filename(submission.file_name)
+        and verify_external_report_file_integrity(
+            archived_path,
+            expected_sha256=file_item.sha256,
+            expected_size=file_item.size_bytes,
+        )
+    )
+
+
 
 class ExternalTestResultFileView(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -767,6 +779,10 @@ async def get_external_result_quality_traceability(
     file_item = await db.scalar(select(ExternalTestResultFile).where(
         ExternalTestResultFile.submission_id == submission.id
     ))
+    storage_root = Path(settings.attachment_storage_root).expanduser().resolve() / "external-results"
+    file_integrity_valid = verify_external_result_submission_file(
+        submission=submission, file_item=file_item, storage_root=storage_root
+    )
     link_rows = list((await db.scalars(select(ExternalTestResultNonconformityLink).where(
         ExternalTestResultNonconformityLink.submission_id == submission.id
     ).order_by(ExternalTestResultNonconformityLink.linked_at, ExternalTestResultNonconformityLink.id))).all())
@@ -795,6 +811,7 @@ async def get_external_result_quality_traceability(
         "file": None if file_item is None else {
             "file_id": file_item.id, "file_name": file_item.file_name,
             "size_bytes": file_item.size_bytes, "sha256": file_item.sha256,
+            "integrity_valid": file_integrity_valid,
             "uploaded_at": file_item.uploaded_at,
         },
         "nonconformities": result,
