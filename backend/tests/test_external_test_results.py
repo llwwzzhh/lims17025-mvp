@@ -4,7 +4,7 @@ from pathlib import Path
 from datetime import date, datetime, timezone, timedelta
 from fastapi import HTTPException
 
-from app.api.external_test_results import validate_external_result_hash, validate_external_result_review, classify_external_task_deadline, validate_external_result_nonconformity_task, validate_external_report_upload, validate_external_result_nc_creation, verify_external_report_file_integrity, normalize_external_report_filename
+from app.api.external_test_results import validate_current_provider_evaluation, validate_external_result_hash, validate_external_result_review, classify_external_task_deadline, validate_external_result_nonconformity_task, validate_external_report_upload, validate_external_result_nc_creation, verify_external_report_file_integrity, normalize_external_report_filename
 from app.api.quality import _validate_external_report_ready
 
 
@@ -173,3 +173,21 @@ def test_external_report_filename_normalizes_windows_and_unix_paths():
     assert normalize_external_report_filename("/supplier/reports/result.pdf") == "result.pdf"
     assert normalize_external_report_filename("result.pdf") == "result.pdf"
     assert normalize_external_report_filename("../result.pdf") == "result.pdf"
+
+
+
+def test_current_external_provider_evaluation_requires_acceptable_result_and_review_date():
+    validate_current_provider_evaluation(
+        result="acceptable", next_review_date=date(2026, 12, 4), today=date(2026, 12, 4)
+    )
+    for result, review_date in [
+        ("conditional", date(2027, 1, 1)),
+        ("unacceptable", date(2027, 1, 1)),
+        ("acceptable", None),
+        ("acceptable", date(2026, 12, 3)),
+    ]:
+        with pytest.raises(HTTPException) as exc:
+            validate_current_provider_evaluation(
+                result=result, next_review_date=review_date, today=date(2026, 12, 4)
+            )
+        assert exc.value.status_code == 409
