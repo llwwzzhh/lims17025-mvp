@@ -2,7 +2,7 @@ import unittest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from app.api.laboratory_opto_corrections import CorrectionCreate, CorrectionReview, check_correction_review, check_correction_source_consistency, check_correction_snapshot_values, check_report_snapshot_integrity, check_correction_complaint_status
+from app.api.laboratory_opto_corrections import CorrectionCreate, CorrectionReview, check_correction_review, check_correction_source_consistency, check_correction_snapshot_values, check_report_snapshot_integrity, check_correction_snapshot_observation, check_correction_complaint_status
 
 
 class OptocouplerDataCorrectionTests(unittest.TestCase):
@@ -72,6 +72,27 @@ class OptocouplerDataCorrectionTests(unittest.TestCase):
                 with self.assertRaises(HTTPException) as ctx:
                     check_correction_source_consistency(**(valid | changed))
                 self.assertEqual(ctx.exception.status_code, 422)
+
+    def test_snapshot_observation_rejects_malformed_nested_data_and_duplicate_ids(self):
+        valid = {"customer": {"id": 9}, "observations": [
+            {"record_id": 3, "measured_value": 125.0, "verdict": "pass"}
+        ]}
+        customer_id, row = check_correction_snapshot_observation(valid, 3)
+        self.assertEqual(customer_id, 9)
+        self.assertEqual(row["measured_value"], 125.0)
+        invalid_snapshots = (
+            {"customer": [], "observations": []},
+            {"customer": {}, "observations": {}},
+            {"customer": {}, "observations": [None]},
+            {"customer": {}, "observations": [{"record_id": True}]},
+            {"customer": {}, "observations": [{"record_id": 3}, {"record_id": 3}]},
+            {"customer": {}, "observations": [{"record_id": "3"}]},
+        )
+        for snapshot in invalid_snapshots:
+            with self.subTest(snapshot=snapshot):
+                with self.assertRaises(HTTPException) as ctx:
+                    check_correction_snapshot_observation(snapshot, 3)
+                self.assertEqual(ctx.exception.status_code, 409)
 
     def test_review_rechecks_saved_original_values_against_report_snapshot(self):
         snapshot = {"measured_value": 125.0, "verdict": "pass"}
