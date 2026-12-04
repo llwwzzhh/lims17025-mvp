@@ -86,6 +86,15 @@ def _validate_confidentiality_approval(*, status: str, created_by: int, actor_id
         raise HTTPException(403, "The record creator cannot approve their own confidentiality record")
 
 
+def _validate_confidentiality_review_period(*, decision: str, effective_at: datetime, expires_at: datetime | None, now: datetime) -> None:
+    """Prevent approving a confidentiality record whose validity has already ended."""
+    if decision == "approved" and expires_at is not None:
+        expiry = expires_at if expires_at.tzinfo is not None else expires_at.replace(tzinfo=timezone.utc)
+        current = now if now.tzinfo is not None else now.replace(tzinfo=timezone.utc)
+        if expiry <= current:
+            raise HTTPException(409, "An expired confidentiality record cannot be approved; create a current record")
+
+
 @router.post("/confidentiality-records", response_model=ConfidentialityRecordView, status_code=201)
 async def create_confidentiality_record(
     payload: ConfidentialityRecordCreate,
@@ -130,6 +139,7 @@ async def review_confidentiality_record(
     if not payload.review_notes:
         raise HTTPException(422, "Review notes cannot be blank")
     _validate_confidentiality_approval(status=item.status, created_by=item.created_by, actor_id=actor.id)
+    _validate_confidentiality_review_period(decision=payload.decision, effective_at=item.effective_at, expires_at=item.expires_at, now=datetime.now(timezone.utc))
     item.status = payload.decision
     item.review_notes = payload.review_notes
     if payload.decision == "approved":
