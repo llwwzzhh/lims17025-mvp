@@ -66,20 +66,30 @@ class IndependentLaboratoryComplaintTests(unittest.TestCase):
     def test_superseded_report_closure_requires_all_original_recipients_notified(self):
         from types import SimpleNamespace
         deliveries = [SimpleNamespace(id=10, replaces_delivery_id=20), SimpleNamespace(id=11, replaces_delivery_id=21)]
-        notices = [SimpleNamespace(original_delivery_id=10, replacement_delivery_id=20)]
+        notices = [SimpleNamespace(original_delivery_id=10, replacement_delivery_id=20, notice_type="superseded")]
         with self.assertRaises(HTTPException) as ctx:
             _check_superseded_report_closure(report_status="superseded", deliveries=deliveries, notices=notices)
         self.assertEqual(ctx.exception.status_code, 409)
-        notices.append(SimpleNamespace(original_delivery_id=11, replacement_delivery_id=21))
+        notices.append(SimpleNamespace(original_delivery_id=11, replacement_delivery_id=21, notice_type="superseded"))
         _check_superseded_report_closure(report_status="superseded", deliveries=deliveries, notices=notices)
 
     def test_superseded_report_closure_requires_exact_replacement_delivery(self):
         from types import SimpleNamespace
         deliveries = [SimpleNamespace(id=10, replaces_delivery_id=20)]
-        notices = [SimpleNamespace(original_delivery_id=10, replacement_delivery_id=99)]
+        notices = [SimpleNamespace(original_delivery_id=10, replacement_delivery_id=99, notice_type="superseded")]
         with self.assertRaises(HTTPException) as ctx:
             _check_superseded_report_closure(report_status="superseded", deliveries=deliveries, notices=notices)
         self.assertEqual(ctx.exception.status_code, 409)
+
+
+    def test_superseded_report_closure_rejects_recall_notice_even_with_matching_delivery(self):
+        from types import SimpleNamespace
+        deliveries = [SimpleNamespace(id=10, replaces_delivery_id=20)]
+        notices = [SimpleNamespace(original_delivery_id=10, replacement_delivery_id=20, notice_type="recalled")]
+        with self.assertRaises(HTTPException) as ctx:
+            _check_superseded_report_closure(report_status="superseded", deliveries=deliveries, notices=notices)
+        self.assertEqual(ctx.exception.status_code, 409)
+
 
     def test_reopen_requires_closed_state_and_independent_actor(self):
         with self.assertRaises(HTTPException) as ctx:
