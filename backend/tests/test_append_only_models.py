@@ -308,7 +308,8 @@ class OptocouplerHistoryProtectionTests(unittest.TestCase):
         now = datetime.now(timezone.utc)
 
         def transition(old_status, new_status, **changes):
-            report = LaboratoryOptocouplerReport(created_by=1)
+            report = LaboratoryOptocouplerReport()
+            set_committed_value(report, "created_by", 1)
             baseline = {
                 "status": old_status,
                 "technical_reviewed_by": 2,
