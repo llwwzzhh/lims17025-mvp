@@ -96,6 +96,18 @@ def _locked_equipment_query(equipment_id: int):
     return select(Equipment).where(Equipment.id == equipment_id).with_for_update()
 
 
+def _active_equipment_usage_query(equipment_id: int):
+    return (
+        select(EquipmentUsageRecord.id)
+        .where(
+            EquipmentUsageRecord.equipment_id == equipment_id,
+            EquipmentUsageRecord.ended_at.is_(None),
+        )
+        .limit(1)
+        .with_for_update()
+    )
+
+
 def _validate_external_provider_for_task(provider_status: str | None, latest_result: str | None = None, next_review_date=None, today=None) -> None:
     if provider_status is not None and provider_status != "approved":
         raise HTTPException(409, "External test provider must be currently approved before task creation or execution")
@@ -1652,6 +1664,9 @@ async def start_task(task_id: int, actor: Annotated[User, Depends(require_permis
             status=equipment.status, calibration_due_at=equipment.calibration_due_at,
             maintenance_due_at=equipment.maintenance_due_at, now=now,
         )
+        active_usage_id = await db.scalar(_active_equipment_usage_query(item.equipment_id))
+        if active_usage_id is not None:
+            raise HTTPException(409, "Equipment already has an active task usage record")
     await _require_current_task_environment(db, template, now)
     item.status = "in_progress"
     item.started_at = now
