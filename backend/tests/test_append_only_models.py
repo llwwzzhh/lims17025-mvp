@@ -229,6 +229,20 @@ class OptocouplerHistoryProtectionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "append-only"):
             _block_opto_history_delete(None, None, ICOptocouplerReport())
 
+
+    def test_laboratory_opto_retest_rejects_same_original_and_retest_record(self):
+        from sqlalchemy import CheckConstraint
+        from app.models.optocoupler import LaboratoryOptocouplerRetest
+        checks = [
+            item for item in LaboratoryOptocouplerRetest.__table__.constraints
+            if isinstance(item, CheckConstraint)
+        ]
+        self.assertTrue(any(
+            item.name == "ck_lab_opto_retest_not_self"
+            and str(item.sqltext) == "original_test_record_id != retest_test_record_id"
+            for item in checks
+        ))
+
     def test_report_history_foreign_keys_use_restrict(self):
         from app.models.optocoupler import (
             ICOptocouplerRetest,
