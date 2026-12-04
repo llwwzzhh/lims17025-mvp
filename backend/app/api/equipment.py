@@ -181,6 +181,19 @@ class CalibrationImpactAssessmentReview(BaseModel):
         return value
 
 
+def _validate_calibration_impact_snapshot(*, recorded_test_ids: list[int], current_test_ids: set[int], recorded_usage_ids: list[int], current_usage_ids: set[int], recorded_task_ids: list[int], current_task_ids: set[int], recorded_report_ids: list[int], current_report_ids: set[int]) -> None:
+    """Require the independently reviewed scope to match the live locked evidence."""
+    snapshots = (
+        (set(recorded_test_ids), current_test_ids, "test records"),
+        (set(recorded_usage_ids), current_usage_ids, "equipment usage records"),
+        (set(recorded_task_ids), current_task_ids, "test tasks"),
+        (set(recorded_report_ids), current_report_ids, "issued reports"),
+    )
+    changed = [label for recorded, current, label in snapshots if recorded != current]
+    if changed:
+        raise HTTPException(409, "Calibration impact evidence changed since assessment creation; recreate assessment. Changed scope: " + ", ".join(changed))
+
+
 def _validate_impact_assessment_review(*, status: str, created_by: int, actor_id: int) -> None:
     if status != "pending":
         raise HTTPException(409, "Only pending impact assessments can be reviewed")
@@ -1035,6 +1048,41 @@ async def review_calibration_impact_assessment(
     if item is None or item.calibration_id != calibration.id:
         raise HTTPException(409, "Calibration impact assessment relationship changed during review")
     _validate_impact_assessment_review(status=item.status, created_by=item.created_by, actor_id=actor.id)
+    previous_pass = await db.scalar(
+        select(EquipmentCalibration)
+        .where(
+            EquipmentCalibration.equipment_id == equipment.id,
+            EquipmentCalibration.result == "pass",
+            EquipmentCalibration.calibrated_at < calibration.calibrated_at,
+        )
+        .order_by(EquipmentCalibration.calibrated_at.desc(), EquipmentCalibration.id.desc())
+        .limit(1)
+        .with_for_update()
+    )
+    start_at = previous_pass.calibrated_at if previous_pass else None
+    current_rows = (await db.execute(_locked_calibration_impact_query(
+        equipment_id=equipment.id, start_at=start_at, end_at=calibration.calibrated_at,
+    ))).all()
+    current_usage = list((await db.scalars(_locked_calibration_impact_usage_query(
+        equipment_id=equipment.id, start_at=start_at, end_at=calibration.calibrated_at,
+    ))).all())
+    current_test_ids = {row.LaboratoryOptocouplerTestRecord.id for row in current_rows}
+    current_sample_ids = {row.LaboratoryOptocouplerTestRecord.sample_id for row in current_rows}
+    current_report_ids = set()
+    if current_test_ids and current_sample_ids:
+        current_reports = list((await db.scalars(_locked_calibration_impact_reports_query(current_sample_ids))).all())
+        current_report_ids = {
+            report["report_id"]
+            for report in _reports_referencing_test_records(current_reports, current_test_ids)
+        }
+    _validate_calibration_impact_snapshot(
+        recorded_test_ids=item.candidate_test_record_ids or [], current_test_ids=current_test_ids,
+        recorded_usage_ids=item.candidate_usage_record_ids or [],
+        current_usage_ids={usage.id for usage in current_usage},
+        recorded_task_ids=item.candidate_task_ids or [],
+        current_task_ids={usage.task_id for usage in current_usage},
+        recorded_report_ids=item.affected_report_ids or [], current_report_ids=current_report_ids,
+    )
     item.disposition = payload.disposition
     item.review_notes = payload.review_notes
     item.status = "reviewed"
