@@ -516,6 +516,22 @@ def _validate_import_rows(rows: list[dict[str, Any]], spec: ICOptocouplerSpecifi
     return result
 
 
+def _ensure_source_parse_errors_preserved(reparsed: list[dict[str, Any]], stored: list[dict[str, Any]]) -> None:
+    """Prevent edited preview metadata from hiding errors reproduced from original source bytes."""
+    if len(reparsed) != len(stored):
+        raise HTTPException(409, "导入预览行数与原始文件解析结果不一致，已阻止提交")
+    for source_row, preview_row in zip(reparsed, stored, strict=True):
+        source_errors = source_row.get("errors") or []
+        preview_errors = preview_row.get("errors")
+        if not isinstance(preview_errors, list) or any(not isinstance(error, str) for error in preview_errors):
+            raise HTTPException(409, "导入预览错误信息结构异常，已阻止提交")
+        if source_errors and (
+            not all(error in preview_errors for error in source_errors)
+            or preview_row.get("valid") is not False
+        ):
+            raise HTTPException(409, "原始文件解析错误已从预览记录中丢失或被标记为有效，已阻止提交")
+
+
 def _verify_import_batch_integrity(batch: LaboratoryOptocouplerImportBatch) -> None:
     source = _verified_source_content(batch.raw_file_data, batch.sha256)
     rows = batch.parsed_rows
@@ -541,6 +557,7 @@ def _verify_import_batch_integrity(batch: LaboratoryOptocouplerImportBatch) -> N
         )
         if len(reparsed) != len(rows):
             raise ValueError("parsed row count changed")
+        _ensure_source_parse_errors_preserved(reparsed, rows)
         for original, stored in zip(reparsed, rows, strict=True):
             expected = {key: original.get(key) for key in source_fields}
             actual = {key: stored.get(key) for key in source_fields}
