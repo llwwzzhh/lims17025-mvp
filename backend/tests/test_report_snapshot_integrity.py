@@ -16,6 +16,7 @@ from app.api.quality import (
     _require_report_source_snapshot,
     _verify_report_source_snapshot,
     _check_data_correction_review,
+    _ensure_no_pending_data_corrections,
 )
 from app.models.core import DocumentVersion, Sample
 
@@ -86,6 +87,21 @@ class GenericReportSnapshotTests(unittest.TestCase):
         self.assertEqual(snapshot["data_corrections"][0]["corrected_by"], 6)
         self.assertEqual(snapshot["data_corrections"][0]["previous_values_sha256"], "c" * 64)
         self.assertEqual(snapshot["data_corrections"][0]["corrected_values_sha256"], "d" * 64)
+
+    def test_pending_data_corrections_block_report_lifecycle(self):
+        class FakeScalars:
+            def all(self):
+                return [SimpleNamespace(id=31)]
+        class FakeResult:
+            def scalars(self):
+                return FakeScalars()
+        class FakeDB:
+            async def scalars(self, statement):
+                return FakeResult()
+        import asyncio
+        with self.assertRaises(HTTPException) as ctx:
+            asyncio.run(_ensure_no_pending_data_corrections(FakeDB(), [11]))
+        self.assertEqual(ctx.exception.status_code, 409)
 
     def test_data_correction_requires_independent_single_review(self):
         _check_data_correction_review(status_value="pending", corrected_by=10, actor_id=11)
