@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from fastapi import HTTPException
 from types import SimpleNamespace
 
-from app.api.laboratory_opto_reports import (_retest_report_time_label, check_report_revision_predecessor, build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance, _report_content_digest, _verify_report_snapshot, _verify_delivery_artifact_integrity, _locked_report_query, _locked_report_snapshot_source_query, check_legacy_snapshot_verification, check_legacy_delivery_artifact_verification, check_replacement_delivery, check_supersession_notice, check_notice_recipient, check_report_business_identity, calculate_corrected_verdict, _has_pending_scope_reassessment)
+from app.api.laboratory_opto_reports import (_retest_report_time_label, check_report_revision_predecessor, build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance, _report_content_digest, _verify_report_snapshot, _verify_delivery_artifact_integrity, _locked_report_query, _locked_report_snapshot_source_query, check_legacy_snapshot_verification, check_legacy_delivery_artifact_verification, check_replacement_delivery, check_supersession_notice, check_notice_recipient, check_report_business_identity, calculate_corrected_verdict, _has_pending_scope_reassessment, check_report_recall)
 
 
 class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
@@ -709,6 +709,40 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
             check_revision(status="draft", reason="Correct a clerical error")
         self.assertEqual(ctx.exception.status_code, 409)
         check_revision(status="approved", reason="Correct a clerical error")
+
+
+    def test_report_recall_requires_issued_report_delivery_independent_actor_and_reason(self):
+        valid = dict(
+            status="approved", created_by=10, technical_reviewer_id=11,
+            approver_id=12, actor_id=13, reason="客户发现报告存在重大数据错误",
+            has_delivery=True,
+        )
+        check_report_recall(**valid)
+        check_report_recall(**(valid | {"status": "superseded"}))
+        for changed, expected in (
+            ({"status": "draft"}, 409),
+            ({"status": "recalled"}, 409),
+            ({"has_delivery": False}, 409),
+            ({"actor_id": 10}, 403),
+            ({"actor_id": 11}, 403),
+            ({"actor_id": 12}, 403),
+            ({"reason": "原因"}, 422),
+        ):
+            with self.subTest(changed=changed):
+                with self.assertRaises(HTTPException) as ctx:
+                    check_report_recall(**(valid | changed))
+                self.assertEqual(ctx.exception.status_code, expected)
+
+
+    def test_customer_notice_is_unique_per_original_delivery_in_database(self):
+        from app.models.optocoupler import LaboratoryOptocouplerReportNotice
+
+        unique_constraints = {
+            tuple(constraint.columns.keys())
+            for constraint in LaboratoryOptocouplerReportNotice.__table__.constraints
+            if getattr(constraint, "unique", False) or constraint.__class__.__name__ == "UniqueConstraint"
+        }
+        self.assertIn(("original_delivery_id",), unique_constraints)
 
 
 if __name__ == "__main__":
