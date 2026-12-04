@@ -10,6 +10,8 @@ from app.models.core import EquipmentCalibrationImpactAssessment
 
 from app.api.equipment import (
     _calibration_impact_query,
+    _calibration_impact_usage_query,
+    _locked_calibration_impact_usage_query,
     _locked_calibration_impact_query,
     _locked_calibration_impact_reports_query,
     _locked_calibration_impact_assessment_query,
@@ -36,6 +38,35 @@ class EquipmentCalibrationImpactQueryTests(unittest.TestCase):
         self.assertIn("measured_at <=", sql)
         self.assertIn("JOIN samples", sql)
         self.assertIn("ORDER BY", sql)
+
+    def test_calibration_impact_usage_query_captures_overlapping_equipment_sessions(self):
+        start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        end = datetime(2026, 3, 1, tzinfo=timezone.utc)
+        query = _calibration_impact_usage_query(equipment_id=7, start_at=start, end_at=end)
+        sql = str(query.compile(dialect=sqlite.dialect(), compile_kwargs={"literal_binds": True}))
+        self.assertIn("equipment_id = 7", sql)
+        self.assertIn("started_at <=", sql)
+        self.assertIn("ended_at IS NULL", sql)
+        self.assertIn("ended_at >=", sql)
+        self.assertIn("ORDER BY", sql)
+
+    def test_calibration_impact_usage_without_prior_pass_includes_open_and_historical_sessions(self):
+        end = datetime(2026, 3, 1, tzinfo=timezone.utc)
+        query = _calibration_impact_usage_query(equipment_id=7, start_at=None, end_at=end)
+        sql = str(query.compile(dialect=sqlite.dialect(), compile_kwargs={"literal_binds": True}))
+        self.assertIn("equipment_id = 7", sql)
+        self.assertIn("started_at <=", sql)
+        self.assertNotIn("ended_at >=", sql)
+
+    def test_calibration_impact_usage_sessions_are_locked_for_snapshot(self):
+        query = _locked_calibration_impact_usage_query(
+            equipment_id=7,
+            start_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            end_at=datetime(2026, 3, 1, tzinfo=timezone.utc),
+        )
+        sql = str(query.compile(dialect=postgresql.dialect())).lower()
+        self.assertIn("for update", sql)
+        self.assertIn("equipment_usage_records", sql)
 
     def test_issued_report_trace_matches_original_record_ids_only(self):
         reports = [
@@ -190,6 +221,11 @@ if __name__ == "__main__":
 
 
 class EquipmentCalibrationImpactDatabaseConstraintTests(unittest.TestCase):
+    def test_assessment_persists_usage_and_task_trace_snapshots(self):
+        columns = set(EquipmentCalibrationImpactAssessment.__table__.columns.keys())
+        self.assertIn("candidate_usage_record_ids", columns)
+        self.assertIn("candidate_task_ids", columns)
+
     def test_one_assessment_per_calibration_is_database_enforced(self):
         unique_columns = {
             tuple(column.name for column in constraint.columns)
