@@ -14,6 +14,7 @@ from app.models.core import Equipment, EquipmentUsageRecord, EquipmentCalibratio
 from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerRetest, LaboratoryOptocouplerImportBatch, EquipmentCalibrationRetestWorkItem
 from app.models.identity import User
 from app.models.quality import Nonconformity
+from app.models.laboratory_reliability import LaboratoryReliabilityStudy, LaboratoryReliabilityReport
 
 router = APIRouter(prefix="/api/equipment", tags=["equipment lifecycle"])
 
@@ -181,13 +182,15 @@ class CalibrationImpactAssessmentReview(BaseModel):
         return value
 
 
-def _validate_calibration_impact_snapshot(*, recorded_test_ids: list[int], current_test_ids: set[int], recorded_usage_ids: list[int], current_usage_ids: set[int], recorded_task_ids: list[int], current_task_ids: set[int], recorded_report_ids: list[int], current_report_ids: set[int]) -> None:
+def _validate_calibration_impact_snapshot(*, recorded_test_ids: list[int], current_test_ids: set[int], recorded_usage_ids: list[int], current_usage_ids: set[int], recorded_task_ids: list[int], current_task_ids: set[int], recorded_report_ids: list[int], current_report_ids: set[int], recorded_reliability_study_ids: list[int] | None = None, current_reliability_study_ids: set[int] | None = None, recorded_reliability_report_ids: list[int] | None = None, current_reliability_report_ids: set[int] | None = None) -> None:
     """Require the independently reviewed scope to match the live locked evidence."""
     snapshots = (
         (set(recorded_test_ids), current_test_ids, "test records"),
         (set(recorded_usage_ids), current_usage_ids, "equipment usage records"),
         (set(recorded_task_ids), current_task_ids, "test tasks"),
         (set(recorded_report_ids), current_report_ids, "issued reports"),
+        (set(recorded_reliability_study_ids or []), current_reliability_study_ids or set(), "reliability studies"),
+        (set(recorded_reliability_report_ids or []), current_reliability_report_ids or set(), "reliability reports"),
     )
     changed = [label for recorded, current, label in snapshots if recorded != current]
     if changed:
@@ -770,6 +773,40 @@ def _locked_calibration_impact_usage_query(*, equipment_id: int, start_at: datet
     ).with_for_update()
 
 
+def _calibration_impact_reliability_study_query(*, equipment_id: int, start_at: datetime | None, end_at: datetime):
+    """Find reliability studies that used this equipment during the calibration interval."""
+    query = select(LaboratoryReliabilityStudy).where(
+        LaboratoryReliabilityStudy.equipment_id == equipment_id,
+        LaboratoryReliabilityStudy.started_at.is_not(None),
+        LaboratoryReliabilityStudy.started_at <= end_at,
+    )
+    if start_at is not None:
+        query = query.where(or_(
+            LaboratoryReliabilityStudy.completed_at.is_(None),
+            LaboratoryReliabilityStudy.completed_at >= start_at,
+        ))
+    return query.order_by(
+        LaboratoryReliabilityStudy.started_at, LaboratoryReliabilityStudy.id
+    )
+
+
+def _locked_calibration_impact_reliability_study_query(*, equipment_id: int, start_at: datetime | None, end_at: datetime):
+    """Lock reliability study intervals while freezing the calibration impact scope."""
+    return _calibration_impact_reliability_study_query(
+        equipment_id=equipment_id, start_at=start_at, end_at=end_at
+    ).with_for_update()
+
+
+def _locked_calibration_impact_reliability_reports_query(study_ids: set[int]):
+    return select(LaboratoryReliabilityReport).where(
+        LaboratoryReliabilityReport.study_id.in_(study_ids)
+    ).order_by(
+        LaboratoryReliabilityReport.report_code,
+        LaboratoryReliabilityReport.version,
+        LaboratoryReliabilityReport.id,
+    ).with_for_update()
+
+
 def _locked_calibration_impact_reports_query(sample_ids: set[int]):
     return select(LaboratoryOptocouplerReport).where(
         LaboratoryOptocouplerReport.sample_id.in_(sample_ids),
@@ -1022,11 +1059,17 @@ async def create_calibration_impact_assessment(
         start_at=previous_pass.calibrated_at if previous_pass else None,
         end_at=calibration.calibrated_at,
     ))).all()
+    interval_start = previous_pass.calibrated_at if previous_pass else None
     usage_records = list((await db.scalars(_locked_calibration_impact_usage_query(
-        equipment_id=equipment_id,
-        start_at=previous_pass.calibrated_at if previous_pass else None,
-        end_at=calibration.calibrated_at,
+        equipment_id=equipment_id, start_at=interval_start, end_at=calibration.calibrated_at,
     ))).all())
+    reliability_studies = list((await db.scalars(_locked_calibration_impact_reliability_study_query(
+        equipment_id=equipment_id, start_at=interval_start, end_at=calibration.calibrated_at,
+    ))).all())
+    reliability_study_ids = {study.id for study in reliability_studies}
+    reliability_reports = list((await db.scalars(
+        _locked_calibration_impact_reliability_reports_query(reliability_study_ids)
+    )).all()) if reliability_study_ids else []
     test_record_ids = sorted({row.LaboratoryOptocouplerTestRecord.id for row in rows})
     sample_ids = {row.LaboratoryOptocouplerTestRecord.sample_id for row in rows}
     report_ids = []
@@ -1044,7 +1087,9 @@ async def create_calibration_impact_assessment(
         candidate_test_record_ids=test_record_ids,
         candidate_usage_record_ids=sorted(item.id for item in usage_records),
         candidate_task_ids=sorted({item.task_id for item in usage_records}),
+        candidate_reliability_study_ids=sorted(reliability_study_ids),
         affected_report_ids=report_ids,
+        affected_reliability_report_ids=sorted(report.id for report in reliability_reports),
         assessment_rationale=payload.assessment_rationale,
         evidence_reference=payload.evidence_reference,
         status="pending",
@@ -1056,7 +1101,8 @@ async def create_calibration_impact_assessment(
         db, actor_user_id=actor.id, action="equipment.calibration_impact.assessment.create",
         entity_type="equipment_calibration_impact_assessment", entity_id=str(item.id),
         details={"equipment_id": equipment_id, "calibration_id": calibration_id,
-                 "candidate_test_record_count": len(test_record_ids), "affected_report_count": len(report_ids)},
+                 "candidate_test_record_count": len(test_record_ids), "candidate_reliability_study_count": len(reliability_study_ids),
+                 "affected_report_count": len(report_ids), "affected_reliability_report_count": len(reliability_reports)},
     )
     await db.commit()
     await db.refresh(item)
@@ -1099,6 +1145,15 @@ async def review_calibration_impact_assessment(
     current_usage = list((await db.scalars(_locked_calibration_impact_usage_query(
         equipment_id=equipment.id, start_at=start_at, end_at=calibration.calibrated_at,
     ))).all())
+    current_reliability_studies = list((await db.scalars(
+        _locked_calibration_impact_reliability_study_query(
+            equipment_id=equipment.id, start_at=start_at, end_at=calibration.calibrated_at,
+        )
+    )).all())
+    current_reliability_study_ids = {study.id for study in current_reliability_studies}
+    current_reliability_reports = list((await db.scalars(
+        _locked_calibration_impact_reliability_reports_query(current_reliability_study_ids)
+    )).all()) if current_reliability_study_ids else []
     current_test_ids = {row.LaboratoryOptocouplerTestRecord.id for row in current_rows}
     current_sample_ids = {row.LaboratoryOptocouplerTestRecord.sample_id for row in current_rows}
     current_report_ids = set()
@@ -1115,6 +1170,10 @@ async def review_calibration_impact_assessment(
         recorded_task_ids=item.candidate_task_ids or [],
         current_task_ids={usage.task_id for usage in current_usage},
         recorded_report_ids=item.affected_report_ids or [], current_report_ids=current_report_ids,
+        recorded_reliability_study_ids=item.candidate_reliability_study_ids or [],
+        current_reliability_study_ids=current_reliability_study_ids,
+        recorded_reliability_report_ids=item.affected_reliability_report_ids or [],
+        current_reliability_report_ids={report.id for report in current_reliability_reports},
     )
     item.disposition = payload.disposition
     item.review_notes = payload.review_notes
