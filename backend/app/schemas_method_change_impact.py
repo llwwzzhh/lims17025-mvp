@@ -1,5 +1,5 @@
 from datetime import datetime
-from pydantic import BaseModel,ConfigDict,Field,model_validator
+from pydantic import BaseModel,ConfigDict,Field,field_validator,model_validator
 class MethodChangeImpactCreate(BaseModel):
  change_code:str=Field(min_length=3,max_length=80)
  method_document_id:int
@@ -9,6 +9,16 @@ class MethodChangeImpactCreate(BaseModel):
  technical_change_details:dict=Field(min_length=1)
  impact_evaluation:str=Field(min_length=30,max_length=5000)
  evidence_references:list[str]=Field(min_length=1)
+
+ @field_validator("change_code", "from_version", "to_version", "change_summary", "impact_evaluation", mode="before")
+ @classmethod
+ def trim_required_text(cls, value):
+  return value.strip() if isinstance(value, str) else value
+
+ @field_validator("evidence_references", mode="before")
+ @classmethod
+ def trim_evidence_references(cls, value):
+  return [item.strip() if isinstance(item, str) else item for item in value] if isinstance(value, list) else value
  @model_validator(mode="after")
  def validate_versions_and_evidence(self):
   if self.from_version==self.to_version:raise ValueError("Method change must move between different versions")
