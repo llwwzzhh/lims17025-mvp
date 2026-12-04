@@ -130,6 +130,11 @@ def check_correction_snapshot_values(*, previous_values: dict, corrected_values:
     corrected_value = corrected_values.get("measured_value")
     if isinstance(corrected_value, bool) or not isinstance(corrected_value, (int, float)) or not math.isfinite(corrected_value):
         raise HTTPException(409, "The proposed corrected measurement is not a finite numeric value")
+    original_value = original.get("measured_value")
+    if isinstance(original_value, bool) or not isinstance(original_value, (int, float)) or not math.isfinite(original_value):
+        raise HTTPException(409, "The original report measurement is not a valid finite numeric value")
+    if corrected_value == original_value:
+        raise HTTPException(422, "A correction must change the original measured value; no-op corrections are not permitted")
 
 
 def check_correction_source_consistency(*, complaint_report_id: int | None, complaint_sample_id: int | None,
