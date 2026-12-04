@@ -786,8 +786,15 @@ def _validate_report_task_link(*, record, task, template, sample_id: int) -> dic
         raise HTTPException(409, "The controlled task or its test template is missing from the report source")
     if task.id != record.task_id or task.sample_id != sample_id or task.sample_id != record.sample_id:
         raise HTTPException(409, "The result task does not belong to the report sample")
-    if task.status != "completed" or task.completed_at is None:
-        raise HTTPException(409, "A report cannot include task-linked results until the controlled task is completed")
+    if task.status != "completed" or task.completed_at is None or task.started_at is None:
+        raise HTTPException(409, "A report cannot include task-linked results until the controlled task has a valid completed execution window")
+    measured_at = record.measured_at
+    if measured_at is None:
+        raise HTTPException(409, "A task-linked result must retain its measurement timestamp")
+    def _utc(value):
+        return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+    if _utc(measured_at) < _utc(task.started_at) or _utc(measured_at) > _utc(task.completed_at):
+        raise HTTPException(409, "The result measurement timestamp must fall within the controlled task execution window")
     if task.external_provider_id is not None:
         raise HTTPException(409, "Outsourced tasks cannot be represented as internal laboratory task evidence")
     if task.equipment_id != record.equipment_id:
