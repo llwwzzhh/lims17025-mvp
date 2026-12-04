@@ -1433,8 +1433,8 @@ async def list_equipment(_: Annotated[User, Depends(require_permission("equipmen
 def _validate_equipment_status_transition(*, old_status: str, new_status: str) -> None:
     if old_status == "retired" and new_status != "retired":
         raise HTTPException(409, "Retired equipment cannot be reactivated")
-    if old_status == "out_of_service" and new_status == "available":
-        raise HTTPException(409, "Out-of-service equipment must pass the controlled return-to-service workflow")
+    if old_status == "out_of_service" and new_status not in {"out_of_service", "retired"}:
+        raise HTTPException(409, "Out-of-service equipment must pass the controlled return-to-service workflow before use")
 
 
 @router.patch("/equipment/{equipment_id}/status", response_model=EquipmentView)
