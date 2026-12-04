@@ -293,13 +293,13 @@ def test_test_task_orm_guard_rejects_completion_without_evidence_and_terminal_ed
 
     item = TestTask(
         id=72, task_code="TASK-72", sample_id=5, template_id=8,
-        created_by=17, status="planned",
+        created_by=17, status="in_progress",
+        started_at=datetime.now(timezone.utc),
     )
     for column in item.__table__.columns:
         set_committed_value(item, column.key, getattr(item, column.key))
-    set_committed_value(item, "status", "planned")
+    set_committed_value(item, "status", "in_progress")
     item.status = "completed"
-    item.started_at = datetime.now(timezone.utc)
     item.completed_at = datetime.now(timezone.utc)
     with pytest.raises(ValueError, match="requires start time"):
         _guard_test_task_lifecycle(None, None, item)
