@@ -352,6 +352,32 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
             )
         self.assertEqual(ctx.exception.status_code, 409)
 
+    def test_report_retest_link_must_match_import_batch_target_and_reason(self):
+        from app.api.laboratory_opto_reports import _validate_report_retest_import_provenance
+
+        link = SimpleNamespace(original_test_record_id=10, reason="复测原因及批准依据")
+        batch = SimpleNamespace(retest_of_record_id=10, retest_reason="复测原因及批准依据")
+        _validate_report_retest_import_provenance(retest_link=link, import_batch=batch)
+
+        batch.retest_of_record_id = 9
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_report_retest_import_provenance(retest_link=link, import_batch=batch)
+        self.assertEqual(ctx.exception.status_code, 409)
+
+        batch.retest_of_record_id = 10
+        batch.retest_reason = "其他复测原因"
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_report_retest_import_provenance(retest_link=link, import_batch=batch)
+        self.assertEqual(ctx.exception.status_code, 409)
+
+        batch.retest_reason = link.reason
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_report_retest_import_provenance(retest_link=None, import_batch=batch)
+        self.assertEqual(ctx.exception.status_code, 409)
+
+        ordinary_batch = SimpleNamespace(retest_of_record_id=None, retest_reason=None)
+        _validate_report_retest_import_provenance(retest_link=None, import_batch=ordinary_batch)
+
     def test_report_reparses_import_batch_before_using_source_provenance(self):
         from unittest.mock import patch
         from app.api.laboratory_opto_reports import _verify_report_import_batch_integrity
