@@ -5,6 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select, func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import write_audit
@@ -135,7 +136,13 @@ async def create_external_provider(
         raise HTTPException(409, "External provider code already exists")
     item = LaboratoryExternalProvider(**payload.model_dump(), created_by=actor.id, status="pending")
     db.add(item)
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        if "uq_laboratory_external_provider_code" in str(exc).lower() or "laboratory_external_providers.provider_code" in str(exc).lower():
+            raise HTTPException(409, "External provider code already exists") from exc
+        raise
     await write_audit(db, actor_user_id=actor.id, action="laboratory.external_provider.create", entity_type="laboratory_external_provider", entity_id=str(item.id), details={"provider_code": item.provider_code, "service_category": item.service_category, "risk_level": item.risk_level})
     await db.commit()
     await db.refresh(item)
