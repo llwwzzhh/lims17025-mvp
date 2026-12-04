@@ -78,11 +78,16 @@ def check_correction_complaint_status(status: str) -> None:
 
 def check_correction_review(*, status: str, requested_by: int, complaint_created_by: int,
                             assigned_to: int | None, response_reviewed_by: int | None,
-                            actor_id: int) -> None:
+                            report_created_by: int, report_technical_reviewer_id: int,
+                            report_approver_id: int, actor_id: int) -> None:
     if status != "pending":
         raise HTTPException(409, "Only pending correction requests can be reviewed")
-    if actor_id in {requested_by, complaint_created_by, assigned_to, response_reviewed_by}:
-        raise HTTPException(403, "Correction reviewer must be independent of requester, complaint registrar, investigator and response reviewer")
+    involved_actors = {
+        requested_by, complaint_created_by, assigned_to, response_reviewed_by,
+        report_created_by, report_technical_reviewer_id, report_approver_id,
+    }
+    if actor_id in involved_actors:
+        raise HTTPException(403, "Correction reviewer must be independent of the requester, complaint team and original report author, technical reviewer and approver")
 
 
 def check_report_snapshot_integrity(content: dict) -> str:
@@ -248,11 +253,6 @@ async def review_result_correction(
     if complaint is None:
         raise HTTPException(404, "Linked complaint not found")
     check_correction_complaint_status(complaint.status)
-    check_correction_review(
-        status=item.status, requested_by=item.requested_by,
-        complaint_created_by=complaint.created_by, assigned_to=complaint.assigned_to,
-        response_reviewed_by=complaint.response_reviewed_by, actor_id=actor.id,
-    )
     report = await db.scalar(select(LaboratoryOptocouplerReport).where(
         LaboratoryOptocouplerReport.id == item.report_id
     ).with_for_update())
@@ -261,6 +261,14 @@ async def review_result_correction(
     ).with_for_update())
     if report is None or record is None or report.status != "approved":
         raise HTTPException(409, "The source report and original measurement must remain available and approved")
+    check_correction_review(
+        status=item.status, requested_by=item.requested_by,
+        complaint_created_by=complaint.created_by, assigned_to=complaint.assigned_to,
+        response_reviewed_by=complaint.response_reviewed_by,
+        report_created_by=report.created_by,
+        report_technical_reviewer_id=report.technical_reviewed_by,
+        report_approver_id=report.approved_by, actor_id=actor.id,
+    )
     delivery_id = await db.scalar(select(LaboratoryOptocouplerReportDelivery.id).where(
         LaboratoryOptocouplerReportDelivery.report_id == report.id
     ).with_for_update().limit(1))
