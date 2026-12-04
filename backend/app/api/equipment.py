@@ -492,6 +492,13 @@ def _as_utc(value: datetime | None) -> datetime | None:
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
 
 
+def _should_apply_maintenance_to_equipment_state(
+    *, performed_at: datetime, latest_performed_at: datetime | None,
+) -> bool:
+    """Only the latest maintenance event may change the current maintenance schedule."""
+    return latest_performed_at is None or _as_utc(performed_at) >= _as_utc(latest_performed_at)
+
+
 def _should_apply_calibration_to_equipment_state(
     *, calibrated_at: datetime, latest_calibrated_at: datetime | None,
 ) -> bool:
@@ -838,9 +845,21 @@ async def add_maintenance(
     equipment = await db.get(Equipment, equipment_id, with_for_update=True)
     if equipment is None:
         raise HTTPException(404, "Equipment not found")
+    latest_maintenance = await db.scalar(
+        select(EquipmentMaintenance)
+        .where(EquipmentMaintenance.equipment_id == equipment.id)
+        .order_by(EquipmentMaintenance.performed_at.desc(), EquipmentMaintenance.id.desc())
+        .limit(1)
+        .with_for_update()
+    )
+    updates_current_schedule = _should_apply_maintenance_to_equipment_state(
+        performed_at=payload.performed_at,
+        latest_performed_at=latest_maintenance.performed_at if latest_maintenance else None,
+    )
     item = EquipmentMaintenance(equipment_id=equipment.id, performed_by=actor.id, **payload.model_dump())
     db.add(item)
-    equipment.maintenance_due_at = payload.next_due_at
+    if updates_current_schedule:
+        equipment.maintenance_due_at = payload.next_due_at
     await db.flush()
     await write_audit(db, actor_user_id=actor.id, action="equipment.maintenance.record", entity_type="equipment", entity_id=str(equipment.id), details={"maintenance_id": item.id, "maintenance_type": payload.maintenance_type})
     await db.commit()
