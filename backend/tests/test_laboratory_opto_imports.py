@@ -22,6 +22,7 @@ from app.api.laboratory_opto_imports import (
     _verify_import_batch_integrity,
     _required_import_authorization_types,
     _validate_import_method_version,
+    _validate_retest_time_order,
 )
 
 
@@ -233,6 +234,24 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
         self.assertEqual(_normalize_source_verdict("不合格"), "fail")
         with self.assertRaises(ValueError):
             _normalize_source_verdict("UNKNOWN")
+
+    def test_retest_timestamp_order_is_revalidated_using_utc_instants(self):
+        from datetime import datetime, timezone, timedelta
+        from fastapi import HTTPException
+
+        original = datetime(2026, 12, 1, 10, 0, tzinfo=timezone(timedelta(hours=8)))
+        _validate_retest_time_order("2026-12-01T02:00:00+00:00", original)
+        _validate_retest_time_order("2026-12-01T10:00:00+08:00", original)
+        with self.assertRaises(HTTPException) as earlier:
+            _validate_retest_time_order("2026-12-01T01:59:59+00:00", original)
+        self.assertEqual(earlier.exception.status_code, 409)
+        with self.assertRaises(HTTPException) as missing_original:
+            _validate_retest_time_order("2026-12-01T11:00:00+08:00", None)
+        self.assertEqual(missing_original.exception.status_code, 409)
+        with self.assertRaises(HTTPException):
+            _validate_retest_time_order("2026-12-01T11:00:00", original)
+        with self.assertRaises(HTTPException):
+            _validate_retest_time_order("not-a-timestamp", original)
 
     def test_source_timestamp_requires_explicit_timezone(self):
         self.assertEqual(_parse_source_timestamp("2026-12-01T14:30:00+08:00"), "2026-12-01T14:30:00+08:00")
