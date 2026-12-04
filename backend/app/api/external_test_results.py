@@ -567,6 +567,7 @@ async def upload_external_test_result_file(
     destination = root / storage_key
     digest = hashlib.sha256()
     size_bytes = 0
+    committed = False
     try:
         with destination.open("xb") as output:
             while True:
@@ -598,10 +599,12 @@ async def upload_external_test_result_file(
             entity_type="external_test_result_file", entity_id=str(item.id),
             details={"submission_id": submission.id, "file_name": safe_name, "size_bytes": size_bytes, "sha256": digest.hexdigest()})
         await db.commit()
+        committed = True
         await db.refresh(item)
         return item
     except Exception:
-        destination.unlink(missing_ok=True)
+        if not committed:
+            destination.unlink(missing_ok=True)
         raise
     finally:
         await file.close()
