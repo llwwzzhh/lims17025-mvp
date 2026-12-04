@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER
@@ -886,7 +887,11 @@ async def create_report(
         status="draft", content=content, created_by=actor.id,
     )
     db.add(item)
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(409, "Report code already exists; use a new report code") from exc
     await write_audit(db, actor_user_id=actor.id, action="laboratory.optocoupler_report.create", entity_type="laboratory_optocoupler_report", entity_id=str(item.id), details={"report_code": item.report_code, "sample_id": sample.id, "version": 1})
     await db.commit()
     await db.refresh(item)
