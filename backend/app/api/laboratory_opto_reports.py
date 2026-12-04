@@ -1528,7 +1528,8 @@ async def record_report_recall_notice(
         raise HTTPException(422, "The original delivery must belong to this recalled report")
     artifact = await _verified_delivery_artifact(db, delivery, report)
     existing = await db.scalar(select(LaboratoryOptocouplerReportNotice.id).where(
-        LaboratoryOptocouplerReportNotice.original_delivery_id == delivery.id
+        LaboratoryOptocouplerReportNotice.original_delivery_id == delivery.id,
+        LaboratoryOptocouplerReportNotice.notice_type == "recalled"
     ).limit(1))
     if existing is not None:
         raise HTTPException(409, "A customer notice is already recorded for this original delivery")
@@ -1585,7 +1586,8 @@ async def record_report_supersession_notice(
             LaboratoryOptocouplerReportDelivery.report_id == replacement.id,
         ))
         existing = await db.scalar(select(LaboratoryOptocouplerReportNotice.id).where(
-            LaboratoryOptocouplerReportNotice.original_delivery_id == original_delivery.id
+            LaboratoryOptocouplerReportNotice.original_delivery_id == original_delivery.id,
+            LaboratoryOptocouplerReportNotice.notice_type == "superseded"
         ).limit(1))
     if original_delivery is None or replacement_delivery is None:
         raise HTTPException(409, "Both original and replacement delivery records are required")
