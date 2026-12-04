@@ -1,6 +1,6 @@
 """Measurement uncertainty budgets linked to approved method validation."""
 from datetime import datetime,timezone
-from sqlalchemy import DateTime,ForeignKey,Integer,JSON,String,Float,Text
+from sqlalchemy import DateTime,ForeignKey,Integer,JSON,String,Float,Text,event,inspect
 from sqlalchemy.orm import Mapped,mapped_column
 from app.models.base import Base
 def utcnow():return datetime.now(timezone.utc)
@@ -25,3 +25,30 @@ class MeasurementUncertaintyAssessment(Base):
  reviewed_by:Mapped[int|None]=mapped_column(ForeignKey("users.id",ondelete="RESTRICT"))
  reviewed_at:Mapped[datetime|None]=mapped_column(DateTime(timezone=True))
  created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=utcnow)
+
+
+def _protect_uncertainty_assessment_update(mapper, connection, target) -> None:
+ state = inspect(target)
+ changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
+ if not changed:
+  return
+ allowed = {"status", "conclusion", "reviewed_by", "reviewed_at"}
+ status_history = state.attrs.status.history
+ if (
+  changed.issubset(allowed)
+  and status_history.deleted == ["draft"]
+  and status_history.added in (["approved"], ["rejected"], ["needs_action"])
+  and target.conclusion
+  and target.reviewed_by is not None
+  and target.reviewed_at is not None
+ ):
+  return
+ raise ValueError("Uncertainty budget and identity are immutable; create a new assessment revision instead")
+
+
+def _block_uncertainty_assessment_delete(mapper, connection, target) -> None:
+ raise ValueError("Measurement uncertainty assessments cannot be deleted; retain the review history")
+
+
+event.listen(MeasurementUncertaintyAssessment, "before_update", _protect_uncertainty_assessment_update)
+event.listen(MeasurementUncertaintyAssessment, "before_delete", _block_uncertainty_assessment_delete)
