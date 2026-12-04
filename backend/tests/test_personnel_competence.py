@@ -67,7 +67,7 @@ def test_active_authorization_overlap_query_locks_existing_authorizations():
         user_id=12, test_type="final", method_code="OPTO-FINAL-01",
         valid_from=datetime.now(timezone.utc), valid_until=None,
     )
-    compiled = str(statement.compile(dialect=postgresql.dialect())).lower()
+    compiled = str(statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})).lower()
     assert "for update" in compiled
     assert "personnel_authorizations.user_id" in compiled
     assert "personnel_authorizations.test_type" in compiled
