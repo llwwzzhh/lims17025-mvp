@@ -94,7 +94,7 @@ class LaboratoryReliabilityEvent(Base):
     __table_args__ = (Index("ix_lab_reliability_event_study_time", "study_id", "created_at"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    study_id: Mapped[int] = mapped_column(ForeignKey("laboratory_reliability_studies.id"), index=True)
+    study_id: Mapped[int] = mapped_column(ForeignKey("laboratory_reliability_studies.id", ondelete="RESTRICT"), index=True)
     event_type: Mapped[str] = mapped_column(String(30), index=True)
     reason: Mapped[str | None] = mapped_column(Text)
     event_data: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
