@@ -50,6 +50,6 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_table("laboratory_optocoupler_report_notices")
-    op.drop_index("ix_laboratory_optocoupler_report_deliveries_replaces_delivery_id", table_name="laboratory_optocoupler_report_deliveries")
+    op.drop_index("uq_opto_delivery_replaces", table_name="laboratory_optocoupler_report_deliveries")
     op.drop_constraint("fk_opto_delivery_replaces_delivery", "laboratory_optocoupler_report_deliveries", type_="foreignkey")
     op.drop_column("laboratory_optocoupler_report_deliveries", "replaces_delivery_id")
