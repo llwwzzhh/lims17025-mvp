@@ -846,7 +846,11 @@ async def list_reports(_: Annotated[User, Depends(require_permission("reports.re
 
 @router.post("/reports/{report_id}/approve", response_model=ReportView)
 async def approve_report(report_id: int, actor: Annotated[User, Depends(require_permission("reports.approve"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    item = await db.scalar(_locked_report_query(report_id))
+    candidate = await db.get(Report, report_id)
+    if candidate is None:
+        raise HTTPException(404, "Report not found")
+    series = list((await db.scalars(_locked_report_series_query(candidate.report_code))).all())
+    item = next((row for row in series if row.id == report_id), None)
     if item is None:
         raise HTTPException(404, "Report not found")
     if item.status != "draft":
@@ -861,6 +865,21 @@ async def approve_report(report_id: int, actor: Annotated[User, Depends(require_
         raise HTTPException(409, "The latest technical review must be accepted for report approval")
     if technical_review.reviewer_id == actor.id:
         raise HTTPException(403, "The technical reviewer cannot approve the report they reviewed")
+    parent_report_id = (item.content or {}).get("source_snapshot_parent_report_id")
+    predecessor = None
+    if parent_report_id is not None:
+        predecessor = next((row for row in series if row.id == parent_report_id), None)
+        if (
+            predecessor is None
+            or predecessor.report_code != item.report_code
+            or predecessor.version != item.version - 1
+            or predecessor.status != "approved"
+            or not series
+            or series[-1].id != item.id
+        ):
+            raise HTTPException(409, "A report revision can only be approved when its immediate predecessor is still the latest approved version")
+    elif item.version != 1:
+        raise HTTPException(409, "A non-initial report version must identify its approved predecessor before approval")
     snapshot_verified = _require_report_source_snapshot(item.content or {})
     snapshot = item.content.get("source_snapshot") or {}
     raw_data_ids = [row.get("id") for row in snapshot.get("raw_data", []) if isinstance(row, dict) and row.get("id") is not None]
@@ -879,7 +898,15 @@ async def approve_report(report_id: int, actor: Annotated[User, Depends(require_
     item.status = "approved"
     item.approved_by = actor.id
     item.approved_at = datetime.now(timezone.utc)
-    await write_audit(db, actor_user_id=actor.id, action="report.approve", entity_type="report", entity_id=str(item.id), details={"version": item.version, "source_snapshot_verified": snapshot_verified})
+    if predecessor is not None:
+        predecessor.status = "superseded"
+        predecessor.superseded_by_report_id = item.id
+        await write_audit(
+            db, actor_user_id=actor.id, action="report.supersede",
+            entity_type="report", entity_id=str(predecessor.id),
+            details={"superseded_by_report_id": item.id, "new_version": item.version},
+        )
+    await write_audit(db, actor_user_id=actor.id, action="report.approve", entity_type="report", entity_id=str(item.id), details={"version": item.version, "source_snapshot_verified": snapshot_verified, "supersedes_report_id": predecessor.id if predecessor else None})
     await db.commit()
     await db.refresh(item)
     return item
