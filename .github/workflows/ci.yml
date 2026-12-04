@@ -50,6 +50,7 @@ jobs:
           JWT_SECRET: ci-only-secret-not-for-production
         run: alembic upgrade head
       - name: Verify migration downgrade and re-upgrade on disposable database
+        working-directory: backend
         env:
           DATABASE_URL: postgresql+asyncpg://lims:ci-password@localhost:5432/lims
           JWT_SECRET: ci-only-secret-not-for-production
