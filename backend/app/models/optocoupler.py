@@ -394,14 +394,14 @@ def _block_opto_history_delete(mapper, connection, target):
 
 
 def _guard_laboratory_opto_report_update(mapper, connection, target):
-    allowed = {
-        "status", "technical_reviewed_by", "technical_reviewed_at",
-        "approved_by", "approved_at", "revision_reason", "recall_reason",
-    }
+    """Enforce the report lifecycle even when callers bypass the API layer."""
     state = inspect(target)
     changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
-    forbidden = changed - allowed
-    if forbidden == {"content"}:
+    if not changed:
+        return
+
+    allowed_content_seal = False
+    if changed == {"content"}:
         history = state.attrs.content.history
         previous = history.deleted[0] if history.deleted else None
         current = target.content or {}
@@ -411,13 +411,58 @@ def _guard_laboratory_opto_report_update(mapper, connection, target):
         previous_digest = previous_content.pop("snapshot_sha256", None)
         canonical = json.dumps(current_content, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
         expected = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-        if previous_digest is None and previous_content == current_content and digest == expected:
-            return
+        allowed_content_seal = previous_digest is None and previous_content == current_content and digest == expected
+    if allowed_content_seal:
+        return
+
+    status_history = state.attrs.status.history
+    if not status_history.has_changes():
+        raise ValueError(
+            "LaboratoryOptocouplerReport lifecycle metadata can change only with a valid status transition"
+        )
+    old_status = status_history.deleted[0] if status_history.deleted else None
+    transitions = {
+        ("draft", "technical_review"): {"status"},
+        ("technical_review", "draft"): {"status", "revision_reason"},
+        ("technical_review", "technically_reviewed"): {
+            "status", "technical_reviewed_by", "technical_reviewed_at", "revision_reason",
+        },
+        ("technically_reviewed", "approved"): {"status", "approved_by", "approved_at"},
+        ("approved", "superseded"): {"status"},
+        ("approved", "recalled"): {"status", "recall_reason"},
+        ("superseded", "recalled"): {"status", "recall_reason"},
+    }
+    permitted = transitions.get((old_status, target.status))
+    if permitted is None:
+        raise ValueError(
+            f"LaboratoryOptocouplerReport has an invalid status transition: {old_status!r} -> {target.status!r}"
+        )
+    forbidden = changed - permitted
     if forbidden:
         raise ValueError(
-            "LaboratoryOptocouplerReport snapshot is immutable; cannot change: "
+            "LaboratoryOptocouplerReport transition cannot change lifecycle or snapshot fields: "
             + ", ".join(sorted(forbidden))
         )
+
+    def valid_actor(value):
+        return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+    if target.status == "technically_reviewed":
+        if (not valid_actor(target.technical_reviewed_by)
+                or target.technical_reviewed_by == target.created_by
+                or target.technical_reviewed_at is None):
+            raise ValueError("Technical review acceptance requires an independent reviewer and timestamp")
+    if target.status == "approved":
+        if (not valid_actor(target.approved_by)
+                or target.approved_by in {target.created_by, target.technical_reviewed_by}
+                or not valid_actor(target.technical_reviewed_by)
+                or target.technical_reviewed_at is None
+                or target.approved_at is None):
+            raise ValueError("Report approval requires independent reviewer and approver attribution with timestamps")
+    if target.status == "recalled" and (
+        not isinstance(target.recall_reason, str) or len(target.recall_reason.strip()) < 10
+    ):
+        raise ValueError("Report recall requires a specific reason of at least 10 characters")
 
 
 def _guard_data_correction_update(mapper, connection, target):
