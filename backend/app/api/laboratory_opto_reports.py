@@ -414,6 +414,25 @@ def check_revision(*, status: str, reason: str) -> None:
         raise HTTPException(422, "A revision reason is required")
 
 
+def check_report_revision_predecessor(*, report_code: str, version: int,
+                                      sample_id: int, product_id: int,
+                                      specification_revision: str,
+                                      predecessor_report_code: str,
+                                      predecessor_version: int,
+                                      predecessor_sample_id: int,
+                                      predecessor_product_id: int,
+                                      predecessor_specification_revision: str) -> None:
+    """Reject broken report lineage before a revised report can be approved."""
+    if (report_code != predecessor_report_code
+            or isinstance(version, bool) or not isinstance(version, int)
+            or isinstance(predecessor_version, bool) or not isinstance(predecessor_version, int)
+            or version != predecessor_version + 1
+            or sample_id != predecessor_sample_id
+            or product_id != predecessor_product_id
+            or specification_revision != predecessor_specification_revision):
+        raise HTTPException(409, "The revision does not match the predecessor report identity and version chain")
+
+
 async def _report_or_404(db: AsyncSession, report_id: int) -> LaboratoryOptocouplerReport:
     item = await db.get(LaboratoryOptocouplerReport, report_id)
     if item is None:
@@ -954,6 +973,16 @@ async def approve_report(
             raise HTTPException(404, "Predecessor report not found")
         if predecessor.status != "approved":
             raise HTTPException(409, "The predecessor report is no longer the active approved version")
+        check_report_revision_predecessor(
+            report_code=item.report_code, version=item.version,
+            sample_id=item.sample_id, product_id=item.product_id,
+            specification_revision=item.specification_revision,
+            predecessor_report_code=predecessor.report_code,
+            predecessor_version=predecessor.version,
+            predecessor_sample_id=predecessor.sample_id,
+            predecessor_product_id=predecessor.product_id,
+            predecessor_specification_revision=predecessor.specification_revision,
+        )
         predecessor.status = "superseded"
         await write_audit(db, actor_user_id=actor.id, action="laboratory.optocoupler_report.supersede", entity_type="laboratory_optocoupler_report", entity_id=str(predecessor.id), details={"superseded_by_report_id": item.id, "report_code": predecessor.report_code, "version": predecessor.version})
     await write_audit(db, actor_user_id=actor.id, action="laboratory.optocoupler_report.approve", entity_type="laboratory_optocoupler_report", entity_id=str(item.id), details={"report_code": item.report_code, "version": item.version, "supersedes_report_id": item.supersedes_report_id})
