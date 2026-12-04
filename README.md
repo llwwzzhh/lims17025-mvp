@@ -111,3 +111,7 @@ Sample and approved aliquot retention plans record a deadline, storage location,
 ### Customer sample return and destruction
 
 A sample or an approved aliquot can be returned to the customer or destroyed only through a controlled disposition record. Every request includes the reason and a customer authorization reference. Return requests record the recipient; destruction requests record the approved destruction method and a designated witness. Requester, approver, and completion operator are separated; the destruction witness must also be independent. Actual completion requires a receipt/destruction evidence reference. The system blocks disposition while test tasks remain open; whole-sample disposition also requires all prepared aliquots to have been separately returned or disposed. Completion updates the aliquot or sample lifecycle state and writes sample timeline and audit evidence.
+
+## PostgreSQL backup and recovery
+
+Create a restricted custom-format database backup and SHA-256 manifest with `bash scripts/backup-postgres.sh`; verify it with `bash scripts/verify-postgres-backup.sh <backup-file>`. Database backups do not include the separate attachment volume. Review [the backup and recovery procedure](docs/backup-restore.md) for attachment protection, isolated restore drills, and destructive-operation safeguards. No automatic production restore command is provided.
