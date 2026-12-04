@@ -973,6 +973,7 @@ def test_report_task_evidence_requires_completed_matching_controlled_task():
     record = SimpleNamespace(
         id=90, task_id=12, sample_id=5, equipment_id=7, recorded_by=22,
         method_document_id=31, method_version="V2", test_stage="reliability",
+        measured_at=datetime(2026, 12, 4, 9, 30, tzinfo=timezone.utc),
     )
     task = SimpleNamespace(
         id=12, sample_id=5, equipment_id=7, assigned_to=22, created_by=19,
@@ -1020,6 +1021,8 @@ def test_report_task_evidence_rejects_incomplete_or_mismatched_task_links():
         (task, template, 5, {"external_provider_id": 3}),
         (task, template, 5, {"method_version": "V1"}),
         (task, template, 5, {"template_id": 45}),
+        (task, template, 5, {"started_at": datetime(2026, 12, 4, 9, 45, tzinfo=timezone.utc)}),
+        (task, template, 5, {"completed_at": datetime(2026, 12, 4, 9, 15, tzinfo=timezone.utc)}),
     ]
     for case in invalid:
         candidate_task, candidate_template, sample_id, *changes = case
@@ -1040,6 +1043,38 @@ def test_report_task_evidence_keeps_legacy_unlinked_records_explicitly_unlinked(
     assert _validate_report_task_link(
         record=record, task=None, template=None, sample_id=5,
     ) is None
+
+
+def test_report_task_evidence_rejects_missing_or_out_of_window_measurement_time():
+    from app.api.laboratory_opto_reports import _validate_report_task_link
+
+    record = SimpleNamespace(
+        id=90, task_id=12, sample_id=5, equipment_id=7, recorded_by=22,
+        method_document_id=31, method_version="V2", test_stage="reliability",
+        measured_at=None,
+    )
+    task = SimpleNamespace(
+        id=12, sample_id=5, equipment_id=7, assigned_to=22, created_by=19,
+        status="completed", completed_at=datetime(2026, 12, 4, 10, tzinfo=timezone.utc),
+        started_at=datetime(2026, 12, 4, 9, tzinfo=timezone.utc),
+        external_provider_id=None, template_id=44, task_code="TASK-12",
+        method_version="V2",
+    )
+    template = SimpleNamespace(
+        id=44, is_active=True, method_document_id=31, method_version="V2",
+        test_type="reliability", template_code="OPTO-REL",
+    )
+    for measured_at in (
+        None,
+        datetime(2026, 12, 4, 8, 59, tzinfo=timezone.utc),
+        datetime(2026, 12, 4, 10, 1, tzinfo=timezone.utc),
+    ):
+        record.measured_at = measured_at
+        with unittest.TestCase().subTest(measured_at=measured_at):
+            with unittest.TestCase().assertRaises(HTTPException):
+                _validate_report_task_link(
+                    record=record, task=task, template=template, sample_id=5,
+                )
 
 
 if __name__ == "__main__":
