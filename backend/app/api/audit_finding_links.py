@@ -17,6 +17,13 @@ router=APIRouter(prefix="/api/quality-management/internal-audits",tags=["audit f
 
 def _locked_internal_audit_query(audit_id:int):
  return select(InternalAudit).where(InternalAudit.id==audit_id).with_for_update()
+
+def _validate_audit_finding_due_at(due_at:datetime, *, now:datetime|None=None)->None:
+ current=now or datetime.now(timezone.utc)
+ due=due_at.astimezone(timezone.utc)
+ current=current.astimezone(timezone.utc)
+ if due<=current:
+  raise HTTPException(422,"NC corrective-action due date must be in the future")
 @router.post("/{audit_id}/findings/{finding_code}/convert",response_model=AuditFindingLinkView,status_code=201)
 async def convert_finding(audit_id:int,finding_code:str,payload:AuditFindingConvert,actor:Annotated[User,Depends(require_permission("nonconformities.manage"))],db:Annotated[AsyncSession,Depends(get_db)]):
  audit=await db.scalar(_locked_internal_audit_query(audit_id))
@@ -28,7 +35,7 @@ async def convert_finding(audit_id:int,finding_code:str,payload:AuditFindingConv
  if await db.scalar(select(AuditFindingNonconformityLink.id).where(AuditFindingNonconformityLink.audit_id==audit_id,AuditFindingNonconformityLink.finding_code==finding_code)):raise HTTPException(409,"Finding already has a linked nonconformity")
  owner=await db.get(User,payload.owner_id,with_for_update=True)
  if owner is None or not owner.is_active:raise HTTPException(422,"NC owner must be an active user")
- if payload.due_at.tzinfo is None:raise HTTPException(422,"Due date must include timezone")
+ _validate_audit_finding_due_at(payload.due_at)
  if await db.scalar(select(Nonconformity.id).where(Nonconformity.nc_code==payload.nc_code)):raise HTTPException(409,"NC code already exists")
  title=f"内部审核发现项：{finding_code} — {str(finding.get('description',''))[:160]}"
  description="审核准则："+str(finding.get("requirement",""))+"\n客观证据："+str(finding.get("objective_evidence",""))+"\n发现描述："+str(finding.get("description",""))
