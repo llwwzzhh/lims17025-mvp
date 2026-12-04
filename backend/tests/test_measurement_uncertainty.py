@@ -272,3 +272,64 @@ def test_uncertainty_controlled_method_document_query_uses_row_lock():
     )).lower()
     assert "controlled_documents" in sql
     assert "for update" in sql
+
+
+
+def test_uncertainty_budget_is_immutable_except_single_independent_review_transition():
+    from datetime import datetime, timezone
+    from sqlalchemy.orm.attributes import set_committed_value
+    from app.models.measurement_uncertainty import (
+        MeasurementUncertaintyAssessment,
+        _protect_uncertainty_assessment_update,
+    )
+
+    item = MeasurementUncertaintyAssessment(
+        status="draft", conclusion=None, reviewed_by=None, reviewed_at=None,
+        budget_components=[{"source": "calibration"}],
+    )
+    for name, value in (
+        ("status", "draft"), ("conclusion", None),
+        ("reviewed_by", None), ("reviewed_at", None),
+        ("budget_components", item.budget_components),
+    ):
+        set_committed_value(item, name, value)
+    item.status = "approved"
+    item.conclusion = "Independently reviewed against the approved method and budget evidence."
+    item.reviewed_by = 22
+    item.reviewed_at = datetime.now(timezone.utc)
+    _protect_uncertainty_assessment_update(None, None, item)
+
+    item.budget_components = [{"source": "changed"}]
+    with pytest.raises(ValueError, match="immutable"):
+        _protect_uncertainty_assessment_update(None, None, item)
+
+
+def test_uncertainty_assessment_cannot_be_deleted():
+    from app.models.measurement_uncertainty import (
+        MeasurementUncertaintyAssessment,
+        _block_uncertainty_assessment_delete,
+    )
+
+    with pytest.raises(ValueError, match="cannot be deleted"):
+        _block_uncertainty_assessment_delete(
+            None, None, MeasurementUncertaintyAssessment()
+        )
+
+
+def test_uncertainty_review_cannot_be_rewritten_or_reopened():
+    from sqlalchemy.orm.attributes import set_committed_value
+    from app.models.measurement_uncertainty import (
+        MeasurementUncertaintyAssessment,
+        _protect_uncertainty_assessment_update,
+    )
+
+    item = MeasurementUncertaintyAssessment(
+        status="approved", conclusion="Approved after independent technical review.",
+        reviewed_by=22,
+    )
+    set_committed_value(item, "status", "approved")
+    set_committed_value(item, "conclusion", item.conclusion)
+    set_committed_value(item, "reviewed_by", 22)
+    item.status = "draft"
+    with pytest.raises(ValueError, match="immutable"):
+        _protect_uncertainty_assessment_update(None, None, item)
