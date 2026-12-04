@@ -175,6 +175,9 @@ def test_personnel_authorization_allows_only_active_to_revoked_transition():
         scope_description="光耦最终测试", status="active",
         valid_from=datetime.now(timezone.utc), authorized_by=9,
     )
+    for field in ("id", "user_id", "test_type", "method_code", "scope_description",
+                  "valid_from", "valid_until", "authorized_by", "evidence_reference", "created_at"):
+        set_committed_value(item, field, getattr(item, field))
     set_committed_value(item, "status", "active")
     item.status = "revoked"
     _guard_authorization_update(None, None, item)
