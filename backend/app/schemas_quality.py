@@ -95,6 +95,7 @@ class ReportView(ORMModel):
     approved_by: int | None
     created_at: datetime
     approved_at: datetime | None
+    superseded_by_report_id: int | None = None
 
 
 class NonconformityCreate(BaseModel):
