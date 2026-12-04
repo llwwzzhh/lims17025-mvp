@@ -63,6 +63,13 @@ class ExternalProviderControlTests(unittest.TestCase):
                 evaluation_date=datetime(2026, 12, 4, tzinfo=timezone.utc),
                 criteria_summary="Scope and traceability reviewed",
             )
+        with self.assertRaises(Exception):
+            ExternalProviderEvaluationCreate(
+                result="acceptable",
+                evaluation_date=datetime(2026, 12, 4),
+                next_review_date=date(2027, 1, 1),
+                criteria_summary="Scope and traceability reviewed",
+            )
         payload = ExternalProviderEvaluationCreate(
             result="acceptable",
             evaluation_date=datetime(2026, 12, 4, tzinfo=timezone.utc),
