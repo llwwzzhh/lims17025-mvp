@@ -127,6 +127,25 @@ class Equipment(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class EquipmentUsageRecord(Base):
+    __tablename__ = "equipment_usage_records"
+    __table_args__ = (
+        UniqueConstraint("task_id", name="uq_equipment_usage_task"),
+        Index("ix_equipment_usage_equipment_started", "equipment_id", "started_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    equipment_id: Mapped[int] = mapped_column(ForeignKey("equipment.id", ondelete="RESTRICT"), nullable=False)
+    task_id: Mapped[int] = mapped_column(ForeignKey("test_tasks.id", ondelete="RESTRICT"), nullable=False)
+    operator_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    end_status: Mapped[str | None] = mapped_column(String(20))
+    purpose: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+
 class TestTemplate(Base):
     __tablename__ = "test_templates"
 
