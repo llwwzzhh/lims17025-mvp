@@ -92,12 +92,9 @@ class GenericReportSnapshotTests(unittest.TestCase):
         class FakeScalars:
             def all(self):
                 return [SimpleNamespace(id=31, status="pending")]
-        class FakeResult:
-            def scalars(self):
-                return FakeScalars()
         class FakeDB:
             async def scalars(self, statement):
-                return FakeResult()
+                return FakeScalars()
         import asyncio
         with self.assertRaises(HTTPException) as ctx:
             asyncio.run(_ensure_no_pending_data_corrections(FakeDB(), [11]))
@@ -107,12 +104,9 @@ class GenericReportSnapshotTests(unittest.TestCase):
         class FakeScalars:
             def all(self):
                 return [SimpleNamespace(id=31, status="approved")]
-        class FakeResult:
-            def scalars(self):
-                return FakeScalars()
         class FakeDB:
             async def scalars(self, statement):
-                return FakeResult()
+                return FakeScalars()
         import asyncio
         with self.assertRaises(HTTPException) as ctx:
             asyncio.run(_ensure_no_pending_data_corrections(FakeDB(), [11], set()))
