@@ -45,13 +45,15 @@ def test_outsourced_report_requires_approved_current_provider_and_accepted_exter
         provider_id=7, provider_status="approved", evaluation_result="acceptable",
         next_review_date=date(2027, 1, 1),
         submission_exists=True, review_decision="accepted", file_attached=True,
-        today=date(2026, 12, 3),
+        file_integrity_valid=True, today=date(2026, 12, 3),
     )
     invalid = [
         {"provider_status": "suspended", "evaluation_result": "acceptable", "submission_exists": True, "review_decision": "accepted"},
         {"provider_status": "approved", "evaluation_result": "unacceptable", "submission_exists": True, "review_decision": "accepted"},
         {"provider_status": "approved", "evaluation_result": "acceptable", "submission_exists": False, "review_decision": None},
-        {"provider_status": "approved", "evaluation_result": "acceptable", "submission_exists": True, "review_decision": "rejected"},
+        {"provider_status": "approved", "evaluation_result": "acceptable", "submission_exists": True, "review_decision": "rejected", "next_review_date": date(2027, 1, 1)},
+        {"provider_status": "approved", "evaluation_result": "acceptable", "submission_exists": True, "review_decision": "accepted", "file_attached": True, "file_integrity_valid": True, "next_review_date": None},
+        {"provider_status": "approved", "evaluation_result": "acceptable", "next_review_date": date(2027, 1, 1), "submission_exists": True, "review_decision": "accepted", "file_attached": True, "file_integrity_valid": False},
     ]
     for values in invalid:
         with pytest.raises(HTTPException) as exc:
