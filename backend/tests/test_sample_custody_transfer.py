@@ -90,7 +90,8 @@ def test_custody_transfer_allows_only_one_complete_recipient_decision():
         sender_user_id=11, recipient_user_id=12, status="pending",
         dispatch_condition="ESD sealed",
     )
-    set_committed_value(item, "status", "pending")
+    for column in item.__table__.columns:
+        set_committed_value(item, column.key, getattr(item, column.key))
     item.status = "accepted"
     item.received_condition = "Seal intact"
     item.confirmed_at = datetime.now(timezone.utc)
@@ -107,8 +108,8 @@ def test_custody_transfer_rejects_route_edits_and_second_decisions():
         sender_user_id=11, recipient_user_id=12, status="pending",
         dispatch_condition="ESD sealed",
     )
-    set_committed_value(item, "status", "pending")
-    set_committed_value(item, "to_location", "Test Lab")
+    for column in item.__table__.columns:
+        set_committed_value(item, column.key, getattr(item, column.key))
     item.status = "accepted"
     item.to_location = "Unapproved storage"
     item.received_condition = "Seal intact"
