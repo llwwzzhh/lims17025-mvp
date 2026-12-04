@@ -100,6 +100,8 @@ def _data_correction_snapshot(row: Any) -> dict[str, Any]:
         "id": row.id, "raw_data_id": row.raw_data_id,
         "previous_values": dict(row.previous_values or {}),
         "corrected_values": dict(row.corrected_values or {}),
+        "previous_values_sha256": row.previous_values_sha256,
+        "corrected_values_sha256": row.corrected_values_sha256,
         "reason": row.reason, "corrected_by": row.corrected_by,
         "corrected_at": _snapshot_time(row.corrected_at),
     }
@@ -550,7 +552,23 @@ async def correct_raw_data(record_id: int, payload: DataCorrectionCreate, actor:
         test_type=template.test_type,
         method_code=method_document.document_code,
     )
-    correction = DataCorrection(raw_data_id=record.id, previous_values=record.values, corrected_values=payload.corrected_values, reason=payload.reason, corrected_by=actor.id)
+    previous_values = dict(record.values or {})
+    corrected_values = dict(payload.corrected_values)
+    if previous_values == corrected_values:
+        raise HTTPException(422, "A data correction must change at least one recorded value")
+    def _canonical_values_digest(values: dict[str, Any]) -> str:
+        return hashlib.sha256(json.dumps(
+            values, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
+        ).encode("utf-8")).hexdigest()
+    correction = DataCorrection(
+        raw_data_id=record.id,
+        previous_values=previous_values,
+        corrected_values=corrected_values,
+        previous_values_sha256=_canonical_values_digest(previous_values),
+        corrected_values_sha256=_canonical_values_digest(corrected_values),
+        reason=payload.reason,
+        corrected_by=actor.id,
+    )
     # Keep the original raw record immutable. The correction is a separate, attributable event.
     db.add(correction)
     await write_audit(db, actor_user_id=actor.id, action="raw_data.correct", entity_type="raw_data", entity_id=str(record.id), details={"correction_reason": payload.reason})
