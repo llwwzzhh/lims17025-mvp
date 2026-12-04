@@ -1430,12 +1430,20 @@ async def list_equipment(_: Annotated[User, Depends(require_permission("equipmen
     return list((await db.scalars(select(Equipment).order_by(Equipment.id.desc()))).all())
 
 
+def _validate_equipment_status_transition(*, old_status: str, new_status: str) -> None:
+    if old_status == "retired" and new_status != "retired":
+        raise HTTPException(409, "Retired equipment cannot be reactivated")
+    if old_status == "out_of_service" and new_status == "available":
+        raise HTTPException(409, "Out-of-service equipment must pass the controlled return-to-service workflow")
+
+
 @router.patch("/equipment/{equipment_id}/status", response_model=EquipmentView)
 async def set_equipment_status(equipment_id: int, payload: EquipmentStatusUpdate, actor: Annotated[User, Depends(require_permission("equipment.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
     item = await db.scalar(select(Equipment).where(Equipment.id == equipment_id).with_for_update())
     if item is None:
         raise HTTPException(404, "Equipment not found")
     old_status = item.status
+    _validate_equipment_status_transition(old_status=old_status, new_status=payload.status)
     item.status = payload.status
     if payload.notes:
         item.notes = payload.notes
