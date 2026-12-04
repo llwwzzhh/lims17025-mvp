@@ -5,7 +5,7 @@ import sqlalchemy as sa
 revision = "0120_reliability_report_pdf_artifact"
 down_revision = "0119_laboratory_test_stage"
 branch_labels = None
-depends_on = "0061_lab_rel_delivery"
+depends_on = None
 
 
 def upgrade() -> None:
