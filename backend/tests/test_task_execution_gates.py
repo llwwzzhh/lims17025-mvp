@@ -167,3 +167,34 @@ def test_equipment_testing_gate_handles_naive_database_deadlines_as_utc():
             maintenance_due_at=None, now=now,
         )
     assert exc.value.status_code == 409
+
+
+def test_internal_task_completion_requires_at_least_one_linked_result():
+    from app.api.core import _validate_task_completion_requirements
+
+    _validate_task_completion_requirements(
+        external_provider_id=None, internal_result_count=1,
+        external_review_decision=None,
+    )
+    with pytest.raises(HTTPException) as exc:
+        _validate_task_completion_requirements(
+            external_provider_id=None, internal_result_count=0,
+            external_review_decision=None,
+        )
+    assert exc.value.status_code == 409
+
+
+def test_outsourced_task_completion_requires_latest_external_report_accepted():
+    from app.api.core import _validate_task_completion_requirements
+
+    _validate_task_completion_requirements(
+        external_provider_id=9, internal_result_count=0,
+        external_review_decision="accepted",
+    )
+    for decision in (None, "rejected", "pending"):
+        with pytest.raises(HTTPException) as exc:
+            _validate_task_completion_requirements(
+                external_provider_id=9, internal_result_count=0,
+                external_review_decision=decision,
+            )
+        assert exc.value.status_code == 409
