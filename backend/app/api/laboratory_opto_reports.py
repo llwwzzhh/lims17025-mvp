@@ -234,6 +234,8 @@ def _scope_reassessment_rows(content: dict[str, Any]) -> list[dict[str, Any]]:
     if not isinstance(source_rows, list) or any(not isinstance(row, dict) for row in source_rows):
         raise HTTPException(409, "The report source observations are malformed")
     source_ids = [row.get("record_id") for row in source_rows]
+    if any(isinstance(value, bool) or not isinstance(value, int) for value in source_ids):
+        raise HTTPException(409, "The report contains invalid source observation identifiers")
     if len(source_ids) != len(set(source_ids)):
         raise HTTPException(409, "The report contains duplicate source observation identifiers")
     pending = [row for row in assessment_rows if row.get("reassessment_required")]
