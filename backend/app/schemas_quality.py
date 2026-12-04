@@ -41,6 +41,8 @@ class DataCorrectionView(ORMModel):
     raw_data_id: int
     previous_values: dict[str, Any]
     corrected_values: dict[str, Any]
+    previous_values_sha256: str | None = None
+    corrected_values_sha256: str | None = None
     reason: str
     corrected_by: int
     corrected_at: datetime
