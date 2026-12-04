@@ -40,6 +40,30 @@ def _validate_external_submission_task_provider(*, task_id: int, assigned_provid
         raise HTTPException(409, "The outsourced report submission must belong to the task's currently assigned provider")
 
 
+def _locked_latest_external_submission_query(task_id: int):
+    return select(ExternalTestResultSubmission).where(
+        ExternalTestResultSubmission.task_id == task_id
+    ).order_by(
+        ExternalTestResultSubmission.received_at.desc(),
+        ExternalTestResultSubmission.id.desc(),
+    ).limit(1).with_for_update()
+
+
+def _locked_latest_external_review_query(submission_id: int):
+    return select(ExternalTestResultReview).where(
+        ExternalTestResultReview.submission_id == submission_id
+    ).order_by(
+        ExternalTestResultReview.reviewed_at.desc(),
+        ExternalTestResultReview.id.desc(),
+    ).limit(1).with_for_update()
+
+
+def _locked_external_file_query(submission_id: int):
+    return select(ExternalTestResultFile).where(
+        ExternalTestResultFile.submission_id == submission_id
+    ).with_for_update()
+
+
 def _validate_external_report_ready(*, provider_id: int | None, provider_status: str | None = None, evaluation_result: str | None = None, next_review_date=None, submission_exists: bool = False, review_decision: str | None = None, file_attached: bool = False, file_integrity_valid: bool = False, today=None) -> None:
     if provider_id is None:
         return
@@ -798,15 +822,13 @@ async def create_report(payload: ReportCreate, actor: Annotated[User, Depends(re
         ).order_by(LaboratoryExternalProviderEvaluation.evaluation_date.desc(), LaboratoryExternalProviderEvaluation.id.desc()).limit(1).with_for_update())
         # Serialize report snapshot creation with receipt, upload and review operations,
         # all of which lock the immutable submission parent before writing child records.
-        latest_submission = await db.scalar(select(ExternalTestResultSubmission).where(
-            ExternalTestResultSubmission.task_id == task.id
-        ).order_by(ExternalTestResultSubmission.received_at.desc(), ExternalTestResultSubmission.id.desc()).limit(1).with_for_update())
-        latest_external_review = await db.scalar(select(ExternalTestResultReview).where(
-            ExternalTestResultReview.submission_id == latest_submission.id
-        ).order_by(ExternalTestResultReview.reviewed_at.desc(), ExternalTestResultReview.id.desc()).limit(1).with_for_update()) if latest_submission else None
-        external_file = await db.scalar(select(ExternalTestResultFile).where(
-            ExternalTestResultFile.submission_id == latest_submission.id
-        ).with_for_update()) if latest_submission else None
+        latest_submission = await db.scalar(_locked_latest_external_submission_query(task.id))
+        latest_external_review = await db.scalar(
+            _locked_latest_external_review_query(latest_submission.id)
+        ) if latest_submission else None
+        external_file = await db.scalar(
+            _locked_external_file_query(latest_submission.id)
+        ) if latest_submission else None
         if latest_submission is not None:
             _validate_external_submission_task_provider(
                 task_id=task.id,
