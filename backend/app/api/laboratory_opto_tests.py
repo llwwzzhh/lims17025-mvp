@@ -47,7 +47,7 @@ def _validate_specimen_quantity(received_quantity: int, required_quantity: int) 
 
 
 def _authorization_test_type(parameter_code: str, requested_test_type: str | None = None) -> str:
-    """Resolve the competence scope for this observation; explicit workflow scope wins."""
+    """Resolve the declared workflow scope for this observation."""
     allowed = {"final", "reliability", "fa", "electrical", "package", "other"}
     if requested_test_type is not None:
         if requested_test_type not in allowed:
@@ -63,6 +63,13 @@ def _authorization_test_type(parameter_code: str, requested_test_type: str | Non
         "visual": "final",
         "other": "other",
     }[category]
+
+
+def _required_authorization_test_types(parameter_code: str, requested_test_type: str | None = None) -> tuple[str, ...]:
+    """Require both the declared workflow scope and the parameter's technical competence scope."""
+    workflow_scope = _authorization_test_type(parameter_code, requested_test_type)
+    technical_scope = _authorization_test_type(parameter_code)
+    return tuple(dict.fromkeys((workflow_scope, technical_scope)))
 
 
 def _classify_opto_failure(parameter_code: str) -> str:
@@ -245,8 +252,10 @@ async def create_laboratory_optocoupler_test(
     if unit_exists is None and unit_count >= sample.quantity:
         raise HTTPException(409, "Recorded unit count cannot exceed the quantity received from the customer")
     method = await _active_method(db, payload.method_document_id, payload.method_version)
-    authorization_test_type = _authorization_test_type(payload.parameter_code, payload.test_type)
-    await require_current_authorization(db, user_id=actor.id, test_type=authorization_test_type, method_code=method.document_code)
+    authorization_test_types = _required_authorization_test_types(payload.parameter_code, payload.test_type)
+    for authorization_test_type in authorization_test_types:
+        await require_current_authorization(db, user_id=actor.id, test_type=authorization_test_type, method_code=method.document_code)
+    authorization_test_type = authorization_test_types[0]
     equipment = await db.scalar(_locked_opto_equipment_query(payload.equipment_id))
     now = datetime.now(timezone.utc)
     due = equipment.calibration_due_at if equipment else None
