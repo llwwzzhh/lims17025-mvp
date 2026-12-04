@@ -41,6 +41,8 @@ def downgrade() -> None:
     op.drop_index("ix_lab_opto_retest_original", table_name="laboratory_optocoupler_retests")
     op.drop_table("laboratory_optocoupler_retests")
     op.drop_index("ix_laboratory_optocoupler_import_batches_retest_of_record_id", table_name="laboratory_optocoupler_import_batches")
-    op.drop_constraint("fk_lab_opto_import_batch_retest_target", "laboratory_optocoupler_import_batches", type_="foreignkey")
+    # Some deployed schemas may lack this optional FK due to historical drift.
+    # IF EXISTS keeps downgrade safe while the following column removal remains deterministic.
+    op.execute("ALTER TABLE laboratory_optocoupler_import_batches DROP CONSTRAINT IF EXISTS fk_lab_opto_import_batch_retest_target")
     op.drop_column("laboratory_optocoupler_import_batches", "retest_reason")
     op.drop_column("laboratory_optocoupler_import_batches", "retest_of_record_id")
