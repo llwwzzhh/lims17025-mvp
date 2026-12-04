@@ -458,6 +458,39 @@ def _block_import_batch_delete(mapper, connection, target):
 event.listen(LaboratoryOptocouplerImportBatch, "before_update", _guard_import_batch_update)
 event.listen(LaboratoryOptocouplerImportBatch, "before_delete", _block_import_batch_delete)
 
+def _guard_import_template_update(mapper, connection, target):
+    """Keep versioned source mappings immutable; permit activation state changes only."""
+    state = inspect(target)
+    changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
+    allowed = {"status", "activated_by", "activated_at"}
+    forbidden = changed - allowed
+    if forbidden:
+        raise ValueError(
+            "LaboratoryOptocouplerImportTemplate versioned mapping is immutable; cannot change: "
+            + ", ".join(sorted(forbidden))
+        )
+    status_history = state.attrs.status.history
+    if not status_history.has_changes():
+        raise ValueError("Import template activation metadata can change only with a status transition")
+    old_status = status_history.deleted[0] if status_history.deleted else None
+    if (old_status, target.status) not in {("active", "inactive"), ("inactive", "active")}:
+        raise ValueError(
+            f"Import template has an invalid activation transition: {old_status!r} -> {target.status!r}"
+        )
+    if target.status == "active":
+        if not target.activated_by or not target.activated_at:
+            raise ValueError("Activating an import template requires an actor and activation timestamp")
+        if not {"activated_by", "activated_at"}.issubset(changed):
+            raise ValueError("Reactivating an import template requires fresh activation attribution")
+
+
+def _block_import_template_delete(mapper, connection, target):
+    raise ValueError("LaboratoryOptocouplerImportTemplate version history cannot be deleted")
+
+
+event.listen(LaboratoryOptocouplerImportTemplate, "before_update", _guard_import_template_update)
+event.listen(LaboratoryOptocouplerImportTemplate, "before_delete", _block_import_template_delete)
+
 def _guard_calibration_retest_work_item_update(mapper, connection, target):
     state = inspect(target)
     changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
