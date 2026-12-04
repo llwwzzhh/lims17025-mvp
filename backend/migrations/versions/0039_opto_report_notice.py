@@ -51,5 +51,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.drop_table("laboratory_optocoupler_report_notices")
     op.drop_index("uq_opto_delivery_replaces", table_name="laboratory_optocoupler_report_deliveries")
-    op.drop_constraint("fk_opto_delivery_replaces_delivery", "laboratory_optocoupler_report_deliveries", type_="foreignkey")
+    # Historical databases may not contain this optional self-referencing FK.
+    # Keep downgrade safe while removing the column deterministically.
+    op.execute("ALTER TABLE laboratory_optocoupler_report_deliveries DROP CONSTRAINT IF EXISTS fk_opto_delivery_replaces_delivery")
     op.drop_column("laboratory_optocoupler_report_deliveries", "replaces_delivery_id")
