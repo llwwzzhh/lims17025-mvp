@@ -6,7 +6,7 @@ from app.api.laboratory_complaints import (
     ComplaintCreate, ComplaintInvestigation, ComplaintResponseReview,
     _check_investigation_assignment, _check_response_review, _check_linked_nonconformities_closed, _check_nonconformity_sample_consistency,
     _check_response_dispatch, _check_complaint_closure, _check_superseded_report_closure, _check_complaint_reopen, ComplaintReopen,
-    _check_optocoupler_report_customer,
+    _check_optocoupler_report_customer, _check_recalled_report_closure,
 )
 
 
@@ -126,3 +126,35 @@ class IndependentLaboratoryComplaintTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_recalled_report_closure_requires_notice_for_every_original_recipient(self):
+        from types import SimpleNamespace
+
+        deliveries = [SimpleNamespace(id=10), SimpleNamespace(id=11)]
+        notices = [
+            SimpleNamespace(original_delivery_id=10, notice_type="recalled",
+                            replacement_report_id=None, replacement_delivery_id=None)
+        ]
+        with self.assertRaises(HTTPException) as ctx:
+            _check_recalled_report_closure(report_status="recalled", deliveries=deliveries, notices=notices)
+        self.assertEqual(ctx.exception.status_code, 409)
+
+        notices.append(SimpleNamespace(original_delivery_id=11, notice_type="recalled",
+                                       replacement_report_id=None, replacement_delivery_id=None))
+        _check_recalled_report_closure(report_status="recalled", deliveries=deliveries, notices=notices)
+
+    def test_recalled_report_closure_rejects_supersession_notice_as_recall_notice(self):
+        from types import SimpleNamespace
+
+        deliveries = [SimpleNamespace(id=10)]
+        notices = [SimpleNamespace(original_delivery_id=10, notice_type="superseded",
+                                   replacement_report_id=20, replacement_delivery_id=30)]
+        with self.assertRaises(HTTPException) as ctx:
+            _check_recalled_report_closure(report_status="recalled", deliveries=deliveries, notices=notices)
+        self.assertEqual(ctx.exception.status_code, 409)
+
+    def test_recalled_report_without_delivery_history_is_not_silently_closed(self):
+        with self.assertRaises(HTTPException) as ctx:
+            _check_recalled_report_closure(report_status="recalled", deliveries=[], notices=[])
+        self.assertEqual(ctx.exception.status_code, 409)
