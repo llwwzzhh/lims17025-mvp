@@ -67,6 +67,7 @@ POST_BASELINE_TABLES = {
     "laboratory_reliability_events",
     "laboratory_reliability_reports",
     "laboratory_reliability_report_deliveries",
+    "laboratory_reliability_report_artifacts",
     "laboratory_reliability_observation_corrections",
     "laboratory_reliability_report_notices",
     "sample_receipt_inspections",
