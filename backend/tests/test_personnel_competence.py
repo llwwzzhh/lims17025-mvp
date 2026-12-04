@@ -264,3 +264,22 @@ def test_authorization_requires_competence_assessed_before_authorization_start()
     assert not _authorization_and_assessment_are_current(
         authorization=authorization, assessment=assessment, at=now,
     )
+
+
+class AuthorizationExpiryEndpointTests(unittest.IsolatedAsyncioTestCase):
+    async def test_expiring_endpoint_supplies_current_time_and_cutoff(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, patch
+        import app.api.personnel as personnel_api
+
+        rows = SimpleNamespace(all=lambda: [])
+        db = SimpleNamespace(scalars=AsyncMock(return_value=rows))
+        captured = {}
+        def capture_query(*, now, cutoff):
+            captured["now"] = now
+            captured["cutoff"] = cutoff
+            return object()
+        with patch.object(personnel_api, "_authorization_expiry_query", side_effect=capture_query):
+            await personnel_api.list_authorizations_expiring(None, db, within_days=7)
+        self.assertLessEqual(captured["now"], captured["cutoff"])
+        self.assertEqual(captured["cutoff"] - captured["now"], timedelta(days=7))
