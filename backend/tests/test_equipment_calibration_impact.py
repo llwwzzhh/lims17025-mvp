@@ -12,6 +12,9 @@ from app.api.equipment import (
     _calibration_impact_query,
     _calibration_impact_usage_query,
     _locked_calibration_impact_usage_query,
+    _calibration_impact_reliability_study_query,
+    _locked_calibration_impact_reliability_study_query,
+    _locked_calibration_impact_reliability_reports_query,
     _locked_calibration_impact_query,
     _locked_calibration_impact_reports_query,
     _locked_calibration_impact_assessment_query,
@@ -61,6 +64,64 @@ class EquipmentCalibrationImpactQueryTests(unittest.TestCase):
         self.assertIn("equipment_id = 7", sql)
         self.assertIn("started_at <=", sql)
         self.assertNotIn("ended_at >=", sql)
+
+    def test_calibration_impact_reliability_study_query_captures_overlapping_runs(self):
+        start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        end = datetime(2026, 3, 1, tzinfo=timezone.utc)
+        query = _calibration_impact_reliability_study_query(
+            equipment_id=7, start_at=start, end_at=end,
+        )
+        sql = str(query.compile(dialect=sqlite.dialect(), compile_kwargs={"literal_binds": True}))
+        self.assertIn("equipment_id = 7", sql)
+        self.assertIn("started_at IS NOT NULL", sql)
+        self.assertIn("started_at <=", sql)
+        self.assertIn("completed_at IS NULL", sql)
+        self.assertIn("completed_at >=", sql)
+        self.assertIn("ORDER BY", sql)
+
+    def test_calibration_impact_reliability_study_query_without_prior_pass_includes_history(self):
+        end = datetime(2026, 3, 1, tzinfo=timezone.utc)
+        query = _calibration_impact_reliability_study_query(
+            equipment_id=7, start_at=None, end_at=end,
+        )
+        sql = str(query.compile(dialect=sqlite.dialect(), compile_kwargs={"literal_binds": True}))
+        self.assertIn("started_at <=", sql)
+        self.assertNotIn("completed_at >=", sql)
+
+    def test_reliability_studies_and_reports_are_locked_for_snapshot(self):
+        statements = [
+            (_locked_calibration_impact_reliability_study_query(
+                equipment_id=7, start_at=None,
+                end_at=datetime(2026, 3, 1, tzinfo=timezone.utc),
+            ), "laboratory_reliability_studies"),
+            (_locked_calibration_impact_reliability_reports_query({11, 12}), "laboratory_reliability_reports"),
+        ]
+        for statement, table_name in statements:
+            sql = str(statement.compile(dialect=postgresql.dialect())).lower()
+            self.assertIn("for update", sql)
+            self.assertIn(table_name, sql)
+            self.assertIn("order by", sql)
+
+    def test_calibration_impact_snapshot_rejects_changed_reliability_scope(self):
+        baseline = dict(
+            recorded_test_ids=[1], current_test_ids={1},
+            recorded_usage_ids=[2], current_usage_ids={2},
+            recorded_task_ids=[3], current_task_ids={3},
+            recorded_report_ids=[4], current_report_ids={4},
+            recorded_reliability_study_ids=[5], current_reliability_study_ids={5},
+            recorded_reliability_report_ids=[6], current_reliability_report_ids={6},
+        )
+        _validate_calibration_impact_snapshot(**baseline)
+        for field, changed in (
+            ("current_reliability_study_ids", {5, 8}),
+            ("current_reliability_report_ids", {6, 9}),
+        ):
+            with self.subTest(field=field):
+                values = dict(baseline)
+                values[field] = changed
+                with self.assertRaises(HTTPException) as conflict:
+                    _validate_calibration_impact_snapshot(**values)
+                self.assertEqual(conflict.exception.status_code, 409)
 
     def test_calibration_impact_usage_sessions_are_locked_for_snapshot(self):
         query = _locked_calibration_impact_usage_query(
@@ -281,6 +342,8 @@ class EquipmentCalibrationImpactDatabaseConstraintTests(unittest.TestCase):
         columns = set(EquipmentCalibrationImpactAssessment.__table__.columns.keys())
         self.assertIn("candidate_usage_record_ids", columns)
         self.assertIn("candidate_task_ids", columns)
+        self.assertIn("candidate_reliability_study_ids", columns)
+        self.assertIn("affected_reliability_report_ids", columns)
 
     def test_one_assessment_per_calibration_is_database_enforced(self):
         unique_columns = {
