@@ -269,6 +269,12 @@ def _normalize_source_verdict(value: Any) -> str | None:
     raise ValueError("测试系统判定列仅支持 PASS/FAIL、OK/NG、合格/不合格")
 
 
+def _ensure_retest_target_is_latest_failure(existing_retest_id: int | None) -> None:
+    """Prevent branching retest chains: a failed result can be retested only once."""
+    if existing_retest_id is not None:
+        raise HTTPException(409, "该失败记录已经发起过复测；如需再次复测，必须关联最近一次复测失败记录")
+
+
 def _validate_retest_time_order(retest_time_value: str | None, original_time: datetime | None) -> None:
     """Ensure a source-system retest timestamp never predates its linked original failure."""
     if not retest_time_value:
@@ -752,6 +758,10 @@ async def preview_test_system_export(
             raise HTTPException(422, "复测记录必须属于同一客户样品和产品")
         if retest_target.verdict != "fail":
             raise HTTPException(409, "只有首次判定为 FAIL 的检测记录可以发起复测")
+        prior_retest_id = await db.scalar(select(LaboratoryOptocouplerRetest.id).where(
+            LaboratoryOptocouplerRetest.original_test_record_id == retest_target.id,
+        ).limit(1))
+        _ensure_retest_target_is_latest_failure(prior_retest_id)
         if retest_target.specification_revision != specification_revision.strip():
             raise HTTPException(409, "复测必须沿用首次失败记录所依据的同一批准规格版本")
         if not retest_reason or len(retest_reason.strip()) < 10:
@@ -899,6 +909,10 @@ async def commit_import_batch(
         ).with_for_update())
         if retest_target is None or retest_target.verdict != "fail":
             raise HTTPException(409, "首次失败记录不存在或已不再满足复测条件")
+        prior_retest_id = await db.scalar(select(LaboratoryOptocouplerRetest.id).where(
+            LaboratoryOptocouplerRetest.original_test_record_id == retest_target.id,
+        ).with_for_update().limit(1))
+        _ensure_retest_target_is_latest_failure(prior_retest_id)
         if (retest_target.sample_id, retest_target.product_id) != (batch.sample_id, batch.product_id):
             raise HTTPException(409, "复测批次与首次失败记录的样品或产品不一致")
         if retest_target.specification_revision != batch.specification_revision:
