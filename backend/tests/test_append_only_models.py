@@ -9,9 +9,66 @@ from app.models.semiconductor_quality import ICReliabilityObservation, ICFailure
 from app.models.environmental_conditions import EnvironmentalConditionReading, _block_environment_reading_mutation, _block_environment_reading_delete
 from app.models.management_review_actions import ManagementReviewActionEvent, _block_management_review_action_event_mutation, _block_management_review_action_event_delete
 from app.models.audit_finding_links import AuditFindingNonconformityLink, _block_audit_finding_link_mutation, _block_audit_finding_link_delete
+from app.models.optocoupler import LaboratoryOptocouplerDataCorrection, _guard_data_correction_update
 
 
 class AppendOnlyModelGuardTests(unittest.TestCase):
+    def test_laboratory_data_correction_requires_one_independent_review_transition(self):
+        from datetime import datetime, timezone
+
+        def pending():
+            item = LaboratoryOptocouplerDataCorrection(
+                requested_by=7, status="pending", reviewed_by=None,
+                reviewed_at=None, review_notes=None,
+                reason="source transcription correction",
+            )
+            for field, value in {
+                "status": "pending", "reviewed_by": None,
+                "reviewed_at": None, "review_notes": None,
+                "requested_by": 7, "reason": "source transcription correction",
+            }.items():
+                set_committed_value(item, field, value)
+            return item
+
+        approved = pending()
+        approved.status = "approved"
+        approved.reviewed_by = 8
+        approved.reviewed_at = datetime.now(timezone.utc)
+        approved.review_notes = "Evidence independently verified"
+        _guard_data_correction_update(None, None, approved)
+
+        invalid = pending()
+        invalid.status = "approved"
+        invalid.reviewed_by = 7
+        invalid.reviewed_at = datetime.now(timezone.utc)
+        invalid.review_notes = "Reviewed"
+        with self.assertRaisesRegex(ValueError, "independent reviewer"):
+            _guard_data_correction_update(None, None, invalid)
+
+        invalid = pending()
+        invalid.reviewed_by = 8
+        invalid.reviewed_at = datetime.now(timezone.utc)
+        invalid.review_notes = "Reviewed"
+        with self.assertRaisesRegex(ValueError, "only with a status transition"):
+            _guard_data_correction_update(None, None, invalid)
+
+        invalid = pending()
+        invalid.status = "closed"
+        invalid.reviewed_by = 8
+        invalid.reviewed_at = datetime.now(timezone.utc)
+        invalid.review_notes = "Reviewed"
+        with self.assertRaisesRegex(ValueError, "pending -> approved/rejected"):
+            _guard_data_correction_update(None, None, invalid)
+
+        invalid = pending()
+        invalid.status = "rejected"
+        invalid.reviewed_by = 8
+        invalid.reviewed_at = datetime.now(timezone.utc)
+        invalid.review_notes = "Reviewed"
+        invalid.reason = "rewritten evidence"
+        with self.assertRaisesRegex(ValueError, "immutable"):
+            _guard_data_correction_update(None, None, invalid)
+
     def test_equipment_calibration_check_and_maintenance_are_append_only(self):
         for item in (EquipmentCalibration(), EquipmentCheck(), EquipmentMaintenance()):
             with self.assertRaisesRegex(ValueError, "append-only"):
