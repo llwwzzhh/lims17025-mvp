@@ -512,6 +512,15 @@ class TaskCreate(BaseModel):
     notes: str | None = None
 
 
+class TaskComplete(BaseModel):
+    completion_evidence: str = Field(min_length=10, max_length=4000)
+
+    @field_validator("completion_evidence", mode="before")
+    @classmethod
+    def trim_completion_evidence(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
 class TaskView(ORMModel):
     id: int
     task_code: str
