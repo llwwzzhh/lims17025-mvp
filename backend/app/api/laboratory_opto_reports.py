@@ -1415,11 +1415,11 @@ async def record_report_delivery(
     actor: Annotated[User, Depends(require_permission("reports.deliver"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    report = await db.scalar(select(LaboratoryOptocouplerReport).where(
-        LaboratoryOptocouplerReport.id == report_id
-    ).with_for_update())
-    if report is None:
+    candidate = await db.get(LaboratoryOptocouplerReport, report_id)
+    if candidate is None:
         raise HTTPException(404, "Optocoupler laboratory report not found")
+    series = list((await db.scalars(_locked_report_series_query(candidate.report_code))).all())
+    report = _require_latest_approved_report(series, report_id)
     await _assert_report_not_restricted(db, report.id)
     snapshot_digest = _verify_report_snapshot(report)
     pdf_content = build_report_pdf(report)
@@ -1565,9 +1565,11 @@ async def recall_report(
     actor: Annotated[User, Depends(require_permission("reports.approve"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    report = await db.scalar(select(LaboratoryOptocouplerReport).where(
-        LaboratoryOptocouplerReport.id == report_id
-    ).with_for_update())
+    candidate = await db.get(LaboratoryOptocouplerReport, report_id)
+    if candidate is None:
+        raise HTTPException(404, "Optocoupler laboratory report not found")
+    series = list((await db.scalars(_locked_report_series_query(candidate.report_code))).all())
+    report = next((row for row in series if row.id == report_id), None)
     if report is None:
         raise HTTPException(404, "Optocoupler laboratory report not found")
     has_delivery = await db.scalar(select(LaboratoryOptocouplerReportDelivery.id).where(
