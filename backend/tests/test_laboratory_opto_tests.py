@@ -5,7 +5,7 @@ from app.api.laboratory_opto_tests import (
     LaboratoryOptocouplerTestCreate, _classify_opto_failure, _authorization_test_type, _required_authorization_test_types,
     _validate_specimen_quantity, _normalize_trend_window, _repeated_failure_query, _validate_active_method_version,
     _locked_opto_equipment_query, _locked_opto_method_query, _locked_opto_specification_query,
-    _retest_record_flags,
+    _retest_record_flags, _validate_laboratory_test_task_link, _validate_opto_equipment_for_test,
 )
 
 
@@ -229,3 +229,74 @@ class IndependentLaboratoryOptocouplerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class LaboratoryTaskLinkAndEquipmentGateTests(unittest.TestCase):
+    def setUp(self):
+        from types import SimpleNamespace
+        self.task = SimpleNamespace(
+            status="in_progress", assigned_to=17, sample_id=1, equipment_id=3,
+            external_provider_id=None, method_version="A",
+        )
+        self.template = SimpleNamespace(
+            is_active=True, method_document_id=4, method_version="A", test_type="electrical",
+        )
+        self.valid = dict(
+            task=self.task, template=self.template, actor_id=17, sample_id=1,
+            equipment_id=3, method_document_id=4, method_version="A", test_type="electrical",
+        )
+
+    def test_task_link_requires_exact_executor_sample_equipment_and_method_scope(self):
+        from fastapi import HTTPException
+        _validate_laboratory_test_task_link(**self.valid)
+        for field, value, status in (
+            ("actor_id", 18, 403), ("sample_id", 2, 422), ("equipment_id", 9, 422),
+            ("method_document_id", 8, 409), ("method_version", "B", 409),
+            ("test_type", "reliability", 422),
+        ):
+            with self.subTest(field=field):
+                with self.assertRaises(HTTPException) as raised:
+                    _validate_laboratory_test_task_link(**{**self.valid, field: value})
+                self.assertEqual(raised.exception.status_code, status)
+
+    def test_task_link_rejects_non_running_and_outsourced_tasks(self):
+        from fastapi import HTTPException
+        from types import SimpleNamespace
+        for status in ("planned", "completed", "cancelled"):
+            task = SimpleNamespace(**{**vars(self.task), "status": status})
+            with self.assertRaises(HTTPException) as raised:
+                _validate_laboratory_test_task_link(**{**self.valid, "task": task})
+            self.assertEqual(raised.exception.status_code, 409)
+        task = SimpleNamespace(**{**vars(self.task), "external_provider_id": 5})
+        with self.assertRaises(HTTPException) as raised:
+            _validate_laboratory_test_task_link(**{**self.valid, "task": task})
+        self.assertEqual(raised.exception.status_code, 409)
+
+    def test_task_link_requires_active_template_and_matching_category(self):
+        from fastapi import HTTPException
+        from types import SimpleNamespace
+        for template in (
+            SimpleNamespace(**{**vars(self.template), "is_active": False}),
+            SimpleNamespace(**{**vars(self.template), "test_type": "final"}),
+        ):
+            with self.assertRaises(HTTPException):
+                _validate_laboratory_test_task_link(**{**self.valid, "template": template})
+
+    def test_equipment_gate_rejects_expiry_at_exact_test_time(self):
+        from datetime import datetime, timedelta, timezone
+        from fastapi import HTTPException
+        now = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
+        _validate_opto_equipment_for_test(
+            status="available", calibration_due_at=now + timedelta(seconds=1),
+            maintenance_due_at=None, now=now,
+        )
+        for field in ("calibration_due_at", "maintenance_due_at"):
+            values = {
+                "status": "available", "calibration_due_at": now + timedelta(seconds=1),
+                "maintenance_due_at": now + timedelta(seconds=1), "now": now,
+            }
+            values[field] = now
+            with self.assertRaises(HTTPException) as raised:
+                _validate_opto_equipment_for_test(**values)
+            self.assertEqual(raised.exception.status_code, 409)
