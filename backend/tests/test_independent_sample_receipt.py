@@ -88,3 +88,17 @@ class IndependentLaboratorySampleReceiptTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+def test_sample_receipt_inspection_is_append_only():
+    from app.models.core import SampleReceiptInspection, _block_sample_receipt_inspection_mutation, _block_sample_workflow_delete
+
+    item = SampleReceiptInspection(
+        id=1, sample_id=7, quantity_received=10, packaging_condition="intact",
+        identification_match=True, decision="accepted", reviewed_by=11,
+    )
+    with unittest.TestCase().assertRaisesRegex(ValueError, "append-only"):
+        _block_sample_receipt_inspection_mutation(None, None, item)
+    with unittest.TestCase().assertRaisesRegex(ValueError, "cannot be deleted"):
+        _block_sample_workflow_delete(None, None, item)
