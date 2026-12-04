@@ -24,6 +24,7 @@ from app.api.laboratory_opto_imports import (
     _validate_import_method_version,
     _ensure_source_parse_errors_preserved,
     _validate_retest_time_order,
+    _ensure_retest_target_is_latest_failure,
     _validate_template_snapshot,
 )
 
@@ -255,6 +256,15 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
         self.assertEqual(_normalize_source_verdict("不合格"), "fail")
         with self.assertRaises(ValueError):
             _normalize_source_verdict("UNKNOWN")
+
+    def test_retest_target_must_be_latest_failure_in_linear_chain(self):
+        from fastapi import HTTPException
+
+        _ensure_retest_target_is_latest_failure(None)
+        with self.assertRaises(HTTPException) as raised:
+            _ensure_retest_target_is_latest_failure(27)
+        self.assertEqual(raised.exception.status_code, 409)
+        self.assertIn("最近一次复测失败记录", str(raised.exception.detail))
 
     def test_retest_timestamp_order_is_revalidated_using_utc_instants(self):
         from datetime import datetime, timezone, timedelta
