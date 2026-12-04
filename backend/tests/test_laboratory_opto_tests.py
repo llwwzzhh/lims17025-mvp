@@ -3,7 +3,7 @@ from pydantic import ValidationError
 from sqlalchemy.dialects import sqlite
 from app.api.laboratory_opto_tests import (
     LaboratoryOptocouplerTestCreate, _classify_opto_failure, _authorization_test_type, _required_authorization_test_types,
-    _validate_specimen_quantity, _normalize_trend_window, _repeated_failure_query,
+    _validate_specimen_quantity, _normalize_trend_window, _repeated_failure_query, _validate_active_method_version,
     _locked_opto_equipment_query, _locked_opto_method_query, _locked_opto_specification_query,
 )
 
@@ -31,6 +31,38 @@ class IndependentLaboratoryOptocouplerTests(unittest.TestCase):
             sql = str(statement.compile(dialect=postgresql.dialect())).upper()
             self.assertIn("FOR UPDATE", sql)
             self.assertIn(table, sql)
+
+    def test_manual_test_requires_exact_independently_approved_method_version(self):
+        from datetime import datetime, timezone
+        from types import SimpleNamespace
+        from fastapi import HTTPException
+
+        method = SimpleNamespace(id=4, status="active", current_version="A")
+        approved = SimpleNamespace(
+            document_id=4, version="A", status="approved",
+            approved_by=9, approved_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        )
+        self.assertIs(_validate_active_method_version(method, approved, "A"), method)
+
+        invalid_versions = (
+            None,
+            SimpleNamespace(document_id=4, version="A", status="draft", approved_by=None, approved_at=None),
+            SimpleNamespace(document_id=4, version="A", status="approved", approved_by=None, approved_at=approved.approved_at),
+            SimpleNamespace(document_id=4, version="A", status="approved", approved_by=9, approved_at=None),
+            SimpleNamespace(document_id=5, version="A", status="approved", approved_by=9, approved_at=approved.approved_at),
+            SimpleNamespace(document_id=4, version="B", status="approved", approved_by=9, approved_at=approved.approved_at),
+        )
+        for version_record in invalid_versions:
+            with self.subTest(version_record=version_record):
+                with self.assertRaises(HTTPException) as raised:
+                    _validate_active_method_version(method, version_record, "A")
+                self.assertEqual(raised.exception.status_code, 409)
+
+        with self.assertRaises(HTTPException) as inactive:
+            _validate_active_method_version(
+                SimpleNamespace(id=4, status="retired", current_version="A"), approved, "A",
+            )
+        self.assertEqual(inactive.exception.status_code, 409)
 
     def test_ctr_requires_traceable_test_conditions(self):
         payload = LaboratoryOptocouplerTestCreate(**self.base_payload())
