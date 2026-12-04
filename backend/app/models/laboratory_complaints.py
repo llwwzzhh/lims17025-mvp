@@ -84,3 +84,15 @@ def _block_complaint_event_delete(mapper, connection, target):
 
 event.listen(LaboratoryComplaintEvent, "before_update", _block_complaint_event_mutation)
 event.listen(LaboratoryComplaintEvent, "before_delete", _block_complaint_event_delete)
+
+
+def _block_complaint_nonconformity_link_mutation(mapper, connection, target):
+    raise ValueError("Laboratory complaint-nonconformity links are append-only and cannot be modified")
+
+
+def _block_complaint_nonconformity_link_delete(mapper, connection, target):
+    raise ValueError("Laboratory complaint-nonconformity links are append-only and cannot be deleted")
+
+
+event.listen(LaboratoryComplaintNonconformity, "before_update", _block_complaint_nonconformity_link_mutation)
+event.listen(LaboratoryComplaintNonconformity, "before_delete", _block_complaint_nonconformity_link_delete)
