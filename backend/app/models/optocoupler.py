@@ -143,7 +143,7 @@ class LaboratoryOptocouplerTestRecord(Base):
     method_document_id: Mapped[int] = mapped_column(ForeignKey("controlled_documents.id"))
     method_version: Mapped[str] = mapped_column(String(40))
     specification_revision: Mapped[str] = mapped_column(String(40))
-    recorded_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    recorded_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     measured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -163,10 +163,10 @@ class LaboratoryOptocouplerReport(Base):
     revision_reason: Mapped[str | None] = mapped_column(Text)
     recall_reason: Mapped[str | None] = mapped_column(Text)
     supersedes_report_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_optocoupler_reports.id", ondelete="RESTRICT"))
-    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
-    technical_reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    technical_reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     technical_reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -183,7 +183,7 @@ class LaboratoryOptocouplerReportDelivery(Base):
     delivered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     evidence_reference: Mapped[str] = mapped_column(String(1000))
     notes: Mapped[str | None] = mapped_column(String(2000))
-    delivered_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    delivered_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     replaces_delivery_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_optocoupler_report_deliveries.id", ondelete="RESTRICT"), nullable=True, unique=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -247,9 +247,9 @@ class LaboratoryOptocouplerDataCorrection(Base):
     reason: Mapped[str] = mapped_column(Text)
     evidence_reference: Mapped[str] = mapped_column(String(1000))
     status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
-    requested_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    requested_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     review_notes: Mapped[str | None] = mapped_column(Text)
 
@@ -278,7 +278,7 @@ class LaboratoryOptocouplerReportNotice(Base):
     notified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     evidence_reference: Mapped[str] = mapped_column(String(1000))
     notes: Mapped[str | None] = mapped_column(String(2000))
-    notified_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    notified_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -295,9 +295,9 @@ class LaboratoryOptocouplerImportTemplate(Base):
     version: Mapped[int] = mapped_column(Integer, default=1)
     column_mapping: Mapped[dict] = mapped_column(NestedMutableDict.as_mutable(JSON), default=dict, nullable=False)
     status: Mapped[str] = mapped_column(String(20), default="active", index=True)
-    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    activated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    activated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
@@ -313,7 +313,7 @@ class LaboratoryOptocouplerRetest(Base):
     original_test_record_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_test_records.id", ondelete="RESTRICT"))
     retest_test_record_id: Mapped[int] = mapped_column(ForeignKey("laboratory_optocoupler_test_records.id", ondelete="RESTRICT"), index=True)
     reason: Mapped[str] = mapped_column(String(1000))
-    initiated_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    initiated_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -377,9 +377,9 @@ class LaboratoryOptocouplerImportBatch(Base):
     valid_count: Mapped[int] = mapped_column(Integer, default=0)
     invalid_count: Mapped[int] = mapped_column(Integer, default=0)
     status: Mapped[str] = mapped_column(String(20), default="previewed", index=True)
-    imported_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    imported_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    committed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    committed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     committed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
