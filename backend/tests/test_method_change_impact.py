@@ -55,3 +55,19 @@ def test_method_change_assessment_change_code_is_database_unique():
     from app.models.method_change_impact import MethodChangeImpactAssessment
 
     assert MethodChangeImpactAssessment.__table__.c.change_code.unique is True
+
+
+def test_method_change_create_rejects_whitespace_only_required_fields():
+    valid = dict(
+        change_code="MCH-OPTO-002", method_document_id=1, from_version="1.0",
+        to_version="2.0",
+        change_summary="Revision changes test conditions and measurement procedure.",
+        technical_change_details={"changed_parameters": ["temperature"]},
+        impact_evaluation="Assess impact on optocoupler products, test methods, records and issued reports.",
+        evidence_references=["revision-diff.pdf"],
+    )
+    for field in ("change_code", "from_version", "to_version", "change_summary", "impact_evaluation"):
+        with pytest.raises(ValidationError):
+            MethodChangeImpactCreate(**{**valid, field: "   "})
+    with pytest.raises(ValidationError):
+        MethodChangeImpactCreate(**{**valid, "evidence_references": ["   "]})
