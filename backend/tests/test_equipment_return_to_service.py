@@ -104,6 +104,16 @@ class EquipmentReturnToServiceTests(unittest.TestCase):
                 next_due_at=self.now - timedelta(days=2),
             )
 
+    def test_calibration_validity_compares_naive_and_aware_datetimes_as_utc(self):
+        calibration = CalibrationCreate(
+            certificate_number="CAL-TZ-001",
+            calibrated_at=(self.now - timedelta(days=1)).replace(tzinfo=None),
+            valid_until=self.now + timedelta(days=30),
+            result="pass",
+        )
+        self.assertEqual(calibration.calibrated_at.tzinfo, None)
+        self.assertEqual(calibration.valid_until, self.now + timedelta(days=30))
+
 
 if __name__ == "__main__":
     unittest.main()
