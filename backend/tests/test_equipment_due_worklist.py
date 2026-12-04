@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from sqlalchemy.dialects import postgresql
 
 from app.api.equipment import _equipment_due_query
+from app.api.core import _active_equipment_usage_query
 
 
 def test_equipment_due_query_covers_calibration_and_maintenance_and_orders_stably():
@@ -13,3 +14,12 @@ def test_equipment_due_query_covers_calibration_and_maintenance_and_orders_stabl
     assert "equipment.maintenance_due_at <=" in sql
     assert "order by equipment.equipment_code asc, equipment.id asc" in sql
     assert "limit" in sql
+
+
+def test_active_equipment_usage_query_locks_and_finds_unclosed_usage():
+    sql = str(_active_equipment_usage_query(12).compile(
+        dialect=postgresql.dialect()
+    )).lower()
+    assert "equipment_usage_records.equipment_id = " in sql
+    assert "equipment_usage_records.ended_at is null" in sql
+    assert "for update" in sql
