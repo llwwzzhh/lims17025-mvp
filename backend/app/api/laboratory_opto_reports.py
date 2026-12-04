@@ -434,6 +434,19 @@ def check_report_revision_predecessor(*, report_code: str, version: int,
         raise HTTPException(409, "The revision does not match the predecessor report identity and version chain")
 
 
+def check_report_revision_snapshot_lineage(*, content: dict[str, Any],
+                                            predecessor_report_id: int,
+                                            predecessor_snapshot_sha256: str) -> None:
+    """Bind a revised snapshot to the exact immutable predecessor snapshot."""
+    if (content.get("predecessor_snapshot_report_id") != predecessor_report_id
+            or not isinstance(content.get("predecessor_snapshot_sha256"), str)
+            or not hmac.compare_digest(
+                content.get("predecessor_snapshot_sha256", ""),
+                predecessor_snapshot_sha256,
+            )):
+        raise HTTPException(409, "The revision snapshot does not match the exact predecessor report snapshot")
+
+
 async def _report_or_404(db: AsyncSession, report_id: int) -> LaboratoryOptocouplerReport:
     item = await db.get(LaboratoryOptocouplerReport, report_id)
     if item is None:
@@ -1033,6 +1046,11 @@ async def approve_report(
             raise HTTPException(404, "Predecessor report not found")
         if predecessor.status != "approved":
             raise HTTPException(409, "The predecessor report is no longer the active approved version")
+        predecessor_digest = _verify_report_snapshot(predecessor)
+        check_report_revision_snapshot_lineage(
+            content=item.content or {}, predecessor_report_id=predecessor.id,
+            predecessor_snapshot_sha256=predecessor_digest,
+        )
         check_report_revision_predecessor(
             report_code=item.report_code, version=item.version,
             sample_id=item.sample_id, product_id=item.product_id,
@@ -1146,6 +1164,8 @@ async def create_report_revision(
     if complaint is None or complaint.laboratory_report_id != original.id or complaint.status not in {"response_approved", "response_sent", "closed"}:
         raise HTTPException(409, "The linked customer complaint must have completed investigation and independent response review")
     corrected_content = json.loads(json.dumps(original.content or {}, ensure_ascii=False))
+    corrected_content["predecessor_snapshot_report_id"] = original.id
+    corrected_content["predecessor_snapshot_sha256"] = _verify_report_snapshot(original)
     observations = corrected_content.get("observations", [])
     target = next((row for row in observations if row.get("record_id") == correction.test_record_id), None)
     if target is None:
