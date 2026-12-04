@@ -106,6 +106,12 @@ class OptocouplerDataCorrectionTests(unittest.TestCase):
                 corrected_values={"measured_value": 126.0}, snapshot_row=snapshot,
             )
         self.assertEqual(ctx.exception.status_code, 409)
+        with self.assertRaises(HTTPException) as ctx:
+            check_correction_snapshot_values(
+                previous_values={"measured_value": 125.0, "verdict": "pass"},
+                corrected_values={"measured_value": 125.0}, snapshot_row=snapshot,
+            )
+        self.assertEqual(ctx.exception.status_code, 422)
         for value in (float("nan"), float("inf"), True, "126"):
             with self.subTest(value=value):
                 with self.assertRaises(HTTPException) as ctx:
