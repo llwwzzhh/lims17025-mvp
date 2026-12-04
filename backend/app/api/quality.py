@@ -24,7 +24,7 @@ from app.models.quality import CAPAAction, DataCorrection, Nonconformity, Noncon
 from app.models.laboratory_reliability import LaboratoryReliabilityObservationCorrection
 from app.models.laboratory_external_providers import LaboratoryExternalProvider, LaboratoryExternalProviderEvaluation
 from app.models.external_test_results import ExternalTestResultSubmission, ExternalTestResultReview, ExternalTestResultFile
-from app.api.external_test_results import normalize_external_report_filename, validate_external_result_hash, verify_external_report_file_integrity
+from app.api.external_test_results import normalize_external_report_filename, validate_external_result_hash, verify_external_report_file_integrity, verify_external_result_submission_file
 from app.schemas_quality import (
     AuditView, CAPAActionApproval, CAPAActionCreate, CAPAActionImplementation, CAPAActionVerification, CAPAActionView, CAPADueDateExtensionCreate, CAPADueDateExtensionReview, CAPADueDateExtensionView, CAPAEvidenceLinkCreate, CAPAEvidenceLinkView, CAPAReminderView, CAPAEscalationReviewCreate, FailureAnalysisRecordCreate, FailureAnalysisReviewCreate, FailureAnalysisCapaLinkCreate, DataCorrectionCreate, DataCorrectionReview, DataCorrectionView, NonconformityCreate,
     NonconformityEffectivenessVerification, NonconformityReopen, NonconformityUpdate, NonconformityView, RawDataCreate, RawDataView,
@@ -853,16 +853,10 @@ async def create_report(payload: ReportCreate, actor: Annotated[User, Depends(re
         external_file_integrity_valid = False
         if latest_submission is not None and external_file is not None:
             external_storage_root = Path(settings.attachment_storage_root).expanduser().resolve() / "external-results"
-            external_archived_path = (external_storage_root / external_file.storage_key).resolve()
-            external_file_integrity_valid = (
-                external_archived_path.parent == external_storage_root
-                and external_file.sha256 == validate_external_result_hash(latest_submission.file_sha256)
-                and external_file.file_name == normalize_external_report_filename(latest_submission.file_name)
-                and verify_external_report_file_integrity(
-                    external_archived_path,
-                    expected_sha256=external_file.sha256,
-                    expected_size=external_file.size_bytes,
-                )
+            external_file_integrity_valid = verify_external_result_submission_file(
+                submission=latest_submission,
+                file_item=external_file,
+                storage_root=external_storage_root,
             )
         _validate_external_report_ready(
             provider_id=task.external_provider_id,
