@@ -370,6 +370,7 @@ def _locked_report_restriction_report_query(report_id: int):
     return (
         select(LaboratoryOptocouplerReport)
         .where(LaboratoryOptocouplerReport.id == report_id)
+        .order_by(LaboratoryOptocouplerReport.id.asc())
         .with_for_update()
     )
 
