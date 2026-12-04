@@ -41,9 +41,16 @@ def _validate_provider_approval(*, status: str, created_by: int, actor_id: int, 
         raise HTTPException(409, "A new acceptable re-evaluation after suspension is required for reinstatement")
 
 
-def _validate_provider_evaluation(*, status: str, result: str, next_review_date, evaluation_date) -> None:
+def _validate_provider_evaluation(*, status: str, result: str, next_review_date, evaluation_date, now: datetime | None = None) -> None:
     if result not in {"acceptable", "conditional", "unacceptable"}:
         raise HTTPException(422, "Invalid provider evaluation result")
+    if evaluation_date.tzinfo is None or evaluation_date.utcoffset() is None:
+        raise HTTPException(422, "Provider evaluation date must include a timezone")
+    current_time = now or datetime.now(timezone.utc)
+    if current_time.tzinfo is None or current_time.utcoffset() is None:
+        raise ValueError("now must be timezone-aware")
+    if evaluation_date > current_time:
+        raise HTTPException(422, "Provider evaluation date cannot be in the future")
     if next_review_date is None:
         raise HTTPException(422, "A next review date is required for every external-provider evaluation")
     if next_review_date < evaluation_date.date():
