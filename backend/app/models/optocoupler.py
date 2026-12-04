@@ -510,14 +510,30 @@ def _guard_laboratory_opto_report_update(mapper, connection, target):
 
 
 def _guard_data_correction_update(mapper, connection, target):
+    """Allow one controlled pending -> approved/rejected review, never rewrite evidence."""
+    state = inspect(target)
+    changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
     allowed = {"status", "reviewed_by", "reviewed_at", "review_notes"}
-    changed = {attribute.key for attribute in inspect(target).attrs if attribute.history.has_changes()}
     forbidden = changed - allowed
     if forbidden:
         raise ValueError(
             "LaboratoryOptocouplerDataCorrection source evidence is immutable; cannot change: "
             + ", ".join(sorted(forbidden))
         )
+    status_history = state.attrs.status.history
+    if not status_history.has_changes():
+        raise ValueError("Correction review metadata can change only with a status transition")
+    old_status = status_history.deleted[0] if status_history.deleted else None
+    if old_status != "pending" or target.status not in {"approved", "rejected"}:
+        raise ValueError("Correction review must make exactly one pending -> approved/rejected transition")
+    if (
+        target.reviewed_by is None
+        or target.reviewed_by == target.requested_by
+        or target.reviewed_at is None
+        or not isinstance(target.review_notes, str)
+        or len(target.review_notes.strip()) < 3
+    ):
+        raise ValueError("Correction review requires an independent reviewer, timestamp and reasoned notes")
 
 
 def _block_test_record_mutation(mapper, connection, target):
