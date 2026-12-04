@@ -679,6 +679,9 @@ async def activate_import_template(
     ).with_for_update())
     if template is None:
         raise HTTPException(404, "导入模板不存在")
+    # Activating the already-active version is an idempotent no-op; do not rewrite its attribution.
+    if template.status == "active":
+        return _template_view(template)
     siblings = await db.scalars(select(LaboratoryOptocouplerImportTemplate).where(
         LaboratoryOptocouplerImportTemplate.template_code == template.template_code,
         LaboratoryOptocouplerImportTemplate.status == "active",
