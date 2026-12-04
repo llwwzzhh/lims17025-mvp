@@ -98,6 +98,28 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
         self.assertTrue(assessment["superseded_assessment"]["observations"][0]["covered"])
         self.assertFalse(assessment["accreditation_claim"])
 
+    def test_corrected_result_missing_from_scope_assessment_blocks_approval(self):
+        from app.api.laboratory_opto_reports import _invalidate_corrected_scope_assessment
+
+        content = {"technical_scope_assessment": {
+            "assessment_type": "internal_technical_scope_match",
+            "assessment_status": "completed",
+            "accreditation_claim": False,
+            "observation_count": 1,
+            "covered_record_count": 1,
+            "uncovered_record_count": 0,
+            "observations": [
+                {"record_id": 99, "covered": True, "matched_scopes": [{"scope_id": 5}]},
+            ],
+        }}
+        _invalidate_corrected_scope_assessment(content, 100)
+        assessment = content["technical_scope_assessment"]
+        self.assertEqual(
+            assessment["assessment_integrity_error"],
+            "corrected_record_missing_from_scope_assessment",
+        )
+        self.assertTrue(_has_pending_scope_reassessment(content))
+
     def test_report_preparation_requires_accepted_sample_receipt(self):
         from app.api.laboratory_opto_reports import _validate_report_sample_receipt
 
