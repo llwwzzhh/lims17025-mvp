@@ -497,8 +497,9 @@ async def list_external_provider_recurrence_analysis(
     providers = list((await db.scalars(
         select(LaboratoryExternalProvider).order_by(LaboratoryExternalProvider.provider_name).limit(1000)
     )).all())
+    window_metadata = {"window_days": days, "window_start": cutoff.isoformat(), "window_end": window_end.isoformat()}
     if not providers:
-        return {"window_days": days, "items": []}
+        return {**window_metadata, "items": []}
     provider_by_id = {item.id: item for item in providers}
     rows = (await db.execute(
         select(
