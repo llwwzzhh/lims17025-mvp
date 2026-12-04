@@ -4,7 +4,7 @@ from pathlib import Path
 from datetime import date, datetime, timezone, timedelta
 from fastapi import HTTPException
 
-from app.api.external_test_results import validate_current_provider_evaluation, validate_external_result_file_for_review, validate_external_result_hash, validate_external_result_review, classify_external_task_deadline, validate_external_result_nonconformity_task, validate_external_report_upload, validate_external_result_nc_creation, verify_external_report_file_integrity, normalize_external_report_filename
+from app.api.external_test_results import is_external_report_number_conflict, validate_current_provider_evaluation, validate_external_result_file_for_review, validate_external_result_hash, validate_external_result_review, classify_external_task_deadline, validate_external_result_nonconformity_task, validate_external_report_upload, validate_external_result_nc_creation, verify_external_report_file_integrity, normalize_external_report_filename
 from app.api.quality import _validate_external_report_ready
 
 
@@ -206,3 +206,18 @@ def test_external_result_review_requires_verified_archived_file():
     assert corrupted.value.status_code == 409
 
     validate_external_result_file_for_review(file_attached=True, file_integrity_valid=True)
+
+
+
+def test_duplicate_external_report_number_conflict_is_classified_as_http_conflict():
+    from sqlalchemy.exc import IntegrityError
+
+    assert is_external_report_number_conflict(
+        IntegrityError("insert", {}, Exception('duplicate key violates unique constraint "uq_external_result_task_report"'))
+    )
+    assert is_external_report_number_conflict(
+        IntegrityError("insert", {}, Exception("UNIQUE constraint failed: external_test_result_submissions.task_id, external_test_result_submissions.report_number"))
+    )
+    assert not is_external_report_number_conflict(
+        IntegrityError("insert", {}, Exception("foreign key constraint failed"))
+    )
