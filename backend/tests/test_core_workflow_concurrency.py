@@ -73,6 +73,11 @@ class CoreWorkflowRowLockTests(unittest.TestCase):
             if getattr(item, "path", None) == "/api/tasks/{task_id}/complete"
         )
         self.assertIn("POST", route.methods)
+        cancel_route = next(
+            item for item in router.routes
+            if getattr(item, "path", None) == "/api/tasks/{task_id}/cancel"
+        )
+        self.assertIn("POST", cancel_route.methods)
 
 
 if __name__ == "__main__":
