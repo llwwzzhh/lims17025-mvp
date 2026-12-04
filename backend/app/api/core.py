@@ -22,7 +22,7 @@ from app.schemas_core import (
     ContractCreate, ContractReview, ContractView, CustomerCreate, CustomerView,
     DocumentCreate, DocumentVersionCreate, DocumentVersionView, DocumentView,
     EquipmentCreate, EquipmentStatusUpdate, EquipmentView, SampleCreate,
-    SampleEventCreate, SampleEventView, SampleReceiptInspectionCreate, SampleReceiptInspectionView, SampleCustodyTransferCreate, SampleCustodyTransferDecision, SampleCustodyTransferView, SampleCustodianView, SampleAliquotCreate, SampleAliquotView, SamplePreparationMethodView, SampleRetentionPlanCreate, SampleRetentionPlanView, SampleRetentionReleaseRequest, SampleRetentionReleaseApproval, SampleRetentionReleaseRejection, SampleDispositionCreate, SampleDispositionComplete, SampleDispositionReject, SampleDispositionView, SampleView, TaskCreate, TaskComplete, TaskView,
+    SampleEventCreate, SampleEventView, SampleReceiptInspectionCreate, SampleReceiptInspectionView, SampleCustodyTransferCreate, SampleCustodyTransferDecision, SampleCustodyTransferView, SampleCustodianView, SampleAliquotCreate, SampleAliquotView, SamplePreparationMethodView, SampleRetentionPlanCreate, SampleRetentionPlanView, SampleRetentionReleaseRequest, SampleRetentionReleaseApproval, SampleRetentionReleaseRejection, SampleDispositionCreate, SampleDispositionComplete, SampleDispositionReject, SampleDispositionView, SampleView, TaskCreate, TaskComplete, TaskCancel, TaskView,
     TemplateCreate, TemplateView,
 )
 
@@ -1726,3 +1726,36 @@ async def complete_task(
     await db.commit()
     await db.refresh(item)
     return item
+
+@router.post("/tasks/{task_id}/cancel", response_model=TaskView)
+async def cancel_task(
+    task_id: int,
+    payload: TaskCancel,
+    actor: Annotated[User, Depends(require_permission("tasks.execute"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    item = await db.scalar(select(TestTask).where(TestTask.id == task_id).with_for_update())
+    if item is None:
+        raise HTTPException(404, "Task not found")
+    if item.status not in {"planned", "in_progress"}:
+        raise HTTPException(409, "Only planned or in-progress tasks can be cancelled")
+    _validate_task_assignee(item.assigned_to, actor.id)
+    now = datetime.now(timezone.utc)
+    item.status = "cancelled"
+    item.cancelled_at = now
+    item.cancellation_reason = payload.cancellation_reason
+    await write_audit(
+        db, actor_user_id=actor.id, action="task.cancel",
+        entity_type="test_task", entity_id=str(item.id),
+        details={
+            "task_code": item.task_code,
+            "previous_status": "in_progress" if item.started_at is not None else "planned",
+            "sample_id": item.sample_id,
+            "started_at": item.started_at.isoformat() if item.started_at else None,
+            "cancellation_reason": item.cancellation_reason,
+        },
+    )
+    await db.commit()
+    await db.refresh(item)
+    return item
+
