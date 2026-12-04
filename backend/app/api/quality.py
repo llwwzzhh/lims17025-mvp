@@ -24,7 +24,7 @@ from app.models.quality import CAPAAction, DataCorrection, Nonconformity, Noncon
 from app.models.laboratory_reliability import LaboratoryReliabilityObservationCorrection
 from app.models.laboratory_external_providers import LaboratoryExternalProvider, LaboratoryExternalProviderEvaluation
 from app.models.external_test_results import ExternalTestResultSubmission, ExternalTestResultReview, ExternalTestResultFile
-from app.api.external_test_results import normalize_external_report_filename, validate_external_result_hash, verify_external_report_file_integrity, verify_external_result_submission_file
+from app.api.external_test_results import verify_external_result_submission_file
 from app.schemas_quality import (
     AuditView, CAPAActionApproval, CAPAActionCreate, CAPAActionImplementation, CAPAActionVerification, CAPAActionView, CAPADueDateExtensionCreate, CAPADueDateExtensionReview, CAPADueDateExtensionView, CAPAEvidenceLinkCreate, CAPAEvidenceLinkView, CAPAReminderView, CAPAEscalationReviewCreate, FailureAnalysisRecordCreate, FailureAnalysisReviewCreate, FailureAnalysisCapaLinkCreate, DataCorrectionCreate, DataCorrectionReview, DataCorrectionView, NonconformityCreate,
     NonconformityEffectivenessVerification, NonconformityReopen, NonconformityUpdate, NonconformityView, RawDataCreate, RawDataView,
