@@ -20,13 +20,15 @@ def _replace_actor_fk(*, ondelete: str) -> None:
     ]
     if len(existing) == 1 and (existing[0].get("options") or {}).get("ondelete", "").upper() == ondelete:
         return
-    for fk in existing:
-        if not fk.get("name"):
-            raise RuntimeError("complaint event actor foreign key has no discoverable name")
-        op.drop_constraint(fk["name"], table, type_="foreignkey")
-    op.create_foreign_key(
-        None, table, "users", ["actor_user_id"], ["id"], ondelete=ondelete
-    )
+    with op.batch_alter_table(table) as batch_op:
+        for fk in existing:
+            if not fk.get("name"):
+                raise RuntimeError("complaint event actor foreign key has no discoverable name")
+            batch_op.drop_constraint(fk["name"], type_="foreignkey")
+        batch_op.create_foreign_key(
+            "fk_lab_complaint_events_actor_user_id_users",
+            "users", ["actor_user_id"], ["id"], ondelete=ondelete
+        )
 
 
 def upgrade() -> None:
