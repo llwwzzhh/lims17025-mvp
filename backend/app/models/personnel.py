@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, event, inspect
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -55,3 +55,21 @@ def _block_competence_assessment_delete(mapper, connection, target):
 
 event.listen(PersonnelCompetenceAssessment, "before_update", _block_competence_assessment_mutation)
 event.listen(PersonnelCompetenceAssessment, "before_delete", _block_competence_assessment_delete)
+
+
+def _guard_authorization_update(mapper, connection, target):
+    state = inspect(target)
+    status_history = state.attrs.status.history
+    if not status_history.has_changes() or status_history.deleted != ["active"] or status_history.added != ["revoked"]:
+        raise ValueError("PersonnelAuthorization only permits active-to-revoked transitions")
+    changed_fields = [attribute.key for attribute in state.attrs if attribute.history.has_changes() and attribute.key != "status"]
+    if changed_fields:
+        raise ValueError("PersonnelAuthorization identity and authorization scope are immutable")
+
+
+def _block_authorization_delete(mapper, connection, target):
+    raise ValueError("PersonnelAuthorization is retained as historical evidence and cannot be deleted")
+
+
+event.listen(PersonnelAuthorization, "before_update", _guard_authorization_update)
+event.listen(PersonnelAuthorization, "before_delete", _block_authorization_delete)
