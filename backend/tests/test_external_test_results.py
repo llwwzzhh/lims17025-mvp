@@ -7,7 +7,7 @@ from sqlalchemy.dialects import postgresql
 
 from app.api.external_test_results import is_external_report_number_conflict, validate_current_provider_evaluation, validate_external_result_file_for_review, validate_external_result_hash, validate_external_result_review, classify_external_task_deadline, validate_external_result_nonconformity_task, validate_external_report_upload, validate_external_result_nc_creation, verify_external_report_file_integrity, normalize_external_report_filename
 from app.api.quality import _validate_external_report_ready, _validate_external_submission_task_provider
-from app.api.external_test_results import _locked_external_result_task_query, _locked_external_result_submission_query
+from app.api.external_test_results import _locked_external_result_task_query, _locked_external_result_submission_query, is_nonconformity_code_conflict
 
 
 def test_external_result_hash_requires_sha256_hex():
@@ -252,3 +252,18 @@ def test_external_provider_nonconformity_workflow_uses_task_then_submission_row_
     assert "TEST_TASKS" in task_sql
     assert "FOR UPDATE" in submission_sql
     assert "EXTERNAL_TEST_RESULT_SUBMISSIONS" in submission_sql
+
+
+
+def test_duplicate_provider_nonconformity_code_conflict_is_classified():
+    from sqlalchemy.exc import IntegrityError
+
+    assert is_nonconformity_code_conflict(
+        IntegrityError("insert", {}, Exception('duplicate key violates unique constraint "ix_nonconformities_nc_code"'))
+    )
+    assert is_nonconformity_code_conflict(
+        IntegrityError("insert", {}, Exception("UNIQUE constraint failed: nonconformities.nc_code"))
+    )
+    assert not is_nonconformity_code_conflict(
+        IntegrityError("insert", {}, Exception("foreign key constraint failed"))
+    )
