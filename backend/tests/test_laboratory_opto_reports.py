@@ -352,6 +352,17 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
             )
         self.assertEqual(ctx.exception.status_code, 409)
 
+    def test_report_reparses_import_batch_before_using_source_provenance(self):
+        from unittest.mock import patch
+        from app.api.laboratory_opto_reports import _verify_report_import_batch_integrity
+
+        batch = SimpleNamespace(id=21)
+        with patch(
+            "app.api.laboratory_opto_imports._verify_import_batch_integrity"
+        ) as verify:
+            _verify_report_import_batch_integrity(batch)
+        verify.assert_called_once_with(batch)
+
     def test_retest_report_displays_measurement_time_not_link_creation_time(self):
         link = {
             "created_at": "2026-12-01T11:05:00+08:00",
