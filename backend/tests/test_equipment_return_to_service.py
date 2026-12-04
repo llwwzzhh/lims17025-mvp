@@ -20,9 +20,11 @@ class EquipmentStatusTransitionTests(unittest.TestCase):
     def test_out_of_service_equipment_cannot_bypass_return_workflow(self):
         from app.api.core import _validate_equipment_status_transition
 
-        with self.assertRaises(HTTPException) as ctx:
-            _validate_equipment_status_transition(old_status="out_of_service", new_status="available")
-        self.assertEqual(ctx.exception.status_code, 409)
+        for new_status in ("available", "in_use"):
+            with self.subTest(new_status=new_status):
+                with self.assertRaises(HTTPException) as ctx:
+                    _validate_equipment_status_transition(old_status="out_of_service", new_status=new_status)
+                self.assertEqual(ctx.exception.status_code, 409)
 
         _validate_equipment_status_transition(old_status="out_of_service", new_status="retired")
 
