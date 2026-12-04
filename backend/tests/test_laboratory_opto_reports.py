@@ -592,6 +592,26 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
                     check_legacy_delivery_artifact_verification(**{**args, **changes})
                 self.assertEqual(ctx.exception.status_code, expected)
 
+    def test_delivery_artifacts_enforce_matching_delivery_and_report_foreign_keys(self):
+        from sqlalchemy import ForeignKeyConstraint, UniqueConstraint
+        from app.models.optocoupler import (
+            LaboratoryOptocouplerReportDelivery,
+            LaboratoryOptocouplerReportArtifact,
+            LaboratoryOptocouplerLegacyDeliveryArtifact,
+        )
+        parent_unique = {
+            tuple(c.name for c in constraint.columns)
+            for constraint in LaboratoryOptocouplerReportDelivery.__table__.constraints
+            if isinstance(constraint, UniqueConstraint)
+        }
+        self.assertIn(("id", "report_id"), parent_unique)
+        for model in (LaboratoryOptocouplerReportArtifact, LaboratoryOptocouplerLegacyDeliveryArtifact):
+            composite = [fk for fk in model.__table__.constraints if isinstance(fk, ForeignKeyConstraint)
+                         and list(fk.column_keys) == ["delivery_id", "report_id"]]
+            self.assertEqual(len(composite), 1, model.__name__)
+            self.assertEqual([element.column.name for element in composite[0].elements], ["id", "report_id"])
+            self.assertEqual(composite[0].ondelete, "RESTRICT")
+
     def test_retained_delivery_pdf_must_match_report_snapshot_and_file_digest(self):
         report = SimpleNamespace(id=17, content={"observations": [{"measured_value": 12.5}]})
         report.content["snapshot_sha256"] = _report_content_digest(report.content)
