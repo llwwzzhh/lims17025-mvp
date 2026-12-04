@@ -217,6 +217,13 @@ def _check_linked_nonconformities_closed(statuses: list[str]) -> None:
         raise HTTPException(409, f"Complaint cannot close while {open_count} linked nonconformity record(s) remain open")
 
 
+def _check_optocoupler_report_customer(*, content: Any, customer_id: int) -> None:
+    customer_snapshot = content.get("customer") if isinstance(content, dict) else None
+    report_customer_id = customer_snapshot.get("id") if isinstance(customer_snapshot, dict) else None
+    if not isinstance(report_customer_id, int) or isinstance(report_customer_id, bool) or report_customer_id != customer_id:
+        raise HTTPException(422, "Optocoupler report must contain a valid customer snapshot matching the selected customer")
+
+
 def _check_nonconformity_sample_consistency(*, complaint_sample_id: int | None, nonconformity_sample_id: int | None) -> None:
     if complaint_sample_id is not None and nonconformity_sample_id != complaint_sample_id:
         raise HTTPException(422, "Linked nonconformity sample must match the complaint sample")
@@ -283,9 +290,7 @@ async def create_complaint(
         report = await db.get(LaboratoryOptocouplerReport, payload.laboratory_report_id)
         if report is None:
             raise HTTPException(404, "Related optocoupler laboratory report not found")
-        report_customer_id = (report.content or {}).get("customer", {}).get("id")
-        if report_customer_id != payload.customer_id:
-            raise HTTPException(422, "Optocoupler report must belong to the selected customer")
+        _check_optocoupler_report_customer(content=report.content, customer_id=payload.customer_id)
         if report.status != "approved":
             raise HTTPException(409, "Only approved optocoupler laboratory reports can be disputed")
         delivered = await db.scalar(select(LaboratoryOptocouplerReportDelivery.id).where(
