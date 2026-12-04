@@ -822,6 +822,39 @@ class ReliabilityDeliveryPdfArchiveTests(unittest.TestCase):
         self.assertIn(("original_delivery_id",), unique_columns)
         self.assertIn(("replacement_delivery_id",), unique_columns)
 
+    def test_notice_lifecycle_requires_state_consistent_audit_evidence(self):
+        from app.api.laboratory_reliability import _validate_reliability_notice_state
+
+        base = dict(
+            notified_at=None, notification_evidence_reference=None, notified_by=None,
+            acknowledged_at=None, acknowledgement_reference=None, acknowledged_by=None,
+            replacement_delivery_id=None,
+        )
+        _validate_reliability_notice_state(SimpleNamespace(status="pending_notification", **base))
+        notified = {
+            **base, "notified_at": datetime(2026, 12, 4, tzinfo=timezone.utc),
+            "notification_evidence_reference": "MAIL-001", "notified_by": 7,
+        }
+        _validate_reliability_notice_state(SimpleNamespace(status="notified", **notified))
+        acknowledged = {
+            **notified, "acknowledged_at": datetime(2026, 12, 4, tzinfo=timezone.utc),
+            "acknowledgement_reference": "REPLY-001", "acknowledged_by": 8,
+        }
+        _validate_reliability_notice_state(SimpleNamespace(status="acknowledged", **acknowledged))
+        invalid_states = [
+            ("pending_notification", {**notified}),
+            ("pending_notification", {**base, "replacement_delivery_id": 42}),
+            ("notified", {**base}),
+            ("notified", {**notified, "acknowledged_at": datetime(2026, 12, 4, tzinfo=timezone.utc)}),
+            ("acknowledged", {**notified}),
+            ("unknown", {**base}),
+        ]
+        for status, fields in invalid_states:
+            with self.subTest(status=status, fields=fields):
+                with self.assertRaises(HTTPException) as context:
+                    _validate_reliability_notice_state(SimpleNamespace(status=status, **fields))
+                self.assertEqual(context.exception.status_code, 409)
+
     def test_notice_linkage_rejects_crossed_report_delivery_and_recipient(self):
         original = SimpleNamespace(
             id=1, status="superseded", report_code="R-001", study_id=5,
@@ -843,6 +876,10 @@ class ReliabilityDeliveryPdfArchiveTests(unittest.TestCase):
             original_report_id=1, replacement_report_id=2,
             original_delivery_id=3, channel="email",
             recipient_name="Customer A", recipient_email="a@example.com",
+            status="pending_notification", notified_at=None,
+            notification_evidence_reference=None, notified_by=None,
+            acknowledged_at=None, acknowledgement_reference=None,
+            acknowledged_by=None, replacement_delivery_id=None,
         )
         _validate_reliability_notice_linkage(
             notice, original, replacement, original_delivery
