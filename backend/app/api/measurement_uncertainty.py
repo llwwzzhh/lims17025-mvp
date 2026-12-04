@@ -9,10 +9,23 @@ from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
 from app.models.identity import User
+from app.models.core import ControlledDocument
 from app.models.method_validation import MethodValidation
 from app.models.measurement_uncertainty import MeasurementUncertaintyAssessment
 from app.schemas_measurement_uncertainty import UncertaintyCreate,UncertaintyReview,UncertaintyView
 router=APIRouter(prefix="/api/measurement-uncertainty",tags=["measurement uncertainty"])
+
+
+def _locked_method_document_query(document_id: int):
+    return select(ControlledDocument).where(
+        ControlledDocument.id == document_id
+    ).with_for_update()
+
+
+def _validate_current_method_version(*, method, document) -> None:
+    if (document is None or document.status != "active"
+            or document.current_version != method.method_version):
+        raise HTTPException(409, "Method validation is not for the current active controlled document version")
 
 
 def _locked_method_validation_query(validation_id: int):
@@ -24,6 +37,8 @@ def _locked_method_validation_query(validation_id: int):
 async def create_assessment(payload:UncertaintyCreate,actor:Annotated[User,Depends(require_permission("laboratory.uncertainty.manage"))],db:Annotated[AsyncSession,Depends(get_db)]):
  method=await db.scalar(_locked_method_validation_query(payload.method_validation_id))
  if method is None or method.status!="approved":raise HTTPException(409,"Uncertainty assessment requires an approved method validation record")
+ method_document=await db.scalar(_locked_method_document_query(method.method_document_id))
+ _validate_current_method_version(method=method,document=method_document)
  if await db.scalar(select(MeasurementUncertaintyAssessment.id).where(MeasurementUncertaintyAssessment.assessment_code==payload.assessment_code)):raise HTTPException(409,"Assessment code already exists")
  item=MeasurementUncertaintyAssessment(**payload.model_dump(),created_by=actor.id,status="draft")
  db.add(item)
@@ -45,6 +60,8 @@ async def review_assessment(assessment_id:int,payload:UncertaintyReview,actor:An
  if actor.id==item.created_by:raise HTTPException(403,"Author cannot independently approve own uncertainty assessment")
  method=await db.scalar(_locked_method_validation_query(item.method_validation_id))
  if method is None or method.status!="approved":raise HTTPException(409,"Underlying method validation is no longer approved")
+ method_document=await db.scalar(_locked_method_document_query(method.method_document_id))
+ _validate_current_method_version(method=method,document=method_document)
  item.status=payload.status;item.conclusion=payload.conclusion;item.reviewed_by=actor.id;item.reviewed_at=datetime.now(timezone.utc)
  await write_audit(db,actor_user_id=actor.id,action="laboratory.uncertainty.review",entity_type="measurement_uncertainty",entity_id=str(item.id),details={"status":item.status})
  await db.commit();await db.refresh(item);return item
