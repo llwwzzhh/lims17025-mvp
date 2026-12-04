@@ -66,7 +66,6 @@ def _protect_data_correction_review(mapper, connection, target) -> None:
 
 
 event.listen(DataCorrection, "before_update", _protect_data_correction_review)
-event.listen(DataCorrection, "before_delete", _block_append_only_delete)
 
 
 class WorkflowReview(Base):
@@ -313,11 +312,13 @@ class CAPAEvidenceLink(Base):
 
 # Enforce append-only semantics for critical laboratory and quality evidence at ORM flush time.
 for _append_only_model in (
-    RawDataRecord, DataCorrection, WorkflowReview, NonconformityEvent,
+    RawDataRecord, WorkflowReview, NonconformityEvent,
     NonconformityEvidence, CAPAEvidenceLink,
 ):
     event.listen(_append_only_model, "before_update", _block_append_only_update)
     event.listen(_append_only_model, "before_delete", _block_append_only_delete)
+
+event.listen(DataCorrection, "before_delete", _block_append_only_delete)
 
 # A CAPA extension request may be reviewed exactly once; request details stay immutable.
 event.listen(CAPADueDateExtension, "before_update", _block_capa_extension_mutation)
