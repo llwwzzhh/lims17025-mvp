@@ -35,6 +35,11 @@ from app.schemas_quality import (
 router = APIRouter(prefix="/api", tags=["records and quality"])
 
 
+def _validate_external_submission_task_provider(*, task_id: int, assigned_provider_id: int, submission_task_id: int, submission_provider_id: int) -> None:
+    if submission_task_id != task_id or submission_provider_id != assigned_provider_id:
+        raise HTTPException(409, "The outsourced report submission must belong to the task's currently assigned provider")
+
+
 def _validate_external_report_ready(*, provider_id: int | None, provider_status: str | None = None, evaluation_result: str | None = None, next_review_date=None, submission_exists: bool = False, review_decision: str | None = None, file_attached: bool = False, file_integrity_valid: bool = False, today=None) -> None:
     if provider_id is None:
         return
@@ -800,6 +805,13 @@ async def create_report(payload: ReportCreate, actor: Annotated[User, Depends(re
         external_file = await db.scalar(select(ExternalTestResultFile).where(
             ExternalTestResultFile.submission_id == latest_submission.id
         )) if latest_submission else None
+        if latest_submission is not None:
+            _validate_external_submission_task_provider(
+                task_id=task.id,
+                assigned_provider_id=task.external_provider_id,
+                submission_task_id=latest_submission.task_id,
+                submission_provider_id=latest_submission.provider_id,
+            )
         external_file_integrity_valid = False
         if latest_submission is not None and external_file is not None:
             external_storage_root = Path(settings.attachment_storage_root).expanduser().resolve() / "external-results"
