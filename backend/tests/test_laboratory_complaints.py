@@ -6,7 +6,7 @@ from app.api.laboratory_complaints import (
     ComplaintCreate, ComplaintInvestigation, ComplaintResponseReview,
     _check_investigation_assignment, _check_response_review, _check_linked_nonconformities_closed, _check_nonconformity_sample_consistency,
     _check_response_dispatch, _check_complaint_closure, _check_superseded_report_closure, _check_complaint_reopen, ComplaintReopen,
-    _check_optocoupler_report_customer, _check_recalled_report_closure,
+    _check_optocoupler_report_customer, _check_recalled_report_closure, _closed_cycle_snapshot,
 )
 
 
@@ -99,6 +99,57 @@ class IndependentLaboratoryComplaintTests(unittest.TestCase):
             _check_complaint_reopen(status="closed", created_by=1, assigned_to=2, reviewed_by=3, sent_by=4, closed_by=5, actor_id=5)
         self.assertEqual(ctx.exception.status_code, 403)
         _check_complaint_reopen(status="closed", created_by=1, assigned_to=2, reviewed_by=3, sent_by=4, closed_by=5, actor_id=6)
+
+    def test_each_reopen_snapshot_preserves_its_own_closed_cycle(self):
+        import json
+        from datetime import datetime, timezone
+        from types import SimpleNamespace
+
+        first_closed = SimpleNamespace(
+            assigned_to=2, investigation_summary="cycle one investigation",
+            root_cause="cycle one cause", corrective_action="cycle one action",
+            proposed_response="cycle one response", response_reviewed_by=3,
+            response_reviewed_at=datetime(2026, 12, 1, tzinfo=timezone.utc),
+            response_review_notes="cycle one review", response_sent_by=4,
+            response_sent_at=datetime(2026, 12, 2, tzinfo=timezone.utc),
+            response_delivery_method="email", response_evidence_reference="mail-001",
+            closure_notes="cycle one closure", closed_by=5,
+            closed_at=datetime(2026, 12, 3, tzinfo=timezone.utc),
+        )
+        first_snapshot = _closed_cycle_snapshot(first_closed)
+        first_event_notes = json.dumps({
+            "reason": "New evidence received after closure",
+            "previous_closed_cycle": first_snapshot,
+        }, ensure_ascii=False)
+
+        second_closed = SimpleNamespace(
+            assigned_to=7, investigation_summary="cycle two investigation",
+            root_cause="cycle two cause", corrective_action="cycle two action",
+            proposed_response="cycle two response", response_reviewed_by=8,
+            response_reviewed_at=datetime(2026, 12, 4, tzinfo=timezone.utc),
+            response_review_notes="cycle two review", response_sent_by=9,
+            response_sent_at=datetime(2026, 12, 5, tzinfo=timezone.utc),
+            response_delivery_method="customer_portal", response_evidence_reference="portal-002",
+            closure_notes="cycle two closure", closed_by=10,
+            closed_at=datetime(2026, 12, 6, tzinfo=timezone.utc),
+        )
+        second_snapshot = _closed_cycle_snapshot(second_closed)
+        second_event_notes = json.dumps({
+            "reason": "Second independent reassessment",
+            "previous_closed_cycle": second_snapshot,
+        }, ensure_ascii=False)
+
+        first_event = json.loads(first_event_notes)["previous_closed_cycle"]
+        second_event = json.loads(second_event_notes)["previous_closed_cycle"]
+        self.assertEqual(first_event["investigation_summary"], "cycle one investigation")
+        self.assertEqual(first_event["response_evidence_reference"], "mail-001")
+        self.assertEqual(first_event["closed_by"], 5)
+        self.assertEqual(second_event["investigation_summary"], "cycle two investigation")
+        self.assertEqual(second_event["response_evidence_reference"], "portal-002")
+        self.assertEqual(second_event["closed_by"], 10)
+        self.assertNotEqual(first_event, second_event)
+        self.assertEqual(len(first_event), 15)
+        self.assertEqual(len(second_event), 15)
 
     def test_reopen_reason_is_mandatory_and_trimmed(self):
         item = ComplaintReopen(reason="  Independent reassessment required after new evidence  ")
