@@ -87,10 +87,17 @@ class ExternalProviderEvaluationCreate(BaseModel):
     criteria_summary: str = Field(min_length=5, max_length=4000)
     evidence_reference: str | None = Field(default=None, max_length=500)
 
-    @field_validator("criteria_summary", "evidence_reference", mode="before")
+    @field_validator("criteria_summary", mode="before")
     @classmethod
-    def trim_optional_text(cls, value):
+    def trim_criteria_summary(cls, value):
         return value.strip() if isinstance(value, str) else value
+
+    @field_validator("evidence_reference", mode="before")
+    @classmethod
+    def trim_evidence_reference(cls, value):
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
 
 
 class ExternalProviderView(BaseModel):
@@ -140,7 +147,7 @@ async def create_external_provider(
         await db.flush()
     except IntegrityError as exc:
         await db.rollback()
-        if "uq_laboratory_external_provider_code" in str(exc).lower() or "laboratory_external_providers.provider_code" in str(exc).lower():
+        if "provider_code" in str(exc).lower():
             raise HTTPException(409, "External provider code already exists") from exc
         raise
     await write_audit(db, actor_user_id=actor.id, action="laboratory.external_provider.create", entity_type="laboratory_external_provider", entity_id=str(item.id), details={"provider_code": item.provider_code, "service_category": item.service_category, "risk_level": item.risk_level})
