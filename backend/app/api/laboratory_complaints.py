@@ -266,6 +266,29 @@ def _check_linked_nonconformities_closed(statuses: list[str]) -> None:
         raise HTTPException(409, f"Complaint cannot close while {open_count} linked nonconformity record(s) remain open")
 
 
+def _check_linked_nonconformity_effectiveness(nonconformities: list) -> None:
+    """Require documented, independent, passed CAPA effectiveness before complaint closure."""
+    for nc in nonconformities:
+        if nc.status != "closed":
+            continue
+        if (
+            nc.effectiveness_outcome != "passed"
+            or not (nc.effectiveness_check or "").strip()
+            or not (nc.effectiveness_evidence_reference or "").strip()
+            or nc.effectiveness_verified_by is None
+            or nc.effectiveness_verified_at is None
+        ):
+            raise HTTPException(
+                409,
+                f"Linked nonconformity {nc.nc_code} lacks a passed effectiveness verification with evidence",
+            )
+        if nc.effectiveness_verified_by in {nc.created_by, nc.owner_id}:
+            raise HTTPException(
+                409,
+                f"Linked nonconformity {nc.nc_code} effectiveness verification is not independent",
+            )
+
+
 def _check_optocoupler_report_customer(*, content: Any, customer_id: int) -> None:
     customer_snapshot = content.get("customer") if isinstance(content, dict) else None
     report_customer_id = customer_snapshot.get("id") if isinstance(customer_snapshot, dict) else None
@@ -526,6 +549,7 @@ async def close_complaint(
         LaboratoryComplaintNonconformity.nonconformity_id == Nonconformity.id,
     ).where(LaboratoryComplaintNonconformity.complaint_id == item.id).with_for_update())).all())
     _check_linked_nonconformities_closed([nc.status for nc in linked_ncs])
+    _check_linked_nonconformity_effectiveness(linked_ncs)
     if item.laboratory_report_id is not None:
         linked_report = await db.scalar(select(LaboratoryOptocouplerReport).where(
             LaboratoryOptocouplerReport.id == item.laboratory_report_id
