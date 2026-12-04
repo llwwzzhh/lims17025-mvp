@@ -262,6 +262,41 @@ class OptocouplerHistoryProtectionTests(unittest.TestCase):
                 self.assertEqual(foreign_key.ondelete, "RESTRICT")
 
 
+    def test_laboratory_opto_history_actor_foreign_keys_restrict_user_deletion(self):
+        from app.models.optocoupler import (
+            LaboratoryOptocouplerTestRecord,
+            LaboratoryOptocouplerReport,
+            LaboratoryOptocouplerReportDelivery,
+            LaboratoryOptocouplerDataCorrection,
+            LaboratoryOptocouplerReportNotice,
+            LaboratoryOptocouplerImportTemplate,
+            LaboratoryOptocouplerRetest,
+            LaboratoryOptocouplerImportBatch,
+        )
+        checks = (
+            (LaboratoryOptocouplerTestRecord, "recorded_by"),
+            (LaboratoryOptocouplerReport, "created_by"),
+            (LaboratoryOptocouplerReport, "technical_reviewed_by"),
+            (LaboratoryOptocouplerReport, "approved_by"),
+            (LaboratoryOptocouplerReportDelivery, "delivered_by"),
+            (LaboratoryOptocouplerDataCorrection, "requested_by"),
+            (LaboratoryOptocouplerDataCorrection, "reviewed_by"),
+            (LaboratoryOptocouplerReportNotice, "notified_by"),
+            (LaboratoryOptocouplerImportTemplate, "created_by"),
+            (LaboratoryOptocouplerImportTemplate, "activated_by"),
+            (LaboratoryOptocouplerRetest, "initiated_by"),
+            (LaboratoryOptocouplerImportBatch, "imported_by"),
+            (LaboratoryOptocouplerImportBatch, "committed_by"),
+        )
+        for model, column_name in checks:
+            with self.subTest(model=model.__name__, column=column_name):
+                foreign_key = next(
+                    fk for fk in model.__table__.foreign_keys
+                    if fk.parent.name == column_name
+                )
+                self.assertEqual(foreign_key.ondelete, "RESTRICT")
+
+
 class OptocouplerImportBatchProtectionTests(unittest.TestCase):
     def test_import_batch_source_fields_are_immutable_but_commit_state_can_change(self):
         from app.models.optocoupler import (
