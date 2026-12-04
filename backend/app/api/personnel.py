@@ -45,7 +45,7 @@ def _current_authorizations_query(*, user_id: int, test_type: str, method_code: 
 
 
 
-def _authorization_expiry_query(*, cutoff: datetime):
+def _authorization_expiry_query(*, now: datetime, cutoff: datetime):
     """Return active-person authorizations that have expired or expire by the cutoff."""
     return (
         select(PersonnelAuthorization)
@@ -55,7 +55,7 @@ def _authorization_expiry_query(*, cutoff: datetime):
             PersonnelAuthorization.status == "active",
             PersonnelAuthorization.valid_until.is_not(None),
             PersonnelAuthorization.valid_until <= cutoff,
-            PersonnelAuthorization.valid_from <= cutoff,
+            PersonnelAuthorization.valid_from <= now,
         )
         .order_by(
             PersonnelAuthorization.valid_until.asc(),
@@ -231,7 +231,7 @@ async def list_authorizations_expiring(
     if within_days < 0 or within_days > 365:
         raise HTTPException(422, "within_days must be between 0 and 365")
     cutoff = datetime.now(timezone.utc) + timedelta(days=within_days)
-    return list((await db.scalars(_authorization_expiry_query(cutoff=cutoff))).all())
+    return list((await db.scalars(_authorization_expiry_query(now=now, cutoff=cutoff))).all())
 
 
 
