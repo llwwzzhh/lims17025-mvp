@@ -1,10 +1,11 @@
 import unittest
 from fastapi import HTTPException
 from pydantic import ValidationError
+from sqlalchemy.dialects import postgresql
 
 from app.api.laboratory_opto_reports import (
     ReportDeliveryCreate, ReportSupersessionNoticeCreate,
-    check_notice_contact, check_notice_recipient, check_report_business_identity, check_replacement_delivery, check_supersession_notice, check_supersession_report_series, check_supersession_report_series, check_revision, _require_latest_approved_report,
+    check_notice_contact, check_notice_recipient, check_report_business_identity, check_replacement_delivery, check_supersession_notice, check_supersession_report_series, check_supersession_report_series, check_revision, _require_latest_approved_report, _locked_report_series_query,
 )
 
 
@@ -19,6 +20,12 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as ctx:
             check_revision(status="approved", reason="   ")
         self.assertEqual(ctx.exception.status_code, 422)
+
+    def test_report_series_lock_uses_stable_version_order(self):
+        statement = _locked_report_series_query("OPTO-001")
+        sql = str(statement.compile(dialect=postgresql.dialect()))
+        self.assertIn("ORDER BY laboratory_optocoupler_reports.version, laboratory_optocoupler_reports.id", sql)
+        self.assertIn("FOR UPDATE", sql)
 
     def test_revision_requires_latest_approved_report_in_locked_series(self):
         predecessor = type("Report", (), {"id": 10, "status": "approved"})()
