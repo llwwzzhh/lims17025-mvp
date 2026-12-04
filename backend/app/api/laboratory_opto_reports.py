@@ -27,7 +27,7 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
-from app.models.core import Contract, Customer, Equipment, Sample, SampleDisposition, ControlledDocument, DocumentVersion, EquipmentCalibrationReportRestriction
+from app.models.core import Contract, Customer, Equipment, Sample, SampleDisposition, ControlledDocument, DocumentVersion, EquipmentCalibrationReportRestriction, TestTask, TestTemplate
 from app.models.identity import User
 from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportArtifact, LaboratoryOptocouplerLegacyDeliveryArtifact, LaboratoryOptocouplerLegacySnapshotVerification, LaboratoryOptocouplerDataCorrection, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerImportBatch, LaboratoryOptocouplerRetest
 from app.models.laboratory_complaints import LaboratoryComplaint
@@ -778,6 +778,45 @@ def _retest_report_time_label(link: dict[str, Any]) -> str:
 
 
 
+def _validate_report_task_link(*, record, task, template, sample_id: int) -> dict[str, Any] | None:
+    """Validate and snapshot the controlled task behind a result; legacy direct entries remain identifiable."""
+    if record.task_id is None:
+        return None
+    if task is None or template is None:
+        raise HTTPException(409, "The controlled task or its test template is missing from the report source")
+    if task.id != record.task_id or task.sample_id != sample_id or task.sample_id != record.sample_id:
+        raise HTTPException(409, "The result task does not belong to the report sample")
+    if task.status != "completed" or task.completed_at is None:
+        raise HTTPException(409, "A report cannot include task-linked results until the controlled task is completed")
+    if task.external_provider_id is not None:
+        raise HTTPException(409, "Outsourced tasks cannot be represented as internal laboratory task evidence")
+    if task.equipment_id != record.equipment_id:
+        raise HTTPException(409, "The result equipment does not match its controlled task")
+    if task.assigned_to is not None and task.assigned_to != record.recorded_by:
+        raise HTTPException(409, "The result operator does not match the controlled task assignee")
+    if template.id != task.template_id or not template.is_active:
+        raise HTTPException(409, "The task template is missing, mismatched or inactive")
+    if template.method_document_id != record.method_document_id:
+        raise HTTPException(409, "The result method does not match the controlled task template")
+    if task.method_version != record.method_version or template.method_version != record.method_version:
+        raise HTTPException(409, "The result method version does not match its controlled task")
+    if template.test_type != record.test_stage:
+        raise HTTPException(409, "The result test category does not match its controlled task template")
+    return {
+        "task_id": task.id,
+        "task_code": task.task_code,
+        "task_status": task.status,
+        "task_started_at": task.started_at.isoformat() if task.started_at else None,
+        "task_completed_at": task.completed_at.isoformat(),
+        "task_assigned_to": task.assigned_to,
+        "task_created_by": task.created_by,
+        "task_template_id": template.id,
+        "task_template_code": template.template_code,
+        "task_test_type": template.test_type,
+        "task_method_version": task.method_version,
+    }
+
+
 def _validate_report_retest_import_provenance(*, retest_link, import_batch) -> None:
     """Keep the report's retest edge consistent with its retained import-batch declaration."""
     if import_batch is None:
@@ -880,6 +919,11 @@ async def create_report(
             DocumentVersion.version == row.method_version,
         ).with_for_update())
         equipment = await db.scalar(_locked_report_snapshot_source_query(Equipment, row.equipment_id))
+        task = await db.scalar(select(TestTask).where(TestTask.id == row.task_id).with_for_update()) if row.task_id is not None else None
+        task_template = await db.scalar(select(TestTemplate).where(TestTemplate.id == task.template_id).with_for_update()) if task is not None else None
+        task_evidence = _validate_report_task_link(
+            record=row, task=task, template=task_template, sample_id=sample.id,
+        )
         import_batch = await db.scalar(_locked_report_snapshot_source_query(LaboratoryOptocouplerImportBatch, row.import_batch_id)) if row.import_batch_id else None
         if import_batch is not None and import_batch.id not in verified_import_batch_ids:
             _verify_report_import_batch_integrity(import_batch)
@@ -899,6 +943,8 @@ async def create_report(
         )
         observations.append({
             "record_id": row.id,
+            "task_evidence": task_evidence,
+            "task_id": row.task_id,
             "unit_identifier": row.unit_identifier,
             "parameter_code": row.parameter_code,
             "test_stage": row.test_stage,
