@@ -259,7 +259,7 @@ class LaboratoryOptocouplerReportNotice(Base):
     """Immutable customer notification that a delivered report was superseded or recalled."""
     __tablename__ = "laboratory_optocoupler_report_notices"
     __table_args__ = (
-        UniqueConstraint("original_delivery_id", name="uq_lab_opto_notice_original_delivery"),
+        UniqueConstraint("original_delivery_id", "notice_type", name="uq_lab_opto_notice_delivery_type"),
         Index("ix_opto_notice_orig_report", "original_report_id"),
         Index("ix_opto_notice_repl_report", "replacement_report_id"),
         Index("ix_opto_notice_orig_delivery", "original_delivery_id"),
