@@ -775,7 +775,8 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
             for constraint in LaboratoryOptocouplerReportNotice.__table__.constraints
             if getattr(constraint, "unique", False) or constraint.__class__.__name__ == "UniqueConstraint"
         }
-        self.assertIn(("original_delivery_id",), unique_constraints)
+        self.assertIn(("original_delivery_id", "notice_type"), unique_constraints)
+        self.assertNotIn(("original_delivery_id",), unique_constraints)
 
 
 if __name__ == "__main__":
