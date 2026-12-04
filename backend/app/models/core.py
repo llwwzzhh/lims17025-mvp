@@ -648,6 +648,25 @@ event.listen(
 )
 
 
+def _block_sample_receipt_inspection_mutation(mapper, connection, target):
+    raise ValueError("SampleReceiptInspection is append-only receipt evidence and cannot be updated")
+
+
+def _guard_sample_custody_transfer_update(mapper, connection, target):
+    state = inspect(target)
+    status_history = state.attrs.status.history
+    if not status_history.has_changes() or status_history.deleted != ["pending"] or status_history.added not in (["accepted"], ["rejected"]):
+        raise ValueError("SampleCustodyTransfer only permits one pending-to-accepted/rejected decision")
+    allowed = {"status", "received_condition", "decision_notes", "confirmed_at"}
+    changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
+    if not changed.issubset(allowed):
+        raise ValueError("SampleCustodyTransfer dispatch identity and custody route are immutable")
+    if target.received_condition is None or not target.received_condition.strip() or target.confirmed_at is None:
+        raise ValueError("SampleCustodyTransfer decision requires received condition and confirmation time")
+    if target.status == "rejected" and not (target.decision_notes or "").strip():
+        raise ValueError("A rejected custody transfer requires decision notes")
+
+
 # Sample custody and lifecycle history is evidence and must remain append-only.
 event.listen(SampleEvent, "before_update", _block_sample_event_update)
 event.listen(SampleEvent, "before_delete", _block_sample_event_delete)
@@ -664,3 +683,8 @@ def _block_equipment_evidence_delete(mapper, connection, target):
 for _equipment_evidence_model in (EquipmentCalibration, EquipmentCheck, EquipmentMaintenance):
     event.listen(_equipment_evidence_model, "before_update", _block_equipment_evidence_update)
     event.listen(_equipment_evidence_model, "before_delete", _block_equipment_evidence_delete)
+
+event.listen(SampleReceiptInspection, "before_update", _block_sample_receipt_inspection_mutation)
+event.listen(SampleReceiptInspection, "before_delete", _block_sample_workflow_delete)
+event.listen(SampleCustodyTransfer, "before_update", _guard_sample_custody_transfer_update)
+event.listen(SampleCustodyTransfer, "before_delete", _block_sample_workflow_delete)
