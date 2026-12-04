@@ -109,7 +109,28 @@ def _validate_external_provider_for_task(provider_status: str | None, latest_res
 
 def _validate_task_assignee(assigned_to: int | None, actor_id: int) -> None:
     if assigned_to is not None and assigned_to != actor_id:
-        raise HTTPException(403, "Only the assigned task executor can start this task")
+        raise HTTPException(403, "Only the assigned task executor can perform this task action")
+
+
+def _validate_task_result_matches_execution(*, record, task, template, now: datetime) -> None:
+    """Recheck immutable result identity and measurement time before closing its task."""
+    if record.sample_id != task.sample_id or record.equipment_id != task.equipment_id:
+        raise HTTPException(409, "A task-linked result no longer matches the task sample or equipment")
+    if record.method_version != task.method_version or record.method_version != template.method_version:
+        raise HTTPException(409, "A task-linked result method revision no longer matches its controlled task")
+    if record.method_document_id != template.method_document_id or record.test_stage != template.test_type:
+        raise HTTPException(409, "A task-linked result method or test category no longer matches its controlled template")
+    if task.assigned_to is not None and record.recorded_by != task.assigned_to:
+        raise HTTPException(409, "A task-linked result operator no longer matches the assigned executor")
+    if record.measured_at is None:
+        raise HTTPException(409, "A task-linked result must retain its measurement timestamp")
+    def as_utc(value: datetime) -> datetime:
+        return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+    started_at = as_utc(task.started_at)
+    measured_at = as_utc(record.measured_at)
+    completed_at = as_utc(now)
+    if measured_at < started_at or measured_at > completed_at:
+        raise HTTPException(409, "A task-linked result timestamp falls outside the task execution window")
 
 
 def _validate_task_completion_requirements(*, external_provider_id: int | None, internal_result_count: int, external_review_decision: str | None) -> None:
@@ -1658,6 +1679,9 @@ async def complete_task(
     if sample is None or sample.receipt_status != "accepted" or sample.status not in {"accepted_for_testing", "in_testing"}:
         raise HTTPException(409, "Sample must remain accepted and in laboratory custody when the task is completed")
     now = datetime.now(timezone.utc)
+    template = await db.scalar(select(TestTemplate).where(TestTemplate.id == item.template_id).with_for_update())
+    if template is None:
+        raise HTTPException(409, "The controlled task template no longer exists")
     evidence_ids: list[int] = []
     if item.external_provider_id is not None:
         submission = await db.scalar(select(ExternalTestResultSubmission).where(
@@ -1681,14 +1705,10 @@ async def complete_task(
             external_provider_id=None, internal_result_count=len(records),
             external_review_decision=None,
         )
-        started_at = item.started_at.replace(tzinfo=timezone.utc) if item.started_at.tzinfo is None else item.started_at.astimezone(timezone.utc)
         for record in records:
-            measured_at = record.measured_at
-            measured_at = measured_at.replace(tzinfo=timezone.utc) if measured_at.tzinfo is None else measured_at.astimezone(timezone.utc)
-            if record.sample_id != item.sample_id or record.equipment_id != item.equipment_id:
-                raise HTTPException(409, "A task-linked result no longer matches the task sample or equipment")
-            if measured_at < started_at or measured_at > now:
-                raise HTTPException(409, "A task-linked result timestamp falls outside the task execution window")
+            _validate_task_result_matches_execution(
+                record=record, task=item, template=template, now=now,
+            )
         evidence_ids = [record.id for record in records]
     item.status = "completed"
     item.completed_at = now
