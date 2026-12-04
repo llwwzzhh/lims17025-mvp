@@ -231,6 +231,7 @@ def _build_report_source_snapshot(
         "raw_data": [{
             "id": row.id, "record_type": row.record_type, "values": dict(row.values or {}),
             "source_filename": row.source_filename, "source_sha256": row.source_sha256,
+            "values_sha256": row.values_sha256,
             "recorded_by": row.recorded_by, "recorded_at": _snapshot_time(row.recorded_at),
         } for row in raw_records],
         "data_corrections": [_data_correction_snapshot(row) for row in corrections],
@@ -488,13 +489,34 @@ async def record_raw_data(payload: RawDataCreate, actor: Annotated[User, Depends
         test_type=template.test_type,
         method_code=method_document.document_code,
     )
-    item = RawDataRecord(task_id=task.id, sample_id=task.sample_id, recorded_by=actor.id, **payload.model_dump())
+    raw_values = payload.values
+    values_digest = hashlib.sha256(json.dumps(raw_values, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")).hexdigest()
+    item = RawDataRecord(task_id=task.id, sample_id=task.sample_id, recorded_by=actor.id, values_sha256=values_digest, **payload.model_dump())
     db.add(item)
     await db.flush()
     await write_audit(db, actor_user_id=actor.id, action="raw_data.create", entity_type="raw_data", entity_id=str(item.id), details={"task_id": task.id, "source_filename": item.source_filename, "source_sha256": item.source_sha256})
     await db.commit()
     await db.refresh(item)
     return item
+
+
+@router.get("/raw-data/{record_id}/integrity")
+async def verify_raw_data_integrity(record_id: int, _: Annotated[User, Depends(require_permission("data.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    record = await db.get(RawDataRecord, record_id)
+    if record is None:
+        raise HTTPException(404, "Raw data record not found")
+    if not record.values_sha256:
+        return {"record_id": record.id, "status": "legacy_unsealed", "stored_sha256": None, "calculated_sha256": None}
+    calculated = hashlib.sha256(json.dumps(
+        record.values or {}, ensure_ascii=False, sort_keys=True,
+        separators=(",", ":"), allow_nan=False,
+    ).encode("utf-8")).hexdigest()
+    return {
+        "record_id": record.id,
+        "status": "verified" if calculated == record.values_sha256 else "mismatch",
+        "stored_sha256": record.values_sha256,
+        "calculated_sha256": calculated,
+    }
 
 
 @router.get("/raw-data", response_model=list[RawDataView])
