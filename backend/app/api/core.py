@@ -1727,6 +1727,11 @@ async def complete_task(
     await db.refresh(item)
     return item
 
+def _validate_task_cancellation_state(status_value: str) -> None:
+    if status_value not in {"planned", "in_progress"}:
+        raise HTTPException(409, "Only planned or in-progress tasks can be cancelled")
+
+
 @router.post("/tasks/{task_id}/cancel", response_model=TaskView)
 async def cancel_task(
     task_id: int,
@@ -1737,8 +1742,7 @@ async def cancel_task(
     item = await db.scalar(select(TestTask).where(TestTask.id == task_id).with_for_update())
     if item is None:
         raise HTTPException(404, "Task not found")
-    if item.status not in {"planned", "in_progress"}:
-        raise HTTPException(409, "Only planned or in-progress tasks can be cancelled")
+    _validate_task_cancellation_state(item.status)
     _validate_task_assignee(item.assigned_to, actor.id)
     now = datetime.now(timezone.utc)
     item.status = "cancelled"
