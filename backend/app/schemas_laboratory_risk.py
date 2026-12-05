@@ -13,18 +13,34 @@ class RiskOpportunityCreate(BaseModel):
     impact: int = Field(ge=1, le=5)
     existing_controls: str = Field(min_length=3, max_length=3000)
     planned_action: str = Field(min_length=5, max_length=3000)
-    owner_id: int
+    owner_id: int = Field(gt=0)
     due_at: datetime | None = None
 
-    @field_validator("record_code", "process_area", "source", "description", "potential_effect", "existing_controls", "planned_action")
+    @field_validator("record_code", "process_area", "source", "description", "potential_effect", "existing_controls", "planned_action", mode="before")
     @classmethod
-    def trim(cls, value): return value.strip()
+    def trim(cls, value):
+        if not isinstance(value, str):
+            return value
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("This field cannot be blank")
+        return cleaned
 
 class RiskOpportunityReview(BaseModel):
     status: str = Field(pattern="^(in_progress|effective|accepted|ineffective)$")
     residual_likelihood: int = Field(ge=1, le=5)
     residual_impact: int = Field(ge=1, le=5)
     effectiveness_evidence: str = Field(min_length=10, max_length=4000)
+
+    @field_validator("effectiveness_evidence", mode="before")
+    @classmethod
+    def trim_effectiveness_evidence(cls, value):
+        if not isinstance(value, str):
+            return value
+        cleaned = value.strip()
+        if len(cleaned) < 10:
+            raise ValueError("Effectiveness evidence must contain at least 10 non-whitespace characters")
+        return cleaned
 
 class RiskOpportunityView(BaseModel):
     model_config = ConfigDict(from_attributes=True)
