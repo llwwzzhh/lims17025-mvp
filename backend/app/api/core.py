@@ -51,6 +51,13 @@ def _validate_custody_transfer_source(current_location: str | None, from_locatio
         raise HTTPException(409, "Transfer source does not match the sample's recorded current location")
 
 
+def _validate_custody_transfer_recipient(*, recipient_active: bool, recipient_user_id: int, actor_id: int) -> None:
+    if recipient_user_id != actor_id:
+        raise HTTPException(403, "Only the designated recipient can confirm this custody transfer")
+    if not recipient_active:
+        raise HTTPException(409, "The designated recipient is no longer an active laboratory user")
+
+
 def _validate_no_pending_custody_transfer(has_pending_transfer: bool) -> None:
     if has_pending_transfer:
         raise HTTPException(409, "A sample custody transfer is awaiting recipient confirmation")
@@ -1421,8 +1428,12 @@ async def confirm_sample_custody_transfer(
         raise HTTPException(404, "Sample custody transfer not found")
     if item.status != "pending":
         raise HTTPException(409, "Only pending custody transfers can be confirmed")
-    if item.recipient_user_id != actor.id:
-        raise HTTPException(403, "Only the designated recipient can confirm this custody transfer")
+    recipient = await db.get(User, item.recipient_user_id, with_for_update=True)
+    _validate_custody_transfer_recipient(
+        recipient_active=bool(recipient and recipient.is_active),
+        recipient_user_id=item.recipient_user_id,
+        actor_id=actor.id,
+    )
     if item.sender_user_id == actor.id:
         raise HTTPException(403, "The sender cannot confirm their own custody transfer")
     if payload.decision == "accepted":
