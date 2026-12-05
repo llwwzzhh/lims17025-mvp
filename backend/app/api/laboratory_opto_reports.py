@@ -29,8 +29,8 @@ from app.core.security import require_permission
 from app.db import get_db
 from app.models.core import Contract, Customer, Equipment, Sample, SampleDisposition, ControlledDocument, DocumentVersion, EquipmentCalibrationReportRestriction, TestTask, TestTemplate
 from app.models.identity import User
-from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportArtifact, LaboratoryOptocouplerLegacyDeliveryArtifact, LaboratoryOptocouplerLegacySnapshotVerification, LaboratoryOptocouplerDataCorrection, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerReportNoticeFollowUpEvent, LaboratoryOptocouplerImportBatch, LaboratoryOptocouplerRetest
-from app.models.laboratory_complaints import LaboratoryComplaint
+from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportArtifact, LaboratoryOptocouplerLegacyDeliveryArtifact, LaboratoryOptocouplerLegacySnapshotVerification, LaboratoryOptocouplerDataCorrection, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerReportNoticeFollowUpEvent, LaboratoryOptocouplerReportDisputeQualityLink, LaboratoryOptocouplerImportBatch, LaboratoryOptocouplerRetest
+from app.models.laboratory_complaints import LaboratoryComplaint, LaboratoryComplaintNonconformity
 from app.models.method_change_impact import MethodChangeImpactAssessment
 from app.models.method_validation import MethodValidation
 from app.models.semiconductor import ICProduct
@@ -1979,6 +1979,41 @@ class ReportNoticeFollowUpEventCreate(BaseModel):
         return self
 
 
+
+class ReportDisputeQualityLinkCreate(BaseModel):
+    complaint_id: int = Field(gt=0)
+    nonconformity_id: int | None = Field(default=None, gt=0)
+    capa_action_id: int | None = Field(default=None, gt=0)
+    linkage_reason: str = Field(min_length=10, max_length=4000)
+
+    @field_validator("linkage_reason")
+    @classmethod
+    def trim_linkage_reason(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 10:
+            raise ValueError("A substantive quality linkage reason is required")
+        return value
+
+
+def check_dispute_quality_link(*, event_type: str, complaint_report_id: int | None,
+                               notice_report_id: int, complaint_customer_id: int,
+                               report_customer_id: int, complaint_sample_id: int | None,
+                               report_sample_id: int, nonconformity_sample_id: int | None,
+                               nonconformity_id: int | None, capa_nonconformity_id: int | None,
+                               capa_action_id: int | None) -> None:
+    if event_type != "disputed":
+        raise HTTPException(409, "Only a recorded customer dispute can be linked to quality records")
+    if complaint_report_id != notice_report_id or complaint_customer_id != report_customer_id:
+        raise HTTPException(422, "Complaint must reference the same original report and customer as the dispute")
+    if complaint_sample_id is not None and complaint_sample_id != report_sample_id:
+        raise HTTPException(422, "Complaint sample does not match the disputed report")
+    if nonconformity_id is not None and nonconformity_sample_id != report_sample_id:
+        raise HTTPException(422, "Linked nonconformity must concern the disputed report sample")
+    if capa_action_id is not None and (
+        nonconformity_id is None or capa_nonconformity_id != nonconformity_id
+    ):
+        raise HTTPException(422, "CAPA action must belong to the linked nonconformity")
+
 def check_notice_follow_up_transition(*, current_status: str, event_type: str,
                                       response_due_at: datetime | None,
                                       evidence_reference: str | None, notes: str) -> None:
@@ -2227,6 +2262,91 @@ async def record_report_notice_follow_up_event(
     await db.commit()
     await db.refresh(item)
     return item
+
+
+@router.post("/notices/{notice_id}/follow-up-events/{event_id}/quality-links", status_code=201)
+async def link_report_dispute_to_quality_workflow(
+    notice_id: int,
+    event_id: int,
+    payload: ReportDisputeQualityLinkCreate,
+    actor: Annotated[User, Depends(require_permission("laboratory.complaints.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    """Link a customer dispute to its matching complaint and optional NCR/CAPA."""
+    notice = await db.get(LaboratoryOptocouplerReportNotice, notice_id, with_for_update=True)
+    if notice is None or notice.notice_type != "superseded":
+        raise HTTPException(404, "Supersession customer notice not found")
+    follow_up = await db.get(LaboratoryOptocouplerReportNoticeFollowUpEvent, event_id)
+    if follow_up is None or follow_up.notice_id != notice.id:
+        raise HTTPException(404, "Customer follow-up event not found for this notice")
+    if await db.scalar(select(LaboratoryOptocouplerReportDisputeQualityLink.id).where(
+        LaboratoryOptocouplerReportDisputeQualityLink.follow_up_event_id == follow_up.id
+    )):
+        raise HTTPException(409, "This customer dispute already has a quality workflow link")
+    complaint = await db.get(LaboratoryComplaint, payload.complaint_id, with_for_update=True)
+    if complaint is None:
+        raise HTTPException(404, "Customer complaint not found")
+    report = await _report_or_404(db, notice.original_report_id)
+    customer_snapshot = report.content.get("customer") if isinstance(report.content, dict) else None
+    report_customer_id = customer_snapshot.get("id") if isinstance(customer_snapshot, dict) else None
+    if not isinstance(report_customer_id, int) or isinstance(report_customer_id, bool):
+        raise HTTPException(409, "Disputed report has no verifiable customer identity")
+    nc = await db.get(Nonconformity, payload.nonconformity_id) if payload.nonconformity_id else None
+    if payload.nonconformity_id and nc is None:
+        raise HTTPException(404, "Linked nonconformity not found")
+    capa = await db.get(CAPAAction, payload.capa_action_id) if payload.capa_action_id else None
+    if payload.capa_action_id and capa is None:
+        raise HTTPException(404, "Linked CAPA action not found")
+    check_dispute_quality_link(
+        event_type=follow_up.event_type,
+        complaint_report_id=complaint.laboratory_report_id,
+        notice_report_id=notice.original_report_id,
+        complaint_customer_id=complaint.customer_id,
+        report_customer_id=report_customer_id,
+        complaint_sample_id=complaint.sample_id,
+        report_sample_id=report.sample_id,
+        nonconformity_sample_id=nc.sample_id if nc else None,
+        nonconformity_id=nc.id if nc else None,
+        capa_nonconformity_id=capa.nonconformity_id if capa else None,
+        capa_action_id=capa.id if capa else None,
+    )
+    link = LaboratoryOptocouplerReportDisputeQualityLink(
+        follow_up_event_id=follow_up.id, complaint_id=complaint.id,
+        nonconformity_id=nc.id if nc else None,
+        capa_action_id=capa.id if capa else None,
+        linkage_reason=payload.linkage_reason, linked_by=actor.id,
+        linked_at=datetime.now(timezone.utc),
+    )
+    db.add(link)
+    if nc is not None and await db.scalar(select(LaboratoryComplaintNonconformity.id).where(
+        LaboratoryComplaintNonconformity.complaint_id == complaint.id,
+        LaboratoryComplaintNonconformity.nonconformity_id == nc.id,
+    )) is None:
+        db.add(LaboratoryComplaintNonconformity(
+            complaint_id=complaint.id, nonconformity_id=nc.id,
+            linkage_reason=payload.linkage_reason, linked_by=actor.id,
+            linked_at=datetime.now(timezone.utc),
+        ))
+    await db.flush()
+    await write_audit(
+        db, actor_user_id=actor.id,
+        action="laboratory.optocoupler_report.dispute_quality_link",
+        entity_type="laboratory_optocoupler_report_notice_follow_up_event",
+        entity_id=str(follow_up.id),
+        details={"notice_id": notice.id, "event_id": follow_up.id,
+                 "complaint_id": complaint.id,
+                 "nonconformity_id": nc.id if nc else None,
+                 "capa_action_id": capa.id if capa else None},
+    )
+    await db.commit()
+    await db.refresh(link)
+    return {
+        "id": link.id, "follow_up_event_id": link.follow_up_event_id,
+        "complaint_id": link.complaint_id, "complaint_status": complaint.status,
+        "nonconformity_id": link.nonconformity_id, "capa_action_id": link.capa_action_id,
+        "linkage_reason": link.linkage_reason, "linked_by": link.linked_by,
+        "linked_at": link.linked_at,
+    }
 
 
 @router.get("/{report_id}/notice-follow-up")
