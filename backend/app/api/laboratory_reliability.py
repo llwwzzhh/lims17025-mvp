@@ -1031,6 +1031,17 @@ async def _find_reliability_observation_nonconformity(
     return None
 
 
+def _validate_reliability_nonconformity_sample_link(
+    *, nc_sample_id: int | None, study_sample_id: int, observation_id: int,
+    linked_observation_id: int | None,
+) -> None:
+    """Prevent a legacy/deterministic NC key from linking an unrelated customer sample."""
+    if nc_sample_id is not None and nc_sample_id != study_sample_id:
+        raise HTTPException(409, "可靠性观察记录命中的不符合项属于其他客户样品，已阻止错误关联")
+    if linked_observation_id not in (None, observation_id):
+        raise HTTPException(409, "不符合项已关联其他可靠性观察记录，不能重复绑定")
+
+
 async def _get_or_create_reliability_observation_nonconformity(
     db: AsyncSession,
     study: LaboratoryReliabilityStudy,
@@ -1042,6 +1053,11 @@ async def _get_or_create_reliability_observation_nonconformity(
 ) -> Nonconformity:
     existing = await _find_reliability_observation_nonconformity(db, observation, actor.id)
     if existing is not None:
+        _validate_reliability_nonconformity_sample_link(
+            nc_sample_id=existing.sample_id, study_sample_id=study.sample_id,
+            observation_id=observation.id,
+            linked_observation_id=existing.laboratory_reliability_observation_id,
+        )
         return existing
     description = (
         f"独立实验室可靠性试验观察记录 #{observation.id}，单颗样品 {observation.unit_identifier}，"
