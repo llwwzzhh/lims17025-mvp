@@ -24,6 +24,27 @@ def _locked_technical_scope_revisions_query(scope_code: str):
 def _locked_scope_method_query(document_id: int):
     return select(ControlledDocument).where(ControlledDocument.id == document_id).with_for_update()
 
+def _active_scope_coverage_query():
+    """Only current active controlled-method revisions may support scope coverage."""
+    return (
+        select(LaboratoryTechnicalScope)
+        .join(ControlledDocument, ControlledDocument.id == LaboratoryTechnicalScope.method_document_id)
+        .join(
+            DocumentVersion,
+            (DocumentVersion.document_id == LaboratoryTechnicalScope.method_document_id)
+            & (DocumentVersion.version == LaboratoryTechnicalScope.method_version),
+        )
+        .where(
+            LaboratoryTechnicalScope.status == "active",
+            ControlledDocument.status == "active",
+            ControlledDocument.current_version == LaboratoryTechnicalScope.method_version,
+            DocumentVersion.status == "approved",
+        )
+        .order_by(LaboratoryTechnicalScope.scope_code, LaboratoryTechnicalScope.revision.desc())
+        .limit(1000)
+    )
+
+
 def _locked_scope_method_version_query(document_id: int, version: str):
     return select(DocumentVersion).where(
         DocumentVersion.document_id == document_id,
@@ -213,23 +234,7 @@ async def check_optocoupler_record_scope_coverage(
     product = await db.get(ICProduct, record.product_id)
     if product is None:
         raise HTTPException(409, "The product linked to this test record no longer exists")
-    scopes = list((await db.scalars(
-        select(LaboratoryTechnicalScope)
-        .join(ControlledDocument, ControlledDocument.id == LaboratoryTechnicalScope.method_document_id)
-        .join(
-            DocumentVersion,
-            (DocumentVersion.document_id == LaboratoryTechnicalScope.method_document_id)
-            & (DocumentVersion.version == LaboratoryTechnicalScope.method_version),
-        )
-        .where(
-            LaboratoryTechnicalScope.status == "active",
-            ControlledDocument.status == "active",
-            ControlledDocument.current_version == LaboratoryTechnicalScope.method_version,
-            DocumentVersion.status == "approved",
-        )
-        .order_by(LaboratoryTechnicalScope.scope_code, LaboratoryTechnicalScope.revision.desc())
-        .limit(1000)
-    )).all())
+    scopes = list((await db.scalars(_active_scope_coverage_query())).all())
     matches = [
         scope for scope in scopes
         if _technical_scope_covers_observation(
