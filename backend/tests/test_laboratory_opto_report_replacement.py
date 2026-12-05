@@ -4,8 +4,8 @@ from pydantic import ValidationError
 from sqlalchemy.dialects import postgresql
 
 from app.api.laboratory_opto_reports import (
-    ReportDeliveryCreate, ReportSupersessionNoticeCreate,
-    check_notice_contact, check_notice_recipient, check_report_business_identity, check_replacement_delivery, check_supersession_notice, check_supersession_report_series, check_supersession_report_series, check_revision, _require_latest_approved_report, _locked_report_series_query,
+    ReportDeliveryCreate, ReportSupersessionNoticeCreate, ReportNoticeFollowUpEventCreate,
+    check_notice_contact, check_notice_recipient, check_report_business_identity, check_replacement_delivery, check_supersession_notice, check_supersession_report_series, check_supersession_report_series, check_revision, check_notice_follow_up_transition, _require_latest_approved_report, _locked_report_series_query,
 )
 
 
@@ -119,6 +119,65 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
                 with self.assertRaises(HTTPException) as ctx:
                     check_supersession_notice(**{**args, **changes})
                 self.assertEqual(ctx.exception.status_code, status)
+
+    def test_customer_notice_follow_up_requires_deadline_and_preserves_terminal_evidence(self):
+        from datetime import datetime, timezone, timedelta
+
+        due = datetime.now(timezone.utc) + timedelta(days=3)
+        check_notice_follow_up_transition(
+            current_status="not_opened", event_type="opened",
+            response_due_at=due, evidence_reference=None,
+            notes="Set customer response deadline",
+        )
+        check_notice_follow_up_transition(
+            current_status="pending", event_type="acknowledged",
+            response_due_at=None, evidence_reference="ACK-EMAIL-001",
+            notes="Customer confirmed receipt of replacement report",
+        )
+        check_notice_follow_up_transition(
+            current_status="overdue", event_type="disputed",
+            response_due_at=None, evidence_reference="DISPUTE-PORTAL-001",
+            notes="Customer disputes the replacement report content",
+        )
+        for current, event, deadline, evidence in [
+            ("pending", "opened", due, None),
+            ("not_opened", "acknowledged", None, "ACK-001"),
+            ("acknowledged", "disputed", None, "DISPUTE-001"),
+            ("disputed", "acknowledged", None, "ACK-002"),
+            ("pending", "acknowledged", None, None),
+        ]:
+            with self.subTest(current=current, event=event):
+                with self.assertRaises(HTTPException):
+                    check_notice_follow_up_transition(
+                        current_status=current, event_type=event,
+                        response_due_at=deadline, evidence_reference=evidence,
+                        notes="Substantive customer response evidence",
+                    )
+
+    def test_customer_notice_follow_up_payload_requires_timezone_and_evidence(self):
+        from datetime import datetime, timezone, timedelta
+
+        valid_open = ReportNoticeFollowUpEventCreate(
+            event_type="opened",
+            response_due_at=datetime.now(timezone.utc) + timedelta(days=2),
+            notes="Customer response deadline agreed",
+        )
+        self.assertEqual(valid_open.event_type, "opened")
+        valid_ack = ReportNoticeFollowUpEventCreate(
+            event_type="acknowledged", evidence_reference="ACK-EMAIL-2026-001",
+            notes="Customer confirmed receipt of corrected report",
+        )
+        self.assertEqual(valid_ack.event_type, "acknowledged")
+        with self.assertRaises(ValidationError):
+            ReportNoticeFollowUpEventCreate(
+                event_type="opened", response_due_at=datetime.now(),
+                notes="Customer response deadline agreed",
+            )
+        with self.assertRaises(ValidationError):
+            ReportNoticeFollowUpEventCreate(
+                event_type="disputed", evidence_reference=" ",
+                notes="Customer disputes the corrected report",
+            )
 
     def test_supersession_notice_requires_same_customer_sample_and_product(self):
         original = {"customer": {"id": 1}, "sample": {"id": 20}, "product": {"id": 30}}
