@@ -105,6 +105,28 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
         self.assertEqual(warnings[0]["event_id"], 45)
         self.assertEqual(warnings[0]["audit_log_id"], 57)
 
+    def test_complaint_event_audit_integrity_checks_notes_and_complaint_code(self):
+        from types import SimpleNamespace
+        complaint = SimpleNamespace(id=36, complaint_code="CMP-036")
+        event = SimpleNamespace(
+            id=47, complaint_id=36, action="investigation_submitted",
+            actor_user_id=9, from_status="assigned", to_status="investigating",
+            notes="Verified failure analysis evidence",
+        )
+        audit = SimpleNamespace(
+            id=58, entity_type="laboratory_complaint", entity_id="36",
+            action="laboratory.complaint.investigation_submitted", actor_user_id=9,
+            details={
+                "from_status": "assigned", "to_status": "investigating",
+                "notes": "Different audit note", "complaint_code": "CMP-OTHER",
+            },
+        )
+        warnings = _complaint_event_audit_integrity(
+            complaints=[complaint], events=[event], audit_logs=[audit],
+        )
+        self.assertEqual(warnings[0]["code"], "complaint_event_audit_record_mismatch")
+        self.assertEqual(set(warnings[0]["mismatched_fields"]), {"notes", "complaint_code"})
+
     def test_complaint_event_audit_integrity_reports_orphan_audit_record(self):
         from types import SimpleNamespace
         complaint = SimpleNamespace(id=34)
