@@ -272,6 +272,60 @@ def _block_reliability_report_delete(mapper, connection, target):
     raise ValueError("Reliability report history cannot be deleted; create a controlled revision instead")
 
 
+def _guard_reliability_notice_update(mapper, connection, target):
+    """Keep notice identity/evidence immutable except for one-way lifecycle recording."""
+    state_fields = {
+        "status", "notified_at", "notification_evidence_reference",
+        "notification_notes", "notified_by", "acknowledged_at",
+        "acknowledgement_reference", "acknowledgement_notes",
+        "acknowledged_by", "replacement_delivery_id",
+    }
+    changed = {
+        attribute.key
+        for attribute in inspect(target).attrs
+        if attribute.history.has_changes()
+    }
+    forbidden = changed - state_fields
+    if forbidden:
+        raise ValueError(
+            "Reliability report notice identity is immutable: "
+            + ", ".join(sorted(forbidden))
+        )
+
+    state_history = inspect(target).attrs.status.history
+    old_status = state_history.deleted[0] if state_history.deleted else target.status
+    new_status = state_history.added[0] if state_history.added else target.status
+    allowed = {
+        "pending_notification": {
+            "notified_at", "notification_evidence_reference",
+            "notification_notes", "notified_by",
+        },
+        "notified": {
+            "acknowledged_at", "acknowledgement_reference",
+            "acknowledgement_notes", "acknowledged_by",
+        },
+    }
+    if old_status != new_status:
+        if new_status not in {"notified", "acknowledged"} or new_status not in allowed.get(old_status, {}):
+            raise ValueError("Reliability report notice has an invalid lifecycle transition")
+        transition_fields = {"status", *allowed[old_status]}
+        if changed - transition_fields - {"replacement_delivery_id"}:
+            raise ValueError("Reliability report notice lifecycle evidence cannot be rewritten")
+    elif changed - {"replacement_delivery_id"}:
+        raise ValueError("Notice evidence can only be recorded during its lifecycle transition")
+
+    replacement_history = inspect(target).attrs.replacement_delivery_id.history
+    if replacement_history.has_changes():
+        old_value = replacement_history.deleted[0] if replacement_history.deleted else None
+        new_value = replacement_history.added[0] if replacement_history.added else None
+        if old_value is not None or new_value is None:
+            raise ValueError("Replacement delivery can only be linked once")
+
+
+def _block_reliability_notice_delete(mapper, connection, target):
+    raise ValueError("Reliability report notice history cannot be deleted")
+
+
 event.listen(LaboratoryReliabilityEvent, "before_update", _block_reliability_event_mutation)
 event.listen(LaboratoryReliabilityEvent, "before_delete", _block_reliability_event_delete)
 event.listen(LaboratoryReliabilityReportArtifact, "before_update", _block_reliability_artifact_mutation)
@@ -280,3 +334,5 @@ event.listen(LaboratoryReliabilityReportDelivery, "before_update", _block_reliab
 event.listen(LaboratoryReliabilityReportDelivery, "before_delete", _block_reliability_delivery_delete)
 event.listen(LaboratoryReliabilityReport, "before_update", _guard_reliability_report_snapshot_update)
 event.listen(LaboratoryReliabilityReport, "before_delete", _block_reliability_report_delete)
+event.listen(LaboratoryReliabilityReportNotice, "before_update", _guard_reliability_notice_update)
+event.listen(LaboratoryReliabilityReportNotice, "before_delete", _block_reliability_notice_delete)
