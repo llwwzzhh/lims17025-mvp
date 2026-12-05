@@ -9,7 +9,7 @@ from app.api.laboratory_complaints import (
     _check_response_dispatch, _check_complaint_closure, _check_superseded_report_closure, _check_complaint_reopen, ComplaintReopen,
     _check_optocoupler_report_customer, _check_recalled_report_closure, _closed_cycle_snapshot,
     _complaint_nonconformity_link_event_notes, _is_duplicate_complaint_nonconformity_link_error,
-    _check_linked_nonconformity_effectiveness,
+    _check_linked_nonconformity_effectiveness, _check_customer_dispute_quality_closure,
 )
 
 
@@ -283,3 +283,65 @@ class IndependentLaboratoryComplaintTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_disputed_report_complaint_cannot_close_without_quality_link_or_ncr(self):
+        with self.assertRaises(HTTPException) as missing:
+            _check_customer_dispute_quality_closure(
+                complaint_id=12, disputed_event_ids=[91], links_by_event={},
+                nonconformities_by_id={}, capas_by_id={},
+            )
+        self.assertEqual(missing.exception.status_code, 409)
+
+        link = type("Link", (), {
+            "complaint_id": 12, "nonconformity_id": None, "capa_action_id": None,
+        })()
+        with self.assertRaises(HTTPException) as no_ncr:
+            _check_customer_dispute_quality_closure(
+                complaint_id=12, disputed_event_ids=[91], links_by_event={91: link},
+                nonconformities_by_id={}, capas_by_id={},
+            )
+        self.assertEqual(no_ncr.exception.status_code, 409)
+
+    def test_disputed_report_complaint_requires_closed_ncr_and_effective_capa(self):
+        link = type("Link", (), {
+            "complaint_id": 12, "nonconformity_id": 31, "capa_action_id": 41,
+        })()
+        nc = type("NC", (), {
+            "id": 31, "nc_code": "NC-031", "status": "closed",
+            "effectiveness_outcome": "passed", "effectiveness_check": "Repeat testing confirmed control",
+            "effectiveness_evidence_reference": "EV-NC-031",
+            "effectiveness_verified_by": 8, "effectiveness_verified_at": object(),
+            "created_by": 3, "owner_id": 4,
+        })()
+        capa = type("CAPA", (), {
+            "id": 41, "nonconformity_id": 31, "status": "implemented",
+            "verification_outcome": None, "verification_evidence": None,
+            "verification_notes": None, "verified_by": None, "verified_at": None,
+            "proposed_by": 3, "owner_id": 4, "implemented_by": 5,
+        })()
+        args = dict(
+            complaint_id=12, disputed_event_ids=[91], links_by_event={91: link},
+            nonconformities_by_id={31: nc}, capas_by_id={41: capa},
+        )
+        with self.assertRaises(HTTPException) as pending_capa:
+            _check_customer_dispute_quality_closure(**args)
+        self.assertEqual(pending_capa.exception.status_code, 409)
+
+        capa.status = "verified"
+        capa.verification_outcome = "effective"
+        capa.verification_evidence = "EV-CAPA-041"
+        capa.verification_notes = "Independent repeat test passed"
+        capa.verified_by = 9
+        capa.verified_at = object()
+        _check_customer_dispute_quality_closure(**args)
+
+    def test_dispute_quality_closure_rejects_wrong_complaint_and_failed_effectiveness(self):
+        link = type("Link", (), {
+            "complaint_id": 99, "nonconformity_id": 31, "capa_action_id": None,
+        })()
+        with self.assertRaises(HTTPException):
+            _check_customer_dispute_quality_closure(
+                complaint_id=12, disputed_event_ids=[91], links_by_event={91: link},
+                nonconformities_by_id={}, capas_by_id={},
+            )
