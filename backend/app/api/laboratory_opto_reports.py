@@ -1568,9 +1568,11 @@ async def list_method_change_customer_follow_up(
             } for notice in notices_by_delivery.get(delivery.id, [])],
         } for delivery in deliveries]
         disposition = assessment.proposed_disposition if assessment.status == "approved" else None
+        # An adverse method disposition requires an explicit recall notice for
+        # each delivered copy; a supersession notice alone is not proof of recall.
         missing_notice_count = sum(
             1 for row in delivery_rows
-            if not any(notice["notice_type"] in {"recalled", "superseded"} for notice in row["notices"])
+            if not any(notice["notice_type"] == "recalled" for notice in row["notices"])
         )
         follow_up = _method_change_report_follow_up(
             assessment_status=assessment.status,
