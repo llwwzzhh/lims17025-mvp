@@ -2388,10 +2388,11 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
                 const capaActionId=window.prompt('关联 CAPA 措施 ID（可留空）','');
                 const reason=window.prompt('说明客户异议与投诉/NCR/CAPA的关联依据（至少10个字符）');if(!reason||reason.trim().length<10)return;
                 const parseOptionalId=(value:string|null)=>value?.trim()?Number(value):null;
+                const complaintNumber=Number(complaintId);
                 const ncId=parseOptionalId(nonconformityId), actionId=parseOptionalId(capaActionId);
-                if((ncId!==null&&!Number.isInteger(ncId))||(actionId!==null&&!Number.isInteger(actionId))){setError('不符合项和 CAPA 编号必须为整数');return;}
+                if(!Number.isInteger(complaintNumber)||complaintNumber<=0||(ncId!==null&&(!Number.isInteger(ncId)||ncId<=0))||(actionId!==null&&(!Number.isInteger(actionId)||actionId<=0))){setError('投诉、不符合项和 CAPA 编号必须为正整数');return;}
                 setBusy(true);setError('');
-                try{await api('/api/laboratory/optocoupler-tests/reports/notices/'+notice.id+'/follow-up-events/'+latest.id+'/quality-links',token,{method:'POST',body:JSON.stringify({complaint_id:Number(complaintId),nonconformity_id:ncId,capa_action_id:actionId,linkage_reason:reason.trim()})});await loadReports(sampleId);}
+                try{await api('/api/laboratory/optocoupler-tests/reports/notices/'+notice.id+'/follow-up-events/'+latest.id+'/quality-links',token,{method:'POST',body:JSON.stringify({complaint_id:complaintNumber,nonconformity_id:ncId,capa_action_id:actionId,linkage_reason:reason.trim()})});await loadReports(sampleId);}
                 catch(e){setError(e instanceof Error?e.message:'关联客户异议质量流程失败');}
                 finally{setBusy(false);}
               }}>关联投诉 / NCR / CAPA</button>}
