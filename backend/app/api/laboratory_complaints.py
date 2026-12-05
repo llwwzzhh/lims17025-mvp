@@ -363,6 +363,47 @@ def _disputed_report_series_events_statement(*, report_code: str):
     )
 
 
+def _locked_complaint_nonconformities_query(complaint_id: int):
+    """Lock linked NCRs in primary-key order for concurrent complaint closures."""
+    return (
+        select(Nonconformity)
+        .join(
+            LaboratoryComplaintNonconformity,
+            LaboratoryComplaintNonconformity.nonconformity_id == Nonconformity.id,
+        )
+        .where(LaboratoryComplaintNonconformity.complaint_id == complaint_id)
+        .order_by(Nonconformity.id)
+        .with_for_update()
+    )
+
+
+def _locked_dispute_quality_links_query(event_ids: list[int]):
+    return (
+        select(LaboratoryOptocouplerReportDisputeQualityLink)
+        .where(LaboratoryOptocouplerReportDisputeQualityLink.follow_up_event_id.in_(event_ids))
+        .order_by(LaboratoryOptocouplerReportDisputeQualityLink.id)
+        .with_for_update()
+    )
+
+
+def _locked_dispute_nonconformities_query(nonconformity_ids: set[int]):
+    return (
+        select(Nonconformity)
+        .where(Nonconformity.id.in_(nonconformity_ids))
+        .order_by(Nonconformity.id)
+        .with_for_update()
+    )
+
+
+def _locked_dispute_capa_actions_query(capa_ids: set[int]):
+    return (
+        select(CAPAAction)
+        .where(CAPAAction.id.in_(capa_ids))
+        .order_by(CAPAAction.id)
+        .with_for_update()
+    )
+
+
 def _check_optocoupler_report_customer(*, content: Any, customer_id: int) -> None:
     customer_snapshot = content.get("customer") if isinstance(content, dict) else None
     report_customer_id = customer_snapshot.get("id") if isinstance(customer_snapshot, dict) else None
@@ -618,10 +659,9 @@ async def close_complaint(
     if item is None:
         raise HTTPException(404, "Complaint not found")
     _check_complaint_closure(status=item.status, created_by=item.created_by, assigned_to=item.assigned_to, reviewed_by=item.response_reviewed_by, sent_by=item.response_sent_by, actor_id=actor.id)
-    linked_ncs = list((await db.scalars(select(Nonconformity).join(
-        LaboratoryComplaintNonconformity,
-        LaboratoryComplaintNonconformity.nonconformity_id == Nonconformity.id,
-    ).where(LaboratoryComplaintNonconformity.complaint_id == item.id).with_for_update())).all())
+    linked_ncs = list((await db.scalars(
+        _locked_complaint_nonconformities_query(item.id)
+    )).all())
     _check_linked_nonconformities_closed([nc.status for nc in linked_ncs])
     _check_linked_nonconformity_effectiveness(linked_ncs)
     if item.laboratory_report_id is not None:
@@ -637,22 +677,20 @@ async def close_complaint(
         dispute_links = []
         if disputed_event_ids:
             dispute_links = list((await db.scalars(
-                select(LaboratoryOptocouplerReportDisputeQualityLink).where(
-                    LaboratoryOptocouplerReportDisputeQualityLink.follow_up_event_id.in_(disputed_event_ids)
-                ).with_for_update()
+                _locked_dispute_quality_links_query(disputed_event_ids)
             )).all())
         links_by_event = {link.follow_up_event_id: link for link in dispute_links}
         dispute_nc_ids = {link.nonconformity_id for link in dispute_links if link.nonconformity_id is not None}
         dispute_ncs = []
         if dispute_nc_ids:
             dispute_ncs = list((await db.scalars(
-                select(Nonconformity).where(Nonconformity.id.in_(dispute_nc_ids)).with_for_update()
+                _locked_dispute_nonconformities_query(dispute_nc_ids)
             )).all())
         dispute_capas_ids = {link.capa_action_id for link in dispute_links if link.capa_action_id is not None}
         dispute_capas = []
         if dispute_capas_ids:
             dispute_capas = list((await db.scalars(
-                select(CAPAAction).where(CAPAAction.id.in_(dispute_capas_ids)).with_for_update()
+                _locked_dispute_capa_actions_query(dispute_capas_ids)
             )).all())
         _check_customer_dispute_quality_closure(
             complaint_id=item.id,
