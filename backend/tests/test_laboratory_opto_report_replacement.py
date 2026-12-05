@@ -703,6 +703,8 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
     def test_traceability_status_detects_missing_complaint_ncr_history_link(self):
         from types import SimpleNamespace
 
+        # The report's customer-facing follow-up status must use this same
+        # traceability check, not the lifecycle-only status helper.
         link = SimpleNamespace(complaint_id=10, nonconformity_id=31, capa_action_id=41)
         complaint = SimpleNamespace(status="closed")
         nc = SimpleNamespace(
