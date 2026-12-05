@@ -99,7 +99,7 @@ class SemiconductorQualityValidationTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             PackageInspectionCreate(**base, result="unknown")
         with self.assertRaises(ValidationError):
-            PackageInspectionCreate(**base, result="fail", disposition="approved")
+            PackageInspectionCreate(**base, result="fail", defect_code="BOND_LIFT", inspection_data={"location":"lead-3"}, disposition="approved")
 
     def test_reliability_study_completion_query_locks_against_observation_writes(self):
         statement = _locked_reliability_study_query(9).compile(dialect=postgresql.dialect())
@@ -295,8 +295,23 @@ class SemiconductorQualityValidationTests(unittest.TestCase):
                 unit="%", method_document_id=1, method_version="A",
             )
 
+    def test_failed_package_inspection_requires_defect_code_and_objective_evidence(self):
+        base = dict(
+            product_id=1, lot_id=2, profile_id=9, unit_identifier="U1",
+            package_type="DIP-4", inspection_item="Visual", result="fail",
+            method_document_id=3, method_version="A",
+        )
+        with self.assertRaises(ValidationError):
+            PackageInspectionCreate(**base, inspection_data={"location":"lead-3"})
+        with self.assertRaises(ValidationError):
+            PackageInspectionCreate(**base, defect_code="BOND_LIFT")
+        valid = PackageInspectionCreate(
+            **base, defect_code="BOND_LIFT", inspection_data={"location":"lead-3"},
+        )
+        self.assertEqual(valid.disposition, "pending")
+
     def test_failed_package_inspection_cannot_be_accepted(self):
-        base = dict(product_id=1, lot_id=2, profile_id=9, unit_identifier="U1", package_type="DIP-4", inspection_item="Visual", result="fail", method_document_id=3, method_version="A")
+        base = dict(product_id=1, lot_id=2, profile_id=9, unit_identifier="U1", package_type="DIP-4", inspection_item="Visual", result="fail", method_document_id=3, method_version="A", defect_code="BOND_LIFT", inspection_data={"location":"lead-3"})
         for disposition in ("accept", "use_as_is"):
             with self.subTest(disposition=disposition), self.assertRaises(ValidationError):
                 PackageInspectionCreate(**base, disposition=disposition)
