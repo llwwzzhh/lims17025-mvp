@@ -5,7 +5,7 @@ from sqlalchemy.dialects import postgresql
 
 from app.api.laboratory_opto_reports import (
     ReportDeliveryCreate, ReportSupersessionNoticeCreate, ReportNoticeFollowUpEventCreate,
-    check_notice_contact, check_notice_recipient, check_report_business_identity, check_replacement_delivery, check_supersession_notice, check_supersession_report_series, check_supersession_report_series, check_revision, check_notice_follow_up_transition, _notice_follow_up_state, check_dispute_quality_link, _require_latest_approved_report, _locked_report_series_query,
+    check_notice_contact, check_notice_recipient, check_report_business_identity, check_replacement_delivery, check_supersession_notice, check_supersession_report_series, check_supersession_report_series, check_revision, check_notice_follow_up_transition, _notice_follow_up_state, _customer_dispute_quality_resolution_status, check_dispute_quality_link, _require_latest_approved_report, _locked_report_series_query,
 )
 
 
@@ -319,3 +319,32 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_customer_dispute_resolution_requires_closed_complaint_and_effective_ncr_capa(self):
+        link = type("Link", (), {"nonconformity_id": 31, "capa_action_id": 41})()
+        complaint = type("Complaint", (), {"status": "investigating"})()
+        nc = type("NC", (), {
+            "id": 31, "status": "closed", "effectiveness_outcome": "passed",
+            "effectiveness_check": "Repeat measurements passed",
+            "effectiveness_evidence_reference": "EV-NC",
+            "effectiveness_verified_by": 8, "effectiveness_verified_at": object(),
+            "created_by": 3, "owner_id": 4,
+        })()
+        capa = type("CAPA", (), {
+            "nonconformity_id": 31, "status": "verified",
+            "verification_outcome": "effective", "verification_evidence": "EV-CAPA",
+            "verification_notes": "Independent review passed",
+            "verified_by": 9, "verified_at": object(),
+            "proposed_by": 3, "owner_id": 4, "implemented_by": 5,
+        })()
+        args = dict(event_type="disputed", link=link, complaint=complaint,
+                    nonconformity=nc, capa=capa)
+        self.assertEqual(_customer_dispute_quality_resolution_status(**args), "quality_workflow_open")
+        complaint.status = "closed"
+        self.assertEqual(_customer_dispute_quality_resolution_status(**args), "resolved")
+        capa.verification_outcome = "ineffective"
+        self.assertEqual(_customer_dispute_quality_resolution_status(**args), "capa_verification_incomplete")
+        self.assertEqual(_customer_dispute_quality_resolution_status(
+            event_type="disputed", link=None, complaint=None, nonconformity=None, capa=None
+        ), "quality_link_required")
