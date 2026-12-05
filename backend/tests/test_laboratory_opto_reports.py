@@ -1473,3 +1473,33 @@ def test_report_notice_integrity_checks_recipient_identity_and_delivery_timing()
     assert "notice_original_delivery_recipient_mismatch" in codes
     assert "notice_precedes_original_delivery" in codes
     assert "notice_precedes_replacement_delivery" in codes
+
+def test_restricted_report_blocks_download_of_historical_delivery_pdf():
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, patch
+    from fastapi import HTTPException
+    from app.api.laboratory_opto_reports import download_issued_delivery_pdf
+
+    report = SimpleNamespace(id=10, report_code="OPTO-010", version=1)
+    delivery = SimpleNamespace(id=20, report_id=10)
+
+    class FakeDB:
+        def __init__(self):
+            self.results = [report, delivery, 99]
+
+        async def scalar(self, statement):
+            return self.results.pop(0)
+
+    with patch(
+        "app.api.laboratory_opto_reports._verified_delivery_artifact",
+        new=AsyncMock(),
+    ) as verify_artifact:
+        with pytest.raises(HTTPException) as error:
+            asyncio.run(download_issued_delivery_pdf(
+                report_id=10, delivery_id=20,
+                actor=SimpleNamespace(id=7), db=FakeDB(),
+            ))
+
+    assert error.value.status_code == 423
+    verify_artifact.assert_not_awaited()
