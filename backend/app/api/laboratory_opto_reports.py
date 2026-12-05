@@ -494,6 +494,13 @@ def _locked_report_methods_query(method_document_ids: set[int] | list[int]):
     ).order_by(ControlledDocument.id).with_for_update()
 
 
+def _locked_report_equipments_query(equipment_ids: set[int] | list[int]):
+    """Lock all equipment sources in stable ID order before locking their test records."""
+    return select(Equipment).where(
+        Equipment.id.in_(sorted(set(equipment_ids)))
+    ).order_by(Equipment.id).with_for_update()
+
+
 def _locked_report_snapshot_source_query(model: Any, source_id: int):
     """Lock mutable provenance rows while a report snapshot is assembled."""
     return select(model).where(model.id == source_id).with_for_update()
@@ -1054,21 +1061,39 @@ async def create_report(
     if contract is None or customer is None or contract.customer_id != customer.id or contract.review_status != "accepted":
         raise HTTPException(409, "An accepted customer contract is required before report preparation")
 
+    # The sample lock serializes manual and file-import result creation. Read the
+    # current record set first so equipment can be locked before its test records,
+    # matching the equipment calibration-impact workflow's equipment -> record order.
+    candidate_records = list((await db.scalars(
+        select(LaboratoryOptocouplerTestRecord)
+        .where(LaboratoryOptocouplerTestRecord.sample_id == sample.id)
+        .order_by(LaboratoryOptocouplerTestRecord.id)
+    )).all())
+    if not candidate_records:
+        raise HTTPException(409, "At least one original test record is required before report preparation")
+    product_ids = {row.product_id for row in candidate_records}
+    revisions = {row.specification_revision for row in candidate_records}
+    if len(product_ids) != 1 or len(revisions) != 1:
+        raise HTTPException(409, "A report can only contain records for one product and one specification revision")
+    product = await db.scalar(_locked_report_snapshot_source_query(ICProduct, next(iter(product_ids))))
+    if product is None:
+        raise HTTPException(409, "The product referenced by test records no longer exists")
+    equipment_ids = {row.equipment_id for row in candidate_records if row.equipment_id is not None}
+    locked_equipments = list((await db.scalars(
+        _locked_report_equipments_query(equipment_ids)
+    )).all())
+    equipments_by_id = {item.id: item for item in locked_equipments}
     records = list((await db.scalars(
         select(LaboratoryOptocouplerTestRecord)
         .where(LaboratoryOptocouplerTestRecord.sample_id == sample.id)
-        .order_by(LaboratoryOptocouplerTestRecord.measured_at, LaboratoryOptocouplerTestRecord.id)
+        .order_by(LaboratoryOptocouplerTestRecord.id)
         .with_for_update()
     )).all())
-    if not records:
-        raise HTTPException(409, "At least one original test record is required before report preparation")
-    product_ids = {row.product_id for row in records}
-    revisions = {row.specification_revision for row in records}
-    if len(product_ids) != 1 or len(revisions) != 1:
-        raise HTTPException(409, "A report can only contain records for one product and one specification revision")
-    product = await db.scalar(_locked_report_snapshot_source_query(ICProduct, records[0].product_id))
-    if product is None:
-        raise HTTPException(409, "The product referenced by test records no longer exists")
+    if (
+        {row.id for row in records} != {row.id for row in candidate_records}
+        or {row.equipment_id for row in records} != equipment_ids
+    ):
+        raise HTTPException(409, "The sample's test records changed during report preparation; retry the operation")
     if await db.scalar(select(LaboratoryOptocouplerReport.id).where(
         LaboratoryOptocouplerReport.report_code == payload.report_code,
     )) is not None:
@@ -1099,7 +1124,7 @@ async def create_report(
             DocumentVersion.document_id == row.method_document_id,
             DocumentVersion.version == row.method_version,
         ).with_for_update())
-        equipment = await db.scalar(_locked_report_snapshot_source_query(Equipment, row.equipment_id))
+        equipment = equipments_by_id.get(row.equipment_id)
         # Report preparation already holds the sample/record locks. Read task evidence
         # without acquiring a reverse-order task lock (task execution locks task before sample).
         task = await db.scalar(select(TestTask).where(TestTask.id == row.task_id)) if row.task_id is not None else None
