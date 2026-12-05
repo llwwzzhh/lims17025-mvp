@@ -625,6 +625,11 @@ async def close_complaint(
     _check_linked_nonconformities_closed([nc.status for nc in linked_ncs])
     _check_linked_nonconformity_effectiveness(linked_ncs)
     if item.laboratory_report_id is not None:
+        linked_report = await db.scalar(select(LaboratoryOptocouplerReport).where(
+            LaboratoryOptocouplerReport.id == item.laboratory_report_id
+        ).with_for_update())
+        if linked_report is None:
+            raise HTTPException(409, "Linked optocoupler report is missing; complaint closure is blocked")
         disputed_events = list((await db.scalars(
             _disputed_report_series_events_statement(report_code=linked_report.report_code)
         )).all())
@@ -656,11 +661,6 @@ async def close_complaint(
             nonconformities_by_id={nc.id: nc for nc in dispute_ncs},
             capas_by_id={capa.id: capa for capa in dispute_capas},
         )
-        linked_report = await db.scalar(select(LaboratoryOptocouplerReport).where(
-            LaboratoryOptocouplerReport.id == item.laboratory_report_id
-        ).with_for_update())
-        if linked_report is None:
-            raise HTTPException(409, "Linked optocoupler report is missing; complaint closure is blocked")
         if linked_report.status in {"superseded", "recalled"}:
             deliveries = list((await db.scalars(select(LaboratoryOptocouplerReportDelivery).where(
                 LaboratoryOptocouplerReportDelivery.report_id == linked_report.id
