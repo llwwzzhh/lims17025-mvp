@@ -1232,6 +1232,21 @@ class ReliabilityDeliveryPdfArchiveTests(unittest.TestCase):
         self.assertEqual(missing_delivery.exception.status_code, 409)
 
 
+class ReliabilityReportRevisionConstraintTests(unittest.TestCase):
+    def test_each_reliability_report_can_have_only_one_successor(self):
+        from app.models.laboratory_reliability import LaboratoryReliabilityReport
+        from sqlalchemy import UniqueConstraint
+
+        constraints = LaboratoryReliabilityReport.__table__.constraints
+        unique_columns = {
+            tuple(column.name for column in constraint.columns)
+            for constraint in constraints
+            if isinstance(constraint, UniqueConstraint)
+        }
+        self.assertIn(("report_code", "version"), unique_columns)
+        self.assertIn(("supersedes_report_id",), unique_columns)
+
+
 class ReliabilityStudyNumberConstraintTests(unittest.TestCase):
     def test_study_number_has_database_unique_constraint(self):
         from sqlalchemy import UniqueConstraint
