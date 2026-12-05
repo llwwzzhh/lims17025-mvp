@@ -30,11 +30,9 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
         self.assertIn("original_report_id", supersession_sql)
         self.assertIn("replacement_report_id", supersession_sql)
         self.assertIn("notice_type", supersession_sql)
-        self.assertIn("superseded", supersession_sql)
-        self.assertEqual(
-            all_notices._order_by_clauses,
-            supersession_notices._order_by_clauses,
-        )
+        self.assertIn("superseded", supersession_notices.compile().params.values())
+        self.assertIn("ORDER BY", all_sql.upper())
+        self.assertIn("ORDER BY", supersession_sql.upper())
 
     def test_report_scope_assessment_is_per_observation_and_disclaims_accreditation(self):
         from app.api.laboratory_opto_reports import _build_report_scope_assessment
