@@ -115,6 +115,16 @@ class TechnicalScopeView(BaseModel):
     approved_at: datetime | None
     created_at: datetime
 
+def _validate_scope_revision_sequence(*, revision: int, previously_approved_revisions: list[int]) -> None:
+    """Prevent an older draft from replacing a newer approved technical scope revision."""
+    latest_approved_revision = max(previously_approved_revisions, default=0)
+    if revision <= latest_approved_revision:
+        raise HTTPException(
+            409,
+            f"Technical scope revision must be newer than the latest approved revision ({latest_approved_revision})",
+        )
+
+
 def _validate_scope_approval(*, status: str, created_by: int, actor_id: int) -> None:
     if status != "draft":
         raise HTTPException(409, "Only draft technical scopes can be approved")
@@ -160,6 +170,10 @@ async def approve_technical_scope(scope_id: int, actor: Annotated[User, Depends(
     if item is None:
         raise HTTPException(404, "Technical scope not found")
     _validate_scope_approval(status=item.status, created_by=item.created_by, actor_id=actor.id)
+    _validate_scope_revision_sequence(
+        revision=item.revision,
+        previously_approved_revisions=[row.revision for row in revisions if row.status in {"active", "superseded"}],
+    )
     method = await db.scalar(_locked_scope_method_query(item.method_document_id))
     if method is None or method.status != "active" or method.current_version != item.method_version:
         raise HTTPException(409, "The referenced controlled method is no longer the current active version")
