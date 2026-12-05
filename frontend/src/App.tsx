@@ -2392,7 +2392,7 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
                 const ncId=parseOptionalId(nonconformityId), actionId=parseOptionalId(capaActionId);
                 if(!Number.isInteger(complaintNumber)||complaintNumber<=0||(ncId!==null&&(!Number.isInteger(ncId)||ncId<=0))||(actionId!==null&&(!Number.isInteger(actionId)||actionId<=0))){setError('投诉、不符合项和 CAPA 编号必须为正整数');return;}
                 setBusy(true);setError('');
-                try{await api('/api/laboratory/optocoupler-tests/reports/notices/'+notice.id+'/follow-up-events/'+latest.id+'/quality-links',token,{method:'POST',body:JSON.stringify({complaint_id:complaintNumber,nonconformity_id:ncId,capa_action_id:actionId,linkage_reason:reason.trim()})});await loadReports(sampleId);}
+                try{await api('/api/laboratory/optocoupler-tests/reports/notices/'+notice.id+'/follow-up-events/'+latest!.id+'/quality-links',token,{method:'POST',body:JSON.stringify({complaint_id:complaintNumber,nonconformity_id:ncId,capa_action_id:actionId,linkage_reason:reason.trim()})});await loadReports(sampleId);}
                 catch(e){setError(e instanceof Error?e.message:'关联客户异议质量流程失败');}
                 finally{setBusy(false);}
               }}>关联投诉 / NCR / CAPA</button>}
