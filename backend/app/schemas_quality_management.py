@@ -20,14 +20,42 @@ class AuditCreate(BaseModel):
     def validate_dates_and_independence(self):
         if self.planned_end <= self.planned_start:
             raise ValueError("planned_end must be after planned_start")
+        if self.lead_auditor_id <= 0 or any(uid <= 0 for uid in self.auditor_ids):
+            raise ValueError("Auditor user IDs must be positive")
+        if len(set(self.auditor_ids)) != len(self.auditor_ids):
+            raise ValueError("Auditor roster must not contain duplicate users")
         if self.lead_auditor_id in self.auditor_ids:
             raise ValueError("Lead auditor must be independent from the audited team roster")
+        clauses = []
+        for item in self.checklist:
+            clause = str(item.get("clause", "")).strip()
+            topic = str(item.get("topic", "")).strip()
+            if not clause or not topic:
+                raise ValueError("Every audit checklist item requires a clause and topic")
+            clauses.append(clause.casefold())
+        if len(clauses) != len(set(clauses)):
+            raise ValueError("Audit checklist clauses must be unique")
         return self
 
 
 class AuditComplete(BaseModel):
     findings: list[dict[str, Any]]
     conclusion: str = Field(min_length=20, max_length=4000)
+
+    @model_validator(mode="after")
+    def validate_findings(self):
+        allowed = {"conformity", "observation", "minor_nc", "major_nc"}
+        codes = []
+        required = ("finding_code", "classification", "requirement", "objective_evidence", "description")
+        for finding in self.findings:
+            if any(not isinstance(finding.get(key), str) or not finding[key].strip() for key in required):
+                raise ValueError("Every audit finding requires non-empty code, classification, requirement, objective evidence and description")
+            if finding["classification"] not in allowed:
+                raise ValueError("Audit finding classification is invalid")
+            codes.append(finding["finding_code"].strip().casefold())
+        if len(codes) != len(set(codes)):
+            raise ValueError("Audit finding codes must be unique")
+        return self
 
 
 class AuditView(BaseModel):
@@ -68,8 +96,17 @@ class ManagementReviewCreate(BaseModel):
     def validate_period(self):
         if self.period_end <= self.period_start:
             raise ValueError("period_end must be after period_start")
+        if self.review_date < self.period_end:
+            raise ValueError("Management review date cannot precede the period being reviewed")
+        if any(uid <= 0 for uid in self.participants) or len(set(self.participants)) != len(self.participants):
+            raise ValueError("Management review participants must be unique positive user IDs")
         if not self.inputs or not self.outputs:
             raise ValueError("Management review inputs and outputs must be recorded")
+        for item in self.action_items:
+            if not isinstance(item.get("action"), str) or not item["action"].strip():
+                raise ValueError("Every management review action item requires a non-empty action")
+            if not isinstance(item.get("owner_id"), int) or item["owner_id"] <= 0:
+                raise ValueError("Every management review action item requires a positive owner_id")
         return self
 
 
