@@ -35,7 +35,7 @@ def upgrade() -> None:
         ["notice_id", "id"],
     )
     op.create_index(
-        "ix_laboratory_optocoupler_report_notice_follow_up_events_notice_id",
+        "ix_lab_opto_followup_notice_id",
         "laboratory_optocoupler_report_notice_follow_up_events",
         ["notice_id"],
     )
