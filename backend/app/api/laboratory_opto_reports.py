@@ -2410,16 +2410,26 @@ def _complaint_event_audit_integrity(
                     "expected_action": expected_action,
                 })
                 continue
-            audit = candidates[0]
+            def audit_mismatches(audit: Any) -> list[str]:
+                details = audit.details if isinstance(audit.details, dict) else {}
+                mismatches = []
+                if audit.actor_user_id != event.actor_user_id:
+                    mismatches.append("actor_user_id")
+                if details.get("from_status") != event.from_status:
+                    mismatches.append("from_status")
+                if details.get("to_status") != event.to_status:
+                    mismatches.append("to_status")
+                return mismatches
+
+            # Prefer an exact semantic match when several events share an action.
+            # This avoids pairing an event with another event's audit row merely
+            # because that row happened to be returned first by the database.
+            audit = next(
+                (candidate for candidate in candidates if not audit_mismatches(candidate)),
+                candidates[0],
+            )
             unused_audits.remove(audit)
-            details = audit.details if isinstance(audit.details, dict) else {}
-            mismatches = []
-            if audit.actor_user_id != event.actor_user_id:
-                mismatches.append("actor_user_id")
-            if details.get("from_status") != event.from_status:
-                mismatches.append("from_status")
-            if details.get("to_status") != event.to_status:
-                mismatches.append("to_status")
+            mismatches = audit_mismatches(audit)
             if mismatches:
                 warnings.append({
                     "code": "complaint_event_audit_record_mismatch",
