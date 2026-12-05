@@ -10,8 +10,11 @@ from app.models.laboratory_reliability import (
     LaboratoryReliabilityEvent,
     LaboratoryReliabilityReport,
     LaboratoryReliabilityReportArtifact,
+    LaboratoryReliabilityReportDelivery,
     _block_reliability_artifact_delete,
     _block_reliability_artifact_mutation,
+    _block_reliability_delivery_delete,
+    _block_reliability_delivery_mutation,
     _block_reliability_report_delete,
     _guard_reliability_report_snapshot_update,
 )
@@ -130,6 +133,25 @@ class ReliabilityEvidenceImmutabilityTests(unittest.TestCase):
             LaboratoryReliabilityReport,
             "before_delete",
             _block_reliability_report_delete,
+        ))
+
+    def test_report_delivery_evidence_rejects_orm_updates_and_deletes(self):
+        delivery = SimpleNamespace(id=8)
+        with self.assertRaisesRegex(ValueError, "append-only"):
+            _block_reliability_delivery_mutation(None, None, delivery)
+        with self.assertRaisesRegex(ValueError, "append-only"):
+            _block_reliability_delivery_delete(None, None, delivery)
+
+    def test_report_delivery_immutability_hooks_are_registered(self):
+        self.assertTrue(event.contains(
+            LaboratoryReliabilityReportDelivery,
+            "before_update",
+            _block_reliability_delivery_mutation,
+        ))
+        self.assertTrue(event.contains(
+            LaboratoryReliabilityReportDelivery,
+            "before_delete",
+            _block_reliability_delivery_delete,
         ))
 
     def test_issued_pdf_artifacts_reject_orm_updates_and_deletes(self):
