@@ -13,6 +13,7 @@ from app.api.core import (
     _validate_aliquot_retention_eligibility,
     _validate_no_pending_custody_transfer,
     _validate_no_open_disposition_for_retention,
+    _retention_deadline_is_future,
 )
 
 
@@ -51,6 +52,22 @@ class SampleRetentionPlanSchemaTests(unittest.TestCase):
         }
         data.update(overrides)
         return data
+
+
+    def test_retention_deadline_comparison_normalizes_naive_database_utc(self):
+        now = datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc)
+        self.assertTrue(_retention_deadline_is_future(
+            retention_until=datetime(2026, 12, 6, 12, 1),
+            now=now,
+        ))
+        self.assertFalse(_retention_deadline_is_future(
+            retention_until=datetime(2026, 12, 6, 12, 0),
+            now=now,
+        ))
+        self.assertFalse(_retention_deadline_is_future(
+            retention_until=datetime(2026, 12, 6, 11, 59, tzinfo=timezone(timedelta(hours=-1))),
+            now=now,
+        ))
 
     def test_retention_deadline_requires_timezone(self):
         with self.assertRaises(ValidationError):
