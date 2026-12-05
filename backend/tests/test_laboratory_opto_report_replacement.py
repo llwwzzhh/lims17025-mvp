@@ -641,6 +641,20 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
         self.assertIn("branching_replacement_lineage", codes)
         self.assertIn("missing_predecessor", codes)
 
+    def test_report_lineage_rejects_version_gaps_and_active_predecessors(self):
+        from types import SimpleNamespace
+        rows = [
+            SimpleNamespace(id=20, report_code="OPTO-GAP", version=1, status="approved",
+                            supersedes_report_id=None, created_at=None),
+            SimpleNamespace(id=22, report_code="OPTO-GAP", version=3, status="approved",
+                            supersedes_report_id=20, created_at=None),
+        ]
+        result = _report_lineage_integrity(rows)
+        codes = {item["code"] for item in result["warnings"]}
+        self.assertEqual(result["integrity_status"], "attention_required")
+        self.assertIn("non_consecutive_version", codes)
+        self.assertIn("predecessor_not_retired", codes)
+
     def test_report_lineage_traceability_accepts_linear_replacement_chain(self):
         from types import SimpleNamespace
         rows = [
