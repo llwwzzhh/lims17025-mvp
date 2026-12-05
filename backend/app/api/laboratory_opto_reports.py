@@ -1346,7 +1346,14 @@ async def get_report_quality_traceability(
     for complaint_event in complaint_events:
         complaint_history.setdefault(complaint_event.complaint_id, []).append(complaint_event)
     consistency_warnings = list(lineage["warnings"]) + _delivery_lineage_integrity(deliveries)
+    follow_up_by_id = {item.id: item for item in events}
     for link in links:
+        linked_follow_up = follow_up_by_id.get(link.follow_up_event_id)
+        if linked_follow_up is None or linked_follow_up.event_type != "disputed":
+            consistency_warnings.append({
+                "code": "quality_link_not_attached_to_dispute",
+                "related_record_id": link.follow_up_event_id,
+            })
         if link.complaint_id not in complaint_by_id:
             consistency_warnings.append({"code": "missing_linked_complaint",
                                          "related_record_id": link.complaint_id})
@@ -1368,12 +1375,27 @@ async def get_report_quality_traceability(
                     "code": "complaint_customer_mismatch",
                     "related_record_id": linked_complaint.id,
                 })
+            if linked_complaint.sample_id is not None and linked_complaint.sample_id != report.sample_id:
+                consistency_warnings.append({
+                    "code": "complaint_sample_mismatch",
+                    "related_record_id": linked_complaint.id,
+                })
         if link.nonconformity_id is not None and link.nonconformity_id not in nc_by_id:
             consistency_warnings.append({"code": "missing_linked_nonconformity",
                                          "related_record_id": link.nonconformity_id})
+        elif link.nonconformity_id is not None and nc_by_id[link.nonconformity_id].sample_id != report.sample_id:
+            consistency_warnings.append({
+                "code": "nonconformity_sample_mismatch",
+                "related_record_id": link.nonconformity_id,
+            })
         if link.capa_action_id is not None and link.capa_action_id not in capa_by_id:
             consistency_warnings.append({"code": "missing_linked_capa",
                                          "related_record_id": link.capa_action_id})
+        elif link.capa_action_id is not None and capa_by_id[link.capa_action_id].nonconformity_id != link.nonconformity_id:
+            consistency_warnings.append({
+                "code": "capa_nonconformity_mismatch",
+                "related_record_id": link.capa_action_id,
+            })
     return {
         "report_id": report.id,
         "report_code": report.report_code,
