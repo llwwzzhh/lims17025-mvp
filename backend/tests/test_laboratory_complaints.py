@@ -338,11 +338,11 @@ class IndependentLaboratoryComplaintTests(unittest.TestCase):
         link = type("Link", (), {
             "complaint_id": 99, "nonconformity_id": 31, "capa_action_id": None,
         })()
-        with self.assertRaises(HTTPException):
-            _check_customer_dispute_quality_closure(
-                complaint_id=12, disputed_event_ids=[91], links_by_event={91: link},
-                nonconformities_by_id={}, capas_by_id={},
-            )
+        # A dispute assigned to another complaint is not part of this complaint's closure cycle.
+        _check_customer_dispute_quality_closure(
+            complaint_id=12, disputed_event_ids=[91], links_by_event={91: link},
+            nonconformities_by_id={}, capas_by_id={},
+        )
 
 
 if __name__ == "__main__":
