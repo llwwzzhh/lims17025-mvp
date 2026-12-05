@@ -6,6 +6,7 @@ from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, JSON, LargeB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
+from app.models.mutable_json import NestedMutableDict
 
 
 def utcnow() -> datetime:
@@ -112,7 +113,7 @@ class LaboratoryReliabilityReport(Base):
     version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     study_id: Mapped[int] = mapped_column(ForeignKey("laboratory_reliability_studies.id"), index=True)
     status: Mapped[str] = mapped_column(String(30), default="draft", index=True)
-    content: Mapped[dict] = mapped_column(JSON, nullable=False)
+    content: Mapped[dict] = mapped_column(NestedMutableDict.as_mutable(JSON), nullable=False)
     snapshot_sha256: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     revision_reason: Mapped[str | None] = mapped_column(Text)
     supersedes_report_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_reliability_reports.id"), nullable=True, index=True)
