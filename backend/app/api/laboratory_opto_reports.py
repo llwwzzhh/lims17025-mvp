@@ -1354,8 +1354,12 @@ async def get_report_quality_traceability(
     complaint_history: dict[int, list[Any]] = {}
     for complaint_event in complaint_events:
         complaint_history.setdefault(complaint_event.complaint_id, []).append(complaint_event)
+    complaint_history_warnings = _complaint_event_history_integrity(
+        complaints=complaints, events=complaint_events,
+    )
     consistency_warnings = (
         list(lineage["warnings"])
+        + complaint_history_warnings
         + _delivery_lineage_integrity(deliveries)
         + _complaint_quality_link_integrity(
             dispute_links=links,
@@ -2279,6 +2283,66 @@ class ReportDisputeQualityLinkCreate(BaseModel):
         if len(value) < 10:
             raise ValueError("A substantive quality linkage reason is required")
         return value
+
+
+
+def _complaint_event_history_integrity(
+    *, complaints: list[Any], events: list[Any],
+) -> list[dict[str, Any]]:
+    """Validate append-only complaint status history against each current record."""
+    by_complaint: dict[int, list[Any]] = {}
+    for event in events:
+        by_complaint.setdefault(event.complaint_id, []).append(event)
+    warnings: list[dict[str, Any]] = []
+    for complaint in complaints:
+        history = sorted(
+            by_complaint.get(complaint.id, []),
+            key=lambda item: (item.occurred_at, item.id),
+        )
+        if not history:
+            warnings.append({
+                "code": "complaint_event_history_missing",
+                "complaint_id": complaint.id,
+            })
+            continue
+        first = history[0]
+        if first.action != "received" or first.from_status not in {"", None} or first.to_status != "received":
+            warnings.append({
+                "code": "complaint_event_history_invalid_origin",
+                "complaint_id": complaint.id,
+                "event_id": first.id,
+            })
+        for previous, current in zip(history, history[1:]):
+            if current.from_status != previous.to_status:
+                warnings.append({
+                    "code": "complaint_event_status_chain_broken",
+                    "complaint_id": complaint.id,
+                    "event_id": current.id,
+                    "previous_event_id": previous.id,
+                    "expected_from_status": previous.to_status,
+                    "actual_from_status": current.from_status,
+                })
+        if history[-1].to_status != complaint.status:
+            warnings.append({
+                "code": "complaint_event_current_status_mismatch",
+                "complaint_id": complaint.id,
+                "event_id": history[-1].id,
+                "event_status": history[-1].to_status,
+                "current_status": complaint.status,
+            })
+        has_close_event = any(item.action == "closed" for item in history)
+        if complaint.status == "closed":
+            if complaint.closed_at is None or complaint.closed_by is None or not has_close_event:
+                warnings.append({
+                    "code": "complaint_closed_metadata_incomplete",
+                    "complaint_id": complaint.id,
+                })
+        elif complaint.closed_at is not None or complaint.closed_by is not None:
+            warnings.append({
+                "code": "complaint_open_with_stale_closure_metadata",
+                "complaint_id": complaint.id,
+            })
+    return warnings
 
 
 def _complaint_quality_link_integrity(*, dispute_links: list[Any],
