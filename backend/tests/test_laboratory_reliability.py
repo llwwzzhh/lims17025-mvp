@@ -1368,3 +1368,30 @@ class ReliabilityStudyNumberConstraintTests(unittest.TestCase):
         }
         self.assertIn(("study_number",), unique_columns)
 
+
+
+class ReliabilityFailureNonconformityCoverageTests(unittest.TestCase):
+    def test_all_failed_observations_must_have_quality_nonconformity_links(self):
+        observations = [
+            SimpleNamespace(id=11, result="fail"),
+            SimpleNamespace(id=12, result="pass"),
+            SimpleNamespace(id=13, result="fail"),
+        ]
+        _validate_reliability_failure_nc_coverage(observations, {11, 13})
+
+        with self.assertRaises(HTTPException) as missing:
+            _validate_reliability_failure_nc_coverage(observations, {11})
+        self.assertEqual(missing.exception.status_code, 409)
+        self.assertIn("13", missing.exception.detail)
+
+    def test_invalid_nonconformity_link_ids_are_rejected(self):
+        observations = [SimpleNamespace(id=21, result="fail")]
+        for invalid_ids in ({0}, {-1}, {True}, {"21"}):
+            with self.subTest(invalid_ids=invalid_ids):
+                with self.assertRaises(HTTPException) as context:
+                    _validate_reliability_failure_nc_coverage(observations, invalid_ids)
+                self.assertEqual(context.exception.status_code, 409)
+
+    def test_pass_observations_do_not_require_failure_nonconformities(self):
+        observations = [SimpleNamespace(id=31, result="pass")]
+        _validate_reliability_failure_nc_coverage(observations, set())
