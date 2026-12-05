@@ -17,6 +17,7 @@ from app.api.semiconductor_quality import (
     ReliabilityObservationCreate,
     ReliabilityStudyCreate,
     _apply_reliability_failure_hold,
+    _apply_electrical_failure_hold,
     _validate_failure_case_closure,
     _ALLOWED_FA_UPLOADS,
     _safe_attachment_name,
@@ -200,6 +201,32 @@ class SemiconductorQualityValidationTests(unittest.TestCase):
         for invalid in (0, -1, float("inf"), float("nan")):
             with self.subTest(duration=invalid), self.assertRaises(ValidationError):
                 ReliabilityStudyCreate(**{**base, "planned_duration_hours": invalid})
+
+    def test_failed_electrical_measurement_creates_a_lot_hold_without_overwriting_existing_hold(self):
+        from datetime import datetime, timezone
+        lot = SimpleNamespace(
+            id=1, status="in_testing", hold_previous_status=None,
+            hold_reason=None, hold_nc_id=None, held_by=None, held_at=None,
+        )
+        nc = SimpleNamespace(id=9, nc_code="ELEC-NC-00000009")
+        now = datetime(2026, 12, 5, tzinfo=timezone.utc)
+        self.assertTrue(_apply_electrical_failure_hold(
+            lot=lot, nonconformity=nc, actor_id=7, held_at=now,
+        ))
+        self.assertEqual(lot.status, "hold")
+        self.assertEqual(lot.hold_previous_status, "in_testing")
+        self.assertEqual(lot.hold_nc_id, 9)
+        self.assertEqual(lot.held_by, 7)
+        self.assertFalse(_apply_electrical_failure_hold(
+            lot=lot, nonconformity=SimpleNamespace(id=10, nc_code="ELEC-NC-10"),
+            actor_id=8, held_at=now,
+        ))
+        self.assertEqual(lot.hold_nc_id, 9)
+        with self.assertRaises(HTTPException):
+            _apply_electrical_failure_hold(
+                lot=SimpleNamespace(status="released"),
+                nonconformity=nc, actor_id=7, held_at=now,
+            )
 
     def test_reliability_observation_cannot_exceed_approved_sample_quantity(self):
         _validate_reliability_unit_capacity(
