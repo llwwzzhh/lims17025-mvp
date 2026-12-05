@@ -1930,3 +1930,24 @@ def test_customer_notice_follow_up_summary_flags_overdue_and_unopened():
         "customer_notice_response_overdue",
         "customer_notice_follow_up_not_opened",
     }
+
+
+class ApprovedCorrectionReportUseBlockTests(unittest.IsolatedAsyncioTestCase):
+    class FakeDB:
+        def __init__(self, correction_id):
+            self.correction_id = correction_id
+        async def scalar(self, _statement):
+            return self.correction_id
+
+    async def test_approved_correction_blocks_report_use_until_reissued(self):
+        from app.api.laboratory_opto_reports import _assert_no_unapplied_approved_correction
+
+        with self.assertRaises(HTTPException) as raised:
+            await _assert_no_unapplied_approved_correction(self.FakeDB(93), 42)
+        self.assertEqual(raised.exception.status_code, 409)
+        self.assertIn("93", raised.exception.detail)
+
+    async def test_report_use_allowed_when_no_approved_correction_is_waiting(self):
+        from app.api.laboratory_opto_reports import _assert_no_unapplied_approved_correction
+
+        await _assert_no_unapplied_approved_correction(self.FakeDB(None), 42)
