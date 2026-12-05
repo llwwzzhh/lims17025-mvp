@@ -307,6 +307,113 @@ def _has_pending_scope_reassessment(content: dict[str, Any]) -> bool:
     return False
 
 
+def _build_report_quality_checklist(*, sample: dict[str, Any], specification_revision: str, observations: list[dict[str, Any]], technical_scope_assessment: dict[str, Any] | None) -> dict[str, Any]:
+    """Build an evidence-based checklist; warnings never rewrite measurement verdicts."""
+    checks: list[dict[str, Any]] = []
+
+    sample_traceable = bool(
+        sample.get("id") and sample.get("code")
+        and (sample.get("lot_number") or sample.get("serial_number") or sample.get("model"))
+    )
+    checks.append({
+        "code": "sample_traceability",
+        "status": "pass" if sample_traceable else "warning",
+        "message": "样品编号及批次/序列号/型号信息可追溯" if sample_traceable else "样品编号或批次、序列号、型号信息不完整，请核对收样记录",
+        "source_record_ids": [],
+    })
+
+    specification_present = isinstance(specification_revision, str) and bool(specification_revision.strip())
+    checks.append({
+        "code": "specification_revision",
+        "status": "pass" if specification_present else "warning",
+        "message": f"报告采用规格版本 {specification_revision}" if specification_present else "缺少规格版本标识",
+        "source_record_ids": [row.get("record_id") for row in observations if row.get("record_id") is not None],
+    })
+
+    method_missing = [
+        row.get("record_id") for row in observations
+        if not row.get("method_document_id") or not row.get("method_code") or not row.get("method_version")
+    ]
+    checks.append({
+        "code": "controlled_method_traceability",
+        "status": "warning" if method_missing else "pass",
+        "message": "部分记录缺少受控方法编号或版本" if method_missing else "检测记录均关联受控方法编号及版本",
+        "source_record_ids": method_missing or [row.get("record_id") for row in observations],
+    })
+
+    equipment_missing = [
+        row.get("record_id") for row in observations
+        if not row.get("equipment_id") or not row.get("equipment_code")
+    ]
+    checks.append({
+        "code": "equipment_traceability",
+        "status": "warning" if equipment_missing else "pass",
+        "message": "部分记录缺少设备编号关联" if equipment_missing else "检测记录均具备设备编号追溯信息",
+        "source_record_ids": equipment_missing or [row.get("record_id") for row in observations],
+    })
+
+    imported = [row for row in observations if row.get("import_batch_id") is not None]
+    missing_import_evidence = [
+        row.get("record_id") for row in imported
+        if not row.get("source_file_sha256") or not row.get("source_filename")
+        or row.get("source_file_row") is None
+    ]
+    if imported:
+        checks.append({
+            "code": "import_source_evidence",
+            "status": "warning" if missing_import_evidence else "pass",
+            "message": "部分导入记录缺少原始文件哈希、文件名或源行号" if missing_import_evidence else "导入记录均关联原始文件哈希、文件名及源行号",
+            "source_record_ids": missing_import_evidence or [row.get("record_id") for row in imported],
+        })
+    else:
+        checks.append({
+            "code": "import_source_evidence",
+            "status": "not_applicable",
+            "message": "本报告记录未使用文件导入批次",
+            "source_record_ids": [row.get("record_id") for row in observations],
+        })
+
+    quality_warning_ids = [
+        row.get("record_id") for row in observations
+        if row.get("data_quality_warnings")
+    ]
+    checks.append({
+        "code": "raw_reading_consistency",
+        "status": "warning" if quality_warning_ids else (
+            "pass" if any(row.get("raw_readings") for row in observations) else "not_applicable"
+        ),
+        "message": "存在汇总值与原始读数范围不一致的记录，需人工核对" if quality_warning_ids else (
+            "已提供原始读数，未发现已配置的范围一致性提示" if any(row.get("raw_readings") for row in observations)
+            else "未提供逐次原始读数；本项不作一致性判定"
+        ),
+        "source_record_ids": quality_warning_ids or [row.get("record_id") for row in observations],
+    })
+
+    if isinstance(technical_scope_assessment, dict):
+        uncovered = [
+            row.get("record_id") for row in technical_scope_assessment.get("observations", [])
+            if isinstance(row, dict) and not row.get("covered")
+        ]
+        checks.append({
+            "code": "internal_technical_scope_match",
+            "status": "warning" if uncovered else "pass",
+            "message": "部分检测项目未匹配当前内部技术范围，需确认能力覆盖情况" if uncovered else "检测项目均匹配当前内部技术范围",
+            "source_record_ids": uncovered or [row.get("record_id") for row in observations],
+        })
+
+    counts = {
+        status: sum(1 for check in checks if check["status"] == status)
+        for status in ("pass", "warning", "not_applicable")
+    }
+    return {
+        "checklist_version": 1,
+        "overall_status": "attention_required" if counts["warning"] else "checked",
+        "counts": counts,
+        "checks": checks,
+        "disclaimer": "本清单仅核查报告快照中可见的追溯与数据质量证据；不替代校准证书有效性审查、技术审核或授权批准，也不自动改变检测结果判定。",
+    }
+
+
 def _report_content_digest(content: dict[str, Any]) -> str:
     payload = {key: value for key, value in content.items() if key != "snapshot_sha256"}
     canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
@@ -668,6 +775,40 @@ def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
         source_table = Table(source_rows, repeatRows=1, colWidths=[20*mm, 55*mm, 85*mm, 55*mm])
         source_table.setStyle(TableStyle([("FONTNAME", (0,0), (-1,-1), "STSong-Light"), ("BACKGROUND", (0,0), (-1,0), colors.lightgrey), ("GRID", (0,0), (-1,-1), 0.35, colors.grey), ("VALIGN", (0,0), (-1,-1), "MIDDLE")]))
         content_flow.extend([source_table])
+    quality_checklist = content.get("quality_checklist") or {}
+    quality_checks = quality_checklist.get("checks") or []
+    if quality_checks:
+        content_flow.extend([Spacer(1, 5*mm), Paragraph("报告质量自动核查清单", heading_style)])
+        summary = quality_checklist.get("counts") or {}
+        content_flow.append(Paragraph(
+            escape("核查汇总：通过 {pass_count} 项；需关注 {warning_count} 项；不适用 {na_count} 项。状态：{status}".format(
+                pass_count=summary.get("pass", 0), warning_count=summary.get("warning", 0),
+                na_count=summary.get("not_applicable", 0),
+                status=quality_checklist.get("overall_status", "not_available"),
+            )), body_style,
+        ))
+        checklist_rows = [[Paragraph(escape(value), body_style) for value in ["核查项目", "状态", "核查说明", "关联记录"]]]
+        status_labels = {"pass": "通过", "warning": "需关注", "not_applicable": "不适用"}
+        for check in quality_checks:
+            checklist_rows.append([
+                Paragraph(escape(str(check.get("code", ""))), body_style),
+                Paragraph(escape(status_labels.get(check.get("status"), str(check.get("status", "")))), body_style),
+                Paragraph(escape(str(check.get("message", ""))), body_style),
+                Paragraph(escape(", ".join(str(value) for value in check.get("source_record_ids", []))), body_style),
+            ])
+        checklist_table = Table(checklist_rows, repeatRows=1, colWidths=[38*mm, 18*mm, 105*mm, 35*mm])
+        checklist_table.setStyle(TableStyle([
+            ("FONTNAME", (0,0), (-1,-1), "STSong-Light"),
+            ("BACKGROUND", (0,0), (-1,0), colors.lightgrey),
+            ("GRID", (0,0), (-1,-1), 0.35, colors.grey),
+            ("VALIGN", (0,0), (-1,-1), "TOP"),
+            ("LEFTPADDING", (0,0), (-1,-1), 4),
+            ("RIGHTPADDING", (0,0), (-1,-1), 4),
+            ("TOPPADDING", (0,0), (-1,-1), 4),
+            ("BOTTOMPADDING", (0,0), (-1,-1), 4),
+        ]))
+        content_flow.extend([checklist_table, Spacer(1, 2*mm)])
+        content_flow.append(Paragraph(escape(str(quality_checklist.get("disclaimer", ""))), body_style))
     content_flow.extend([Spacer(1, 5*mm), Paragraph(escape(str(content.get("disclaimer", ""))), body_style)])
     correction_history = content.get("correction_history") or []
     if correction_history:
@@ -1294,6 +1435,15 @@ async def create_report(
         "fail_count": sum(row["verdict"] == "fail" for row in observations),
         "observations": observations,
         "technical_scope_assessment": scope_assessment,
+        "quality_checklist": _build_report_quality_checklist(
+            sample={
+                "id": sample.id, "code": sample.sample_code, "model": sample.model,
+                "lot_number": sample.lot_number, "serial_number": sample.serial_number,
+            },
+            specification_revision=records[0].specification_revision,
+            observations=observations,
+            technical_scope_assessment=scope_assessment,
+        ),
         "disclaimer": "Results apply only to the customer-submitted sample and tested units described in this report; they do not automatically establish conformity of an entire production lot.",
     }
     _seal_report_content(content)
