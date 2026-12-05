@@ -11,12 +11,15 @@ from app.models.laboratory_reliability import (
     LaboratoryReliabilityReport,
     LaboratoryReliabilityReportArtifact,
     LaboratoryReliabilityReportDelivery,
+    LaboratoryReliabilityReportNotice,
     _block_reliability_artifact_delete,
     _block_reliability_artifact_mutation,
     _block_reliability_delivery_delete,
     _block_reliability_delivery_mutation,
     _block_reliability_report_delete,
     _guard_reliability_report_snapshot_update,
+    _guard_reliability_notice_update,
+    _block_reliability_notice_delete,
 )
 
 from app.api.quality import _validate_optocoupler_nc_transition, _validate_reliability_correction_nc_closure
@@ -134,6 +137,66 @@ class ReliabilityEvidenceImmutabilityTests(unittest.TestCase):
             "before_delete",
             _block_reliability_report_delete,
         ))
+
+    def _notice(self):
+        notice = LaboratoryReliabilityReportNotice(
+            original_report_id=1, replacement_report_id=2,
+            original_delivery_id=3, recipient_name="Customer A",
+            channel="email", status="pending_notification",
+        )
+        for attribute in notice.__mapper__.column_attrs:
+            set_committed_value(notice, attribute.key, getattr(notice, attribute.key))
+        return notice
+
+    def test_notice_identity_is_immutable_and_notification_is_one_time(self):
+        notice = self._notice()
+        notice.status = "notified"
+        notice.notified_at = datetime(2026, 12, 5, tzinfo=timezone.utc)
+        notice.notification_evidence_reference = "MAIL-001"
+        notice.notified_by = 7
+        _guard_reliability_notice_update(None, None, notice)
+
+        tampered = self._notice()
+        tampered.recipient_email = "attacker@example.com"
+        with self.assertRaisesRegex(ValueError, "identity is immutable"):
+            _guard_reliability_notice_update(None, None, tampered)
+
+    def test_notice_acknowledgement_and_replacement_delivery_are_controlled(self):
+        notice = self._notice()
+        notice.status = "notified"
+        notice.notified_at = datetime(2026, 12, 5, tzinfo=timezone.utc)
+        notice.notification_evidence_reference = "MAIL-001"
+        notice.notified_by = 7
+        _guard_reliability_notice_update(None, None, notice)
+
+        for attribute in notice.__mapper__.column_attrs:
+            set_committed_value(notice, attribute.key, getattr(notice, attribute.key))
+        notice.status = "acknowledged"
+        notice.acknowledged_at = datetime(2026, 12, 5, tzinfo=timezone.utc)
+        notice.acknowledgement_reference = "REPLY-001"
+        notice.acknowledged_by = 8
+        notice.replacement_delivery_id = 12
+        _guard_reliability_notice_update(None, None, notice)
+
+        for attribute in notice.__mapper__.column_attrs:
+            set_committed_value(notice, attribute.key, getattr(notice, attribute.key))
+        notice.replacement_delivery_id = 13
+        with self.assertRaisesRegex(ValueError, "linked once"):
+            _guard_reliability_notice_update(None, None, notice)
+
+    def test_notice_immutability_hooks_are_registered_and_delete_is_blocked(self):
+        self.assertTrue(event.contains(
+            LaboratoryReliabilityReportNotice,
+            "before_update",
+            _guard_reliability_notice_update,
+        ))
+        self.assertTrue(event.contains(
+            LaboratoryReliabilityReportNotice,
+            "before_delete",
+            _block_reliability_notice_delete,
+        ))
+        with self.assertRaisesRegex(ValueError, "cannot be deleted"):
+            _block_reliability_notice_delete(None, None, SimpleNamespace(id=1))
 
     def test_report_delivery_evidence_rejects_orm_updates_and_deletes(self):
         delivery = SimpleNamespace(id=8)
