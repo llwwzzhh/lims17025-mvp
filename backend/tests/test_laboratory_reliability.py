@@ -80,6 +80,20 @@ class ReliabilityEvidenceImmutabilityTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "snapshot are immutable"):
             _guard_reliability_report_snapshot_update(None, None, report)
 
+    def test_nested_report_snapshot_mutations_are_detected_and_rejected(self):
+        report = LaboratoryReliabilityReport(
+            report_code="REL-TEST-002",
+            version=1,
+            study_id=10,
+            status="draft",
+            content={"observations": [{"measurements": {"voltage": 1.2}}]},
+            snapshot_sha256="c" * 64,
+            created_by=5,
+        )
+        report.content["observations"][0]["measurements"]["voltage"] = 1.3
+        with self.assertRaisesRegex(ValueError, "snapshot are immutable"):
+            _guard_reliability_report_snapshot_update(None, None, report)
+
     def test_report_identity_and_snapshot_fields_cannot_be_changed(self):
         report = LaboratoryReliabilityReport(
             report_code="REL-TEST-001",
