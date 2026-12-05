@@ -432,6 +432,28 @@ def _locked_reliability_report_query(report_id: int):
     ).with_for_update()
 
 
+async def _lock_reliability_correction_source(db: AsyncSession, correction: LaboratoryReliabilityObservationCorrection):
+    """Lock study before observation, matching report snapshot and import workflows.
+
+    The correction's observation ID is pre-read only to discover its study parent.
+    Both relationships are revalidated after acquiring locks to reject stale links.
+    """
+    candidate = await db.get(LaboratoryReliabilityObservation, correction.observation_id)
+    if candidate is None:
+        raise HTTPException(409, "更正所引用的原始观察记录已不存在")
+    study = await db.scalar(_locked_reliability_study_query(candidate.study_id))
+    if study is None:
+        raise HTTPException(409, "可靠性试验记录不存在，不能评估更正影响")
+    observation = await db.scalar(
+        select(LaboratoryReliabilityObservation).where(
+            LaboratoryReliabilityObservation.id == correction.observation_id
+        ).with_for_update()
+    )
+    if observation is None or observation.study_id != study.id:
+        raise HTTPException(409, "原始观察记录与可靠性试验的关联在加锁期间发生变化")
+    return study, observation
+
+
 def _locked_reliability_report_series_query(report_code: str):
     """Serialize all revisions sharing a report code in deterministic version order."""
     return select(LaboratoryReliabilityReport).where(
@@ -1947,9 +1969,9 @@ async def approve_reliability_observation_correction(
     snapshot_observation = next((row for row in report.content.get("observations", []) if row.get("id") == correction.observation_id), None)
     if snapshot_observation is None or _correction_field_value(snapshot_observation, correction.field_name) != correction.original_value:
         raise HTTPException(409, "更正原值已与报告快照不一致，不能批准")
-    source_observation = await db.get(LaboratoryReliabilityObservation, correction.observation_id, with_for_update=True)
-    if source_observation is None or source_observation.study_id != report.study_id:
-        raise HTTPException(409, "更正所引用的原始观察记录已不存在或不属于该试验")
+    study, source_observation = await _lock_reliability_correction_source(db, correction)
+    if study.id != report.study_id:
+        raise HTTPException(409, "更正所引用的原始观察记录不属于该报告的可靠性试验")
     source_values = {
         "result": source_observation.result,
         "notes": source_observation.notes,
@@ -1957,9 +1979,6 @@ async def approve_reliability_observation_correction(
     }
     if _correction_field_value(source_values, correction.field_name) != correction.original_value:
         raise HTTPException(409, "更正原值与不可变原始观察记录不一致，不能批准")
-    study = await db.get(LaboratoryReliabilityStudy, source_observation.study_id, with_for_update=True)
-    if study is None:
-        raise HTTPException(409, "可靠性试验记录不存在，不能评估更正影响")
     if correction.field_name == "result" and correction.proposed_value == "fail":
         nc = await _get_or_create_reliability_observation_nonconformity(
             db, study, source_observation, actor,
@@ -2020,11 +2039,8 @@ async def assess_reliability_correction_impact(
         raise HTTPException(409, "该更正不处于待影响评估状态")
     if actor.id in {correction.requested_by, correction.reviewed_by, correction.approved_by}:
         raise HTTPException(403, "更正申请人、技术审核人和批准人不得执行更正影响评估")
-    observation = await db.get(LaboratoryReliabilityObservation, correction.observation_id, with_for_update=True)
-    if observation is None or report is None:
-        raise HTTPException(409, "原始观察记录或报告已不存在")
-    study = await db.get(LaboratoryReliabilityStudy, observation.study_id, with_for_update=True)
-    if study is None or study.id != report.study_id:
+    study, observation = await _lock_reliability_correction_source(db, correction)
+    if study.id != report.study_id:
         raise HTTPException(409, "观察记录与报告不属于同一可靠性试验")
     linked_nc = await _find_reliability_observation_nonconformity(db, observation, actor.id)
     _validate_correction_impact_decision(
