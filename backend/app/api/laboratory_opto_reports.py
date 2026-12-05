@@ -2112,13 +2112,17 @@ async def create_report_revision(
         supersedes_report_id=original.id, created_by=actor.id,
     )
     db.add(item)
-    await db.flush()
-    await write_audit(db, actor_user_id=actor.id, action="laboratory.optocoupler_report.revision.create",
-        entity_type="laboratory_optocoupler_report", entity_id=str(item.id),
-        details={"report_code": item.report_code, "version": item.version,
-                 "supersedes_report_id": original.id, "reason": payload.reason,
-                 "correction_request_id": correction.id, "complaint_id": complaint.id})
-    await db.commit()
+    try:
+        await db.flush()
+        await write_audit(db, actor_user_id=actor.id, action="laboratory.optocoupler_report.revision.create",
+            entity_type="laboratory_optocoupler_report", entity_id=str(item.id),
+            details={"report_code": item.report_code, "version": item.version,
+                     "supersedes_report_id": original.id, "reason": payload.reason,
+                     "correction_request_id": correction.id, "complaint_id": complaint.id})
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(409, "This report already has a concurrent revision; refresh the report series before retrying") from exc
     await db.refresh(item)
     return item
 
