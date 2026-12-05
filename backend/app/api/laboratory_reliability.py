@@ -1251,6 +1251,46 @@ async def commit_laboratory_reliability_import(
     return {"id": batch.id, "study_id": study.id, "status": batch.status, "imported_count": batch.row_count, "sha256": batch.sha256}
 
 
+
+def _validate_reliability_failure_nc_coverage(
+    observations: list[Any], linked_observation_ids: set[int]
+) -> None:
+    """Every failed reliability observation must remain traceable to a quality NC."""
+    if any(isinstance(value, bool) or not isinstance(value, int) or value <= 0 for value in linked_observation_ids):
+        raise HTTPException(409, "可靠性不符合项关联记录包含无效观察记录 ID")
+    failed_ids = {
+        row.id for row in observations
+        if getattr(row, "result", None) == "fail"
+    }
+    if not failed_ids.issubset(linked_observation_ids):
+        missing = sorted(failed_ids - linked_observation_ids)
+        raise HTTPException(
+            409,
+            f"以下 FAIL 观察记录尚未关联实验室不符合项，不能完成可靠性试验：{missing}",
+        )
+
+
+async def _ensure_reliability_failure_nonconformities(
+    db: AsyncSession,
+    study: LaboratoryReliabilityStudy,
+    observations: list[Any],
+    actor: User,
+) -> list[int]:
+    """Backfill legacy links or create missing NCs before a study is completed."""
+    linked_ids: set[int] = set()
+    nonconformity_ids: list[int] = []
+    for observation in observations:
+        if observation.result != "fail":
+            continue
+        nc = await _find_reliability_observation_nonconformity(db, observation, actor.id)
+        if nc is None:
+            nc = await _record_failure_nonconformity(db, study, observation, actor)
+        linked_ids.add(observation.id)
+        nonconformity_ids.append(nc.id)
+    _validate_reliability_failure_nc_coverage(observations, linked_ids)
+    return nonconformity_ids
+
+
 def _validate_reliability_completion_observations(
     observations: list[Any],
     sample_quantity: int,
@@ -1301,8 +1341,11 @@ async def complete_laboratory_reliability_study(
     _validate_reliability_completion_observations(
         observations, study.sample_quantity, study.planned_observation_hours
     )
+    failure_nonconformity_ids = await _ensure_reliability_failure_nonconformities(
+        db, study, observations, actor
+    )
     study.status, study.completed_at = "completed", datetime.now(timezone.utc)
-    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.study.complete", entity_type="laboratory_reliability_study", entity_id=str(study.id), details={"observation_count": len(observations), "fail_count": sum(1 for row in observations if row.result == "fail")})
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.study.complete", entity_type="laboratory_reliability_study", entity_id=str(study.id), details={"observation_count": len(observations), "fail_count": sum(1 for row in observations if row.result == "fail"), "failure_nonconformity_ids": failure_nonconformity_ids})
     await db.commit()
     await db.refresh(study)
     return _study_view(study)
