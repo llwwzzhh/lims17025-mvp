@@ -32,7 +32,7 @@ class AppendOnlyModelGuardTests(unittest.TestCase):
         for model in models:
             with self.subTest(model=model.__name__):
                 item = model()
-                with self.assertRaisesRegex(ValueError, "immutable"):
+                with self.assertRaisesRegex(ValueError, "cannot be updated"):
                     _block_opto_history_mutation(None, None, item)
                 with self.assertRaisesRegex(ValueError, "cannot be deleted"):
                     _block_opto_history_delete(None, None, item)
