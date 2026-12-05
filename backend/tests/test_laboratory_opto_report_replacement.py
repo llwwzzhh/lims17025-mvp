@@ -680,6 +680,42 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
         ), [])
 
 
+    def test_dispute_quality_link_integrity_detects_duplicate_associations(self):
+        from types import SimpleNamespace
+        links = [
+            SimpleNamespace(id=7, follow_up_event_id=50, complaint_id=10, nonconformity_id=20),
+            SimpleNamespace(id=8, follow_up_event_id=50, complaint_id=10, nonconformity_id=20),
+            SimpleNamespace(id=9, follow_up_event_id=51, complaint_id=10, nonconformity_id=21),
+        ]
+        warnings = _complaint_quality_link_integrity(
+            dispute_links=links,
+            complaint_nonconformity_pairs={(10, 20), (10, 21)},
+        )
+        by_code = {item["code"]: item for item in warnings}
+        self.assertEqual(
+            by_code["duplicate_dispute_quality_links_for_event"]["quality_link_ids"],
+            [7, 8],
+        )
+        self.assertEqual(
+            by_code["duplicate_complaint_nonconformity_dispute_links"]["quality_link_ids"],
+            [7, 8],
+        )
+
+    def test_dispute_quality_link_integrity_keeps_missing_history_warning_with_duplicates(self):
+        from types import SimpleNamespace
+        links = [
+            SimpleNamespace(id=11, follow_up_event_id=60, complaint_id=12, nonconformity_id=30),
+            SimpleNamespace(id=12, follow_up_event_id=60, complaint_id=12, nonconformity_id=30),
+        ]
+        warnings = _complaint_quality_link_integrity(
+            dispute_links=links, complaint_nonconformity_pairs=set(),
+        )
+        codes = [item["code"] for item in warnings]
+        self.assertEqual(codes.count("complaint_nonconformity_link_missing"), 2)
+        self.assertIn("duplicate_dispute_quality_links_for_event", codes)
+        self.assertIn("duplicate_complaint_nonconformity_dispute_links", codes)
+
+
 
 if __name__ == "__main__":
     unittest.main()
