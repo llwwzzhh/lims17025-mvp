@@ -463,6 +463,15 @@ def _locked_reliability_report_series_query(report_code: str):
     ).with_for_update()
 
 
+def _locked_reliability_notice_reports_query(report_ids: set[int] | list[int]):
+    """Lock both sides of a replacement notice in report-version order."""
+    return select(LaboratoryReliabilityReport).where(
+        LaboratoryReliabilityReport.id.in_(sorted(set(report_ids)))
+    ).order_by(
+        LaboratoryReliabilityReport.version, LaboratoryReliabilityReport.id
+    ).with_for_update()
+
+
 def _locked_reliability_specification_query(product_id: int, revision: str):
     """Keep the approved product specification stable while a study gate is checked."""
     return select(ICOptocouplerSpecification).where(
@@ -2333,12 +2342,14 @@ async def record_reliability_report_supersession_notice(
         raise HTTPException(404, "客户报告替代通知不存在")
     if notice.status != "pending_notification":
         raise HTTPException(409, "只有待通知的记录可以登记通知送达")
-    original = await db.scalar(select(LaboratoryReliabilityReport).where(
-        LaboratoryReliabilityReport.id == notice.original_report_id
-    ).with_for_update())
-    replacement = await db.scalar(select(LaboratoryReliabilityReport).where(
-        LaboratoryReliabilityReport.id == notice.replacement_report_id
-    ).with_for_update())
+    locked_reports = list((await db.scalars(
+        _locked_reliability_notice_reports_query({
+            notice.original_report_id, notice.replacement_report_id,
+        })
+    )).all())
+    reports_by_id = {row.id: row for row in locked_reports}
+    original = reports_by_id.get(notice.original_report_id)
+    replacement = reports_by_id.get(notice.replacement_report_id)
     original_delivery = await db.scalar(select(LaboratoryReliabilityReportDelivery).where(
         LaboratoryReliabilityReportDelivery.id == notice.original_delivery_id
     ).with_for_update())
@@ -2374,14 +2385,16 @@ async def deliver_replacement_reliability_report(
         raise HTTPException(409, "必须先登记旧报告替代通知，才能登记新版报告重新交付")
     if notice.replacement_delivery_id is not None:
         raise HTTPException(409, "该客户通知已关联新版报告交付记录")
-    report = await db.scalar(select(LaboratoryReliabilityReport).where(
-        LaboratoryReliabilityReport.id == notice.replacement_report_id
-    ).with_for_update())
+    locked_reports = list((await db.scalars(
+        _locked_reliability_notice_reports_query({
+            notice.original_report_id, notice.replacement_report_id,
+        })
+    )).all())
+    reports_by_id = {row.id: row for row in locked_reports}
+    report = reports_by_id.get(notice.replacement_report_id)
+    original = reports_by_id.get(notice.original_report_id)
     if report is None or report.status != "approved":
         raise HTTPException(409, "替代报告必须处于已批准状态")
-    original = await db.scalar(select(LaboratoryReliabilityReport).where(
-        LaboratoryReliabilityReport.id == notice.original_report_id
-    ).with_for_update())
     original_delivery = await db.scalar(select(LaboratoryReliabilityReportDelivery).where(
         LaboratoryReliabilityReportDelivery.id == notice.original_delivery_id
     ).with_for_update())
@@ -2435,12 +2448,14 @@ async def record_reliability_report_notice_acknowledgement(
         raise HTTPException(404, "客户报告替代通知不存在")
     if notice.status != "notified":
         raise HTTPException(409, "只有已登记通知的记录可以登记客户确认")
-    original = await db.scalar(select(LaboratoryReliabilityReport).where(
-        LaboratoryReliabilityReport.id == notice.original_report_id
-    ).with_for_update())
-    replacement = await db.scalar(select(LaboratoryReliabilityReport).where(
-        LaboratoryReliabilityReport.id == notice.replacement_report_id
-    ).with_for_update())
+    locked_reports = list((await db.scalars(
+        _locked_reliability_notice_reports_query({
+            notice.original_report_id, notice.replacement_report_id,
+        })
+    )).all())
+    reports_by_id = {row.id: row for row in locked_reports}
+    original = reports_by_id.get(notice.original_report_id)
+    replacement = reports_by_id.get(notice.replacement_report_id)
     original_delivery = await db.scalar(select(LaboratoryReliabilityReportDelivery).where(
         LaboratoryReliabilityReportDelivery.id == notice.original_delivery_id
     ).with_for_update())
