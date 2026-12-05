@@ -307,6 +307,25 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
                 with self.assertRaises(HTTPException):
                     check_dispute_quality_link(**{**args, **changes})
 
+    def test_customer_dispute_can_link_complaint_from_same_report_version_series(self):
+        args = dict(
+            event_type="disputed", complaint_status="investigating",
+            complaint_report_id=10, notice_report_id=12,
+            complaint_customer_id=7, report_customer_id=7,
+            complaint_sample_id=22, report_sample_id=22,
+            nonconformity_sample_id=None, nonconformity_status=None,
+            nonconformity_id=None, capa_nonconformity_id=None,
+            capa_action_id=None,
+            complaint_report_code="OPTO-2026-001",
+            notice_report_code="OPTO-2026-001",
+        )
+        check_dispute_quality_link(**args)
+        with self.assertRaises(HTTPException):
+            check_dispute_quality_link(**{
+                **args, "complaint_report_code": "OPTO-OTHER-002"
+            })
+
+
     def test_customer_dispute_quality_link_allows_complaint_without_optional_ncr(self):
         check_dispute_quality_link(
             event_type="disputed", complaint_status="received", complaint_report_id=10, notice_report_id=10,
