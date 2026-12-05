@@ -1996,7 +1996,7 @@ class ReportDisputeQualityLinkCreate(BaseModel):
         return value
 
 
-def check_dispute_quality_link(*, event_type: str, complaint_report_id: int | None,
+def check_dispute_quality_link(*, event_type: str, complaint_status: str, complaint_report_id: int | None,
                                notice_report_id: int, complaint_customer_id: int,
                                report_customer_id: int, complaint_sample_id: int | None,
                                report_sample_id: int, nonconformity_sample_id: int | None,
@@ -2300,7 +2300,7 @@ async def link_report_dispute_to_quality_workflow(
         raise HTTPException(404, "Linked CAPA action not found")
     check_dispute_quality_link(
         event_type=follow_up.event_type,
-        complaint_report_id=complaint.laboratory_report_id,
+        complaint_status=complaint.status,\n        complaint_report_id=complaint.laboratory_report_id,
         notice_report_id=notice.replacement_report_id,
         complaint_customer_id=complaint.customer_id,
         report_customer_id=report_customer_id,
