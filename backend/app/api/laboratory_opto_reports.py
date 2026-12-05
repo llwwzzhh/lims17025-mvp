@@ -1391,10 +1391,10 @@ def _report_notice_integrity(*, notices: list[Any], reports: list[Any], deliveri
             })
         if original_delivery is not None:
             if (
-                (notice.recipient_name or "").strip().casefold()
-                != (original_delivery.recipient_name or "").strip().casefold()
-                or (notice.recipient_email or "").strip().casefold()
-                != (original_delivery.recipient_email or "").strip().casefold()
+                (getattr(notice, "recipient_name", None) or "").strip().casefold()
+                != (getattr(original_delivery, "recipient_name", None) or "").strip().casefold()
+                or (getattr(notice, "recipient_email", None) or "").strip().casefold()
+                != (getattr(original_delivery, "recipient_email", None) or "").strip().casefold()
             ):
                 warnings.append({
                     "code": "notice_original_delivery_recipient_mismatch",
@@ -1402,8 +1402,8 @@ def _report_notice_integrity(*, notices: list[Any], reports: list[Any], deliveri
                     "related_record_id": notice.original_delivery_id,
                 })
             if (
-                notice.notified_at is not None
-                and original_delivery.delivered_at is not None
+                getattr(notice, "notified_at", None) is not None
+                and getattr(original_delivery, "delivered_at", None) is not None
                 and notice.notified_at < original_delivery.delivered_at
             ):
                 warnings.append({
@@ -1452,8 +1452,8 @@ def _report_notice_integrity(*, notices: list[Any], reports: list[Any], deliveri
                 "related_record_id": notice.replacement_delivery_id,
             })
         if replacement_delivery is not None and (
-            notice.notified_at is not None
-            and replacement_delivery.delivered_at is not None
+            getattr(notice, "notified_at", None) is not None
+            and getattr(replacement_delivery, "delivered_at", None) is not None
             and notice.notified_at < replacement_delivery.delivered_at
         ):
             warnings.append({
