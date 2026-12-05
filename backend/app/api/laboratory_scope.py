@@ -28,6 +28,7 @@ def _active_scope_coverage_query():
     """Only current active controlled-method revisions may support scope coverage."""
     return (
         select(LaboratoryTechnicalScope)
+        .distinct()
         .join(ControlledDocument, ControlledDocument.id == LaboratoryTechnicalScope.method_document_id)
         .join(
             DocumentVersion,
@@ -41,7 +42,6 @@ def _active_scope_coverage_query():
             DocumentVersion.status == "approved",
         )
         .order_by(LaboratoryTechnicalScope.scope_code, LaboratoryTechnicalScope.revision.desc())
-        .limit(1000)
     )
 
 
