@@ -27,7 +27,7 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
-from app.models.core import Contract, Customer, Equipment, Sample, SampleDisposition, ControlledDocument, DocumentVersion, EquipmentCalibrationReportRestriction, TestTask, TestTemplate
+from app.models.core import Contract, Customer, Equipment, EquipmentCalibration, Sample, SampleDisposition, ControlledDocument, DocumentVersion, EquipmentCalibrationReportRestriction, TestTask, TestTemplate
 from app.models.identity import AuditLog, User
 from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportArtifact, LaboratoryOptocouplerLegacyDeliveryArtifact, LaboratoryOptocouplerLegacySnapshotVerification, LaboratoryOptocouplerDataCorrection, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerReportNoticeFollowUpEvent, LaboratoryOptocouplerReportDisputeQualityLink, LaboratoryOptocouplerImportBatch, LaboratoryOptocouplerRetest
 from app.models.laboratory_complaints import LaboratoryComplaint, LaboratoryComplaintEvent, LaboratoryComplaintNonconformity
@@ -307,6 +307,54 @@ def _has_pending_scope_reassessment(content: dict[str, Any]) -> bool:
     return False
 
 
+def _assess_equipment_calibration_at_measurement(*, calibrations: list[dict[str, Any]], measured_at: str | None) -> dict[str, Any]:
+    """Assess the latest calibration known at measurement time; never use a later certificate."""
+    if not measured_at:
+        return {"status": "warning", "reason": "measurement_time_missing", "calibration_id": None}
+    try:
+        measured_time = datetime.fromisoformat(measured_at.replace("Z", "+00:00"))
+        if measured_time.tzinfo is None:
+            measured_time = measured_time.replace(tzinfo=timezone.utc)
+        measured_time = measured_time.astimezone(timezone.utc)
+    except (TypeError, ValueError):
+        return {"status": "warning", "reason": "measurement_time_invalid", "calibration_id": None}
+
+    eligible = []
+    for item in calibrations:
+        try:
+            calibrated_at = datetime.fromisoformat(item["calibrated_at"].replace("Z", "+00:00"))
+            if calibrated_at.tzinfo is None:
+                calibrated_at = calibrated_at.replace(tzinfo=timezone.utc)
+            calibrated_at = calibrated_at.astimezone(timezone.utc)
+        except (KeyError, TypeError, ValueError):
+            continue
+        if calibrated_at <= measured_time:
+            eligible.append((calibrated_at, item))
+    if not eligible:
+        return {"status": "warning", "reason": "no_calibration_before_measurement", "calibration_id": None}
+
+    calibrated_at, latest = max(eligible, key=lambda pair: (pair[0], pair[1].get("id") or 0))
+    evidence = {
+        "calibration_id": latest.get("id"),
+        "certificate_number": latest.get("certificate_number"),
+        "calibrated_at": latest.get("calibrated_at"),
+        "valid_until": latest.get("valid_until"),
+        "result": latest.get("result"),
+    }
+    try:
+        valid_until = datetime.fromisoformat(latest["valid_until"].replace("Z", "+00:00"))
+        if valid_until.tzinfo is None:
+            valid_until = valid_until.replace(tzinfo=timezone.utc)
+        valid_until = valid_until.astimezone(timezone.utc)
+    except (KeyError, TypeError, ValueError):
+        return {"status": "warning", "reason": "calibration_validity_missing_or_invalid", **evidence}
+    if latest.get("result") != "pass":
+        return {"status": "warning", "reason": "latest_calibration_not_pass", **evidence}
+    if valid_until < measured_time:
+        return {"status": "warning", "reason": "calibration_expired_at_measurement", **evidence}
+    return {"status": "pass", "reason": "valid_pass_calibration_at_measurement", **evidence}
+
+
 def _build_report_quality_checklist(*, sample: dict[str, Any], specification_revision: str, observations: list[dict[str, Any]], technical_scope_assessment: dict[str, Any] | None) -> dict[str, Any]:
     """Build an evidence-based checklist; warnings never rewrite measurement verdicts."""
     checks: list[dict[str, Any]] = []
@@ -350,6 +398,18 @@ def _build_report_quality_checklist(*, sample: dict[str, Any], specification_rev
         "status": "warning" if equipment_missing else "pass",
         "message": "部分记录缺少设备编号关联" if equipment_missing else "检测记录均具备设备编号追溯信息",
         "source_record_ids": equipment_missing or [row.get("record_id") for row in observations],
+    })
+
+    calibration_warning_ids = [
+        row.get("record_id") for row in observations
+        if not isinstance(row.get("equipment_calibration"), dict)
+        or row["equipment_calibration"].get("status") != "pass"
+    ]
+    checks.append({
+        "code": "equipment_calibration_at_measurement",
+        "status": "warning" if calibration_warning_ids else "pass",
+        "message": "部分记录无法证明设备在实际测量时间处于有效且合格的校准周期，请核对校准证书" if calibration_warning_ids else "所有记录均匹配测量时点有效且结果合格的最近一次校准证书",
+        "source_record_ids": calibration_warning_ids or [row.get("record_id") for row in observations],
     })
 
     imported = [row for row in observations if row.get("import_batch_id") is not None]
@@ -719,6 +779,30 @@ def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
         ("TOPPADDING", (0,0), (-1,-1), 4), ("BOTTOMPADDING", (0,0), (-1,-1), 4),
     ]))
     content_flow.extend([result_table])
+    calibration_warnings = [
+        row for row in content.get("observations", [])
+        if (row.get("equipment_calibration") or {}).get("status") != "pass"
+    ]
+    if calibration_warnings:
+        content_flow.extend([
+            Spacer(1, 4*mm), Paragraph("设备校准时点核查提示（不自动改变检测判定）", heading_style),
+        ])
+        for row in calibration_warnings:
+            evidence = row.get("equipment_calibration") or {}
+            reason_labels = {
+                "measurement_time_missing": "缺少测量时间",
+                "measurement_time_invalid": "测量时间格式无效",
+                "no_calibration_before_measurement": "测量时间之前无校准证书记录",
+                "calibration_validity_missing_or_invalid": "校准证书有效期缺失或无效",
+                "latest_calibration_not_pass": "测量时点最近一次校准结果不是合格",
+                "calibration_expired_at_measurement": "测量时点最近一次校准已过有效期",
+                "equipment_not_linked": "检测记录未关联设备",
+            }
+            reason = reason_labels.get(evidence.get("reason"), "校准证据需人工核对")
+            content_flow.append(Paragraph(
+                escape(f"测试记录 #{row.get('record_id')} / 设备 {row.get('equipment_code') or row.get('equipment_id') or '—'}：{reason}"),
+                body_style,
+            ))
     data_quality_rows = [
         (row.get("record_id"), warning)
         for row in content.get("observations", [])
@@ -1249,6 +1333,20 @@ async def create_report(
         _locked_report_equipments_query(equipment_ids)
     )).all())
     equipments_by_id = {item.id: item for item in locked_equipments}
+    calibration_rows = list((await db.scalars(
+        select(EquipmentCalibration)
+        .where(EquipmentCalibration.equipment_id.in_(sorted(equipment_ids)))
+        .order_by(EquipmentCalibration.equipment_id, EquipmentCalibration.calibrated_at, EquipmentCalibration.id)
+    )).all()) if equipment_ids else []
+    calibrations_by_equipment: dict[int, list[dict[str, Any]]] = {}
+    for calibration in calibration_rows:
+        calibrations_by_equipment.setdefault(calibration.equipment_id, []).append({
+            "id": calibration.id,
+            "certificate_number": calibration.certificate_number,
+            "calibrated_at": calibration.calibrated_at.isoformat() if calibration.calibrated_at else None,
+            "valid_until": calibration.valid_until.isoformat() if calibration.valid_until else None,
+            "result": calibration.result,
+        })
     records = list((await db.scalars(
         select(LaboratoryOptocouplerTestRecord)
         .where(LaboratoryOptocouplerTestRecord.sample_id == sample.id)
@@ -1395,6 +1493,12 @@ async def create_report(
             "test_conditions": row.test_conditions,
             "equipment_id": row.equipment_id,
             "equipment_code": equipment.equipment_code if equipment else None,
+            "equipment_calibration": _assess_equipment_calibration_at_measurement(
+                calibrations=calibrations_by_equipment.get(row.equipment_id, []),
+                measured_at=row.measured_at.isoformat() if row.measured_at else None,
+            ) if row.equipment_id is not None else {
+                "status": "warning", "reason": "equipment_not_linked", "calibration_id": None,
+            },
             "method_document_id": row.method_document_id,
             "method_code": method.document_code if method else None,
             "method_title": method.title if method else None,
