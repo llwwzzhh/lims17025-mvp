@@ -890,7 +890,7 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
             original_report_id=10, replacement_predecessor_id=10,
             original_report_code="R-001", replacement_report_code="R-001",
             original_delivery_report_id=10, replacement_delivery_exists=True,
-            recall_notice_exists=True, notice_exists=False,
+            notice_exists=False,
         )
         check_supersession_notice(**valid)
         for changed, expected in (
