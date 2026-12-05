@@ -1954,6 +1954,7 @@ class ApprovedCorrectionReportUseBlockTests(unittest.IsolatedAsyncioTestCase):
 
 
 def test_customer_notice_escalation_is_only_allowed_after_deadline_and_can_be_acknowledged():
+    import pytest
     from app.api.laboratory_opto_reports import check_notice_follow_up_transition
 
     check_notice_follow_up_transition(
