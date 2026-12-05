@@ -92,6 +92,54 @@ def build_optocoupler_trends(records: list[LaboratoryOptocouplerTestRecord]) -> 
     return {"record_count": len(records), "cohort_count": len(cohorts), "cohorts": cohorts}
 
 
+def build_optocoupler_batch_comparison(
+    rows: list[tuple[LaboratoryOptocouplerTestRecord, Sample]],
+) -> dict[str, Any]:
+    """Compare lots only inside identical parameter/unit/specification/method cohorts."""
+    groups: dict[tuple[str, str, str, str, str], list[tuple[LaboratoryOptocouplerTestRecord, Sample]]] = defaultdict(list)
+    for record, sample in rows:
+        lot_key = sample.lot_number.strip() if sample.lot_number and sample.lot_number.strip() else f"unassigned-sample-{sample.id}"
+        key = (record.parameter_code, record.unit, record.specification_revision, record.method_version, lot_key)
+        groups[key].append((record, sample))
+
+    cohorts: dict[tuple[str, str, str, str], list[dict[str, Any]]] = defaultdict(list)
+    for (parameter_code, unit, specification_revision, method_version, lot_key), items in sorted(groups.items()):
+        records = [item[0] for item in items]
+        samples = {item[1].id: item[1] for item in items}
+        values = [float(record.measured_value) for record in records]
+        cohorts[(parameter_code, unit, specification_revision, method_version)].append({
+            "lot_number": None if lot_key.startswith("unassigned-sample-") else lot_key,
+            "sample_ids": sorted(samples),
+            "sample_codes": sorted(sample.sample_code for sample in samples.values()),
+            "record_count": len(records),
+            "unit_count": len({record.unit_identifier for record in records}),
+            "pass_count": sum(record.verdict == "pass" for record in records),
+            "fail_count": sum(record.verdict == "fail" for record in records),
+            "minimum": min(values),
+            "maximum": max(values),
+            "mean": fmean(values),
+            "median": median(values),
+            "standard_deviation": stdev(values) if len(values) >= 2 else None,
+        })
+
+    comparable = []
+    for (parameter_code, unit, specification_revision, method_version), lots in sorted(cohorts.items()):
+        comparable.append({
+            "parameter_code": parameter_code,
+            "unit": unit,
+            "specification_revision": specification_revision,
+            "method_version": method_version,
+            "lots": lots,
+            "lot_count": len(lots),
+            "comparison_status": "comparable" if len(lots) >= 2 else "single_lot",
+        })
+    return {
+        "record_count": sum(len(items) for items in groups.values()),
+        "cohort_count": len(comparable),
+        "cohorts": comparable,
+    }
+
+
 @router.get("/summary")
 async def get_customer_sample_optocoupler_summary(
     sample_id: Annotated[int, Query(gt=0)],
@@ -163,4 +211,43 @@ async def get_customer_sample_optocoupler_trends(
             "limit": limit,
         },
         **build_optocoupler_trends(records),
+    }
+
+
+@router.get("/batch-comparison")
+async def get_customer_sample_optocoupler_batch_comparison(
+    _: Annotated[User, Depends(require_permission("laboratory.opto_tests.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    product_id: Annotated[int, Query(gt=0)],
+    parameter_code: Annotated[str | None, Query(min_length=1, max_length=60)] = None,
+    specification_revision: Annotated[str | None, Query(min_length=1, max_length=40)] = None,
+    method_version: Annotated[str | None, Query(min_length=1, max_length=40)] = None,
+    limit: Annotated[int, Query(ge=1, le=5000)] = 3000,
+) -> dict[str, Any]:
+    statement = (
+        select(LaboratoryOptocouplerTestRecord, Sample)
+        .join(Sample, Sample.id == LaboratoryOptocouplerTestRecord.sample_id)
+        .where(LaboratoryOptocouplerTestRecord.product_id == product_id)
+    )
+    if parameter_code is not None:
+        statement = statement.where(LaboratoryOptocouplerTestRecord.parameter_code == parameter_code)
+    if specification_revision is not None:
+        statement = statement.where(LaboratoryOptocouplerTestRecord.specification_revision == specification_revision)
+    if method_version is not None:
+        statement = statement.where(LaboratoryOptocouplerTestRecord.method_version == method_version)
+    rows = list((await db.execute(
+        statement.order_by(
+            LaboratoryOptocouplerTestRecord.measured_at,
+            LaboratoryOptocouplerTestRecord.id,
+        ).limit(limit)
+    )).all())
+    return {
+        "product_id": product_id,
+        "filters": {
+            "parameter_code": parameter_code,
+            "specification_revision": specification_revision,
+            "method_version": method_version,
+            "limit": limit,
+        },
+        **build_optocoupler_batch_comparison(rows),
     }
