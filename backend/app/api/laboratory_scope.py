@@ -5,6 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
 from app.core.security import require_permission
@@ -143,7 +144,11 @@ async def create_technical_scope(payload: TechnicalScopeCreate, actor: Annotated
         raise HTTPException(409, "Technical scope must reference an approved controlled method version")
     item = LaboratoryTechnicalScope(**payload.model_dump(), created_by=actor.id, status="draft")
     db.add(item)
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(409, "Technical scope code and revision already exist") from exc
     await write_audit(db, actor_user_id=actor.id, action="laboratory.technical_scope.create", entity_type="laboratory_technical_scope", entity_id=str(item.id), details={"scope_code": item.scope_code, "revision": item.revision, "method_version": item.method_version})
     await db.commit()
     await db.refresh(item)
