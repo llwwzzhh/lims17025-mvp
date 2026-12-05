@@ -120,6 +120,33 @@ def _validate_reliability_observation_checkpoint(
         )
 
 
+def _validate_reliability_unit_capacity(
+    *, existing_unit_identifiers: set[str], new_unit_identifier: str, sample_quantity: int,
+) -> None:
+    """Prevent an observation log from silently exceeding the approved sample plan."""
+    if new_unit_identifier not in existing_unit_identifiers and len(existing_unit_identifiers) >= sample_quantity:
+        raise HTTPException(
+            409,
+            f"Study sample plan allows {sample_quantity} distinct units; add a formally revised study before recording another unit",
+        )
+
+
+def _validate_reliability_checkpoint_due(
+    *, started_at: datetime | None, observation_time_hours: float, now: datetime,
+) -> None:
+    """Do not permit a future scheduled checkpoint to be recorded prematurely."""
+    if started_at is None:
+        raise HTTPException(409, "Reliability study start time is missing")
+    start = started_at.replace(tzinfo=timezone.utc) if started_at.tzinfo is None else started_at.astimezone(timezone.utc)
+    current = now.replace(tzinfo=timezone.utc) if now.tzinfo is None else now.astimezone(timezone.utc)
+    elapsed_hours = max(0.0, (current - start).total_seconds() / 3600)
+    if elapsed_hours + 1e-9 < observation_time_hours:
+        raise HTTPException(
+            409,
+            f"Scheduled checkpoint {observation_time_hours:g} h is not due yet; elapsed study time is {elapsed_hours:.3f} h",
+        )
+
+
 def _locked_package_profile_query(profile_code: str, package_type: str):
     """Serialize activation of revisions sharing one package profile identity."""
     return (
@@ -455,6 +482,21 @@ async def add_reliability_observation(study_id: int, payload: ReliabilityObserva
     _validate_reliability_observation_checkpoint(
         observation_time_hours=payload.observation_time_hours,
         planned_observation_hours=study.planned_observation_hours,
+    )
+    _validate_reliability_checkpoint_due(
+        started_at=study.started_at,
+        observation_time_hours=payload.observation_time_hours,
+        now=datetime.now(timezone.utc),
+    )
+    existing_units = set((await db.scalars(
+        select(ICReliabilityObservation.unit_identifier)
+        .where(ICReliabilityObservation.study_id == study.id)
+        .distinct()
+    )).all())
+    _validate_reliability_unit_capacity(
+        existing_unit_identifiers=existing_units,
+        new_unit_identifier=payload.unit_identifier,
+        sample_quantity=study.sample_quantity,
     )
     existing = await db.scalar(select(ICReliabilityObservation).where(ICReliabilityObservation.study_id == study.id, ICReliabilityObservation.unit_identifier == payload.unit_identifier, ICReliabilityObservation.observation_time_hours == payload.observation_time_hours))
     if existing is not None:
