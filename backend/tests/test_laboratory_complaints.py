@@ -281,8 +281,6 @@ class IndependentLaboratoryComplaintTests(unittest.TestCase):
         self.assertEqual(ctx.exception.status_code, 409)
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
     def test_disputed_report_complaint_cannot_close_without_quality_link_or_ncr(self):
@@ -345,3 +343,7 @@ if __name__ == "__main__":
                 complaint_id=12, disputed_event_ids=[91], links_by_event={91: link},
                 nonconformities_by_id={}, capas_by_id={},
             )
+
+
+if __name__ == "__main__":
+    unittest.main()
