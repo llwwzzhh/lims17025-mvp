@@ -9,10 +9,34 @@ from app.models.semiconductor_quality import ICReliabilityObservation, ICFailure
 from app.models.environmental_conditions import EnvironmentalConditionReading, _block_environment_reading_mutation, _block_environment_reading_delete
 from app.models.management_review_actions import ManagementReviewActionEvent, _block_management_review_action_event_mutation, _block_management_review_action_event_delete
 from app.models.audit_finding_links import AuditFindingNonconformityLink, _block_audit_finding_link_mutation, _block_audit_finding_link_delete
-from app.models.optocoupler import LaboratoryOptocouplerDataCorrection, _guard_data_correction_update
+from app.models.optocoupler import (
+    LaboratoryOptocouplerDataCorrection, LaboratoryOptocouplerReportDelivery,
+    LaboratoryOptocouplerReportArtifact, LaboratoryOptocouplerLegacySnapshotVerification,
+    LaboratoryOptocouplerLegacyDeliveryArtifact, LaboratoryOptocouplerReportNotice,
+    LaboratoryOptocouplerReportNoticeFollowUpEvent, LaboratoryOptocouplerReportDisputeQualityLink,
+    _guard_data_correction_update, _block_opto_history_mutation, _block_opto_history_delete,
+)
 
 
 class AppendOnlyModelGuardTests(unittest.TestCase):
+    def test_optocoupler_customer_report_evidence_is_append_only(self):
+        models = (
+            LaboratoryOptocouplerReportDelivery,
+            LaboratoryOptocouplerReportArtifact,
+            LaboratoryOptocouplerLegacySnapshotVerification,
+            LaboratoryOptocouplerLegacyDeliveryArtifact,
+            LaboratoryOptocouplerReportNotice,
+            LaboratoryOptocouplerReportNoticeFollowUpEvent,
+            LaboratoryOptocouplerReportDisputeQualityLink,
+        )
+        for model in models:
+            with self.subTest(model=model.__name__):
+                item = model()
+                with self.assertRaisesRegex(ValueError, "immutable"):
+                    _block_opto_history_mutation(None, None, item)
+                with self.assertRaisesRegex(ValueError, "cannot be deleted"):
+                    _block_opto_history_delete(None, None, item)
+
     def test_laboratory_data_correction_requires_one_independent_review_transition(self):
         from datetime import datetime, timezone
 
