@@ -323,6 +323,32 @@ class LaboratoryOptocouplerReportNotice(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class LaboratoryOptocouplerReportNoticeFollowUpEvent(Base):
+    """Append-only customer acknowledgement/dispute and response-deadline evidence."""
+    __tablename__ = "laboratory_optocoupler_report_notice_follow_up_events"
+    __table_args__ = (
+        Index("ix_lab_opto_notice_followup_notice", "notice_id", "id"),
+        CheckConstraint(
+            "(event_type = 'opened' AND response_due_at IS NOT NULL AND evidence_reference IS NULL) "
+            "OR (event_type IN ('acknowledged', 'disputed') AND response_due_at IS NULL "
+            "AND evidence_reference IS NOT NULL)",
+            name="ck_lab_opto_notice_followup_event_payload",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    notice_id: Mapped[int] = mapped_column(
+        ForeignKey("laboratory_optocoupler_report_notices.id", ondelete="RESTRICT"),
+        nullable=False, index=True,
+    )
+    event_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    response_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    evidence_reference: Mapped[str | None] = mapped_column(String(1000))
+    notes: Mapped[str] = mapped_column(Text, nullable=False)
+    recorded_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
 class LaboratoryOptocouplerImportTemplate(Base):
     """Versioned, audited column mapping for a named test-system export format."""
     __tablename__ = "laboratory_optocoupler_import_templates"
@@ -658,6 +684,7 @@ for _immutable_opto_model in (
     ICOptocouplerRetest,
     LaboratoryOptocouplerReportDelivery,
     LaboratoryOptocouplerReportNotice,
+    LaboratoryOptocouplerReportNoticeFollowUpEvent,
     LaboratoryOptocouplerRetest,
 ):
     event.listen(_immutable_opto_model, "before_update", _block_opto_history_mutation)
