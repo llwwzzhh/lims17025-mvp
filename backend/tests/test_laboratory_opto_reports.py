@@ -1251,3 +1251,37 @@ def test_revised_method_report_requires_exact_approved_validation_evidence():
             product_family="Optocoupler", test_stage="reliability",
         )
     assert missing.exception.status_code == 409
+
+
+    def test_retest_snapshot_freezes_original_failed_observation_and_retest_edge(self):
+        from app.api.laboratory_opto_reports import _build_report_retest_snapshot
+
+        original = SimpleNamespace(
+            id=10, sample_id=4, product_id=8, unit_identifier="U001",
+            parameter_code="CTR", specification_revision="R2", verdict="fail",
+            measured_at=datetime.fromisoformat("2026-12-01T10:00:00+08:00"),
+            method_document_id=15, method_version="V1", equipment_id=22,
+            measured_value=35.0, unit="%", lower_limit=50.0, upper_limit=600.0,
+        )
+        retest = SimpleNamespace(
+            id=11, sample_id=4, product_id=8, unit_identifier="U001",
+            parameter_code="CTR", specification_revision="R2", verdict="pass",
+            measured_at=datetime.fromisoformat("2026-12-01T11:00:00+08:00"),
+        )
+        link = SimpleNamespace(
+            original_test_record_id=10, retest_test_record_id=11,
+            reason="复测原因及实验室批准依据", initiated_by=7,
+            created_at=datetime.fromisoformat("2026-12-01T10:30:00+08:00"),
+        )
+        snapshot = _build_report_retest_snapshot(
+            retest_record=retest, original_record=original, retest_link=link,
+        )
+        self.assertEqual(snapshot["original_test_record_id"], 10)
+        self.assertEqual(snapshot["original_verdict"], "fail")
+        self.assertEqual(snapshot["original_method_version"], "V1")
+        self.assertEqual(snapshot["original_measured_value"], 35.0)
+        self.assertEqual(snapshot["retest_test_record_id"], 11)
+        self.assertEqual(snapshot["measured_at"], "2026-12-01T11:00:00+08:00")
+        self.assertIsNone(_build_report_retest_snapshot(
+            retest_record=retest, original_record=None, retest_link=None,
+        ))
