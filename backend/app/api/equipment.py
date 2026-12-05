@@ -18,6 +18,22 @@ from app.models.laboratory_reliability import LaboratoryReliabilityStudy, Labora
 
 router = APIRouter(prefix="/api/equipment", tags=["equipment lifecycle"])
 
+def _locked_equipment_retest_sample_query(sample_id: int):
+    """Serialize retest-result attachment with report preparation for the same sample."""
+    return select(Sample).where(Sample.id == sample_id).with_for_update()
+
+
+async def _lock_calibration_retest_sample(db: AsyncSession, original_record_id: int):
+    """Resolve the original result, then lock its sample before assessment/batch/result rows."""
+    original_candidate = await db.get(LaboratoryOptocouplerTestRecord, original_record_id)
+    if original_candidate is None:
+        raise HTTPException(409, "The original failed test record for this retest work item is missing")
+    sample = await db.scalar(_locked_equipment_retest_sample_query(original_candidate.sample_id))
+    if sample is None:
+        raise HTTPException(409, "The customer sample for this retest work item no longer exists")
+    return original_candidate, sample
+
+
 def _equipment_due_query(cutoff: datetime):
     """Find equipment with calibration or preventive maintenance due by the cutoff."""
     return (
@@ -1797,11 +1813,17 @@ async def attach_calibration_retest_result(
     candidate = await db.get(EquipmentCalibrationRetestWorkItem, work_item_id)
     if candidate is None:
         raise HTTPException(404, "Retest work item not found")
+    original_candidate, locked_sample = await _lock_calibration_retest_sample(
+        db, candidate.original_test_record_id
+    )
     assessment = await db.get(EquipmentCalibrationImpactAssessment, candidate.assessment_id, with_for_update=True)
     if assessment is None or assessment.status != "reviewed":
         raise HTTPException(409, "Retest work requires a reviewed calibration impact assessment")
     work = await db.scalar(_locked_calibration_retest_work_item_query(work_item_id))
-    if work is None or work.assessment_id != assessment.id:
+    if (
+        work is None or work.assessment_id != assessment.id
+        or work.original_test_record_id != original_candidate.id
+    ):
         raise HTTPException(409, "Retest work relationship changed while attaching result")
     if work.status != "assigned" or work.retest_test_record_id is not None:
         raise HTTPException(409, "Only an assigned retest work item without a result can accept a result")
@@ -1811,6 +1833,8 @@ async def attach_calibration_retest_result(
     if batch is None or batch.status != "committed" or batch.imported_by != actor.id:
         raise HTTPException(409, "A committed source-file import created by the assigned tester is required")
     original = await db.get(LaboratoryOptocouplerTestRecord, work.original_test_record_id, with_for_update=True)
+    if original is None or original.sample_id != locked_sample.id:
+        raise HTTPException(409, "The original failed result no longer belongs to the locked customer sample")
     if batch.retest_of_record_id != original.id:
         raise HTTPException(409, "The committed import batch does not reference this original failed result")
     link = await db.scalar(
