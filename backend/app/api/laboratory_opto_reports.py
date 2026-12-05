@@ -1485,6 +1485,35 @@ def check_supersession_notice(*, original_status: str, replacement_status: str,
 
 
 @router.get("/method-change-impacts/{assessment_id}/customer-follow-up")
+def _method_change_report_follow_up(*, assessment_status: str, disposition: str | None,
+                                      report_status: str, delivery_count: int,
+                                      missing_notice_count: int) -> str:
+    """Translate a reviewed method disposition into explicit report/customer actions."""
+    if assessment_status != "approved" or disposition is None:
+        return "hold_customer_delivery_pending_method_impact_resolution"
+    if disposition == "no_impact":
+        return "none_required_by_method_impact"
+    if disposition == "withdraw_method":
+        if delivery_count and missing_notice_count:
+            return "customer_recall_notice_required"
+        if delivery_count:
+            return "customer_recall_notice_recorded_verify_closure"
+        return "withdraw_or_cancel_unissued_report"
+    if disposition == "retest_required":
+        if delivery_count and missing_notice_count:
+            return "retest_and_customer_recall_notice_required"
+        if delivery_count:
+            return "retest_required_customer_notice_recorded_verify_closure"
+        return "retest_required_hold_report"
+    if disposition == "revalidation_required":
+        if delivery_count and missing_notice_count:
+            return "method_revalidation_and_customer_notice_review_required"
+        if delivery_count:
+            return "method_revalidation_customer_notice_recorded_verify_closure"
+        return "method_revalidation_required_hold_report"
+    return "manual_quality_review_required"
+
+
 async def list_method_change_customer_follow_up(
     assessment_id: int,
     _: Annotated[User, Depends(require_permission("reports.read"))],
@@ -1522,25 +1551,34 @@ async def list_method_change_customer_follow_up(
                     LaboratoryOptocouplerReportNotice.notice_type.in_(["recalled", "superseded"]),
                 ).order_by(LaboratoryOptocouplerReportNotice.id)
             )).all())
-        notice_by_delivery = {row.original_delivery_id: row for row in notices}
+        notices_by_delivery: dict[int, list[Any]] = {}
+        for notice in notices:
+            notices_by_delivery.setdefault(notice.original_delivery_id, []).append(notice)
         delivery_rows = [{
             "delivery_id": delivery.id,
             "channel": delivery.channel,
             "recipient_name": delivery.recipient_name,
             "recipient_email": delivery.recipient_email,
             "delivered_at": delivery.delivered_at,
-            "notice_type": notice_by_delivery[delivery.id].notice_type if delivery.id in notice_by_delivery else None,
-            "notice_id": notice_by_delivery[delivery.id].id if delivery.id in notice_by_delivery else None,
+            "notices": [{
+                "notice_id": notice.id,
+                "notice_type": notice.notice_type,
+                "notified_at": notice.notified_at,
+                "evidence_reference": notice.evidence_reference,
+            } for notice in notices_by_delivery.get(delivery.id, [])],
         } for delivery in deliveries]
         disposition = assessment.proposed_disposition if assessment.status == "approved" else None
-        if disposition == "no_impact":
-            follow_up = "none_required_by_method_impact"
-        elif deliveries and any(row["notice_id"] is None for row in delivery_rows):
-            follow_up = "customer_recall_or_supersession_notice_review_required"
-        elif not deliveries:
-            follow_up = "hold_customer_delivery_pending_method_impact_resolution"
-        else:
-            follow_up = "customer_notice_evidence_recorded_review_required"
+        missing_notice_count = sum(
+            1 for row in delivery_rows
+            if not any(notice["notice_type"] in {"recalled", "superseded"} for notice in row["notices"])
+        )
+        follow_up = _method_change_report_follow_up(
+            assessment_status=assessment.status,
+            disposition=disposition,
+            report_status=report.status,
+            delivery_count=len(deliveries),
+            missing_notice_count=missing_notice_count,
+        )
         affected.append({
             "report_id": report.id,
             "report_code": report.report_code,
