@@ -5,7 +5,7 @@ from sqlalchemy.dialects import postgresql
 
 from app.api.laboratory_opto_reports import (
     ReportDeliveryCreate, ReportSupersessionNoticeCreate, ReportNoticeFollowUpEventCreate,
-    check_notice_contact, check_notice_recipient, check_report_business_identity, check_replacement_delivery, check_supersession_notice, check_supersession_report_series, check_revision, check_notice_follow_up_transition, _notice_follow_up_state, _customer_dispute_quality_resolution_status, _dispute_traceability_resolution_status, check_dispute_quality_link, _require_latest_approved_report, _locked_report_series_query, _report_lineage_integrity, _delivery_lineage_integrity, _complaint_quality_link_integrity,
+    check_notice_contact, check_notice_recipient, check_report_business_identity, check_replacement_delivery, check_supersession_notice, check_supersession_report_series, check_revision, check_notice_follow_up_transition, _notice_follow_up_state, _customer_dispute_quality_resolution_status, _dispute_traceability_resolution_status, check_dispute_quality_link, _require_latest_approved_report, _locked_report_series_query, _report_lineage_integrity, _delivery_lineage_integrity, _complaint_quality_link_integrity, _complaint_event_history_integrity,
 )
 
 
@@ -492,6 +492,57 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
             event_type=None, link=link, complaint=complaint, nonconformity=nc,
             capa=capa, complaint_nonconformity_pairs={(10, 31)}
         ), "quality_link_not_attached_to_dispute")
+
+
+
+    def test_complaint_event_history_detects_broken_chain_and_current_status(self):
+        from types import SimpleNamespace
+        complaint = SimpleNamespace(
+            id=12, status="closed", closed_at=object(), closed_by=8,
+        )
+        events = [
+            SimpleNamespace(id=1, complaint_id=12, action="received",
+                            from_status="", to_status="received", occurred_at=1),
+            SimpleNamespace(id=2, complaint_id=12, action="assigned",
+                            from_status="received", to_status="investigating", occurred_at=2),
+            SimpleNamespace(id=3, complaint_id=12, action="closed",
+                            from_status="response_sent", to_status="closed", occurred_at=3),
+        ]
+        warnings = _complaint_event_history_integrity(
+            complaints=[complaint], events=events,
+        )
+        codes = {item["code"] for item in warnings}
+        self.assertIn("complaint_event_status_chain_broken", codes)
+
+    def test_complaint_event_history_detects_missing_history_and_stale_closure(self):
+        from types import SimpleNamespace
+        missing = SimpleNamespace(id=13, status="received", closed_at=None, closed_by=None)
+        stale = SimpleNamespace(id=14, status="investigating", closed_at=object(), closed_by=7)
+        warnings = _complaint_event_history_integrity(
+            complaints=[missing, stale], events=[],
+        )
+        codes = {item["code"] for item in warnings}
+        self.assertIn("complaint_event_history_missing", codes)
+        self.assertIn("complaint_open_with_stale_closure_metadata", codes)
+
+    def test_complaint_event_history_accepts_reopened_and_closed_lifecycle(self):
+        from types import SimpleNamespace
+        complaint = SimpleNamespace(
+            id=15, status="received", closed_at=None, closed_by=None,
+        )
+        events = [
+            SimpleNamespace(id=1, complaint_id=15, action="received",
+                            from_status="", to_status="received", occurred_at=1),
+            SimpleNamespace(id=2, complaint_id=15, action="assigned",
+                            from_status="received", to_status="investigating", occurred_at=2),
+            SimpleNamespace(id=3, complaint_id=15, action="closed",
+                            from_status="investigating", to_status="closed", occurred_at=3),
+            SimpleNamespace(id=4, complaint_id=15, action="reopened",
+                            from_status="closed", to_status="received", occurred_at=4),
+        ]
+        self.assertEqual(_complaint_event_history_integrity(
+            complaints=[complaint], events=events,
+        ), [])
 
 
 
