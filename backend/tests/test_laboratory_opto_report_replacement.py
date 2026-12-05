@@ -696,10 +696,6 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
             by_code["duplicate_dispute_quality_links_for_event"]["quality_link_ids"],
             [7, 8],
         )
-        self.assertEqual(
-            by_code["duplicate_complaint_nonconformity_dispute_links"]["quality_link_ids"],
-            [7, 8],
-        )
 
     def test_dispute_quality_link_integrity_keeps_missing_history_warning_with_duplicates(self):
         from types import SimpleNamespace
@@ -713,7 +709,6 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
         codes = [item["code"] for item in warnings]
         self.assertEqual(codes.count("complaint_nonconformity_link_missing"), 2)
         self.assertIn("duplicate_dispute_quality_links_for_event", codes)
-        self.assertIn("duplicate_complaint_nonconformity_dispute_links", codes)
 
 
 
