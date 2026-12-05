@@ -1120,3 +1120,43 @@ def test_report_code_and_version_are_protected_by_database_unique_constraint():
                         assessment_status=status, disposition=disposition,
                     )
                 self.assertEqual(error.exception.status_code, 409)
+
+
+    def test_report_method_impact_is_rechecked_before_approval_and_delivery(self):
+        import asyncio
+        from types import SimpleNamespace
+        from app.api.laboratory_opto_reports import _validate_report_current_method_impacts
+
+        class FakeDB:
+            def __init__(self, method, assessment):
+                self.method = method
+                self.assessment = assessment
+
+            async def get(self, model, key):
+                return self.method if key == self.method.id else None
+
+            async def scalar(self, query):
+                return self.assessment
+
+        content = {"observations": [{
+            "method_document_id": 7, "method_version": "A",
+        }]}
+        current = SimpleNamespace(id=7, current_version="A", status="active")
+        asyncio.run(_validate_report_current_method_impacts(FakeDB(current, None), content))
+        superseded = SimpleNamespace(id=7, current_version="B", status="active")
+        no_impact = SimpleNamespace(status="approved", proposed_disposition="no_impact")
+        asyncio.run(_validate_report_current_method_impacts(FakeDB(superseded, no_impact), content))
+        invalid_assessments = (
+            None,
+            SimpleNamespace(status="pending", proposed_disposition=None),
+            SimpleNamespace(status="approved", proposed_disposition="retest_required"),
+            SimpleNamespace(status="approved", proposed_disposition="revalidation_required"),
+            SimpleNamespace(status="approved", proposed_disposition="withdraw_method"),
+        )
+        for assessment in invalid_assessments:
+            with self.subTest(assessment=assessment):
+                with self.assertRaises(HTTPException) as error:
+                    asyncio.run(_validate_report_current_method_impacts(
+                        FakeDB(superseded, assessment), content,
+                    ))
+                self.assertEqual(error.exception.status_code, 409)
