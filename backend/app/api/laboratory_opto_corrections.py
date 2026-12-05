@@ -164,13 +164,12 @@ async def request_result_correction(
     actor: Annotated[User, Depends(require_permission("reports.create"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    # Lock all business anchors so concurrent requests cannot create a correction
-    # against a report/complaint/measurement that changes during validation.
-    report = await db.scalar(select(LaboratoryOptocouplerReport).where(
-        LaboratoryOptocouplerReport.id == payload.report_id
-    ).with_for_update())
+    # Match complaint closure and correction review: complaint before report.
     complaint = await db.scalar(select(LaboratoryComplaint).where(
         LaboratoryComplaint.id == payload.complaint_id
+    ).with_for_update())
+    report = await db.scalar(select(LaboratoryOptocouplerReport).where(
+        LaboratoryOptocouplerReport.id == payload.report_id
     ).with_for_update())
     record = await db.scalar(select(LaboratoryOptocouplerTestRecord).where(
         LaboratoryOptocouplerTestRecord.id == payload.test_record_id
