@@ -1449,6 +1449,49 @@ def test_report_notice_integrity_validates_report_and_delivery_edges():
     ) == []
 
 
+def test_report_notice_integrity_detects_unnotified_recalled_delivery():
+    from app.api.laboratory_opto_reports import _report_notice_integrity
+
+    reports = [SimpleNamespace(id=1, status="recalled")]
+    deliveries = [
+        SimpleNamespace(id=10, report_id=1),
+        SimpleNamespace(id=11, report_id=1),
+    ]
+    notices = [
+        SimpleNamespace(
+            id=100, notice_type="recalled", original_report_id=1,
+            original_delivery_id=10, replacement_report_id=None,
+            replacement_delivery_id=None,
+        ),
+    ]
+    warnings = _report_notice_integrity(
+        notices=notices, reports=reports, deliveries=deliveries,
+    )
+    missing = [item for item in warnings if item["code"] == "missing_customer_report_notice"]
+    assert missing == [{
+        "code": "missing_customer_report_notice",
+        "report_id": 1,
+        "delivery_id": 11,
+        "notice_type": "recalled",
+    }]
+
+
+def test_report_notice_integrity_detects_unnotified_superseded_delivery():
+    from app.api.laboratory_opto_reports import _report_notice_integrity
+
+    reports = [SimpleNamespace(id=1, status="superseded")]
+    deliveries = [SimpleNamespace(id=10, report_id=1)]
+    warnings = _report_notice_integrity(
+        notices=[], reports=reports, deliveries=deliveries,
+    )
+    assert any(
+        item["code"] == "missing_customer_report_notice"
+        and item["delivery_id"] == 10
+        and item["notice_type"] == "superseded"
+        for item in warnings
+    )
+
+
 def test_report_notice_integrity_detects_missing_and_mismatched_references():
     from app.api.laboratory_opto_reports import _report_notice_integrity
 
