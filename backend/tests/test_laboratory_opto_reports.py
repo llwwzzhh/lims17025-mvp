@@ -1091,3 +1091,32 @@ def test_report_code_and_version_are_protected_by_database_unique_constraint():
         if getattr(constraint, "unique", False) or constraint.__class__.__name__ == "UniqueConstraint"
     }
     assert ("report_code", "version") in unique_constraints
+
+
+    def test_report_requires_approved_no_impact_for_superseded_method_revision(self):
+        from app.api.laboratory_opto_reports import _validate_report_method_change
+
+        _validate_report_method_change(
+            record_method_version="B", current_method_version="B",
+            assessment_status=None, disposition=None,
+        )
+        _validate_report_method_change(
+            record_method_version="A", current_method_version="B",
+            assessment_status="approved", disposition="no_impact",
+        )
+        invalid_cases = (
+            (None, None),
+            ("pending", None),
+            ("approved", "revalidation_required"),
+            ("approved", "retest_required"),
+            ("approved", "withdraw_method"),
+            ("rejected", "no_impact"),
+        )
+        for status, disposition in invalid_cases:
+            with self.subTest(status=status, disposition=disposition):
+                with self.assertRaises(HTTPException) as error:
+                    _validate_report_method_change(
+                        record_method_version="A", current_method_version="B",
+                        assessment_status=status, disposition=disposition,
+                    )
+                self.assertEqual(error.exception.status_code, 409)
