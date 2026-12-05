@@ -5,7 +5,7 @@ from sqlalchemy.dialects import postgresql
 
 from app.models.optocoupler import LaboratoryOptocouplerReportDisputeQualityLink
 from app.api.laboratory_opto_reports import (
-    ReportDeliveryCreate, ReportSupersessionNoticeCreate, ReportNoticeFollowUpEventCreate,
+    ReportDeliveryCreate, ReportRecallNoticeCreate, ReportSupersessionNoticeCreate, ReportNoticeFollowUpEventCreate,
     check_notice_contact, check_notice_recipient, check_report_business_identity, check_replacement_delivery, check_supersession_notice, check_supersession_report_series, check_revision, check_notice_follow_up_transition, _notice_follow_up_state, _customer_dispute_quality_resolution_status, _dispute_traceability_resolution_status, check_dispute_quality_link, _require_latest_approved_report, _locked_report_series_query, _report_lineage_integrity, _delivery_lineage_integrity, _complaint_quality_link_integrity, _complaint_event_history_integrity, _complaint_event_audit_integrity, _notice_follow_up_history_integrity, _report_notice_integrity, _aggregate_dispute_resolution_status,
 )
 
@@ -519,6 +519,23 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
             ReportSupersessionNoticeCreate(**base, notice_type="recalled")
         with self.assertRaises(ValidationError):
             ReportSupersessionNoticeCreate(**base, notice_type="deleted")
+
+    def test_recall_and_supersession_notice_evidence_rejects_whitespace_padding(self):
+        with self.assertRaises(ValidationError):
+            ReportRecallNoticeCreate(
+                original_delivery_id=20, channel="portal", evidence_reference="  a  ",
+            )
+        with self.assertRaises(ValidationError):
+            ReportSupersessionNoticeCreate(
+                replacement_report_id=11, original_delivery_id=20,
+                channel="portal", evidence_reference="  a  ",
+            )
+        self.assertEqual(
+            ReportRecallNoticeCreate(
+                original_delivery_id=20, channel="portal", evidence_reference=" REC-001 ",
+            ).evidence_reference,
+            "REC-001",
+        )
 
     def test_delivery_and_notice_payloads_require_traceable_fields(self):
         delivery = ReportDeliveryCreate(
