@@ -2,6 +2,7 @@ import unittest
 from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.dialects import postgresql
 
 from app.api.laboratory_complaints import (
     ComplaintCreate, ComplaintInvestigation, ComplaintResponseReview,
@@ -11,6 +12,8 @@ from app.api.laboratory_complaints import (
     _complaint_nonconformity_link_event_notes, _is_duplicate_complaint_nonconformity_link_error,
     _check_linked_nonconformity_effectiveness, _check_customer_dispute_quality_closure,
     _disputed_report_series_events_statement,
+    _locked_complaint_nonconformities_query, _locked_dispute_quality_links_query,
+    _locked_dispute_nonconformities_query, _locked_dispute_capa_actions_query,
 )
 
 
@@ -345,6 +348,25 @@ class IndependentLaboratoryComplaintTests(unittest.TestCase):
             nonconformities_by_id={}, capas_by_id={},
         )
 
+
+    def test_complaint_closure_locks_shared_quality_records_in_stable_id_order(self):
+        statements = [
+            _locked_complaint_nonconformities_query(12),
+            _locked_dispute_quality_links_query([91, 92]),
+            _locked_dispute_nonconformities_query({31, 32}),
+            _locked_dispute_capa_actions_query({41, 42}),
+        ]
+        expected_order_columns = [
+            "order by nonconformities.id",
+            "order by laboratory_optocoupler_report_dispute_quality_links.id",
+            "order by nonconformities.id",
+            "order by capa_actions.id",
+        ]
+        for statement, expected in zip(statements, expected_order_columns):
+            with self.subTest(expected=expected):
+                sql = str(statement.compile(dialect=postgresql.dialect())).lower()
+                self.assertIn(expected, sql)
+                self.assertIn("for update", sql)
 
     def test_dispute_closure_query_covers_every_report_version_in_series(self):
         statement = _disputed_report_series_events_statement(report_code="OPTO-2026-001")
