@@ -292,7 +292,9 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
         )
         check_dispute_quality_link(**args)
         invalid_cases = [
-            {"event_type": "acknowledged"},\n            {"complaint_status": "closed"},\n            {"nonconformity_status": "closed"},
+            {"event_type": "acknowledged"},
+            {"complaint_status": "closed"},
+            {"nonconformity_status": "closed"},
             {"complaint_report_id": 11},
             {"complaint_customer_id": 8},
             {"complaint_sample_id": 23},
