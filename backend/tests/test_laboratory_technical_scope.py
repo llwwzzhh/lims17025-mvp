@@ -81,6 +81,8 @@ def test_scope_coverage_query_requires_current_active_approved_method():
     assert "CURRENT_VERSION" in sql
     assert "DOCUMENT_VERSIONS.STATUS = 'APPROVED'" in sql
     assert "DOCUMENT_VERSIONS.VERSION = LABORATORY_TECHNICAL_SCOPES.METHOD_VERSION" in sql
+    assert "SELECT DISTINCT" in sql
+    assert " LIMIT " not in sql
 
 
 def test_scope_method_version_query_locks_exact_document_revision():
