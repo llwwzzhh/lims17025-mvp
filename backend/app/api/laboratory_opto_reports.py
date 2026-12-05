@@ -1389,6 +1389,28 @@ def _report_notice_integrity(*, notices: list[Any], reports: list[Any], deliveri
                 "notice_id": notice.id,
                 "related_record_id": notice.original_delivery_id,
             })
+        if original_delivery is not None:
+            if (
+                (notice.recipient_name or "").strip().casefold()
+                != (original_delivery.recipient_name or "").strip().casefold()
+                or (notice.recipient_email or "").strip().casefold()
+                != (original_delivery.recipient_email or "").strip().casefold()
+            ):
+                warnings.append({
+                    "code": "notice_original_delivery_recipient_mismatch",
+                    "notice_id": notice.id,
+                    "related_record_id": notice.original_delivery_id,
+                })
+            if (
+                notice.notified_at is not None
+                and original_delivery.delivered_at is not None
+                and notice.notified_at < original_delivery.delivered_at
+            ):
+                warnings.append({
+                    "code": "notice_precedes_original_delivery",
+                    "notice_id": notice.id,
+                    "related_record_id": notice.original_delivery_id,
+                })
 
         if notice.notice_type == "recalled":
             if notice.replacement_report_id is not None or notice.replacement_delivery_id is not None:
@@ -1426,6 +1448,16 @@ def _report_notice_integrity(*, notices: list[Any], reports: list[Any], deliveri
         elif replacement_delivery.report_id != notice.replacement_report_id:
             warnings.append({
                 "code": "notice_replacement_delivery_report_mismatch",
+                "notice_id": notice.id,
+                "related_record_id": notice.replacement_delivery_id,
+            })
+        if replacement_delivery is not None and (
+            notice.notified_at is not None
+            and replacement_delivery.delivered_at is not None
+            and notice.notified_at < replacement_delivery.delivered_at
+        ):
+            warnings.append({
+                "code": "notice_precedes_replacement_delivery",
                 "notice_id": notice.id,
                 "related_record_id": notice.replacement_delivery_id,
             })
