@@ -1,7 +1,7 @@
 import unittest
 from sqlalchemy.dialects import postgresql
 from fastapi import HTTPException
-from app.api.laboratory_scope import TechnicalScopeCreate, _validate_scope_approval, _locked_scope_method_version_query
+from app.api.laboratory_scope import TechnicalScopeCreate, _validate_scope_approval, _validate_scope_revision_sequence, _locked_scope_method_version_query
 
 
 def valid_payload(**overrides):
@@ -50,6 +50,16 @@ class TechnicalScopeTests(unittest.TestCase):
         self.assertFalse(_technical_scope_covers_observation(**{**args, "test_stage": "reliability"}))
         self.assertFalse(_technical_scope_covers_observation(**{**args, "unit": "mA"}))
         self.assertFalse(_technical_scope_covers_observation(**{**args, "scope": SimpleNamespace(**{**scope.__dict__, "status": "superseded"})}))
+
+    def test_scope_approval_cannot_roll_back_to_an_older_revision(self):
+        _validate_scope_revision_sequence(revision=4, previously_approved_revisions=[2, 3])
+        with self.assertRaises(HTTPException) as same_revision:
+            _validate_scope_revision_sequence(revision=3, previously_approved_revisions=[2, 3])
+        self.assertEqual(same_revision.exception.status_code, 409)
+        with self.assertRaises(HTTPException) as older_revision:
+            _validate_scope_revision_sequence(revision=2, previously_approved_revisions=[3, 5])
+        self.assertEqual(older_revision.exception.status_code, 409)
+        _validate_scope_revision_sequence(revision=1, previously_approved_revisions=[])
 
     def test_scope_author_cannot_approve_own_scope(self):
         with self.assertRaises(HTTPException) as caught:
