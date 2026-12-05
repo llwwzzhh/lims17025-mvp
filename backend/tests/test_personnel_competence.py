@@ -89,6 +89,41 @@ def test_current_authorization_query_locks_and_orders_effective_records_determin
     assert "order by personnel_authorizations.valid_from desc, personnel_authorizations.id desc" in compiled
 
 
+def test_personnel_authorization_and_competence_inputs_reject_blank_scope_and_invalid_user_ids():
+    from app.schemas_personnel import AuthorizationCreate, CompetenceAssessmentCreate
+
+    now = datetime.now(timezone.utc)
+    base = {
+        "user_id": 12, "test_type": " final ", "method_code": " OPTO-FINAL-01 ",
+        "scope_description": " 光耦最终测试受控项目 ", "valid_from": now,
+        "evidence_reference": "  AUTH-001.pdf  ",
+    }
+    normalized = AuthorizationCreate(**base)
+    assert normalized.test_type == "final"
+    assert normalized.method_code == "OPTO-FINAL-01"
+    assert normalized.scope_description == "光耦最终测试受控项目"
+    assert normalized.evidence_reference == "AUTH-001.pdf"
+    for field, value in (("user_id", 0), ("test_type", "  "), ("method_code", "  "), ("scope_description", "  ")):
+        with unittest.TestCase().assertRaises(ValidationError):
+            AuthorizationCreate(**{**base, field: value})
+
+    assessment = {
+        "user_id": 12, "test_type": " final ", "method_code": " OPTO-FINAL-01 ",
+        "assessment_type": "witness", "outcome": "competent",
+        "assessment_notes": " 已完成现场见证并核对原始检测记录。 ",
+        "evidence_reference": " WITNESS-001.pdf ", "assessed_at": now,
+    }
+    normalized_assessment = CompetenceAssessmentCreate(**assessment)
+    assert normalized_assessment.test_type == "final"
+    assert normalized_assessment.evidence_reference == "WITNESS-001.pdf"
+    assert normalized_assessment.assessment_notes.startswith("已完成")
+    with unittest.TestCase().assertRaises(ValidationError):
+        CompetenceAssessmentCreate(**{**assessment, "user_id": -1})
+    for field in ("test_type", "method_code", "assessment_notes", "evidence_reference"):
+        with unittest.TestCase().assertRaises(ValidationError):
+            CompetenceAssessmentCreate(**{**assessment, field: "   "})
+
+
 def test_authorization_period_rejects_zero_or_negative_duration():
     from app.schemas_personnel import AuthorizationCreate
 
