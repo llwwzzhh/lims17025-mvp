@@ -2,7 +2,7 @@ import unittest
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
-from app.api.laboratory_opto_summary import build_optocoupler_trends, build_sample_test_summary
+from app.api.laboratory_opto_summary import build_optocoupler_batch_comparison, build_optocoupler_trends, build_sample_test_summary
 
 
 class CustomerSampleOptocouplerSummaryTests(unittest.TestCase):
@@ -86,6 +86,50 @@ class CustomerSampleOptocouplerSummaryTests(unittest.TestCase):
         cohort = result["cohorts"][0]
         self.assertIsNone(cohort["standard_deviation"])
         self.assertEqual(cohort["standard_deviation_status"], "insufficient_sample")
+
+
+    def test_batch_comparison_separates_incompatible_cohorts_and_unassigned_lots(self):
+        def row(record_id, sample_id, lot, value, unit="%", spec="R1", method="M1"):
+            record = SimpleNamespace(
+                id=record_id, parameter_code="CTR", unit=unit,
+                specification_revision=spec, method_version=method,
+                measured_value=value, verdict="pass" if value >= 100 else "fail",
+                unit_identifier=f"U{record_id:03d}",
+            )
+            sample = SimpleNamespace(
+                id=sample_id, lot_number=lot, sample_code=f"S{sample_id:03d}",
+            )
+            return record, sample
+
+        result = build_optocoupler_batch_comparison([
+            row(1, 10, "LOT-A", 120.0),
+            row(2, 11, "LOT-A", 140.0),
+            row(3, 12, "LOT-B", 90.0),
+            row(4, 13, "LOT-B", 110.0, spec="R2"),
+            row(5, 14, None, 130.0),
+        ])
+        self.assertEqual(result["record_count"], 5)
+        self.assertEqual(result["cohort_count"], 2)
+        compatible = next(item for item in result["cohorts"]
+                          if item["specification_revision"] == "R1")
+        self.assertEqual(compatible["comparison_status"], "comparable")
+        self.assertEqual(compatible["lot_count"], 3)
+        lot_a = next(item for item in compatible["lots"] if item["lot_number"] == "LOT-A")
+        self.assertEqual(lot_a["record_count"], 2)
+        self.assertEqual(lot_a["mean"], 130.0)
+        self.assertEqual(lot_a["pass_count"], 2)
+        self.assertTrue(any(item["lot_number"] is None for item in compatible["lots"]))
+
+    def test_batch_comparison_marks_single_lot_without_claiming_comparison(self):
+        record = SimpleNamespace(
+            id=1, parameter_code="VF", unit="V", specification_revision="R1",
+            method_version="M1", measured_value=1.2, verdict="pass",
+            unit_identifier="U001",
+        )
+        sample = SimpleNamespace(id=1, lot_number="LOT-1", sample_code="S001")
+        result = build_optocoupler_batch_comparison([(record, sample)])
+        self.assertEqual(result["cohorts"][0]["comparison_status"], "single_lot")
+        self.assertEqual(result["cohorts"][0]["lot_count"], 1)
 
 
 if __name__ == "__main__":
