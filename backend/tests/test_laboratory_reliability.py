@@ -40,6 +40,7 @@ from app.api.laboratory_reliability import (
     _locked_reliability_specification_query,
     _locked_reliability_method_query,
     _locked_reliability_equipment_query,
+    _lock_reliability_correction_source,
     _validate_no_pending_sample_custody_transfer,
     _validate_no_open_ordinary_test_tasks,
     _ensure_no_open_sample_disposition,
@@ -47,6 +48,55 @@ from app.api.laboratory_reliability import (
     _validate_reliability_import_preview_integrity,
     _normalize_and_validate_reliability_import_rows,
 )
+
+
+class ReliabilityCorrectionLockOrderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_correction_source_locks_study_before_observation(self):
+        study = SimpleNamespace(id=17)
+        observation = SimpleNamespace(id=29, study_id=17)
+        correction = SimpleNamespace(observation_id=29)
+
+        class FakeDB:
+            def __init__(self):
+                self.lock_order = []
+
+            async def get(self, model, record_id):
+                self.assertion = (model.__name__, record_id)
+                return observation
+
+            async def scalar(self, statement):
+                sql = str(statement).lower()
+                if "laboratory_reliability_studies" in sql:
+                    self.lock_order.append("study")
+                    return study
+                if "laboratory_reliability_observations" in sql:
+                    self.lock_order.append("observation")
+                    return observation
+                raise AssertionError(sql)
+
+        db = FakeDB()
+        locked_study, locked_observation = await _lock_reliability_correction_source(db, correction)
+        self.assertIs(locked_study, study)
+        self.assertIs(locked_observation, observation)
+        self.assertEqual(db.lock_order, ["study", "observation"])
+
+    async def test_correction_source_rejects_observation_reparented_while_waiting(self):
+        study = SimpleNamespace(id=17)
+        observation = SimpleNamespace(id=29, study_id=18)
+        correction = SimpleNamespace(observation_id=29)
+
+        class FakeDB:
+            async def get(self, model, record_id):
+                return SimpleNamespace(id=29, study_id=17)
+
+            async def scalar(self, statement):
+                if "laboratory_reliability_studies" in str(statement).lower():
+                    return study
+                return observation
+
+        with self.assertRaises(HTTPException) as context:
+            await _lock_reliability_correction_source(FakeDB(), correction)
+        self.assertEqual(context.exception.status_code, 409)
 
 
 class LaboratoryReliabilityPlanTests(unittest.TestCase):
