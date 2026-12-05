@@ -3680,6 +3680,25 @@ def _notice_follow_up_state(events: list[Any], now: datetime) -> tuple[str, Any 
     return "pending", opened, None
 
 
+@router.get("/notices/{notice_id}/follow-up-events")
+async def list_report_notice_follow_up_events(
+    notice_id: int,
+    _: Annotated[User, Depends(require_permission("reports.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    notice = await db.get(LaboratoryOptocouplerReportNotice, notice_id)
+    if notice is None:
+        raise HTTPException(404, "Customer report notice not found")
+    return list((await db.scalars(
+        select(LaboratoryOptocouplerReportNoticeFollowUpEvent)
+        .where(LaboratoryOptocouplerReportNoticeFollowUpEvent.notice_id == notice.id)
+        .order_by(
+            LaboratoryOptocouplerReportNoticeFollowUpEvent.recorded_at,
+            LaboratoryOptocouplerReportNoticeFollowUpEvent.id,
+        )
+    )).all())
+
+
 @router.post("/notices/{notice_id}/follow-up-events", status_code=201)
 async def record_report_notice_follow_up_event(
     notice_id: int,
