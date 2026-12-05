@@ -1343,7 +1343,7 @@ def test_report_notice_integrity_detects_missing_and_mismatched_references():
     )
     codes = {(item["notice_id"], item["code"]) for item in warnings}
     assert (100, "notice_original_delivery_report_mismatch") in codes
-    assert (100, "notice_replacement_report_outside_report_series") not in codes
+    assert (100, "notice_replacement_report_outside_report_series") in codes
     assert (100, "notice_replacement_delivery_report_mismatch") in codes
     assert (101, "notice_original_delivery_missing") in codes
     assert (101, "recall_notice_has_replacement_reference") in codes
