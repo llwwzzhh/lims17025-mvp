@@ -2524,6 +2524,22 @@ def _complaint_event_history_integrity(
                     "code": "complaint_closed_metadata_incomplete",
                     "complaint_id": complaint.id,
                 })
+            latest_close = next(
+                (item for item in reversed(history) if item.action == "closed"),
+                None,
+            )
+            if (
+                latest_close is not None
+                and complaint.closed_by is not None
+                and latest_close.actor_user_id != complaint.closed_by
+            ):
+                warnings.append({
+                    "code": "complaint_closed_actor_mismatch",
+                    "complaint_id": complaint.id,
+                    "event_id": latest_close.id,
+                    "event_actor_user_id": latest_close.actor_user_id,
+                    "closed_by": complaint.closed_by,
+                })
         elif complaint.closed_at is not None or complaint.closed_by is not None:
             warnings.append({
                 "code": "complaint_open_with_stale_closure_metadata",
