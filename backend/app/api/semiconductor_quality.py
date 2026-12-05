@@ -354,6 +354,21 @@ class FailureCaseUpdate(BaseModel):
         return cleaned
 
 
+def _apply_electrical_failure_hold(*, lot: ICLot, nonconformity: Nonconformity, actor_id: int, held_at: datetime) -> bool:
+    """Hold a lot when a recorded electrical measurement fails its approved specification."""
+    if lot.status == "hold":
+        return False
+    if lot.status not in {"received", "in_testing", "tested"}:
+        raise HTTPException(409, f"Lot status {lot.status} cannot enter electrical quality hold")
+    lot.hold_previous_status = lot.status
+    lot.hold_reason = f"电气检测 FAIL 自动隔离：{nonconformity.nc_code}"
+    lot.hold_nc_id = nonconformity.id
+    lot.held_by = actor_id
+    lot.held_at = held_at
+    lot.status = "hold"
+    return True
+
+
 def _apply_reliability_failure_hold(*, lot: ICLot, nonconformity: Nonconformity, actor_id: int, held_at: datetime) -> bool:
     """Atomically hold a lot after a failed reliability observation without overwriting prior hold evidence."""
     if lot.status == "hold":
@@ -762,6 +777,8 @@ async def add_electrical_measurement(payload: ElectricalMeasurementCreate, actor
     lot = await db.scalar(select(ICLot).where(ICLot.id == payload.lot_id).with_for_update()) if payload.lot_id else None
     if product is None or (payload.lot_id and (lot is None or lot.product_id != product.id)):
         raise HTTPException(422, "Product and lot do not match")
+    if lot is not None and lot.status in {"hold", "released", "scrapped"}:
+        raise HTTPException(409, "Electrical measurements cannot be recorded for a held, released or scrapped lot")
     if not payload.method_document_id or not payload.method_version:
         raise HTTPException(422, "An active controlled method and exact version are required")
     method = await _active_method(db, payload.method_document_id, payload.method_version)
@@ -797,6 +814,37 @@ async def add_electrical_measurement(payload: ElectricalMeasurementCreate, actor
     db.add(item)
     await db.flush()
     await write_audit(db, actor_user_id=actor.id, action="ic.electrical.record", entity_type="ic_electrical_measurement", entity_id=str(item.id), details={"parameter": item.parameter_code, "verdict": verdict, "specification_revision": item.specification_revision})
+    if verdict == "fail":
+        nc = Nonconformity(
+            nc_code=f"ELEC-NC-{item.id:08d}",
+            title=f"电气检测不合格：{product.product_code} / {item.unit_identifier} / {item.parameter_code}",
+            description=(
+                f"电气测量记录 #{item.id} 超出批准规格。参数={item.parameter_code}，"
+                f"测量值={item.measured_value} {item.unit}，下限={lower}，上限={upper}，"
+                f"规格版本={item.specification_revision}，测试条件={item.test_conditions}。"
+                "请执行风险评估、遏制和原因分析。"
+            ),
+            source="ic_electrical_measurement",
+            electrical_measurement_id=item.id,
+            created_by=actor.id,
+        )
+        db.add(nc)
+        await db.flush()
+        await write_audit(
+            db, actor_user_id=actor.id, action="ic.electrical.nonconformity.auto_create",
+            entity_type="nonconformity", entity_id=str(nc.id),
+            details={"nc_code": nc.nc_code, "measurement_id": item.id, "lot_id": lot.id if lot else None},
+        )
+        if lot is not None:
+            hold_created = _apply_electrical_failure_hold(
+                lot=lot, nonconformity=nc, actor_id=actor.id, held_at=datetime.now(timezone.utc),
+            )
+            if hold_created:
+                await write_audit(
+                    db, actor_user_id=actor.id, action="ic.lot.electrical_quality_hold",
+                    entity_type="ic_lot", entity_id=str(lot.id),
+                    details={"nonconformity_id": nc.id, "measurement_id": item.id, "previous_status": lot.hold_previous_status},
+                )
     await db.commit()
     await db.refresh(item)
     return item
