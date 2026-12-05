@@ -1130,6 +1130,7 @@ def test_report_code_and_version_are_protected_by_database_unique_constraint():
         if getattr(constraint, "unique", False) or constraint.__class__.__name__ == "UniqueConstraint"
     }
     assert ("report_code", "version") in unique_constraints
+    assert ("supersedes_report_id",) in unique_constraints
 
 
     def test_report_requires_approved_no_impact_for_superseded_method_revision(self):
