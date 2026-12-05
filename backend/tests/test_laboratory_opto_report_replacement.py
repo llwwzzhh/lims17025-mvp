@@ -9,6 +9,7 @@ from app.api.laboratory_opto_reports import (
 )
 
 
+class OptocouplerReportReplacementTests(unittest.TestCase):
     def test_complaint_event_audit_integrity_accepts_matching_audit_record(self):
         from types import SimpleNamespace
         complaint = SimpleNamespace(id=31)
@@ -47,8 +48,6 @@ from app.api.laboratory_opto_reports import (
         self.assertEqual(mismatch[0]["code"], "complaint_event_audit_record_mismatch")
         self.assertEqual(set(mismatch[0]["mismatched_fields"]), {"actor_user_id", "from_status"})
 
-
-class OptocouplerReportReplacementTests(unittest.TestCase):
     def test_revision_requires_approved_predecessor_and_reason(self):
         check_revision(status="approved", reason="Corrected source measurement")
         for status in ("draft", "technically_reviewed", "superseded", "recalled"):
