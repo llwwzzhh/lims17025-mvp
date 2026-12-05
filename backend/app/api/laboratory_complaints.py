@@ -44,6 +44,14 @@ class ComplaintCreate(BaseModel):
     def trim_text(cls, value):
         return _clean_required(value) if isinstance(value, str) else value
 
+    @field_validator("received_at")
+    @classmethod
+    def complaint_received_at_not_in_future(cls, value: datetime) -> datetime:
+        normalized = value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+        if normalized > datetime.now(timezone.utc):
+            raise ValueError("Complaint received time cannot be in the future")
+        return value
+
     @model_validator(mode="after")
     def one_report_reference(self):
         if self.report_id is not None and self.laboratory_report_id is not None:
