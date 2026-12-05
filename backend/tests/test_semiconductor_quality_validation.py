@@ -28,6 +28,7 @@ from app.api.semiconductor_quality import (
     _locked_package_report_inspections_query,
     _locked_quality_report_query,
     _locked_reliability_study_query,
+    _validate_reliability_observation_checkpoint,
     ReliabilityReportCreate,
     ReliabilityReportRevisionCreate,
     _validate_reliability_report_revision,
@@ -197,6 +198,23 @@ class SemiconductorQualityValidationTests(unittest.TestCase):
         for invalid in (0, -1, float("inf"), float("nan")):
             with self.subTest(duration=invalid), self.assertRaises(ValidationError):
                 ReliabilityStudyCreate(**{**base, "planned_duration_hours": invalid})
+
+    def test_reliability_observation_must_match_an_approved_checkpoint(self):
+        _validate_reliability_observation_checkpoint(
+            observation_time_hours=24,
+            planned_observation_hours=[24.0, 72.0, 100.0],
+        )
+        _validate_reliability_observation_checkpoint(
+            observation_time_hours=24.0000000001,
+            planned_observation_hours=[24.0, 72.0, 100.0],
+        )
+        for value in (0, 48, 101):
+            with self.subTest(value=value), self.assertRaises(HTTPException) as raised:
+                _validate_reliability_observation_checkpoint(
+                    observation_time_hours=value,
+                    planned_observation_hours=[24.0, 72.0, 100.0],
+                )
+            self.assertEqual(raised.exception.status_code, 409)
 
     def test_reliability_observation_rejects_nonfinite_time_and_invalid_result(self):
         with self.assertRaises(ValidationError):
