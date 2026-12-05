@@ -721,14 +721,27 @@ def _validate_report_sample_receipt(sample) -> None:
 
 
 def _validate_report_method_change(*, record_method_version: str, current_method_version: str,
-                                   assessment_status: str | None, disposition: str | None) -> None:
-    """A report may rely on an older method revision only after approved no-impact disposition."""
+                                   assessment_status: str | None, disposition: str | None,
+                                   assessment_created_by: int | None = None,
+                                   assessment_reviewed_by: int | None = None,
+                                   assessment_reviewed_at: datetime | None = None,
+                                   assessment_review_conclusion: str | None = None) -> None:
+    """A report may rely on an older method revision only after a complete independent no-impact review."""
     if record_method_version == current_method_version:
         return
     if assessment_status != "approved" or disposition != "no_impact":
         raise HTTPException(
             409,
             "Report preparation or approval is blocked because a referenced method revision was superseded without an approved no-impact assessment",
+        )
+    if (assessment_created_by is None or assessment_reviewed_by is None
+            or assessment_reviewed_by == assessment_created_by
+            or assessment_reviewed_at is None
+            or not isinstance(assessment_review_conclusion, str)
+            or not assessment_review_conclusion.strip()):
+        raise HTTPException(
+            409,
+            "The method no-impact assessment is missing independent reviewer, review time, or review conclusion evidence",
         )
 
 async def _validate_report_current_method_impacts(db: AsyncSession, content: dict[str, Any]) -> None:
@@ -762,6 +775,10 @@ async def _validate_report_current_method_impacts(db: AsyncSession, content: dic
             current_method_version=method.current_version,
             assessment_status=change_assessment.status if change_assessment is not None else None,
             disposition=change_assessment.proposed_disposition if change_assessment is not None else None,
+            assessment_created_by=change_assessment.created_by if change_assessment is not None else None,
+            assessment_reviewed_by=change_assessment.reviewed_by if change_assessment is not None else None,
+            assessment_reviewed_at=change_assessment.reviewed_at if change_assessment is not None else None,
+            assessment_review_conclusion=change_assessment.review_conclusion if change_assessment is not None else None,
         )
 
 
@@ -1067,6 +1084,10 @@ async def create_report(
             current_method_version=method.current_version,
             assessment_status=change_assessment.status if change_assessment is not None else None,
             disposition=change_assessment.proposed_disposition if change_assessment is not None else None,
+            assessment_created_by=change_assessment.created_by if change_assessment is not None else None,
+            assessment_reviewed_by=change_assessment.reviewed_by if change_assessment is not None else None,
+            assessment_reviewed_at=change_assessment.reviewed_at if change_assessment is not None else None,
+            assessment_review_conclusion=change_assessment.review_conclusion if change_assessment is not None else None,
         )
         method_revalidation = None
         revalidation_assessment = change_assessment
