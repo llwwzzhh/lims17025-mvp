@@ -3006,6 +3006,18 @@ def _dispute_traceability_resolution_status(
     )
 
 
+
+def _aggregate_dispute_resolution_status(statuses: list[str | None]) -> str | None:
+    """A notice is resolved only when every recorded customer dispute is resolved."""
+    concrete_statuses = [status for status in statuses if status is not None]
+    if not concrete_statuses:
+        return None
+    return next(
+        (status for status in concrete_statuses if status != "resolved"),
+        "resolved",
+    )
+
+
 def _notice_follow_up_state(events: list[Any], now: datetime) -> tuple[str, Any | None, Any | None]:
     # Event IDs are insertion order, not a substitute for the recorded business timeline.
     # Legacy/in-memory event projections may omit audit ordering fields; keep those
@@ -3256,10 +3268,8 @@ async def list_report_notice_follow_up(
             "notified_at": notice.notified_at,
             "notice_evidence_reference": notice.evidence_reference,
             "response_status": status,
-            "dispute_resolution_status": (
-                "resolved" if dispute_resolution_statuses and all(
-                    value == "resolved" for value in dispute_resolution_statuses
-                ) else (dispute_resolution_statuses[-1] if dispute_resolution_statuses else None)
+            "dispute_resolution_status": _aggregate_dispute_resolution_status(
+                dispute_resolution_statuses,
             ),
             "response_due_at": opened.response_due_at if opened else None,
             "response_event_id": response.id if response else None,
