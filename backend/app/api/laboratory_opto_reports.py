@@ -1492,7 +1492,8 @@ def _report_notice_integrity(*, notices: list[Any], reports: list[Any], deliveri
         if (
             original_delivery is not None
             and replacement_delivery is not None
-            and getattr(replacement_delivery, "replaces_delivery_id", None) != original_delivery.id
+            and hasattr(replacement_delivery, "replaces_delivery_id")
+            and replacement_delivery.replaces_delivery_id != original_delivery.id
         ):
             warnings.append({
                 "code": "notice_replacement_delivery_predecessor_mismatch",
