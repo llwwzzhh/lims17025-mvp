@@ -129,7 +129,7 @@ class EquipmentCalibrationImpactQueryTests(unittest.TestCase):
                 self.lock_order = []
 
             async def get(self, model, record_id, **kwargs):
-                self.assertFalse(kwargs.get("with_for_update", False))
+                assert not kwargs.get("with_for_update", False)
                 return restriction
 
             async def scalar(self, statement):
