@@ -54,6 +54,21 @@ def test_quality_objective_measurements_are_append_only():
         _block_quality_objective_measurement_delete(None,None,measurement)
 
 
+def test_quality_objective_measurements_cannot_be_future_dated():
+    from datetime import timedelta
+    from fastapi import HTTPException
+    from app.api.quality_objectives import _validate_quality_objective_measurement_time
+
+    now = datetime(2026, 12, 5, 12, tzinfo=timezone.utc)
+    _validate_quality_objective_measurement_time(now, now)
+    _validate_quality_objective_measurement_time(now - timedelta(seconds=1), now)
+    with pytest.raises(HTTPException) as raised:
+        _validate_quality_objective_measurement_time(now + timedelta(seconds=1), now)
+    assert raised.value.status_code == 422
+    with pytest.raises(HTTPException):
+        _validate_quality_objective_measurement_time(datetime(2026, 12, 5, 12), now)
+
+
 def test_quality_objective_measurement_period_is_serialized_by_parent_lock():
     from sqlalchemy.dialects import postgresql
     from app.api.quality_objectives import _locked_quality_objective_query
