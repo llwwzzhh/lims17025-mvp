@@ -355,6 +355,7 @@ class SemiconductorQualityValidationTests(unittest.TestCase):
             status="open", created_by=7, failure_mode="open bond",
             analysis_method="X-ray", root_cause="bond lift",
             corrective_action="process correction",
+            effectiveness_verification="Three subsequent lots passed the defined verification criteria",
             evidence_references=["file:fa/photo-001"],
         )
         with self.assertRaises(HTTPException) as ctx:
@@ -362,11 +363,11 @@ class SemiconductorQualityValidationTests(unittest.TestCase):
         self.assertEqual(ctx.exception.status_code, 409)
         _validate_failure_case_closure(case, 8, evidence_count=1)
 
-    def test_fa_closure_requires_complete_analysis_and_evidence(self):
+    def test_fa_closure_requires_complete_analysis_effectiveness_and_evidence(self):
         case = SimpleNamespace(
             status="open", created_by=7, failure_mode="open bond",
             analysis_method=None, root_cause="bond lift",
-            corrective_action="process correction", evidence_references=[],
+            corrective_action="process correction", effectiveness_verification=None, evidence_references=[],
         )
         with self.assertRaises(HTTPException):
             _validate_failure_case_closure(case, 8, evidence_count=1)
