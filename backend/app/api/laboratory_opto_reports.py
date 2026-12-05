@@ -2397,7 +2397,7 @@ def _complaint_event_audit_integrity(
     for complaint_id in sorted(complaint_ids):
         unused_audits = sorted(
             audits_by_complaint.get(complaint_id, []),
-            key=lambda audit: (audit.created_at, audit.id),
+            key=lambda audit: audit.id,
         )
         for event in sorted(
             events_by_complaint.get(complaint_id, []),
