@@ -20,6 +20,8 @@ from app.api.equipment import (
     _locked_calibration_impact_assessment_query,
     _locked_calibration_report_action_query,
     _locked_calibration_retest_work_item_query,
+    _locked_equipment_retest_sample_query,
+    _lock_calibration_retest_sample,
     _reports_referencing_test_records,
     _validate_impact_assessment_review,
     _validate_calibration_report_restriction_approval,
@@ -36,6 +38,47 @@ from app.api.equipment import (
 
 
 class EquipmentCalibrationImpactQueryTests(unittest.TestCase):
+    def test_calibration_retest_attachment_locks_sample_before_other_rows(self):
+        import asyncio
+
+        original = SimpleNamespace(id=51, sample_id=17)
+        sample = SimpleNamespace(id=17)
+
+        class FakeDB:
+            def __init__(self):
+                self.get_calls = []
+                self.scalar_calls = []
+
+            async def get(self, model, record_id):
+                self.get_calls.append((model.__name__, record_id))
+                return original
+
+            async def scalar(self, statement):
+                self.scalar_calls.append(statement)
+                return sample
+
+        db = FakeDB()
+        resolved_original, locked_sample = asyncio.run(
+            _lock_calibration_retest_sample(db, 51)
+        )
+        self.assertIs(resolved_original, original)
+        self.assertIs(locked_sample, sample)
+        self.assertEqual(db.get_calls, [("LaboratoryOptocouplerTestRecord", 51)])
+        self.assertEqual(len(db.scalar_calls), 1)
+        sql = str(db.scalar_calls[0].compile(dialect=postgresql.dialect())).upper()
+        self.assertIn("SAMPLES", sql)
+        self.assertIn("FOR UPDATE", sql)
+
+    def test_calibration_retest_sample_lock_query_uses_row_lock(self):
+        sql = str(
+            _locked_equipment_retest_sample_query(17).compile(
+                dialect=postgresql.dialect()
+            )
+        ).upper()
+        self.assertIn("SAMPLES", sql)
+        self.assertIn("FOR UPDATE", sql)
+
+
     def test_impact_query_scopes_equipment_and_calibration_window(self):
         start = datetime(2026, 1, 1, tzinfo=timezone.utc)
         end = datetime(2026, 3, 1, tzinfo=timezone.utc)
