@@ -37,6 +37,7 @@ from app.api.laboratory_reliability import (
     _locked_reliability_study_query,
     _locked_reliability_report_query,
     _locked_reliability_report_series_query,
+    _locked_reliability_notice_reports_query,
     _locked_reliability_specification_query,
     _locked_reliability_method_query,
     _locked_reliability_equipment_query,
@@ -119,6 +120,17 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
             with self.subTest(table=table):
                 self.assertIn("FOR UPDATE", sql)
                 self.assertIn(table, sql)
+
+    def test_reliability_notice_report_pair_locks_in_version_order(self):
+        from sqlalchemy.dialects import postgresql
+
+        sql = str(_locked_reliability_notice_reports_query({52, 41}).compile(
+            dialect=postgresql.dialect()
+        )).upper()
+        self.assertIn("FOR UPDATE", sql)
+        self.assertIn("ORDER BY", sql)
+        self.assertIn("VERSION", sql)
+        self.assertIn("ID", sql)
 
     def test_study_and_report_lifecycle_queries_use_database_row_locks(self):
         from sqlalchemy.dialects import postgresql
