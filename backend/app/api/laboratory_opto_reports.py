@@ -1470,6 +1470,15 @@ async def get_report_quality_traceability(
             "status": complaint.status,
             "closed_at": complaint.closed_at,
             "closed_by": complaint.closed_by,
+            "history_integrity_status": (
+                "attention_required"
+                if any(warning["complaint_id"] == complaint.id for warning in complaint_history_warnings)
+                else "consistent"
+            ),
+            "history_warnings": [
+                warning for warning in complaint_history_warnings
+                if warning["complaint_id"] == complaint.id
+            ],
             "nonconformity_links": [{
                 "nonconformity_id": item.nonconformity_id,
                 "linkage_reason": item.linkage_reason,
