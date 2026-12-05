@@ -1707,6 +1707,7 @@ def _notice_follow_up_history_integrity(
             item for item in history
             if item.event_type in {"acknowledged", "disputed"}
         ]
+        escalations = [item for item in history if item.event_type == "escalated"]
         if history and not opened:
             warnings.append({
                 "code": "follow_up_open_event_missing",
@@ -1723,6 +1724,12 @@ def _notice_follow_up_history_integrity(
                 "code": "follow_up_multiple_customer_responses",
                 "notice_id": notice.id,
                 "event_ids": [item.id for item in responses],
+            })
+        if len(escalations) > 1:
+            warnings.append({
+                "code": "follow_up_multiple_escalations",
+                "notice_id": notice.id,
+                "event_ids": [item.id for item in escalations],
             })
         if responses and not opened:
             warnings.append({
@@ -1752,12 +1759,33 @@ def _notice_follow_up_history_integrity(
                 and isinstance(event.evidence_reference, str)
                 and len(event.evidence_reference.strip()) >= 5
             )
-            if not (valid_open or valid_response):
+            valid_escalation = (
+                event.event_type == "escalated"
+                and event.response_due_at is None
+                and isinstance(event.evidence_reference, str)
+                and len(event.evidence_reference.strip()) >= 5
+            )
+            if not (valid_open or valid_response or valid_escalation):
                 warnings.append({
                     "code": "follow_up_event_payload_invalid",
                     "notice_id": notice.id,
                     "event_id": event.id,
                 })
+        if escalations and not opened:
+            warnings.append({
+                "code": "follow_up_escalation_without_open",
+                "notice_id": notice.id,
+                "event_id": escalations[0].id,
+            })
+        if escalations and opened and (
+            escalations[0].recorded_at < opened[0].response_due_at
+        ):
+            warnings.append({
+                "code": "follow_up_escalation_before_deadline",
+                "notice_id": notice.id,
+                "event_id": escalations[0].id,
+                "opened_event_id": opened[0].id,
+            })
         if len(history) > 1 and responses:
             response_key = (responses[0].recorded_at, responses[0].id)
             for event in history:
