@@ -1201,6 +1201,131 @@ async def list_reports(
     return list((await db.scalars(query)).all())
 
 
+def _report_lineage_integrity(reports: list[Any]) -> dict[str, Any]:
+    """Validate the predecessor graph for a report-code series without mutating it."""
+    by_id = {row.id: row for row in reports}
+    warnings: list[dict[str, Any]] = []
+    children: dict[int, list[int]] = {}
+    for row in reports:
+        predecessor_id = row.supersedes_report_id
+        if predecessor_id is None:
+            continue
+        if predecessor_id not in by_id:
+            warnings.append({"code": "missing_predecessor", "report_id": row.id,
+                             "related_report_id": predecessor_id})
+            continue
+        predecessor = by_id[predecessor_id]
+        if predecessor.report_code != row.report_code:
+            warnings.append({"code": "cross_series_predecessor", "report_id": row.id,
+                             "related_report_id": predecessor_id})
+        if predecessor.version >= row.version:
+            warnings.append({"code": "non_increasing_version", "report_id": row.id,
+                             "related_report_id": predecessor_id})
+        children.setdefault(predecessor_id, []).append(row.id)
+    for predecessor_id, child_ids in children.items():
+        if len(child_ids) > 1:
+            warnings.append({"code": "branching_replacement_lineage",
+                             "report_id": predecessor_id, "related_report_ids": sorted(child_ids)})
+    for row in reports:
+        seen: set[int] = set()
+        current = row
+        while current.supersedes_report_id is not None:
+            if current.id in seen:
+                warnings.append({"code": "replacement_cycle", "report_id": row.id})
+                break
+            seen.add(current.id)
+            parent = by_id.get(current.supersedes_report_id)
+            if parent is None:
+                break
+            current = parent
+    ordered = sorted(reports, key=lambda item: (item.version, item.id))
+    return {
+        "reports": [{
+            "report_id": row.id, "report_code": row.report_code, "version": row.version,
+            "status": row.status, "supersedes_report_id": row.supersedes_report_id,
+            "created_at": row.created_at,
+        } for row in ordered],
+        "warnings": warnings,
+        "integrity_status": "consistent" if not warnings else "attention_required",
+    }
+
+
+@router.get("/{report_id}/quality-traceability")
+async def get_report_quality_traceability(
+    report_id: int,
+    _: Annotated[User, Depends(require_permission("reports.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    """Read-only cross-version report, delivery, notice and customer-response traceability."""
+    report = await _report_or_404(db, report_id)
+    series = list((await db.scalars(
+        select(LaboratoryOptocouplerReport).where(
+            LaboratoryOptocouplerReport.report_code == report.report_code
+        ).order_by(LaboratoryOptocouplerReport.version, LaboratoryOptocouplerReport.id)
+    )).all())
+    report_ids = [item.id for item in series]
+    lineage = _report_lineage_integrity(series)
+    deliveries = list((await db.scalars(
+        select(LaboratoryOptocouplerReportDelivery).where(
+            LaboratoryOptocouplerReportDelivery.report_id.in_(report_ids)
+        ).order_by(LaboratoryOptocouplerReportDelivery.delivered_at,
+                   LaboratoryOptocouplerReportDelivery.id)
+    )).all()) if report_ids else []
+    notices = list((await db.scalars(
+        select(LaboratoryOptocouplerReportNotice).where(
+            LaboratoryOptocouplerReportNotice.original_report_id.in_(report_ids)
+        ).order_by(LaboratoryOptocouplerReportNotice.notified_at,
+                   LaboratoryOptocouplerReportNotice.id)
+    )).all()) if report_ids else []
+    notice_ids = [item.id for item in notices]
+    events = list((await db.scalars(
+        select(LaboratoryOptocouplerReportNoticeFollowUpEvent).where(
+            LaboratoryOptocouplerReportNoticeFollowUpEvent.notice_id.in_(notice_ids)
+        ).order_by(LaboratoryOptocouplerReportNoticeFollowUpEvent.recorded_at,
+                   LaboratoryOptocouplerReportNoticeFollowUpEvent.id)
+    )).all()) if notice_ids else []
+    links = list((await db.scalars(
+        select(LaboratoryOptocouplerReportDisputeQualityLink).where(
+            LaboratoryOptocouplerReportDisputeQualityLink.follow_up_event_id.in_(
+                [event.id for event in events]
+            )
+        ).order_by(LaboratoryOptocouplerReportDisputeQualityLink.id)
+    )).all()) if events else []
+    return {
+        "report_id": report.id,
+        "report_code": report.report_code,
+        "lineage": lineage,
+        "deliveries": [{
+            "delivery_id": item.id, "report_id": item.report_id,
+            "channel": item.channel, "recipient_name": item.recipient_name,
+            "recipient_email": item.recipient_email, "delivered_at": item.delivered_at,
+            "evidence_reference": item.evidence_reference,
+            "replaces_delivery_id": item.replaces_delivery_id,
+        } for item in deliveries],
+        "notices": [{
+            "notice_id": item.id, "original_report_id": item.original_report_id,
+            "replacement_report_id": item.replacement_report_id,
+            "original_delivery_id": item.original_delivery_id,
+            "replacement_delivery_id": item.replacement_delivery_id,
+            "notice_type": item.notice_type, "notified_at": item.notified_at,
+            "evidence_reference": item.evidence_reference,
+        } for item in notices],
+        "customer_response_events": [{
+            "event_id": item.id, "notice_id": item.notice_id,
+            "event_type": item.event_type, "response_due_at": item.response_due_at,
+            "evidence_reference": item.evidence_reference,
+            "recorded_at": item.recorded_at,
+        } for item in events],
+        "dispute_quality_links": [{
+            "follow_up_event_id": item.follow_up_event_id,
+            "complaint_id": item.complaint_id,
+            "nonconformity_id": item.nonconformity_id,
+            "capa_action_id": item.capa_action_id,
+        } for item in links],
+        "read_only": True,
+    }
+
+
 @router.post("/{report_id}/submit-technical-review")
 async def submit_technical_review(
     report_id: int,
