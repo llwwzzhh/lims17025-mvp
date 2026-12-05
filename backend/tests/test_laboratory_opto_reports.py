@@ -2020,3 +2020,68 @@ def test_customer_notice_follow_up_summary_surfaces_escalated_notices():
     assert summaries[0]["status"] == "escalated"
     assert summaries[0]["escalation_event_id"] == 81
     assert warnings[0]["code"] == "customer_notice_response_escalated"
+
+
+def test_notice_follow_up_history_accepts_valid_escalation_after_deadline():
+    from app.api.laboratory_opto_reports import _notice_follow_up_history_integrity
+
+    notice = SimpleNamespace(id=901)
+    events = [
+        SimpleNamespace(
+            id=1, notice_id=901, event_type="opened",
+            response_due_at=datetime(2026, 12, 6, 9, tzinfo=timezone.utc),
+            evidence_reference=None,
+            recorded_at=datetime(2026, 12, 5, 9, tzinfo=timezone.utc),
+        ),
+        SimpleNamespace(
+            id=2, notice_id=901, event_type="escalated",
+            response_due_at=None, evidence_reference="QUALITY-TICKET-901",
+            recorded_at=datetime(2026, 12, 7, 9, tzinfo=timezone.utc),
+        ),
+    ]
+    assert _notice_follow_up_history_integrity(
+        notices=[notice], events=events,
+    ) == []
+
+
+def test_notice_follow_up_history_flags_escalation_before_deadline_and_duplicates():
+    from app.api.laboratory_opto_reports import _notice_follow_up_history_integrity
+
+    notice = SimpleNamespace(id=902)
+    events = [
+        SimpleNamespace(
+            id=1, notice_id=902, event_type="opened",
+            response_due_at=datetime(2026, 12, 6, 9, tzinfo=timezone.utc),
+            evidence_reference=None,
+            recorded_at=datetime(2026, 12, 5, 9, tzinfo=timezone.utc),
+        ),
+        SimpleNamespace(
+            id=2, notice_id=902, event_type="escalated",
+            response_due_at=None, evidence_reference="QUALITY-TICKET-902-A",
+            recorded_at=datetime(2026, 12, 5, 12, tzinfo=timezone.utc),
+        ),
+        SimpleNamespace(
+            id=3, notice_id=902, event_type="escalated",
+            response_due_at=None, evidence_reference="QUALITY-TICKET-902-B",
+            recorded_at=datetime(2026, 12, 7, 9, tzinfo=timezone.utc),
+        ),
+    ]
+    codes = {
+        item["code"] for item in _notice_follow_up_history_integrity(
+            notices=[notice], events=events,
+        )
+    }
+    assert "follow_up_escalation_before_deadline" in codes
+    assert "follow_up_multiple_escalations" in codes
+
+
+def test_notice_follow_up_payload_accepts_escalation_reference():
+    from app.api.laboratory_opto_reports import ReportNoticeFollowUpEventCreate
+
+    item = ReportNoticeFollowUpEventCreate(
+        event_type="escalated", response_due_at=None,
+        evidence_reference="QUALITY-TICKET-903",
+        notes="Escalated to laboratory quality manager after deadline",
+    )
+    assert item.event_type == "escalated"
+    assert item.evidence_reference == "QUALITY-TICKET-903"
