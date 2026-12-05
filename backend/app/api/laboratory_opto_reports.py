@@ -12,7 +12,7 @@ from xml.sax.saxutils import escape
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, field_validator, model_validator
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from reportlab.lib import colors
@@ -1487,7 +1487,10 @@ async def get_report_quality_traceability(
     )).all()) if report_ids else []
     notices = list((await db.scalars(
         select(LaboratoryOptocouplerReportNotice).where(
-            LaboratoryOptocouplerReportNotice.original_report_id.in_(report_ids)
+            or_(
+                LaboratoryOptocouplerReportNotice.original_report_id.in_(report_ids),
+                LaboratoryOptocouplerReportNotice.replacement_report_id.in_(report_ids),
+            )
         ).order_by(LaboratoryOptocouplerReportNotice.notified_at,
                    LaboratoryOptocouplerReportNotice.id)
     )).all()) if report_ids else []
