@@ -1682,3 +1682,56 @@ class ReportQualityChecklistTests(unittest.TestCase):
         self.assertEqual(by_code["import_source_evidence"]["status"], "not_applicable")
         self.assertEqual(by_code["raw_reading_consistency"]["status"], "not_applicable")
         self.assertEqual(checklist["overall_status"], "attention_required")
+
+
+
+class EquipmentCalibrationAtMeasurementTests(unittest.TestCase):
+    def setUp(self):
+        from app.api.laboratory_opto_reports import _assess_equipment_calibration_at_measurement
+        self.assess = _assess_equipment_calibration_at_measurement
+
+    def test_uses_latest_passing_calibration_valid_at_measurement_time(self):
+        result = self.assess(
+            calibrations=[
+                {"id": 1, "certificate_number": "CAL-OLD", "calibrated_at": "2026-01-01T00:00:00+00:00", "valid_until": "2026-06-01T00:00:00+00:00", "result": "pass"},
+                {"id": 2, "certificate_number": "CAL-NEW", "calibrated_at": "2026-06-02T00:00:00+00:00", "valid_until": "2027-06-02T00:00:00+00:00", "result": "pass"},
+            ],
+            measured_at="2026-12-01T12:00:00+00:00",
+        )
+        self.assertEqual(result["status"], "pass")
+        self.assertEqual(result["calibration_id"], 2)
+
+    def test_does_not_fall_back_to_older_pass_when_latest_calibration_failed(self):
+        result = self.assess(
+            calibrations=[
+                {"id": 1, "calibrated_at": "2026-01-01T00:00:00+00:00", "valid_until": "2027-01-01T00:00:00+00:00", "result": "pass"},
+                {"id": 2, "calibrated_at": "2026-10-01T00:00:00+00:00", "valid_until": "2027-10-01T00:00:00+00:00", "result": "fail"},
+            ],
+            measured_at="2026-11-01T00:00:00+00:00",
+        )
+        self.assertEqual(result["status"], "warning")
+        self.assertEqual(result["reason"], "latest_calibration_not_pass")
+        self.assertEqual(result["calibration_id"], 2)
+
+    def test_calibration_after_measurement_is_not_used(self):
+        result = self.assess(
+            calibrations=[
+                {"id": 9, "calibrated_at": "2026-12-02T00:00:00+00:00", "valid_until": "2027-12-02T00:00:00+00:00", "result": "pass"},
+            ],
+            measured_at="2026-12-01T00:00:00+00:00",
+        )
+        self.assertEqual(result["status"], "warning")
+        self.assertEqual(result["reason"], "no_calibration_before_measurement")
+
+    def test_expired_calibration_and_missing_measurement_time_warn(self):
+        expired = self.assess(
+            calibrations=[
+                {"id": 3, "calibrated_at": "2026-01-01T00:00:00+00:00", "valid_until": "2026-06-01T00:00:00+00:00", "result": "pass"},
+            ],
+            measured_at="2026-07-01T00:00:00+00:00",
+        )
+        missing = self.assess(calibrations=[], measured_at=None)
+        self.assertEqual(expired["reason"], "calibration_expired_at_measurement")
+        self.assertEqual(missing["reason"], "measurement_time_missing")
+
+
