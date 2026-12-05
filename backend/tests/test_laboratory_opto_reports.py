@@ -1600,3 +1600,22 @@ def test_restricted_report_blocks_download_of_historical_delivery_pdf():
 
     assert error.value.status_code == 423
     verify_artifact.assert_not_awaited()
+
+
+def test_dispute_quality_link_locks_ncr_before_capa_in_stable_id_order():
+    from sqlalchemy.dialects import postgresql
+    from app.api.laboratory_opto_reports import (
+        _locked_dispute_nonconformity_query,
+        _locked_dispute_capa_action_query,
+    )
+
+    nc_sql = str(_locked_dispute_nonconformity_query(31).compile(
+        dialect=postgresql.dialect()
+    )).lower()
+    capa_sql = str(_locked_dispute_capa_action_query(41).compile(
+        dialect=postgresql.dialect()
+    )).lower()
+    assert "for update" in nc_sql
+    assert "order by nonconformities.id" in nc_sql
+    assert "for update" in capa_sql
+    assert "order by capa_actions.id" in capa_sql
