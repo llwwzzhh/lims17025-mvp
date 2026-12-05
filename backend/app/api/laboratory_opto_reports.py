@@ -1263,9 +1263,6 @@ def _delivery_lineage_integrity(deliveries: list[Any]) -> list[dict[str, Any]]:
                              "delivery_id": item.id, "related_delivery_id": predecessor_id})
             continue
         predecessor = by_id[predecessor_id]
-        if predecessor.report_id == item.report_id:
-            warnings.append({"code": "replacement_delivery_same_report",
-                             "delivery_id": item.id, "related_delivery_id": predecessor_id})
         if predecessor.delivered_at and item.delivered_at and predecessor.delivered_at > item.delivered_at:
             warnings.append({"code": "replacement_delivery_precedes_original",
                              "delivery_id": item.id, "related_delivery_id": predecessor_id})
@@ -2651,10 +2648,15 @@ async def list_report_notice_follow_up(
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     """Show sent status, response deadlines, overdue items, acknowledgements and disputes."""
-    await _report_or_404(db, report_id)
+    report = await _report_or_404(db, report_id)
+    series_report_ids = list((await db.scalars(
+        select(LaboratoryOptocouplerReport.id).where(
+            LaboratoryOptocouplerReport.report_code == report.report_code
+        )
+    )).all())
     notices = list((await db.scalars(
         select(LaboratoryOptocouplerReportNotice).where(
-            LaboratoryOptocouplerReportNotice.original_report_id == report_id,
+            LaboratoryOptocouplerReportNotice.original_report_id.in_(series_report_ids),
             LaboratoryOptocouplerReportNotice.notice_type == "superseded",
         ).order_by(LaboratoryOptocouplerReportNotice.id)
     )).all())
