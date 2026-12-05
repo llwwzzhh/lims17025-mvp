@@ -10,6 +10,7 @@ from app.api.laboratory_complaints import (
     _check_optocoupler_report_customer, _check_recalled_report_closure, _closed_cycle_snapshot,
     _complaint_nonconformity_link_event_notes, _is_duplicate_complaint_nonconformity_link_error,
     _check_linked_nonconformity_effectiveness, _check_customer_dispute_quality_closure,
+    _disputed_report_series_events_statement,
 )
 
 
@@ -343,6 +344,18 @@ class IndependentLaboratoryComplaintTests(unittest.TestCase):
             complaint_id=12, disputed_event_ids=[91], links_by_event={91: link},
             nonconformities_by_id={}, capas_by_id={},
         )
+
+
+    def test_dispute_closure_query_covers_every_report_version_in_series(self):
+        statement = _disputed_report_series_events_statement(report_code="OPTO-2026-001")
+        compiled = statement.compile()
+        sql = str(compiled)
+        self.assertIn("laboratory_optocoupler_reports", sql)
+        self.assertIn("laboratory_optocoupler_reports.report_code", sql)
+        self.assertIn("laboratory_optocoupler_report_notices.replacement_report_id", sql)
+        self.assertIn("OPTO-2026-001", compiled.params.values())
+        self.assertIn("laboratory_optocoupler_report_notice_follow_up_events.event_type", sql)
+
 
 
 if __name__ == "__main__":
