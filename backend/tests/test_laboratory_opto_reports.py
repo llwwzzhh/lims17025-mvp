@@ -16,6 +16,27 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
         )
         self.assertIn("GET", route.methods)
 
+    def test_notice_follow_up_state_uses_recorded_time_not_input_order(self):
+        from app.api.laboratory_opto_reports import _notice_follow_up_state
+
+        opened = SimpleNamespace(
+            id=10, event_type="opened",
+            recorded_at=datetime(2026, 12, 5, 9, tzinfo=timezone.utc),
+            response_due_at=datetime(2026, 12, 6, 9, tzinfo=timezone.utc),
+        )
+        acknowledged = SimpleNamespace(
+            id=11, event_type="acknowledged",
+            recorded_at=datetime(2026, 12, 5, 10, tzinfo=timezone.utc),
+            response_due_at=None,
+        )
+        status, deadline, response = _notice_follow_up_state(
+            [acknowledged, opened],
+            datetime(2026, 12, 5, 11, tzinfo=timezone.utc),
+        )
+        self.assertEqual(status, "acknowledged")
+        self.assertIs(deadline, opened)
+        self.assertIs(response, acknowledged)
+
     def test_notice_listing_includes_reports_on_both_sides_of_supersession(self):
         from app.api.laboratory_opto_reports import _report_notice_listing_statement
         from app.models.optocoupler import LaboratoryOptocouplerReportNotice
