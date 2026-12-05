@@ -29,7 +29,7 @@ from app.core.security import require_permission
 from app.db import get_db
 from app.models.core import Contract, Customer, Equipment, Sample, SampleDisposition, ControlledDocument, DocumentVersion, EquipmentCalibrationReportRestriction, TestTask, TestTemplate
 from app.models.identity import User
-from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportArtifact, LaboratoryOptocouplerLegacyDeliveryArtifact, LaboratoryOptocouplerLegacySnapshotVerification, LaboratoryOptocouplerDataCorrection, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerImportBatch, LaboratoryOptocouplerRetest
+from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportArtifact, LaboratoryOptocouplerLegacyDeliveryArtifact, LaboratoryOptocouplerLegacySnapshotVerification, LaboratoryOptocouplerDataCorrection, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerReportNoticeFollowUpEvent, LaboratoryOptocouplerImportBatch, LaboratoryOptocouplerRetest
 from app.models.laboratory_complaints import LaboratoryComplaint
 from app.models.method_change_impact import MethodChangeImpactAssessment
 from app.models.method_validation import MethodValidation
@@ -1906,6 +1906,62 @@ class ReportSupersessionNoticeCreate(BaseModel):
         return value
 
 
+class ReportNoticeFollowUpEventCreate(BaseModel):
+    event_type: str
+    response_due_at: datetime | None = None
+    evidence_reference: str | None = Field(default=None, max_length=1000)
+    notes: str = Field(min_length=10, max_length=2000)
+
+    @field_validator("event_type")
+    @classmethod
+    def valid_follow_up_event_type(cls, value: str) -> str:
+        value = value.strip().lower()
+        if value not in {"opened", "acknowledged", "disputed"}:
+            raise ValueError("Follow-up event must be opened, acknowledged or disputed")
+        return value
+
+    @field_validator("evidence_reference")
+    @classmethod
+    def trim_follow_up_evidence(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        return value or None
+
+    @model_validator(mode="after")
+    def validate_follow_up_event_payload(self):
+        if self.event_type == "opened":
+            if self.response_due_at is None or self.response_due_at.tzinfo is None:
+                raise ValueError("Opening follow-up requires a timezone-aware response deadline")
+            if self.evidence_reference is not None:
+                raise ValueError("An opening event must not contain customer response evidence")
+        else:
+            if self.response_due_at is not None:
+                raise ValueError("Customer response events cannot change the original response deadline")
+            if not self.evidence_reference:
+                raise ValueError("Acknowledgement or dispute requires traceable customer evidence")
+        return self
+
+
+def check_notice_follow_up_transition(*, current_status: str, event_type: str,
+                                      response_due_at: datetime | None,
+                                      evidence_reference: str | None, notes: str) -> None:
+    if len((notes or "").strip()) < 10:
+        raise HTTPException(422, "Substantive follow-up notes of at least 10 characters are required")
+    if event_type == "opened":
+        if current_status != "not_opened" or response_due_at is None or response_due_at.tzinfo is None:
+            raise HTTPException(409, "Follow-up can be opened once with a timezone-aware response deadline")
+        if evidence_reference:
+            raise HTTPException(422, "Opening follow-up cannot claim customer response evidence")
+        return
+    if event_type not in {"acknowledged", "disputed"}:
+        raise HTTPException(422, "Unsupported customer follow-up event")
+    if current_status not in {"pending", "overdue"}:
+        raise HTTPException(409, "Customer response can only be recorded while follow-up is pending or overdue")
+    if response_due_at is not None or len((evidence_reference or "").strip()) < 5:
+        raise HTTPException(422, "Customer response requires evidence and cannot alter the original deadline")
+
+
 @router.post("/{report_id}/recall", status_code=200)
 async def recall_report(
     report_id: int,
@@ -2078,6 +2134,126 @@ async def record_report_supersession_notice(
     await db.commit()
     await db.refresh(item)
     return item
+
+
+@router.post("/notices/{notice_id}/follow-up-events", status_code=201)
+async def record_report_notice_follow_up_event(
+    notice_id: int,
+    payload: ReportNoticeFollowUpEventCreate,
+    actor: Annotated[User, Depends(require_permission("reports.deliver"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    notice = await db.get(LaboratoryOptocouplerReportNotice, notice_id, with_for_update=True)
+    if notice is None or notice.notice_type != "superseded":
+        raise HTTPException(404, "Supersession customer notice not found")
+    events = list((await db.scalars(
+        select(LaboratoryOptocouplerReportNoticeFollowUpEvent).where(
+            LaboratoryOptocouplerReportNoticeFollowUpEvent.notice_id == notice.id
+        ).order_by(LaboratoryOptocouplerReportNoticeFollowUpEvent.id)
+    )).all())
+    opened = next((event for event in events if event.event_type == "opened"), None)
+    terminal = next((event for event in reversed(events)
+                     if event.event_type in {"acknowledged", "disputed"}), None)
+    now = datetime.now(timezone.utc)
+    if terminal is not None:
+        current_status = terminal.event_type
+    elif opened is None:
+        current_status = "not_opened"
+    elif opened.response_due_at and opened.response_due_at <= now:
+        current_status = "overdue"
+    else:
+        current_status = "pending"
+    check_notice_follow_up_transition(
+        current_status=current_status, event_type=payload.event_type,
+        response_due_at=payload.response_due_at,
+        evidence_reference=payload.evidence_reference, notes=payload.notes,
+    )
+    item = LaboratoryOptocouplerReportNoticeFollowUpEvent(
+        notice_id=notice.id, event_type=payload.event_type,
+        response_due_at=payload.response_due_at,
+        evidence_reference=payload.evidence_reference,
+        notes=payload.notes, recorded_by=actor.id, recorded_at=now,
+    )
+    db.add(item)
+    await db.flush()
+    await write_audit(
+        db, actor_user_id=actor.id,
+        action="laboratory.optocoupler_report.notice_follow_up_event",
+        entity_type="laboratory_optocoupler_report_notice", entity_id=str(notice.id),
+        details={"notice_id": notice.id, "event_id": item.id, "event_type": item.event_type,
+                 "recipient_name": notice.recipient_name,
+                 "evidence_reference": item.evidence_reference,
+                 "response_due_at": item.response_due_at.isoformat() if item.response_due_at else None},
+    )
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.get("/{report_id}/notice-follow-up")
+async def list_report_notice_follow_up(
+    report_id: int,
+    _: Annotated[User, Depends(require_permission("reports.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    """Show sent status, response deadlines, overdue items, acknowledgements and disputes."""
+    await _report_or_404(db, report_id)
+    notices = list((await db.scalars(
+        select(LaboratoryOptocouplerReportNotice).where(
+            LaboratoryOptocouplerReportNotice.original_report_id == report_id,
+            LaboratoryOptocouplerReportNotice.notice_type == "superseded",
+        ).order_by(LaboratoryOptocouplerReportNotice.id)
+    )).all())
+    notice_ids = [notice.id for notice in notices]
+    events = []
+    if notice_ids:
+        events = list((await db.scalars(
+            select(LaboratoryOptocouplerReportNoticeFollowUpEvent).where(
+                LaboratoryOptocouplerReportNoticeFollowUpEvent.notice_id.in_(notice_ids)
+            ).order_by(LaboratoryOptocouplerReportNoticeFollowUpEvent.id)
+        )).all())
+    by_notice: dict[int, list[Any]] = {}
+    for event in events:
+        by_notice.setdefault(event.notice_id, []).append(event)
+    now = datetime.now(timezone.utc)
+    rows = []
+    for notice in notices:
+        history = by_notice.get(notice.id, [])
+        opened = next((event for event in history if event.event_type == "opened"), None)
+        response = next((event for event in reversed(history)
+                         if event.event_type in {"acknowledged", "disputed"}), None)
+        if response is not None:
+            status = response.event_type
+        elif opened is None:
+            status = "not_opened"
+        elif opened.response_due_at and opened.response_due_at <= now:
+            status = "overdue"
+        else:
+            status = "pending"
+        rows.append({
+            "notice_id": notice.id,
+            "original_delivery_id": notice.original_delivery_id,
+            "replacement_delivery_id": notice.replacement_delivery_id,
+            "recipient_name": notice.recipient_name,
+            "recipient_email": notice.recipient_email,
+            "channel": notice.channel,
+            "notified_at": notice.notified_at,
+            "notice_evidence_reference": notice.evidence_reference,
+            "response_status": status,
+            "response_due_at": opened.response_due_at if opened else None,
+            "response_event_id": response.id if response else None,
+            "response_evidence_reference": response.evidence_reference if response else None,
+            "response_notes": response.notes if response else None,
+            "response_recorded_at": response.recorded_at if response else None,
+            "event_history": [{
+                "event_id": event.id, "event_type": event.event_type,
+                "response_due_at": event.response_due_at,
+                "evidence_reference": event.evidence_reference,
+                "notes": event.notes, "recorded_by": event.recorded_by,
+                "recorded_at": event.recorded_at,
+            } for event in history],
+        })
+    return {"report_id": report_id, "notice_count": len(rows), "items": rows}
 
 
 @router.get("/{report_id}/notices")
