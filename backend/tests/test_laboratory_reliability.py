@@ -184,6 +184,42 @@ class ReliabilityEvidenceImmutabilityTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "linked once"):
             _guard_reliability_notice_update(None, None, notice)
 
+    def test_notice_lifecycle_rejects_skipped_or_reversed_transitions(self):
+        skipped = self._notice()
+        skipped.status = "acknowledged"
+        skipped.acknowledged_at = datetime(2026, 12, 5, tzinfo=timezone.utc)
+        skipped.acknowledgement_reference = "REPLY-002"
+        skipped.acknowledged_by = 8
+        with self.assertRaisesRegex(ValueError, "invalid lifecycle transition"):
+            _guard_reliability_notice_update(None, None, skipped)
+
+        reversed_notice = self._notice()
+        reversed_notice.status = "notified"
+        reversed_notice.notified_at = datetime(2026, 12, 5, tzinfo=timezone.utc)
+        reversed_notice.notification_evidence_reference = "MAIL-002"
+        reversed_notice.notified_by = 7
+        _guard_reliability_notice_update(None, None, reversed_notice)
+        for attribute in reversed_notice.__mapper__.column_attrs:
+            set_committed_value(
+                reversed_notice, attribute.key, getattr(reversed_notice, attribute.key)
+            )
+        reversed_notice.status = "pending_notification"
+        with self.assertRaisesRegex(ValueError, "invalid lifecycle transition"):
+            _guard_reliability_notice_update(None, None, reversed_notice)
+
+    def test_notice_notification_evidence_cannot_be_rewritten_after_notification(self):
+        notice = self._notice()
+        notice.status = "notified"
+        notice.notified_at = datetime(2026, 12, 5, tzinfo=timezone.utc)
+        notice.notification_evidence_reference = "MAIL-003"
+        notice.notified_by = 7
+        _guard_reliability_notice_update(None, None, notice)
+        for attribute in notice.__mapper__.column_attrs:
+            set_committed_value(notice, attribute.key, getattr(notice, attribute.key))
+        notice.notification_evidence_reference = "MAIL-TAMPERED"
+        with self.assertRaisesRegex(ValueError, "lifecycle transition"):
+            _guard_reliability_notice_update(None, None, notice)
+
     def test_notice_immutability_hooks_are_registered_and_delete_is_blocked(self):
         self.assertTrue(event.contains(
             LaboratoryReliabilityReportNotice,
