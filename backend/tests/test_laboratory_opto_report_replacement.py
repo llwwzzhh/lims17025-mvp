@@ -694,6 +694,40 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
         codes = {item["code"] for item in warnings}
         self.assertIn("complaint_event_status_chain_broken", codes)
 
+    def test_complaint_event_history_uses_recorded_timeline_not_event_ids(self):
+        from datetime import datetime, timezone, timedelta
+        from types import SimpleNamespace
+
+        base = datetime(2026, 12, 5, 9, 0, tzinfo=timezone.utc)
+        complaint = SimpleNamespace(
+            id=16, status="closed", closed_at=base + timedelta(hours=2),
+            closed_by=8,
+        )
+        # Database IDs can be allocated independently of event timestamps.
+        events = [
+            SimpleNamespace(
+                id=30, complaint_id=16, action="assigned",
+                from_status="received", to_status="investigating",
+                occurred_at=base + timedelta(hours=1),
+            ),
+            SimpleNamespace(
+                id=10, complaint_id=16, action="received",
+                from_status="", to_status="received", occurred_at=base,
+            ),
+            SimpleNamespace(
+                id=20, complaint_id=16, action="closed",
+                from_status="investigating", to_status="closed",
+                occurred_at=base + timedelta(hours=2),
+            ),
+        ]
+
+        self.assertEqual(
+            _complaint_event_history_integrity(
+                complaints=[complaint], events=events,
+            ),
+            [],
+        )
+
     def test_complaint_event_history_detects_missing_history_and_stale_closure(self):
         from types import SimpleNamespace
         missing = SimpleNamespace(id=13, status="received", closed_at=None, closed_by=None)
