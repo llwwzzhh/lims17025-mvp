@@ -16,6 +16,26 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
         )
         self.assertIn("GET", route.methods)
 
+    def test_notice_listing_includes_reports_on_both_sides_of_supersession(self):
+        from app.api.laboratory_opto_reports import _report_notice_listing_statement
+        from app.models.optocoupler import LaboratoryOptocouplerReportNotice
+
+        all_notices = _report_notice_listing_statement(42)
+        supersession_notices = _report_notice_listing_statement(42, supersession_only=True)
+        all_sql = str(all_notices)
+        supersession_sql = str(supersession_notices)
+
+        self.assertIn("original_report_id", all_sql)
+        self.assertIn("replacement_report_id", all_sql)
+        self.assertIn("original_report_id", supersession_sql)
+        self.assertIn("replacement_report_id", supersession_sql)
+        self.assertIn("notice_type", supersession_sql)
+        self.assertIn("superseded", supersession_sql)
+        self.assertEqual(
+            all_notices._order_by_clauses,
+            supersession_notices._order_by_clauses,
+        )
+
     def test_report_scope_assessment_is_per_observation_and_disclaims_accreditation(self):
         from app.api.laboratory_opto_reports import _build_report_scope_assessment
         scope = SimpleNamespace(
