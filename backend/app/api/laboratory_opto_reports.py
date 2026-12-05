@@ -27,7 +27,7 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
-from app.models.core import Contract, Customer, Equipment, EquipmentCalibration, Sample, SampleDisposition, ControlledDocument, DocumentVersion, EquipmentCalibrationReportRestriction, TestTask, TestTemplate
+from app.models.core import Contract, Customer, Equipment, EquipmentCalibration, EquipmentCalibrationImpactAssessment, Sample, SampleDisposition, ControlledDocument, DocumentVersion, EquipmentCalibrationReportRestriction, TestTask, TestTemplate
 from app.models.identity import AuditLog, User
 from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportArtifact, LaboratoryOptocouplerLegacyDeliveryArtifact, LaboratoryOptocouplerLegacySnapshotVerification, LaboratoryOptocouplerDataCorrection, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerReportNoticeFollowUpEvent, LaboratoryOptocouplerReportDisputeQualityLink, LaboratoryOptocouplerImportBatch, LaboratoryOptocouplerRetest
 from app.models.laboratory_complaints import LaboratoryComplaint, LaboratoryComplaintEvent, LaboratoryComplaintNonconformity
@@ -2181,6 +2181,43 @@ async def technically_review_report(
     return item
 
 
+async def _validate_report_calibration_quality_gate(db: AsyncSession, report_id: int) -> None:
+    """Prevent approval while calibration impact or report-use restrictions remain unresolved."""
+    assessments = list((await db.scalars(
+        select(EquipmentCalibrationImpactAssessment)
+        .where(EquipmentCalibrationImpactAssessment.status == "pending")
+        .order_by(EquipmentCalibrationImpactAssessment.id)
+        .with_for_update()
+    )).all())
+    pending_assessment_ids = [
+        item.id for item in assessments
+        if report_id in (item.affected_report_ids or [])
+    ]
+    if pending_assessment_ids:
+        raise HTTPException(
+            409,
+            "Calibration impact assessment(s) remain pending for this report: "
+            + ", ".join(str(item_id) for item_id in pending_assessment_ids),
+        )
+
+    restrictions = list((await db.scalars(
+        select(EquipmentCalibrationReportRestriction)
+        .where(
+            EquipmentCalibrationReportRestriction.report_id == report_id,
+            EquipmentCalibrationReportRestriction.status.in_([ "pending", "active" ]),
+        )
+        .order_by(EquipmentCalibrationReportRestriction.id)
+        .with_for_update()
+    )).all())
+    if restrictions:
+        restriction_ids = ", ".join(str(item.id) for item in restrictions)
+        raise HTTPException(
+            409,
+            "Report approval is blocked by unresolved calibration report restriction(s): "
+            + restriction_ids,
+        )
+
+
 @router.post("/{report_id}/approve")
 async def approve_report(
     report_id: int,
@@ -2193,6 +2230,7 @@ async def approve_report(
     # Acquire method and impact-assessment locks before report-series locks.
     # Method-change review follows the same method -> assessment -> report order.
     await _validate_report_current_method_impacts(db, candidate.content or {})
+    await _validate_report_calibration_quality_gate(db, report_id)
     series = list((await db.scalars(_locked_report_series_query(candidate.report_code))).all())
     item = next((row for row in series if row.id == report_id), None)
     if item is None:
