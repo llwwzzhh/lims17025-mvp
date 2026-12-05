@@ -1493,25 +1493,30 @@ def _method_change_report_follow_up(*, assessment_status: str, disposition: str 
     if disposition == "no_impact":
         return "none_required_by_method_impact"
     if disposition == "withdraw_method":
+        if delivery_count and report_status != "recalled":
+            return "recall_report_required_before_customer_notice"
         if delivery_count and missing_notice_count:
             return "customer_recall_notice_required"
         if delivery_count:
             return "customer_recall_notice_recorded_verify_closure"
         return "withdraw_or_cancel_unissued_report"
     if disposition == "retest_required":
+        if delivery_count and report_status != "recalled":
+            return "recall_report_required_before_retest_and_customer_notice"
         if delivery_count and missing_notice_count:
             return "retest_and_customer_recall_notice_required"
         if delivery_count:
             return "retest_required_customer_notice_recorded_verify_closure"
         return "retest_required_hold_report"
     if disposition == "revalidation_required":
+        if delivery_count and report_status != "recalled":
+            return "recall_report_required_before_method_revalidation_and_notice"
         if delivery_count and missing_notice_count:
             return "method_revalidation_and_customer_notice_review_required"
         if delivery_count:
             return "method_revalidation_customer_notice_recorded_verify_closure"
         return "method_revalidation_required_hold_report"
     return "manual_quality_review_required"
-
 
 @router.get("/method-change-impacts/{assessment_id}/customer-follow-up")
 async def list_method_change_customer_follow_up(
