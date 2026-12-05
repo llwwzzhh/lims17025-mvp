@@ -2,7 +2,7 @@
 from datetime import datetime
 from math import isfinite, sqrt
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 
@@ -28,7 +28,7 @@ def _correlation_matrix_is_positive_semidefinite(matrix: list[list[float]], tole
 
 class UncertaintyCreate(BaseModel):
     assessment_code: str = Field(min_length=3, max_length=80)
-    method_validation_id: int
+    method_validation_id: int = Field(gt=0)
     measurand: str = Field(min_length=2, max_length=200)
     measurement_range: str = Field(min_length=2, max_length=200)
     unit: str = Field(min_length=1, max_length=40)
@@ -39,6 +39,14 @@ class UncertaintyCreate(BaseModel):
     effective_degrees_of_freedom: float | None = None
     confidence_level: str = Field(min_length=2, max_length=40)
     decision_rule: str = Field(min_length=10, max_length=3000)
+
+    @field_validator(
+        "assessment_code", "measurand", "measurement_range", "unit",
+        "confidence_level", "decision_rule", mode="before",
+    )
+    @classmethod
+    def trim_required_uncertainty_text(cls, value):
+        return value.strip() if isinstance(value, str) else value
 
     @model_validator(mode="after")
     def check_budget(self):
@@ -87,8 +95,11 @@ class UncertaintyCreate(BaseModel):
                 if abs(standard_uncertainty - expected_standard) > conversion_tolerance:
                     raise ValueError("Standard uncertainty must equal absolute input_value divided by distribution divisor")
             source = str(item["source"]).strip()
-            if source in components_by_source:
-                raise ValueError("Budget component source names must be unique")
+            if not source:
+                raise ValueError("Budget component source must not be empty")
+            source_key = source.casefold()
+            if source_key in components_by_source:
+                raise ValueError("Budget component source names must be unique, ignoring case")
             correlations = item.get("correlations", {})
             if not isinstance(correlations, dict):
                 raise ValueError("Component correlations must be an object keyed by other component source")
@@ -104,7 +115,7 @@ class UncertaintyCreate(BaseModel):
                 if rho != 0:
                     correlated_components = True
             contribution = coefficient * standard_uncertainty
-            components_by_source[source] = {"contribution": contribution, "correlations": correlations}
+            components_by_source[source] = {"contribution": contribution, "correlations": correlations, "source_key": source_key}
             variance_sum += contribution ** 2
             degrees_of_freedom = item.get("degrees_of_freedom")
             if degrees_of_freedom is not None:
