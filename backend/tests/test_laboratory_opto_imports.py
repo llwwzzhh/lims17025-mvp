@@ -7,6 +7,7 @@ from openpyxl import Workbook
 from app.api.laboratory_opto_imports import (
     _map_export_rows,
     _locked_import_batch_query,
+    _lock_import_batch_after_sample,
     _locked_import_sample_query,
     _locked_import_equipment_query,
     _locked_import_method_query,
@@ -111,6 +112,57 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
         sql = str(statement.compile(dialect=postgresql.dialect())).upper()
         self.assertIn("FOR UPDATE", sql)
         self.assertIn("LABORATORY_OPTOCOUPLER_IMPORT_BATCHES", sql)
+
+    def test_import_commit_locks_sample_before_batch(self):
+        import asyncio
+        from sqlalchemy.dialects import postgresql
+
+        candidate = SimpleNamespace(id=99, sample_id=17)
+        locked_sample = SimpleNamespace(id=17)
+        locked_batch = SimpleNamespace(id=99, sample_id=17)
+
+        class FakeDB:
+            def __init__(self):
+                self.results = [candidate, locked_sample, locked_batch]
+                self.statements = []
+
+            async def scalar(self, statement):
+                self.statements.append(statement)
+                return self.results.pop(0)
+
+        db = FakeDB()
+        batch, sample = asyncio.run(_lock_import_batch_after_sample(db, 99))
+        self.assertIs(batch, locked_batch)
+        self.assertIs(sample, locked_sample)
+        self.assertEqual(len(db.statements), 3)
+        sql = [
+            str(statement.compile(dialect=postgresql.dialect())).upper()
+            for statement in db.statements
+        ]
+        self.assertNotIn("FOR UPDATE", sql[0])
+        self.assertIn("SAMPLES", sql[1])
+        self.assertIn("FOR UPDATE", sql[1])
+        self.assertIn("LABORATORY_OPTOCOUPLER_IMPORT_BATCHES", sql[2])
+        self.assertIn("FOR UPDATE", sql[2])
+
+    def test_import_commit_rejects_batch_sample_change_while_waiting(self):
+        import asyncio
+        from fastapi import HTTPException
+
+        class FakeDB:
+            def __init__(self):
+                self.results = [
+                    SimpleNamespace(id=99, sample_id=17),
+                    SimpleNamespace(id=17),
+                    SimpleNamespace(id=99, sample_id=18),
+                ]
+
+            async def scalar(self, statement):
+                return self.results.pop(0)
+
+        with self.assertRaises(HTTPException) as raised:
+            asyncio.run(_lock_import_batch_after_sample(FakeDB(), 99))
+        self.assertEqual(raised.exception.status_code, 409)
 
     def test_import_context_locks_equipment_method_and_approved_specification(self):
         from sqlalchemy.dialects import postgresql
