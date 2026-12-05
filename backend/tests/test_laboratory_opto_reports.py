@@ -1202,3 +1202,52 @@ def test_adverse_method_follow_up_requires_report_recall_before_customer_notice(
             "retest_and_customer_recall_notice_required",
             "method_revalidation_and_customer_notice_review_required",
         }
+
+
+def test_revised_method_report_requires_exact_approved_validation_evidence():
+    from app.api.laboratory_opto_reports import _validate_method_revalidation_evidence
+    from datetime import datetime, timezone
+
+    validation = SimpleNamespace(
+        id=71, validation_code="VAL-OPTO-V2", method_document_id=8,
+        method_version="V2", activity_type="validation",
+        product_family="Optocoupler", test_stage="reliability",
+        status="approved", evidence_references=["protocol.pdf", "raw-data.csv"],
+        reviewed_by=19, reviewed_at=datetime(2026, 12, 5, tzinfo=timezone.utc),
+        conclusion="The revised method is validated for the intended use.",
+    )
+    evidence = _validate_method_revalidation_evidence(
+        validation=validation, method_document_id=8, method_version="V2",
+        product_family="Optocoupler", test_stage="reliability",
+    )
+    assert evidence["validation_id"] == 71
+    assert evidence["method_version"] == "V2"
+    assert evidence["evidence_references"] == ["protocol.pdf", "raw-data.csv"]
+
+    invalid = [
+        {"method_version": "V1"},
+        {"method_document_id": 9},
+        {"product_family": "Power IC"},
+        {"test_stage": "final"},
+        {"activity_type": "verification"},
+        {"status": "draft"},
+        {"evidence_references": []},
+        {"reviewed_by": None},
+        {"reviewed_at": None},
+    ]
+    for changes in invalid:
+        candidate = SimpleNamespace(**(vars(validation) | changes))
+        with unittest.TestCase().subTest(changes=changes):
+            with unittest.TestCase().assertRaises(HTTPException) as error:
+                _validate_method_revalidation_evidence(
+                    validation=candidate, method_document_id=8, method_version="V2",
+                    product_family="Optocoupler", test_stage="reliability",
+                )
+            assert error.exception.status_code == 409
+
+    with unittest.TestCase().assertRaises(HTTPException) as missing:
+        _validate_method_revalidation_evidence(
+            validation=None, method_document_id=8, method_version="V2",
+            product_family="Optocoupler", test_stage="reliability",
+        )
+    assert missing.exception.status_code == 409
