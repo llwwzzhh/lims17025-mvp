@@ -106,7 +106,10 @@ class LaboratoryReliabilityEvent(Base):
 class LaboratoryReliabilityReport(Base):
     """Immutable, versioned report snapshot for an independent-lab reliability study."""
     __tablename__ = "laboratory_reliability_reports"
-    __table_args__ = (UniqueConstraint("report_code", "version", name="uq_lab_reliability_report_code_version"),)
+    __table_args__ = (
+        UniqueConstraint("report_code", "version", name="uq_lab_reliability_report_code_version"),
+        UniqueConstraint("supersedes_report_id", name="uq_lab_reliability_report_single_successor"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     report_code: Mapped[str] = mapped_column(String(100), index=True)
@@ -116,7 +119,7 @@ class LaboratoryReliabilityReport(Base):
     content: Mapped[dict] = mapped_column(NestedMutableDict.as_mutable(JSON), nullable=False)
     snapshot_sha256: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     revision_reason: Mapped[str | None] = mapped_column(Text)
-    supersedes_report_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_reliability_reports.id"), nullable=True, index=True)
+    supersedes_report_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory_reliability_reports.id"), nullable=True)
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     technical_reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     technical_reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
