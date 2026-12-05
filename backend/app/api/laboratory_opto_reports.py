@@ -2394,9 +2394,15 @@ def _complaint_event_audit_integrity(
             audits_by_complaint.setdefault(complaint_id, []).append(audit)
 
     warnings: list[dict[str, Any]] = []
-    for complaint_id in complaint_ids:
-        unused_audits = list(audits_by_complaint.get(complaint_id, []))
-        for event in events_by_complaint.get(complaint_id, []):
+    for complaint_id in sorted(complaint_ids):
+        unused_audits = sorted(
+            audits_by_complaint.get(complaint_id, []),
+            key=lambda audit: (audit.created_at, audit.id),
+        )
+        for event in sorted(
+            events_by_complaint.get(complaint_id, []),
+            key=lambda item: item.id,
+        ):
             expected_action = f"laboratory.complaint.{event.action}"
             candidates = [
                 audit for audit in unused_audits
