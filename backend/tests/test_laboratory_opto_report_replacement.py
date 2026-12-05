@@ -712,6 +712,25 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
         self.assertEqual(warnings, [])
 
 
+    def test_delivery_lineage_rejects_unrelated_report_replacement(self):
+        from datetime import datetime, timezone, timedelta
+        from types import SimpleNamespace
+        now = datetime.now(timezone.utc)
+        deliveries = [
+            SimpleNamespace(id=41, report_id=1, replaces_delivery_id=None, delivered_at=now),
+            SimpleNamespace(id=42, report_id=3, replaces_delivery_id=41,
+                            delivered_at=now + timedelta(minutes=1)),
+        ]
+        reports = [
+            SimpleNamespace(id=1, supersedes_report_id=None),
+            SimpleNamespace(id=3, supersedes_report_id=None),
+        ]
+        warnings = _delivery_lineage_integrity(deliveries, reports=reports)
+        self.assertIn(
+            "delivery_replacement_report_lineage_mismatch",
+            {item["code"] for item in warnings},
+        )
+
     def test_delivery_lineage_reports_missing_predecessor_and_cycle(self):
         from datetime import datetime, timezone, timedelta
         from types import SimpleNamespace
