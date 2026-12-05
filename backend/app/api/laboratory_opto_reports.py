@@ -1666,6 +1666,17 @@ async def list_method_change_customer_follow_up(
         notices_by_delivery: dict[int, list[Any]] = {}
         for notice in notices:
             notices_by_delivery.setdefault(notice.original_delivery_id, []).append(notice)
+        follow_up_events = []
+        notice_ids = [notice.id for notice in notices if notice.notice_type == "superseded"]
+        if notice_ids:
+            follow_up_events = list((await db.scalars(
+                select(LaboratoryOptocouplerReportNoticeFollowUpEvent).where(
+                    LaboratoryOptocouplerReportNoticeFollowUpEvent.notice_id.in_(notice_ids)
+                ).order_by(LaboratoryOptocouplerReportNoticeFollowUpEvent.id)
+            )).all())
+        events_by_notice: dict[int, list[Any]] = {}
+        for event in follow_up_events:
+            events_by_notice.setdefault(event.notice_id, []).append(event)
         replacement_deliveries = []
         if delivery_ids:
             replacement_deliveries = list((await db.scalars(
@@ -1693,7 +1704,28 @@ async def list_method_change_customer_follow_up(
             elif not supersession_recorded:
                 replacement_follow_up = "customer_supersession_notice_required"
             else:
-                replacement_follow_up = "replacement_notice_recorded_customer_acknowledgement_not_tracked"
+                supersession_notice = next(
+                    notice for notice in delivery_notices if notice.notice_type == "superseded"
+                )
+                response_status, response_deadline, response_event = _notice_follow_up_state(
+                    events_by_notice.get(supersession_notice.id, []), datetime.now(timezone.utc)
+                )
+                replacement_follow_up = {
+                    "not_opened": "customer_response_deadline_not_set",
+                    "pending": "customer_acknowledgement_pending",
+                    "overdue": "customer_acknowledgement_overdue",
+                    "acknowledged": "replacement_delivery_acknowledged",
+                    "disputed": "customer_dispute_requires_quality_review",
+                }[response_status]
+            if supersession_recorded:
+                supersession_notice = next(
+                    notice for notice in delivery_notices if notice.notice_type == "superseded"
+                )
+                response_status, response_deadline, response_event = _notice_follow_up_state(
+                    events_by_notice.get(supersession_notice.id, []), datetime.now(timezone.utc)
+                )
+            else:
+                response_status, response_deadline, response_event = "not_applicable", None, None
             delivery_rows.append({
                 "delivery_id": delivery.id,
                 "channel": delivery.channel,
@@ -1713,6 +1745,10 @@ async def list_method_change_customer_follow_up(
                 "replacement_report_version": replacement_report.version if replacement_report else None,
                 "replacement_report_status": replacement_report.status if replacement_report else None,
                 "replacement_follow_up_status": replacement_follow_up,
+                "customer_response_status": response_status,
+                "customer_response_due_at": response_deadline.response_due_at if response_deadline else None,
+                "customer_response_event_id": response_event.id if response_event else None,
+                "customer_response_evidence_reference": response_event.evidence_reference if response_event else None,
             })
         disposition = assessment.proposed_disposition if assessment.status == "approved" else None
         # An adverse method disposition requires an explicit recall notice for
@@ -2136,6 +2172,19 @@ async def record_report_supersession_notice(
     return item
 
 
+def _notice_follow_up_state(events: list[Any], now: datetime) -> tuple[str, Any | None, Any | None]:
+    opened = next((event for event in events if event.event_type == "opened"), None)
+    response = next((event for event in reversed(events)
+                     if event.event_type in {"acknowledged", "disputed"}), None)
+    if response is not None:
+        return response.event_type, opened, response
+    if opened is None:
+        return "not_opened", None, None
+    if opened.response_due_at and opened.response_due_at <= now:
+        return "overdue", opened, None
+    return "pending", opened, None
+
+
 @router.post("/notices/{notice_id}/follow-up-events", status_code=201)
 async def record_report_notice_follow_up_event(
     notice_id: int,
@@ -2151,18 +2200,8 @@ async def record_report_notice_follow_up_event(
             LaboratoryOptocouplerReportNoticeFollowUpEvent.notice_id == notice.id
         ).order_by(LaboratoryOptocouplerReportNoticeFollowUpEvent.id)
     )).all())
-    opened = next((event for event in events if event.event_type == "opened"), None)
-    terminal = next((event for event in reversed(events)
-                     if event.event_type in {"acknowledged", "disputed"}), None)
     now = datetime.now(timezone.utc)
-    if terminal is not None:
-        current_status = terminal.event_type
-    elif opened is None:
-        current_status = "not_opened"
-    elif opened.response_due_at and opened.response_due_at <= now:
-        current_status = "overdue"
-    else:
-        current_status = "pending"
+    current_status, _, _ = _notice_follow_up_state(events, now)
     check_notice_follow_up_transition(
         current_status=current_status, event_type=payload.event_type,
         response_due_at=payload.response_due_at,
@@ -2219,17 +2258,7 @@ async def list_report_notice_follow_up(
     rows = []
     for notice in notices:
         history = by_notice.get(notice.id, [])
-        opened = next((event for event in history if event.event_type == "opened"), None)
-        response = next((event for event in reversed(history)
-                         if event.event_type in {"acknowledged", "disputed"}), None)
-        if response is not None:
-            status = response.event_type
-        elif opened is None:
-            status = "not_opened"
-        elif opened.response_due_at and opened.response_due_at <= now:
-            status = "overdue"
-        else:
-            status = "pending"
+        status, opened, response = _notice_follow_up_state(history, now)
         rows.append({
             "notice_id": notice.id,
             "original_delivery_id": notice.original_delivery_id,
