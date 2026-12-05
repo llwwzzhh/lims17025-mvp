@@ -1773,6 +1773,30 @@ def _report_notice_integrity(*, notices: list[Any], reports: list[Any], deliveri
     report_by_id = {item.id: item for item in reports}
     delivery_by_id = {item.id: item for item in deliveries}
     warnings: list[dict[str, Any]] = []
+    notice_pairs = {
+        (notice.original_delivery_id, notice.notice_type)
+        for notice in notices
+    }
+    # Every recorded customer delivery must receive its own controlled notice after
+    # report recall/supersession; one recipient's notice cannot cover other deliveries.
+    for report_item in reports:
+        required_notice_type = (
+            "recalled" if report_item.status == "recalled"
+            else "superseded" if report_item.status == "superseded"
+            else None
+        )
+        if required_notice_type is None:
+            continue
+        for delivery in deliveries:
+            if delivery.report_id != report_item.id:
+                continue
+            if (delivery.id, required_notice_type) not in notice_pairs:
+                warnings.append({
+                    "code": "missing_customer_report_notice",
+                    "report_id": report_item.id,
+                    "delivery_id": delivery.id,
+                    "notice_type": required_notice_type,
+                })
     for notice in notices:
         original_report = report_by_id.get(notice.original_report_id)
         if original_report is None:
