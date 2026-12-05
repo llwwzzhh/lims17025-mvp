@@ -349,6 +349,35 @@ class LaboratoryOptocouplerReportNoticeFollowUpEvent(Base):
     recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
+class LaboratoryOptocouplerReportDisputeQualityLink(Base):
+    """Immutable link from a customer dispute to its complaint/NCR/CAPA quality workflow."""
+    __tablename__ = "laboratory_optocoupler_report_dispute_quality_links"
+    __table_args__ = (
+        UniqueConstraint("follow_up_event_id", name="uq_lab_opto_dispute_quality_event"),
+        CheckConstraint("capa_action_id IS NULL OR nonconformity_id IS NOT NULL",
+                        name="ck_lab_opto_dispute_capa_requires_nc"),
+        Index("ix_lab_opto_dispute_quality_complaint", "complaint_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    follow_up_event_id: Mapped[int] = mapped_column(
+        ForeignKey("laboratory_optocoupler_report_notice_follow_up_events.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    complaint_id: Mapped[int] = mapped_column(
+        ForeignKey("laboratory_complaints.id", ondelete="RESTRICT"), nullable=False,
+    )
+    nonconformity_id: Mapped[int | None] = mapped_column(
+        ForeignKey("nonconformities.id", ondelete="RESTRICT"),
+    )
+    capa_action_id: Mapped[int | None] = mapped_column(
+        ForeignKey("capa_actions.id", ondelete="RESTRICT"),
+    )
+    linkage_reason: Mapped[str] = mapped_column(Text, nullable=False)
+    linked_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    linked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
 class LaboratoryOptocouplerImportTemplate(Base):
     """Versioned, audited column mapping for a named test-system export format."""
     __tablename__ = "laboratory_optocoupler_import_templates"
@@ -685,6 +714,7 @@ for _immutable_opto_model in (
     LaboratoryOptocouplerReportDelivery,
     LaboratoryOptocouplerReportNotice,
     LaboratoryOptocouplerReportNoticeFollowUpEvent,
+    LaboratoryOptocouplerReportDisputeQualityLink,
     LaboratoryOptocouplerRetest,
 ):
     event.listen(_immutable_opto_model, "before_update", _block_opto_history_mutation)
