@@ -950,6 +950,7 @@ async def export_approved_report_pdf(
     if item is None:
         raise HTTPException(404, "Optocoupler laboratory report not found")
     check_report_pdf_export(status=item.status)
+    await _assert_no_pending_report_revision(db, item.id)
     snapshot_digest = _verify_report_snapshot(item)
     await _assert_report_not_restricted(db, item.id)
     latest_delivery = await db.scalar(select(LaboratoryOptocouplerReportDelivery).where(
@@ -2181,6 +2182,25 @@ async def technically_review_report(
     return item
 
 
+async def _assert_no_pending_report_revision(db: AsyncSession, report_id: int) -> None:
+    """A predecessor under revision is not eligible for fresh export or delivery."""
+    successor = await db.scalar(
+        select(LaboratoryOptocouplerReport.id)
+        .where(
+            LaboratoryOptocouplerReport.supersedes_report_id == report_id,
+            LaboratoryOptocouplerReport.status.notin_([ "approved", "superseded", "recalled" ]),
+        )
+        .order_by(LaboratoryOptocouplerReport.version.desc(), LaboratoryOptocouplerReport.id.desc())
+        .limit(1)
+        .with_for_update()
+    )
+    if successor is not None:
+        raise HTTPException(
+            409,
+            f"This report has a pending revision (report ID {successor}); export or delivery is blocked until the revision is approved or withdrawn",
+        )
+
+
 async def _validate_report_calibration_quality_gate(db: AsyncSession, report_id: int) -> None:
     """Prevent approval while calibration impact or report-use restrictions remain unresolved."""
     assessments = list((await db.scalars(
@@ -2789,6 +2809,7 @@ async def record_report_delivery(
     await _validate_report_current_method_impacts(db, candidate.content or {})
     series = list((await db.scalars(_locked_report_series_query(candidate.report_code))).all())
     report = _require_latest_approved_report(series, report_id)
+    await _assert_no_pending_report_revision(db, report.id)
     await _assert_report_not_restricted(db, report.id)
     snapshot_digest = _verify_report_snapshot(report)
     pdf_content = build_report_pdf(report)
