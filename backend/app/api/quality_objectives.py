@@ -29,6 +29,13 @@ def _target_met(operator: str, target: float, measured: float) -> bool:
     return measured >= target if operator == "gte" else measured <= target if operator == "lte" else measured == target
 
 
+def _validate_quality_objective_measurement_time(measured_at: datetime, now: datetime) -> None:
+    if measured_at.tzinfo is None or measured_at.utcoffset() is None:
+        raise HTTPException(422, "Measurement timestamp must include timezone")
+    if _as_utc(measured_at) > _as_utc(now):
+        raise HTTPException(422, "A quality objective measurement cannot be recorded before it occurs")
+
+
 @router.post("", response_model=QualityObjectiveView, status_code=201)
 async def create_objective(payload: QualityObjectiveCreate, actor: Annotated[User, Depends(require_permission("laboratory.quality_objectives.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
     owner = await db.get(User, payload.owner_id, with_for_update=True)
@@ -62,8 +69,7 @@ async def record_measurement(objective_id: int, payload: QualityObjectiveMeasure
     if objective.status != "active":
         raise HTTPException(409, "Only active quality objectives accept measurements")
     measured_at = payload.measured_at
-    if measured_at.tzinfo is None:
-        raise HTTPException(422, "Measurement timestamp must include timezone")
+    _validate_quality_objective_measurement_time(measured_at, datetime.now(timezone.utc))
     if _as_utc(measured_at) < _as_utc(objective.period_start) or _as_utc(measured_at) > _as_utc(objective.period_end):
         raise HTTPException(422, "Measurement timestamp must be within the objective period")
     previous = await db.scalar(select(QualityObjectiveMeasurement.id).where(QualityObjectiveMeasurement.objective_id == objective_id, QualityObjectiveMeasurement.period_label == payload.period_label))
