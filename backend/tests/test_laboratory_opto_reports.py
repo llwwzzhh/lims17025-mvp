@@ -1857,6 +1857,8 @@ def test_recalled_report_notice_can_open_customer_follow_up():
             return []
 
     class FakeResult:
+        def all(self):
+            return []
         def scalars(self):
             return FakeScalars()
 
