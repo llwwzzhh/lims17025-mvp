@@ -22,6 +22,9 @@ from app.api.equipment import (
     _locked_calibration_retest_work_item_query,
     _locked_equipment_retest_sample_query,
     _lock_calibration_retest_sample,
+    _lock_calibration_report_restriction_for_approval,
+    _lock_calibration_report_restriction_for_release,
+    _locked_calibration_report_restriction_query,
     _reports_referencing_test_records,
     _validate_impact_assessment_review,
     _validate_calibration_report_restriction_approval,
@@ -68,6 +71,94 @@ class EquipmentCalibrationImpactQueryTests(unittest.TestCase):
         sql = str(db.scalar_calls[0].compile(dialect=postgresql.dialect())).upper()
         self.assertIn("SAMPLES", sql)
         self.assertIn("FOR UPDATE", sql)
+
+    def test_report_restriction_approval_locks_assessment_action_report_then_restriction(self):
+        import asyncio
+
+        restriction = SimpleNamespace(id=91, report_action_id=81, report_id=71)
+        action = SimpleNamespace(id=81, assessment_id=61, report_id=71)
+        assessment = SimpleNamespace(id=61)
+        report = SimpleNamespace(id=71)
+
+        class FakeDB:
+            def __init__(self):
+                self.lock_order = []
+
+            async def get(self, model, record_id, **kwargs):
+                if model.__name__ == "EquipmentCalibrationReportRestriction":
+                    return restriction
+                if model.__name__ == "EquipmentCalibrationImpactReportAction":
+                    return action
+                if model.__name__ == "LaboratoryOptocouplerReport":
+                    self.lock_order.append("report")
+                    self.assert_for_update = kwargs.get("with_for_update")
+                    return report
+                raise AssertionError(model.__name__)
+
+            async def scalar(self, statement):
+                sql = str(statement.compile(dialect=postgresql.dialect())).lower()
+                if "equipment_calibration_impact_assessments" in sql:
+                    self.lock_order.append("assessment")
+                    return assessment
+                if "equipment_calibration_impact_report_actions" in sql:
+                    self.lock_order.append("action")
+                    return action
+                if "equipment_calibration_report_restrictions" in sql:
+                    self.lock_order.append("restriction")
+                    return restriction
+                raise AssertionError(sql)
+
+        db = FakeDB()
+        locked, locked_action, locked_report = asyncio.run(
+            _lock_calibration_report_restriction_for_approval(db, 91)
+        )
+        self.assertIs(locked, restriction)
+        self.assertIs(locked_action, action)
+        self.assertIs(locked_report, report)
+        self.assertEqual(db.lock_order, ["assessment", "action", "report", "restriction"])
+        self.assertTrue(db.assert_for_update)
+
+    def test_report_restriction_release_locks_report_before_restriction(self):
+        import asyncio
+
+        restriction = SimpleNamespace(id=91, report_id=71)
+        report = SimpleNamespace(id=71)
+
+        class FakeDB:
+            def __init__(self):
+                self.lock_order = []
+
+            async def get(self, model, record_id, **kwargs):
+                self.assertFalse(kwargs.get("with_for_update", False))
+                return restriction
+
+            async def scalar(self, statement):
+                sql = str(statement.compile(dialect=postgresql.dialect())).lower()
+                if "laboratory_optocoupler_reports" in sql:
+                    self.lock_order.append("report")
+                    return report
+                if "equipment_calibration_report_restrictions" in sql:
+                    self.lock_order.append("restriction")
+                    return restriction
+                raise AssertionError(sql)
+
+        db = FakeDB()
+        locked, locked_report = asyncio.run(
+            _lock_calibration_report_restriction_for_release(db, 91)
+        )
+        self.assertIs(locked, restriction)
+        self.assertIs(locked_report, report)
+        self.assertEqual(db.lock_order, ["report", "restriction"])
+
+    def test_calibration_report_restriction_query_uses_row_lock(self):
+        sql = str(
+            _locked_calibration_report_restriction_query(91).compile(
+                dialect=postgresql.dialect()
+            )
+        ).lower()
+        self.assertIn("equipment_calibration_report_restrictions", sql)
+        self.assertIn("for update", sql)
+
 
     def test_calibration_retest_sample_lock_query_uses_row_lock(self):
         sql = str(
