@@ -5,7 +5,7 @@ from sqlalchemy.dialects import postgresql
 
 from app.api.laboratory_opto_reports import (
     ReportDeliveryCreate, ReportSupersessionNoticeCreate, ReportNoticeFollowUpEventCreate,
-    check_notice_contact, check_notice_recipient, check_report_business_identity, check_replacement_delivery, check_supersession_notice, check_supersession_report_series, check_revision, check_notice_follow_up_transition, _notice_follow_up_state, _customer_dispute_quality_resolution_status, check_dispute_quality_link, _require_latest_approved_report, _locked_report_series_query, _report_lineage_integrity, _delivery_lineage_integrity,
+    check_notice_contact, check_notice_recipient, check_report_business_identity, check_replacement_delivery, check_supersession_notice, check_supersession_report_series, check_revision, check_notice_follow_up_transition, _notice_follow_up_state, _customer_dispute_quality_resolution_status, check_dispute_quality_link, _require_latest_approved_report, _locked_report_series_query, _report_lineage_integrity, _delivery_lineage_integrity, _complaint_quality_link_integrity,
 )
 
 
@@ -411,6 +411,22 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
             nonconformity=None, capa=None,
         )
         self.assertEqual(result, "quality_workflow_open")
+
+
+    def test_dispute_ncr_link_must_exist_in_complaint_quality_history(self):
+        from types import SimpleNamespace
+        dispute_links = [
+            SimpleNamespace(id=1, complaint_id=10, nonconformity_id=20),
+            SimpleNamespace(id=2, complaint_id=10, nonconformity_id=None),
+            SimpleNamespace(id=3, complaint_id=11, nonconformity_id=21),
+        ]
+        warnings = _complaint_quality_link_integrity(
+            dispute_links=dispute_links,
+            complaint_nonconformity_pairs={(10, 20)},
+        )
+        self.assertEqual(len(warnings), 1)
+        self.assertEqual(warnings[0]["code"], "complaint_nonconformity_link_missing")
+        self.assertEqual(warnings[0]["quality_link_id"], 3)
 
 
     def test_delivery_lineage_allows_reissue_of_same_report_without_false_warning(self):
