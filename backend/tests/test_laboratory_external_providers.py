@@ -11,6 +11,7 @@ from app.api.laboratory_external_providers import (
     calculate_provider_quality_score,
     _classify_provider_recurrence,
     _provider_recurrence_window,
+    _provider_recurrence_response,
 )
 from app.models.laboratory_external_providers import LaboratoryExternalProviderEvaluation, _block_provider_evaluation_mutation, _block_provider_evaluation_delete
 
@@ -144,6 +145,26 @@ class ExternalProviderControlTests(unittest.TestCase):
         self.assertEqual(_classify_provider_recurrence(1), "isolated")
         self.assertEqual(_classify_provider_recurrence(2), "recurring")
         self.assertEqual(_classify_provider_recurrence(4), "repeated")
+
+    def test_supplier_recurrence_response_always_includes_window_bounds(self):
+        start = datetime(2026, 11, 5, 7, 30, tzinfo=timezone.utc)
+        end = datetime(2026, 12, 5, 7, 30, tzinfo=timezone.utc)
+        expected = {
+            "window_days": 30,
+            "window_start": "2026-11-05T07:30:00+00:00",
+            "window_end": "2026-12-05T07:30:00+00:00",
+        }
+        populated = _provider_recurrence_response(
+            days=30, window_start=start, window_end=end,
+            items=[{"provider_id": 7, "occurrences": 2}],
+        )
+        empty = _provider_recurrence_response(
+            days=30, window_start=start, window_end=end, items=[],
+        )
+        self.assertEqual({key: populated[key] for key in expected}, expected)
+        self.assertEqual({key: empty[key] for key in expected}, expected)
+        self.assertEqual(populated["items"], [{"provider_id": 7, "occurrences": 2}])
+        self.assertEqual(empty["items"], [])
 
     def test_supplier_recurrence_window_is_utc_and_excludes_future_records(self):
         now = datetime(2026, 12, 5, 7, 30, tzinfo=timezone.utc)
