@@ -306,7 +306,11 @@ def _guard_reliability_notice_update(mapper, connection, target):
         },
     }
     if old_status != new_status:
-        if new_status not in {"notified", "acknowledged"} or new_status not in allowed.get(old_status, {}):
+        expected_status = {
+            "pending_notification": "notified",
+            "notified": "acknowledged",
+        }.get(old_status)
+        if new_status != expected_status:
             raise ValueError("Reliability report notice has an invalid lifecycle transition")
         transition_fields = {"status", *allowed[old_status]}
         if changed - transition_fields - {"replacement_delivery_id"}:
