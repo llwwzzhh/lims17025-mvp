@@ -2980,8 +2980,10 @@ def _dispute_traceability_resolution_status(
 
 
 def _notice_follow_up_state(events: list[Any], now: datetime) -> tuple[str, Any | None, Any | None]:
-    opened = next((event for event in events if event.event_type == "opened"), None)
-    response = next((event for event in reversed(events)
+    # Event IDs are insertion order, not a substitute for the recorded business timeline.
+    history = sorted(events, key=lambda event: (event.recorded_at, event.id))
+    opened = next((event for event in history if event.event_type == "opened"), None)
+    response = next((event for event in reversed(history)
                      if event.event_type in {"acknowledged", "disputed"}), None)
     if response is not None:
         return response.event_type, opened, response
