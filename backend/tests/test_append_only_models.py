@@ -311,6 +311,60 @@ class OptocouplerHistoryProtectionTests(unittest.TestCase):
             _block_opto_history_delete(None, None, ICOptocouplerReport())
 
 
+    def test_import_batch_evidence_is_frozen_except_one_preview_to_commit_transition(self):
+        from datetime import datetime, timezone
+        from sqlalchemy.orm.attributes import set_committed_value
+        from app.models.optocoupler import (
+            LaboratoryOptocouplerImportBatch,
+            _guard_opto_import_batch_update,
+            _block_opto_import_batch_delete,
+        )
+
+        def pending_batch():
+            item = LaboratoryOptocouplerImportBatch(
+                status="previewed", original_filename="export.csv",
+                committed_by=None, committed_at=None, sha256="a" * 64,
+                raw_file_data=b"original", parsed_rows=[{"source_row": 2}],
+            )
+            for field, value in {
+                "status": "previewed", "original_filename": "export.csv",
+                "committed_by": None, "committed_at": None,
+                "sha256": "a" * 64, "raw_file_data": b"original",
+                "parsed_rows": [{"source_row": 2}],
+            }.items():
+                set_committed_value(item, field, value)
+            return item
+
+        approved = pending_batch()
+        approved.status = "committed"
+        approved.committed_by = 9
+        approved.committed_at = datetime.now(timezone.utc)
+        _guard_opto_import_batch_update(None, None, approved)
+
+        tampered = pending_batch()
+        tampered.raw_file_data = b"changed"
+        with self.assertRaisesRegex(ValueError, "updates require previewed -> committed"):
+            _guard_opto_import_batch_update(None, None, tampered)
+
+        tampered = pending_batch()
+        tampered.status = "committed"
+        tampered.committed_by = 9
+        tampered.committed_at = datetime.now(timezone.utc)
+        tampered.sha256 = "b" * 64
+        with self.assertRaisesRegex(ValueError, "source evidence is immutable"):
+            _guard_opto_import_batch_update(None, None, tampered)
+
+        invalid = pending_batch()
+        invalid.status = "previewed"
+        invalid.committed_by = 9
+        invalid.committed_at = datetime.now(timezone.utc)
+        with self.assertRaisesRegex(ValueError, "only during previewed -> committed"):
+            _guard_opto_import_batch_update(None, None, invalid)
+
+        with self.assertRaisesRegex(ValueError, "cannot be deleted"):
+            _block_opto_import_batch_delete(None, None, pending_batch())
+
+
     def test_laboratory_opto_retest_rejects_same_original_and_retest_record(self):
         from sqlalchemy import CheckConstraint
         from app.models.optocoupler import LaboratoryOptocouplerRetest
