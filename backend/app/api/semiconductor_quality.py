@@ -106,6 +106,20 @@ def _locked_reliability_study_query(study_id: int):
     return select(ICReliabilityStudy).where(ICReliabilityStudy.id == study_id).with_for_update()
 
 
+def _validate_reliability_observation_checkpoint(
+    *, observation_time_hours: float, planned_observation_hours: list[float],
+) -> None:
+    """Only accept observations at explicitly approved study checkpoints."""
+    if not any(
+        math.isclose(observation_time_hours, point, rel_tol=0.0, abs_tol=1e-9)
+        for point in planned_observation_hours
+    ):
+        raise HTTPException(
+            409,
+            "Observation time is not in the approved study schedule; revise the study before adding an unscheduled checkpoint",
+        )
+
+
 def _locked_package_profile_query(profile_code: str, package_type: str):
     """Serialize activation of revisions sharing one package profile identity."""
     return (
@@ -438,6 +452,10 @@ async def add_reliability_observation(study_id: int, payload: ReliabilityObserva
     await _check_equipment(db, study.equipment_id)
     if payload.observation_time_hours > study.planned_duration_hours:
         raise HTTPException(422, "Observation time cannot exceed the planned study duration")
+    _validate_reliability_observation_checkpoint(
+        observation_time_hours=payload.observation_time_hours,
+        planned_observation_hours=study.planned_observation_hours,
+    )
     existing = await db.scalar(select(ICReliabilityObservation).where(ICReliabilityObservation.study_id == study.id, ICReliabilityObservation.unit_identifier == payload.unit_identifier, ICReliabilityObservation.observation_time_hours == payload.observation_time_hours))
     if existing is not None:
         raise HTTPException(409, "An observation for this unit at this time already exists; append a new time point instead")
