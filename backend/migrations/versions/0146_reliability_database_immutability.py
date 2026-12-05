@@ -15,6 +15,7 @@ def upgrade() -> None:
         AS $$
         BEGIN
             RAISE EXCEPTION '% records are immutable; create a controlled revision instead', TG_TABLE_NAME;
+            RETURN NULL;
         END;
         $$
     """)
