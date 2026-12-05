@@ -2038,7 +2038,7 @@ type LabOptoReport = {id:number;report_code:string;version:number;sample_id:numb
 type LabOptoDelivery = {id:number;report_id:number;channel:string;recipient_name:string;recipient_email:string|null;delivered_at:string;evidence_reference:string;notes:string|null;delivered_by:number;replaces_delivery_id?:number|null};
 type LabOptoNotice = {id:number;original_report_id:number;replacement_report_id:number|null;original_delivery_id:number;replacement_delivery_id:number|null;notice_type:string;channel:string;recipient_name:string;recipient_email:string|null;notified_at:string;evidence_reference:string;notes:string|null;notified_by:number};
 type LabOptoFollowUpEvent = {id:number;notice_id:number;event_type:string;response_due_at:string|null;evidence_reference:string|null;notes:string;recorded_by:number;recorded_at:string};
-type LabOptoTraceability = {integrity_status:string;consistency_warnings:Array<Record<string,unknown>>;customer_follow_up:Array<{notice_id:number;notice_type:string;recipient_name:string;status:string;response_due_at:string|null;response_event_id:number|null;escalation_event_id:number|null;escalation_evidence_reference:string|null}>};
+type LabOptoTraceability = {integrity_status:string;consistency_warnings:Array<Record<string,unknown>>;customer_follow_up:Array<{notice_id:number;notice_type:string;recipient_name:string;status:string;response_due_at:string|null;response_event_id:number|null;escalation_event_id:number|null;escalation_evidence_reference:string|null}>;dispute_quality_links?:Array<{follow_up_event_id:number;complaint_id:number}>};
 
 type LabOptoImportBatch = {id:number;original_filename:string;file_format:string;file_size:number;sha256:string;sample_id:number;source_headers:string[];template_id?:number|null;template_snapshot?:{id:number;template_code:string;name:string;source_system:string;file_format:string;version:number};retest_of_record_id?:number|null;retest_reason?:string|null;row_count:number;valid_count:number;invalid_count:number;status:string;rows:Array<{source_row:number;unit_identifier:string;parameter_code:string;measured_value:number|null;unit:string;verdict:string|null;source_verdict?:string|null;valid?:boolean;errors:string[]}>};
 type LabOptoImportTemplate = {id:number;template_code:string;name:string;source_system:string;file_format:string;version:number;column_mapping:Record<string,string>;status:string};
@@ -2382,7 +2382,7 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
                 catch(e){setError(e instanceof Error?e.message:'升级客户通知跟进失败');}
                 finally{setBusy(false);}
               }}>逾期升级</button>}
-              {notice&&latest?.event_type==='disputed'&&canManageComplaints&&<button className="secondary" disabled={busy} onClick={async()=>{
+              {notice&&latest?.event_type==='disputed'&&canManageComplaints&&!(reportTraceability[original.id]?.dispute_quality_links??[]).some(link=>link.follow_up_event_id===latest.id)&&<button className="secondary" disabled={busy} onClick={async()=>{
                 const complaintId=window.prompt('关联客户投诉/申诉编号 ID');if(!complaintId)return;
                 const nonconformityId=window.prompt('关联不符合项 ID（可留空）','');
                 const capaActionId=window.prompt('关联 CAPA 措施 ID（可留空）','');
