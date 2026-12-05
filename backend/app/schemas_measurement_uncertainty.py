@@ -98,7 +98,7 @@ class UncertaintyCreate(BaseModel):
             if not source:
                 raise ValueError("Budget component source must not be empty")
             source_key = source.casefold()
-            if source_key in components_by_source:
+            if any(existing.casefold() == source_key for existing in components_by_source):
                 raise ValueError("Budget component source names must be unique, ignoring case")
             correlations = item.get("correlations", {})
             if not isinstance(correlations, dict):
@@ -115,7 +115,7 @@ class UncertaintyCreate(BaseModel):
                 if rho != 0:
                     correlated_components = True
             contribution = coefficient * standard_uncertainty
-            components_by_source[source] = {"contribution": contribution, "correlations": correlations, "source_key": source_key}
+            components_by_source[source] = {"contribution": contribution, "correlations": correlations}
             variance_sum += contribution ** 2
             degrees_of_freedom = item.get("degrees_of_freedom")
             if degrees_of_freedom is not None:
