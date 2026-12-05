@@ -1189,6 +1189,49 @@ class ReliabilityDeliveryPdfArchiveTests(unittest.TestCase):
                     )
                 self.assertEqual(context.exception.status_code, 409)
 
+    def test_notice_linkage_rechecks_replacement_delivery_ownership(self):
+        original = SimpleNamespace(
+            id=1, status="superseded", report_code="R-001", study_id=5,
+            version=1, snapshot_sha256="a" * 64,
+        )
+        replacement = SimpleNamespace(
+            id=2, status="approved", report_code="R-001", study_id=5,
+            version=2, supersedes_report_id=1,
+            content={"revision": {
+                "report_id": 1, "report_code": "R-001", "version": 1,
+                "previous_snapshot_sha256": "a" * 64,
+            }},
+        )
+        original_delivery = SimpleNamespace(
+            id=3, report_id=1, channel="email",
+            recipient_name="Customer A", recipient_email="a@example.com",
+        )
+        notice = SimpleNamespace(
+            original_report_id=1, replacement_report_id=2,
+            original_delivery_id=3, channel="email",
+            recipient_name="Customer A", recipient_email="a@example.com",
+            status="notified", notified_at=datetime(2026, 12, 5, tzinfo=timezone.utc),
+            notification_evidence_reference="MAIL-001", notified_by=7,
+            acknowledged_at=None, acknowledgement_reference=None,
+            acknowledged_by=None, replacement_delivery_id=4,
+        )
+        valid_delivery = SimpleNamespace(id=4, report_id=2)
+        _validate_reliability_notice_linkage(
+            notice, original, replacement, original_delivery, valid_delivery
+        )
+        with self.assertRaises(HTTPException) as crossed_report:
+            _validate_reliability_notice_linkage(
+                notice, original, replacement, original_delivery,
+                SimpleNamespace(id=4, report_id=1),
+            )
+        self.assertEqual(crossed_report.exception.status_code, 409)
+        with self.assertRaises(HTTPException) as missing_delivery:
+            _validate_reliability_notice_linkage(
+                notice, original, replacement, original_delivery
+            )
+        self.assertEqual(missing_delivery.exception.status_code, 409)
+
+
 class ReliabilityStudyNumberConstraintTests(unittest.TestCase):
     def test_study_number_has_database_unique_constraint(self):
         from sqlalchemy import UniqueConstraint
