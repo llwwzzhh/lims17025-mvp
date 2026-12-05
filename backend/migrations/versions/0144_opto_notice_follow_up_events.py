@@ -34,18 +34,9 @@ def upgrade() -> None:
         "laboratory_optocoupler_report_notice_follow_up_events",
         ["notice_id", "id"],
     )
-    op.create_index(
-        "ix_lab_opto_followup_notice_id",
-        "laboratory_optocoupler_report_notice_follow_up_events",
-        ["notice_id"],
-    )
 
 
 def downgrade() -> None:
-    op.drop_index(
-        "ix_laboratory_optocoupler_report_notice_follow_up_events_notice_id",
-        table_name="laboratory_optocoupler_report_notice_follow_up_events",
-    )
     op.drop_index(
         "ix_lab_opto_notice_followup_notice",
         table_name="laboratory_optocoupler_report_notice_follow_up_events",
