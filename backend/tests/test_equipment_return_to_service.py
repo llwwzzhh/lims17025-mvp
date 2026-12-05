@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import HTTPException
 
 from pydantic import ValidationError
+from sqlalchemy.dialects import postgresql
 
 from app.api.equipment import (
     CalibrationCreate,
@@ -13,6 +14,9 @@ from app.api.equipment import (
     _validate_equipment_return_to_service,
     _should_apply_calibration_to_equipment_state,
     _should_apply_maintenance_to_equipment_state,
+    _latest_equipment_calibration_query,
+    _latest_equipment_check_query,
+    _latest_equipment_maintenance_query,
 )
 
 
@@ -35,6 +39,23 @@ class EquipmentStatusTransitionTests(unittest.TestCase):
             _validate_equipment_status_transition(old_status="retired", new_status="available")
         self.assertEqual(ctx.exception.status_code, 409)
         _validate_equipment_status_transition(old_status="retired", new_status="retired")
+
+
+class EquipmentReturnEvidenceLockTests(unittest.TestCase):
+    def test_return_to_service_locks_latest_evidence_with_deterministic_tiebreakers(self):
+        statements = [
+            (_latest_equipment_calibration_query(7), "equipment_calibrations", "calibrated_at"),
+            (_latest_equipment_check_query(7), "equipment_checks", "checked_at"),
+            (_latest_equipment_maintenance_query(7), "equipment_maintenance", "performed_at"),
+        ]
+        for statement, table_name, timestamp_column in statements:
+            with self.subTest(table=table_name):
+                sql = str(statement.compile(dialect=postgresql.dialect())).lower()
+                self.assertIn(table_name, sql)
+                self.assertIn("for update", sql)
+                self.assertIn(f"{timestamp_column} desc", sql)
+                self.assertIn("id desc", sql)
+                self.assertIn("limit", sql)
 
 
 class EquipmentReturnToServiceTests(unittest.TestCase):
