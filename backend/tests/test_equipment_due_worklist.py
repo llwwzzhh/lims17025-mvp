@@ -26,9 +26,12 @@ def test_active_equipment_usage_query_locks_and_finds_unclosed_usage():
 
 
 def test_due_worklist_deadline_comparison_is_inclusive_at_the_current_instant():
-    from app.api.equipment import _as_utc
+    from app.api.equipment import _is_equipment_deadline_overdue
 
     now = datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc)
-    for deadline in (now, datetime(2026, 12, 6, 12, 0)):
-        assert _as_utc(deadline) <= now
-    assert _as_utc(datetime(2026, 12, 6, 12, 0, 1, tzinfo=timezone.utc)) > now
+    assert _is_equipment_deadline_overdue(now, now)
+    assert _is_equipment_deadline_overdue(datetime(2026, 12, 6, 12, 0), now)
+    assert not _is_equipment_deadline_overdue(
+        datetime(2026, 12, 6, 12, 0, 1, tzinfo=timezone.utc), now
+    )
+    assert not _is_equipment_deadline_overdue(None, now)
