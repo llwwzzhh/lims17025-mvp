@@ -30,7 +30,7 @@ from app.db import get_db
 from app.models.core import Contract, Customer, Equipment, Sample, SampleDisposition, ControlledDocument, DocumentVersion, EquipmentCalibrationReportRestriction, TestTask, TestTemplate
 from app.models.identity import User
 from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportArtifact, LaboratoryOptocouplerLegacyDeliveryArtifact, LaboratoryOptocouplerLegacySnapshotVerification, LaboratoryOptocouplerDataCorrection, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerReportNoticeFollowUpEvent, LaboratoryOptocouplerReportDisputeQualityLink, LaboratoryOptocouplerImportBatch, LaboratoryOptocouplerRetest
-from app.models.laboratory_complaints import LaboratoryComplaint, LaboratoryComplaintNonconformity
+from app.models.laboratory_complaints import LaboratoryComplaint, LaboratoryComplaintEvent, LaboratoryComplaintNonconformity
 from app.models.quality import CAPAAction, Nonconformity
 from app.models.method_change_impact import MethodChangeImpactAssessment
 from app.models.method_validation import MethodValidation
@@ -1291,6 +1291,40 @@ async def get_report_quality_traceability(
             )
         ).order_by(LaboratoryOptocouplerReportDisputeQualityLink.id)
     )).all()) if events else []
+    complaint_ids = sorted({link.complaint_id for link in links})
+    complaints = list((await db.scalars(
+        select(LaboratoryComplaint).where(LaboratoryComplaint.id.in_(complaint_ids))
+    )).all()) if complaint_ids else []
+    complaint_by_id = {item.id: item for item in complaints}
+    complaint_events = list((await db.scalars(
+        select(LaboratoryComplaintEvent).where(
+            LaboratoryComplaintEvent.complaint_id.in_(complaint_ids)
+        ).order_by(LaboratoryComplaintEvent.occurred_at, LaboratoryComplaintEvent.id)
+    )).all()) if complaint_ids else []
+    nc_ids = sorted({link.nonconformity_id for link in links if link.nonconformity_id is not None})
+    ncs = list((await db.scalars(
+        select(Nonconformity).where(Nonconformity.id.in_(nc_ids))
+    )).all()) if nc_ids else []
+    nc_by_id = {item.id: item for item in ncs}
+    capa_ids = sorted({link.capa_action_id for link in links if link.capa_action_id is not None})
+    capas = list((await db.scalars(
+        select(CAPAAction).where(CAPAAction.id.in_(capa_ids))
+    )).all()) if capa_ids else []
+    capa_by_id = {item.id: item for item in capas}
+    complaint_history: dict[int, list[Any]] = {}
+    for complaint_event in complaint_events:
+        complaint_history.setdefault(complaint_event.complaint_id, []).append(complaint_event)
+    consistency_warnings = list(lineage["warnings"])
+    for link in links:
+        if link.complaint_id not in complaint_by_id:
+            consistency_warnings.append({"code": "missing_linked_complaint",
+                                         "related_record_id": link.complaint_id})
+        if link.nonconformity_id is not None and link.nonconformity_id not in nc_by_id:
+            consistency_warnings.append({"code": "missing_linked_nonconformity",
+                                         "related_record_id": link.nonconformity_id})
+        if link.capa_action_id is not None and link.capa_action_id not in capa_by_id:
+            consistency_warnings.append({"code": "missing_linked_capa",
+                                         "related_record_id": link.capa_action_id})
     return {
         "report_id": report.id,
         "report_code": report.report_code,
@@ -1319,9 +1353,30 @@ async def get_report_quality_traceability(
         "dispute_quality_links": [{
             "follow_up_event_id": item.follow_up_event_id,
             "complaint_id": item.complaint_id,
+            "complaint_status": complaint_by_id[item.complaint_id].status
+                if item.complaint_id in complaint_by_id else "missing_record",
             "nonconformity_id": item.nonconformity_id,
+            "nonconformity_status": nc_by_id[item.nonconformity_id].status
+                if item.nonconformity_id in nc_by_id else None,
             "capa_action_id": item.capa_action_id,
+            "capa_status": capa_by_id[item.capa_action_id].status
+                if item.capa_action_id in capa_by_id else None,
         } for item in links],
+        "complaint_workflows": [{
+            "complaint_id": complaint.id,
+            "complaint_code": complaint.complaint_code,
+            "status": complaint.status,
+            "closed_at": complaint.closed_at,
+            "closed_by": complaint.closed_by,
+            "events": [{
+                "event_id": event.id, "action": event.action,
+                "from_status": event.from_status, "to_status": event.to_status,
+                "notes": event.notes, "actor_user_id": event.actor_user_id,
+                "occurred_at": event.occurred_at,
+            } for event in complaint_history.get(complaint.id, [])],
+        } for complaint in complaints],
+        "consistency_warnings": consistency_warnings,
+        "integrity_status": "attention_required" if consistency_warnings else "consistent",
         "read_only": True,
     }
 
