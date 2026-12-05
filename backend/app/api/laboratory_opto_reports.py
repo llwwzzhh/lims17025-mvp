@@ -2394,21 +2394,52 @@ def _complaint_event_audit_integrity(
             audits_by_complaint.setdefault(complaint_id, []).append(audit)
 
     warnings: list[dict[str, Any]] = []
+
+    def audit_mismatches(event: Any, audit: Any) -> list[str]:
+        details = audit.details if isinstance(audit.details, dict) else {}
+        mismatches = []
+        if audit.actor_user_id != event.actor_user_id:
+            mismatches.append("actor_user_id")
+        if details.get("from_status") != event.from_status:
+            mismatches.append("from_status")
+        if details.get("to_status") != event.to_status:
+            mismatches.append("to_status")
+        return mismatches
+
     for complaint_id in sorted(complaint_ids):
+        ordered_events = sorted(
+            events_by_complaint.get(complaint_id, []),
+            key=lambda item: item.id,
+        )
         unused_audits = sorted(
             audits_by_complaint.get(complaint_id, []),
             key=lambda audit: audit.id,
         )
-        for event in sorted(
-            events_by_complaint.get(complaint_id, []),
-            key=lambda item: item.id,
-        ):
+        unmatched_events = []
+
+        # First reserve exact matches for every event so an earlier mismatch
+        # cannot consume an audit row that exactly belongs to a later event.
+        for event in ordered_events:
             expected_action = f"laboratory.complaint.{event.action}"
-            candidates = [
+            exact = next((
                 audit for audit in unused_audits
                 if audit.action == expected_action
-            ]
-            if not candidates:
+                and not audit_mismatches(event, audit)
+            ), None)
+            if exact is None:
+                unmatched_events.append(event)
+            else:
+                unused_audits.remove(exact)
+
+        # Remaining same-action rows can explain a mismatch; leftovers are
+        # reported as missing event records or orphan audit records.
+        for event in unmatched_events:
+            expected_action = f"laboratory.complaint.{event.action}"
+            candidate = next((
+                audit for audit in unused_audits
+                if audit.action == expected_action
+            ), None)
+            if candidate is None:
                 warnings.append({
                     "code": "complaint_event_audit_record_missing",
                     "complaint_id": complaint_id,
@@ -2416,34 +2447,15 @@ def _complaint_event_audit_integrity(
                     "expected_action": expected_action,
                 })
                 continue
-            def audit_mismatches(audit: Any) -> list[str]:
-                details = audit.details if isinstance(audit.details, dict) else {}
-                mismatches = []
-                if audit.actor_user_id != event.actor_user_id:
-                    mismatches.append("actor_user_id")
-                if details.get("from_status") != event.from_status:
-                    mismatches.append("from_status")
-                if details.get("to_status") != event.to_status:
-                    mismatches.append("to_status")
-                return mismatches
+            unused_audits.remove(candidate)
+            warnings.append({
+                "code": "complaint_event_audit_record_mismatch",
+                "complaint_id": complaint_id,
+                "event_id": event.id,
+                "audit_log_id": candidate.id,
+                "mismatched_fields": audit_mismatches(event, candidate),
+            })
 
-            # Prefer an exact semantic match when several events share an action.
-            # This avoids pairing an event with another event's audit row merely
-            # because that row happened to be returned first by the database.
-            audit = next(
-                (candidate for candidate in candidates if not audit_mismatches(candidate)),
-                candidates[0],
-            )
-            unused_audits.remove(audit)
-            mismatches = audit_mismatches(audit)
-            if mismatches:
-                warnings.append({
-                    "code": "complaint_event_audit_record_mismatch",
-                    "complaint_id": complaint_id,
-                    "event_id": event.id,
-                    "audit_log_id": audit.id,
-                    "mismatched_fields": mismatches,
-                })
         for audit in unused_audits:
             warnings.append({
                 "code": "complaint_event_audit_without_event",
