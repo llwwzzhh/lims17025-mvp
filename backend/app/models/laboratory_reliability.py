@@ -2,7 +2,7 @@
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, JSON, LargeBinary, String, Text, UniqueConstraint
+from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, JSON, LargeBinary, String, Text, UniqueConstraint, event, inspect
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -240,7 +240,32 @@ def _block_reliability_artifact_delete(mapper, connection, target):
     raise ValueError("Issued reliability report PDF artifacts are immutable and cannot be deleted")
 
 
+def _guard_reliability_report_snapshot_update(mapper, connection, target):
+    """Permit lifecycle decisions while keeping the issued report snapshot immutable."""
+    mutable_lifecycle_fields = {
+        "status", "technical_reviewed_by", "technical_reviewed_at",
+        "approved_by", "approved_at",
+    }
+    changed = {
+        attribute.key
+        for attribute in inspect(target).attrs
+        if attribute.history.has_changes()
+    }
+    forbidden = changed - mutable_lifecycle_fields
+    if forbidden:
+        raise ValueError(
+            "Reliability report identity and snapshot are immutable; create a revision instead: "
+            + ", ".join(sorted(forbidden))
+        )
+
+
+def _block_reliability_report_delete(mapper, connection, target):
+    raise ValueError("Reliability report history cannot be deleted; create a controlled revision instead")
+
+
 event.listen(LaboratoryReliabilityEvent, "before_update", _block_reliability_event_mutation)
 event.listen(LaboratoryReliabilityEvent, "before_delete", _block_reliability_event_delete)
 event.listen(LaboratoryReliabilityReportArtifact, "before_update", _block_reliability_artifact_mutation)
 event.listen(LaboratoryReliabilityReportArtifact, "before_delete", _block_reliability_artifact_delete)
+event.listen(LaboratoryReliabilityReport, "before_update", _guard_reliability_report_snapshot_update)
+event.listen(LaboratoryReliabilityReport, "before_delete", _block_reliability_report_delete)
