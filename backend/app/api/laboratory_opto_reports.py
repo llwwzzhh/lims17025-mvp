@@ -3265,7 +3265,10 @@ async def list_report_customer_notices(
     """List every immutable customer notice for a report, including recalls and replacements."""
     await _report_or_404(db, report_id)
     query = select(LaboratoryOptocouplerReportNotice).where(
-        LaboratoryOptocouplerReportNotice.original_report_id == report_id
+        or_(
+            LaboratoryOptocouplerReportNotice.original_report_id == report_id,
+            LaboratoryOptocouplerReportNotice.replacement_report_id == report_id,
+        )
     ).order_by(
         LaboratoryOptocouplerReportNotice.notified_at.desc(),
         LaboratoryOptocouplerReportNotice.id.desc(),
