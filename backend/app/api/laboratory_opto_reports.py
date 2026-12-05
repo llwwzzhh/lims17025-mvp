@@ -2304,7 +2304,8 @@ async def link_report_dispute_to_quality_workflow(
         raise HTTPException(404, "Linked CAPA action not found")
     check_dispute_quality_link(
         event_type=follow_up.event_type,
-        complaint_status=complaint.status,\n        complaint_report_id=complaint.laboratory_report_id,
+        complaint_status=complaint.status,
+        complaint_report_id=complaint.laboratory_report_id,
         notice_report_id=notice.replacement_report_id,
         complaint_customer_id=complaint.customer_id,
         report_customer_id=report_customer_id,
