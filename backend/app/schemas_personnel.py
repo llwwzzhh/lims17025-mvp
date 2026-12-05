@@ -1,17 +1,29 @@
 """Personnel authorization API schemas."""
 from datetime import datetime, timezone
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class AuthorizationCreate(BaseModel):
-    user_id: int
+    user_id: int = Field(gt=0)
     test_type: str = Field(min_length=1, max_length=120)
     method_code: str = Field(min_length=1, max_length=120)
     scope_description: str = Field(min_length=1)
     valid_from: datetime
     valid_until: datetime | None = None
     evidence_reference: str | None = Field(default=None, max_length=500)
+
+    @field_validator("test_type", "method_code", "scope_description", mode="before")
+    @classmethod
+    def trim_authorization_scope(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("evidence_reference", mode="before")
+    @classmethod
+    def clean_authorization_evidence(cls, value):
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
 
     @model_validator(mode="after")
     def validate_period(self):
@@ -45,7 +57,7 @@ class AuthorizationView(BaseModel):
 
 
 class CompetenceAssessmentCreate(BaseModel):
-    user_id: int
+    user_id: int = Field(gt=0)
     test_type: str = Field(min_length=1, max_length=120)
     method_code: str = Field(min_length=1, max_length=120)
     assessment_type: str = Field(pattern="^(training|practical|witness|proficiency|periodic_review)$")
@@ -54,6 +66,11 @@ class CompetenceAssessmentCreate(BaseModel):
     evidence_reference: str = Field(min_length=3, max_length=500)
     assessed_at: datetime
     review_due_at: datetime | None = None
+
+    @field_validator("test_type", "method_code", "assessment_notes", "evidence_reference", mode="before")
+    @classmethod
+    def trim_competence_evidence(cls, value):
+        return value.strip() if isinstance(value, str) else value
 
     @model_validator(mode="after")
     def validate_review_date(self):
