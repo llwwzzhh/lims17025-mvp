@@ -122,14 +122,14 @@ async def get_customer_sample_optocoupler_summary(
 
 @router.get("/trends")
 async def get_customer_sample_optocoupler_trends(
+    _: Annotated[User, Depends(require_permission("laboratory.opto_tests.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
     sample_id: Annotated[int | None, Query(gt=0)] = None,
     product_id: Annotated[int | None, Query(gt=0)] = None,
     parameter_code: Annotated[str | None, Query(min_length=1, max_length=60)] = None,
     specification_revision: Annotated[str | None, Query(min_length=1, max_length=40)] = None,
     method_version: Annotated[str | None, Query(min_length=1, max_length=40)] = None,
     limit: Annotated[int, Query(ge=1, le=5000)] = 2000,
-    _: Annotated[User, Depends(require_permission("laboratory.opto_tests.read"))],
-    db: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
     if sample_id is None and product_id is None:
         raise HTTPException(400, "Provide sample_id or product_id to scope trend analysis")
