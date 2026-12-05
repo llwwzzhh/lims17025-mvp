@@ -2344,7 +2344,10 @@ async def link_report_dispute_to_quality_workflow(
     return {
         "id": link.id, "follow_up_event_id": link.follow_up_event_id,
         "complaint_id": link.complaint_id, "complaint_status": complaint.status,
-        "nonconformity_id": link.nonconformity_id, "capa_action_id": link.capa_action_id,
+        "nonconformity_id": link.nonconformity_id,
+        "nonconformity_status": nc.status if nc else None,
+        "capa_action_id": link.capa_action_id,
+        "capa_status": capa.status if capa else None,
         "linkage_reason": link.linkage_reason, "linked_by": link.linked_by,
         "linked_at": link.linked_at,
     }
@@ -2393,6 +2396,20 @@ async def list_report_notice_follow_up(
             select(LaboratoryComplaint).where(LaboratoryComplaint.id.in_(complaint_ids))
         )).all())
         complaints_by_id = {complaint.id: complaint for complaint in linked_complaints}
+    nc_ids = list({link.nonconformity_id for link in quality_links if link.nonconformity_id is not None})
+    nonconformities_by_id = {}
+    if nc_ids:
+        linked_ncs = list((await db.scalars(
+            select(Nonconformity).where(Nonconformity.id.in_(nc_ids))
+        )).all())
+        nonconformities_by_id = {nc.id: nc for nc in linked_ncs}
+    capa_ids = list({link.capa_action_id for link in quality_links if link.capa_action_id is not None})
+    capas_by_id = {}
+    if capa_ids:
+        linked_capas = list((await db.scalars(
+            select(CAPAAction).where(CAPAAction.id.in_(capa_ids))
+        )).all())
+        capas_by_id = {capa.id: capa for capa in linked_capas}
     now = datetime.now(timezone.utc)
     rows = []
     for notice in notices:
@@ -2419,7 +2436,11 @@ async def list_report_notice_follow_up(
                 "complaint_status": complaints_by_id[link.complaint_id].status
                     if link.complaint_id in complaints_by_id else "missing_record",
                 "nonconformity_id": link.nonconformity_id,
+                "nonconformity_status": nonconformities_by_id[link.nonconformity_id].status
+                    if link.nonconformity_id in nonconformities_by_id else None,
                 "capa_action_id": link.capa_action_id,
+                "capa_status": capas_by_id[link.capa_action_id].status
+                    if link.capa_action_id in capas_by_id else None,
                 "linkage_reason": link.linkage_reason,
                 "linked_at": link.linked_at,
             } for event in history for link in links_by_event.get(event.id, [])],
