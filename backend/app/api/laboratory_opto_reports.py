@@ -1353,6 +1353,24 @@ async def get_report_quality_traceability(
         if link.complaint_id not in complaint_by_id:
             consistency_warnings.append({"code": "missing_linked_complaint",
                                          "related_record_id": link.complaint_id})
+        else:
+            linked_complaint = complaint_by_id[link.complaint_id]
+            linked_complaint_report = (
+                await db.get(LaboratoryOptocouplerReport, linked_complaint.laboratory_report_id)
+                if linked_complaint.laboratory_report_id is not None else None
+            )
+            if linked_complaint_report is None or linked_complaint_report.report_code != report.report_code:
+                consistency_warnings.append({
+                    "code": "complaint_report_outside_report_series",
+                    "related_record_id": linked_complaint.id,
+                    "complaint_report_id": linked_complaint.laboratory_report_id,
+                })
+            report_customer = report.content.get("customer") if isinstance(report.content, dict) else None
+            if not isinstance(report_customer, dict) or linked_complaint.customer_id != report_customer.get("id"):
+                consistency_warnings.append({
+                    "code": "complaint_customer_mismatch",
+                    "related_record_id": linked_complaint.id,
+                })
         if link.nonconformity_id is not None and link.nonconformity_id not in nc_by_id:
             consistency_warnings.append({"code": "missing_linked_nonconformity",
                                          "related_record_id": link.nonconformity_id})
@@ -2215,13 +2233,19 @@ def check_dispute_quality_link(*, event_type: str, complaint_status: str, compla
                                report_customer_id: int, complaint_sample_id: int | None,
                                report_sample_id: int, nonconformity_sample_id: int | None,
                                nonconformity_status: str | None, nonconformity_id: int | None, capa_nonconformity_id: int | None,
-                               capa_action_id: int | None) -> None:
+                               capa_action_id: int | None, complaint_report_code: str | None = None,
+                               notice_report_code: str | None = None) -> None:
     if event_type != "disputed":
         raise HTTPException(409, "Only a recorded customer dispute can be linked to quality records")
     if complaint_status == "closed":
         raise HTTPException(409, "A customer dispute cannot be linked to an already closed complaint")
-    if complaint_report_id != notice_report_id or complaint_customer_id != report_customer_id:
-        raise HTTPException(422, "Complaint must reference the same replacement report and customer as the dispute")
+    same_report_series = (
+        complaint_report_code == notice_report_code
+        if complaint_report_code is not None and notice_report_code is not None
+        else complaint_report_id == notice_report_id
+    )
+    if not same_report_series or complaint_customer_id != report_customer_id:
+        raise HTTPException(422, "Complaint must reference the same report version series and customer as the dispute")
     if complaint_sample_id is not None and complaint_sample_id != report_sample_id:
         raise HTTPException(422, "Complaint sample does not match the disputed report")
     if nonconformity_id is not None and nonconformity_sample_id != report_sample_id:
@@ -2547,6 +2571,10 @@ async def link_report_dispute_to_quality_workflow(
     if complaint is None:
         raise HTTPException(404, "Customer complaint not found")
     report = await _report_or_404(db, notice.replacement_report_id)
+    complaint_report = (
+        await db.get(LaboratoryOptocouplerReport, complaint.laboratory_report_id)
+        if complaint.laboratory_report_id is not None else None
+    )
     customer_snapshot = report.content.get("customer") if isinstance(report.content, dict) else None
     report_customer_id = customer_snapshot.get("id") if isinstance(customer_snapshot, dict) else None
     if not isinstance(report_customer_id, int) or isinstance(report_customer_id, bool):
@@ -2571,6 +2599,8 @@ async def link_report_dispute_to_quality_workflow(
         nonconformity_id=nc.id if nc else None,
         capa_nonconformity_id=capa.nonconformity_id if capa else None,
         capa_action_id=capa.id if capa else None,
+        complaint_report_code=complaint_report.report_code if complaint_report else None,
+        notice_report_code=report.report_code,
     )
     link = LaboratoryOptocouplerReportDisputeQualityLink(
         follow_up_event_id=follow_up.id, complaint_id=complaint.id,
