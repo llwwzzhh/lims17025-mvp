@@ -282,8 +282,13 @@ class PackageInspectionCreate(BaseModel):
 
     @model_validator(mode="after")
     def prevent_failed_package_acceptance(self):
-        if self.result == "fail" and self.disposition in {"accept", "use_as_is"}:
-            raise ValueError("A failed package inspection cannot be accepted or used as-is")
+        if self.result == "fail":
+            if self.disposition in {"accept", "use_as_is"}:
+                raise ValueError("A failed package inspection cannot be accepted or used as-is")
+            if not self.defect_code:
+                raise ValueError("A failed package inspection requires a defect code")
+            if not self.evidence_reference and not self.inspection_data:
+                raise ValueError("A failed package inspection requires evidence reference or structured inspection data")
         return self
 
     @field_validator("unit_identifier", "package_type", "inspection_item", "method_version")
