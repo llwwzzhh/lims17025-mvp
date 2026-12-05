@@ -18,6 +18,7 @@ from app.api.laboratory_opto_imports import (
     _normalize_source_verdict,
     _read_export_file,
     _validate_import_rows,
+    _detect_import_row_warnings,
     _validate_template_mapping,
     _verified_source_content,
     _verify_import_batch_integrity,
@@ -206,6 +207,13 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
         self.assertEqual(parsed[0]["raw_readings"], [1.4, 1.42, 1.43])
         self.assertEqual(parsed[0]["test_conditions"]["ambient_temperature_c"], 25.0)
         self.assertEqual(parsed[0]["errors"], [])
+
+    def test_raw_reading_range_inconsistency_is_a_warning_not_a_verdict_override(self):
+        warnings = _detect_import_row_warnings(1.8, [1.2, 1.3, 1.4])
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("超出", warnings[0])
+        self.assertEqual(_detect_import_row_warnings(1.3, [1.2, 1.3, 1.4]), [])
+        self.assertEqual(_detect_import_row_warnings(1.3, []), [])
 
     def test_blank_source_lines_do_not_shift_original_row_numbers(self):
         source = "unit_identifier,parameter_code,measured_value,unit\nU001,VCE,1.4,V\n\nU002,VCE,1.5,V\n".encode("utf-8")
