@@ -5,7 +5,7 @@ from sqlalchemy.dialects import postgresql
 
 from app.api.laboratory_opto_reports import (
     ReportDeliveryCreate, ReportSupersessionNoticeCreate, ReportNoticeFollowUpEventCreate,
-    check_notice_contact, check_notice_recipient, check_report_business_identity, check_replacement_delivery, check_supersession_notice, check_supersession_report_series, check_supersession_report_series, check_revision, check_notice_follow_up_transition, _notice_follow_up_state, _customer_dispute_quality_resolution_status, check_dispute_quality_link, _require_latest_approved_report, _locked_report_series_query,
+    check_notice_contact, check_notice_recipient, check_report_business_identity, check_replacement_delivery, check_supersession_notice, check_supersession_report_series, check_supersession_report_series, check_revision, check_notice_follow_up_transition, _notice_follow_up_state, _customer_dispute_quality_resolution_status, check_dispute_quality_link, _require_latest_approved_report, _locked_report_series_query, _report_lineage_integrity,
 )
 
 
@@ -346,6 +346,40 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
         self.assertEqual(_customer_dispute_quality_resolution_status(
             event_type="disputed", link=None, complaint=None, nonconformity=None, capa=None
         ), "quality_link_required")
+
+
+    def test_report_lineage_traceability_detects_branch_and_missing_predecessor(self):
+        from types import SimpleNamespace
+        rows = [
+            SimpleNamespace(id=1, report_code="OPTO-1", version=1, status="superseded",
+                             supersedes_report_id=None, created_at=None),
+            SimpleNamespace(id=2, report_code="OPTO-1", version=2, status="approved",
+                             supersedes_report_id=1, created_at=None),
+            SimpleNamespace(id=3, report_code="OPTO-1", version=3, status="draft",
+                             supersedes_report_id=1, created_at=None),
+            SimpleNamespace(id=4, report_code="OPTO-1", version=4, status="draft",
+                             supersedes_report_id=99, created_at=None),
+        ]
+        result = _report_lineage_integrity(rows)
+        self.assertEqual(result["integrity_status"], "attention_required")
+        codes = {item["code"] for item in result["warnings"]}
+        self.assertIn("branching_replacement_lineage", codes)
+        self.assertIn("missing_predecessor", codes)
+
+    def test_report_lineage_traceability_accepts_linear_replacement_chain(self):
+        from types import SimpleNamespace
+        rows = [
+            SimpleNamespace(id=10, report_code="OPTO-2", version=1, status="superseded",
+                             supersedes_report_id=None, created_at=None),
+            SimpleNamespace(id=11, report_code="OPTO-2", version=2, status="superseded",
+                             supersedes_report_id=10, created_at=None),
+            SimpleNamespace(id=12, report_code="OPTO-2", version=3, status="approved",
+                             supersedes_report_id=11, created_at=None),
+        ]
+        result = _report_lineage_integrity(rows)
+        self.assertEqual(result["integrity_status"], "consistent")
+        self.assertEqual([row["report_id"] for row in result["reports"]], [10, 11, 12])
+        self.assertEqual(result["warnings"], [])
 
 
 if __name__ == "__main__":
