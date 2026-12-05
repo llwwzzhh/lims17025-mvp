@@ -23,6 +23,39 @@ def valid_payload():
     )
 
 
+def test_uncertainty_scope_text_is_trimmed_and_blank_values_rejected():
+    payload = valid_payload()
+    payload.update({
+        "assessment_code": " MU-OPTO-TRIM-001 ",
+        "measurand": " Isolation voltage ",
+        "measurement_range": " 0-5000 ",
+        "unit": " V ",
+        "confidence_level": " approximately 95% ",
+        "decision_rule": " Apply the documented guard band decision rule for conformity assessment. ",
+    })
+    item = UncertaintyCreate(**payload)
+    assert item.assessment_code == "MU-OPTO-TRIM-001"
+    assert item.measurand == "Isolation voltage"
+    assert item.measurement_range == "0-5000"
+    assert item.unit == "V"
+    assert item.confidence_level == "approximately 95%"
+    for field in ("assessment_code", "measurand", "measurement_range", "unit", "confidence_level", "decision_rule"):
+        with pytest.raises(ValidationError):
+            UncertaintyCreate(**{**valid_payload(), field: "   "})
+
+
+def test_uncertainty_requires_positive_method_validation_identifier():
+    with pytest.raises(ValidationError):
+        UncertaintyCreate(**{**valid_payload(), "method_validation_id": 0})
+
+
+def test_budget_component_source_names_are_unique_ignoring_case():
+    payload = valid_payload()
+    payload["budget_components"][1]["source"] = "Calibration"
+    with pytest.raises(ValidationError, match="ignoring case"):
+        UncertaintyCreate(**payload)
+
+
 def test_expanded_uncertainty_must_cover_combined_uncertainty():
     UncertaintyCreate(**valid_payload())
     with pytest.raises(ValidationError):
