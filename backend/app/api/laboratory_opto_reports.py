@@ -612,6 +612,19 @@ def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
         ("TOPPADDING", (0,0), (-1,-1), 4), ("BOTTOMPADDING", (0,0), (-1,-1), 4),
     ]))
     content_flow.extend([result_table])
+    data_quality_rows = [
+        (row.get("record_id"), warning)
+        for row in content.get("observations", [])
+        for warning in row.get("data_quality_warnings", [])
+    ]
+    if data_quality_rows:
+        content_flow.extend([
+            Spacer(1, 4*mm), Paragraph("数据质量核对提示（不自动改变检测判定）", heading_style),
+        ])
+        for record_id, warning in data_quality_rows:
+            content_flow.append(Paragraph(
+                escape(f"测试记录 #{record_id}：{warning}"), body_style,
+            ))
     retest_rows = [row for row in content.get("observations", []) if row.get("retest_link")]
     if retest_rows:
         content_flow.extend([Spacer(1, 4*mm), Paragraph("首次失败与复测关联记录", heading_style)])
@@ -1216,6 +1229,13 @@ async def create_report(
             "test_stage": row.test_stage,
             "measured_value": row.measured_value,
             "raw_readings": row.raw_readings or [],
+            "data_quality_warnings": (
+                ["汇总测量值超出同一记录的原始读数范围，请核对仪器导出规则和数据映射"]
+                if row.raw_readings and (
+                    row.measured_value < min(row.raw_readings)
+                    or row.measured_value > max(row.raw_readings)
+                ) else []
+            ),
             "import_batch_id": row.import_batch_id,
             "source_filename": import_batch.original_filename if import_batch else None,
             "source_file_sha256": import_batch.sha256 if import_batch else None,
