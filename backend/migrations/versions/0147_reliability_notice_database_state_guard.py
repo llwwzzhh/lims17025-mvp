@@ -65,7 +65,8 @@ def upgrade() -> None:
                 END IF;
                 RETURN NEW;
             ELSIF OLD.status = NEW.status THEN
-                IF OLD.replacement_delivery_id IS NULL
+                IF OLD.status IN ('notified', 'acknowledged')
+                    AND OLD.replacement_delivery_id IS NULL
                     AND NEW.replacement_delivery_id IS NOT NULL
                     AND (OLD.notified_at, OLD.notification_evidence_reference,
                          OLD.notification_notes, OLD.notified_by,
