@@ -1170,13 +1170,35 @@ def test_method_change_follow_up_actions_match_approved_disposition():
          "none_required_by_method_impact"),
         ({"assessment_status": "approved", "disposition": "withdraw_method", "report_status": "approved",
           "delivery_count": 1, "missing_notice_count": 1},
-         "customer_recall_notice_required"),
+         "recall_report_required_before_customer_notice"),
         ({"assessment_status": "approved", "disposition": "retest_required", "report_status": "approved",
           "delivery_count": 0, "missing_notice_count": 0},
          "retest_required_hold_report"),
-        ({"assessment_status": "approved", "disposition": "revalidation_required", "report_status": "approved",
+        ({"assessment_status": "approved", "disposition": "revalidation_required", "report_status": "recalled",
           "delivery_count": 1, "missing_notice_count": 0},
          "method_revalidation_customer_notice_recorded_verify_closure"),
     ]
     for kwargs, expected in cases:
         assert _method_change_report_follow_up(**kwargs) == expected
+
+
+def test_adverse_method_follow_up_requires_report_recall_before_customer_notice():
+    from app.api.laboratory_opto_reports import _method_change_report_follow_up
+
+    for disposition, expected in (
+        ("withdraw_method", "recall_report_required_before_customer_notice"),
+        ("retest_required", "recall_report_required_before_retest_and_customer_notice"),
+        ("revalidation_required", "recall_report_required_before_method_revalidation_and_notice"),
+    ):
+        assert _method_change_report_follow_up(
+            assessment_status="approved", disposition=disposition,
+            report_status="approved", delivery_count=1, missing_notice_count=1,
+        ) == expected
+        assert _method_change_report_follow_up(
+            assessment_status="approved", disposition=disposition,
+            report_status="recalled", delivery_count=1, missing_notice_count=1,
+        ) in {
+            "customer_recall_notice_required",
+            "retest_and_customer_recall_notice_required",
+            "method_revalidation_and_customer_notice_review_required",
+        }
