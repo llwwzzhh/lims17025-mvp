@@ -110,3 +110,28 @@ def test_method_change_transition_is_database_unique():
     assert constraints["uq_method_change_impact_transition"] == (
         "method_document_id", "from_version", "to_version"
     )
+
+
+def test_in_progress_task_cannot_complete_after_method_change_without_no_impact_approval():
+    from fastapi import HTTPException
+    from app.api.core import _validate_in_progress_task_method_transition
+
+    _validate_in_progress_task_method_transition(
+        task_method_version="2.0", current_method_version="2.0",
+        assessment_status=None, disposition=None,
+    )
+    _validate_in_progress_task_method_transition(
+        task_method_version="1.0", current_method_version="2.0",
+        assessment_status="approved", disposition="no_impact",
+    )
+    for status, disposition in (
+        (None, None), ("pending", None), ("approved", "retest_required"),
+        ("approved", "revalidation_required"), ("approved", "withdraw_method"),
+        ("rejected", None),
+    ):
+        with pytest.raises(HTTPException) as exc:
+            _validate_in_progress_task_method_transition(
+                task_method_version="1.0", current_method_version="2.0",
+                assessment_status=status, disposition=disposition,
+            )
+        assert exc.value.status_code == 409
