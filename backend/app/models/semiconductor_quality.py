@@ -132,6 +132,7 @@ class ICFailureAnalysisCase(Base):
     analysis_method: Mapped[str | None] = mapped_column(String(160))
     root_cause: Mapped[str | None] = mapped_column(Text)
     corrective_action: Mapped[str | None] = mapped_column(Text)
+    effectiveness_verification: Mapped[str | None] = mapped_column(Text)
     evidence_references: Mapped[list] = mapped_column(NestedMutableList.as_mutable(JSON), default=list, nullable=False)
     status: Mapped[str] = mapped_column(String(30), default="open", index=True)
     owner_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
