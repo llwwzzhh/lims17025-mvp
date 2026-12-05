@@ -2008,8 +2008,12 @@ async def get_report_quality_traceability(
     complaint_audit_warnings = _complaint_event_audit_integrity(
         complaints=complaints, events=complaint_events, audit_logs=complaint_audit_logs,
     )
+    customer_follow_up, customer_follow_up_warnings = _customer_notice_follow_up_summary(
+        notices=notices, events=events, now=datetime.now(timezone.utc),
+    )
     consistency_warnings = (
         list(lineage["warnings"])
+        + customer_follow_up_warnings
         + complaint_history_warnings
         + complaint_audit_warnings
         + _delivery_lineage_integrity(deliveries, reports=series)
@@ -2095,6 +2099,7 @@ async def get_report_quality_traceability(
             "evidence_reference": item.evidence_reference,
             "recorded_at": item.recorded_at,
         } for item in events],
+        "customer_follow_up": customer_follow_up,
         "dispute_quality_links": [{
             "follow_up_event_id": item.follow_up_event_id,
             "complaint_id": item.complaint_id,
@@ -3534,6 +3539,43 @@ def _aggregate_dispute_resolution_status(statuses: list[str | None]) -> str | No
         (status for status in concrete_statuses if status != "resolved"),
         "resolved",
     )
+
+
+def _customer_notice_follow_up_summary(
+    *, notices: list[Any], events: list[Any], now: datetime,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    events_by_notice: dict[int, list[Any]] = {}
+    for event in events:
+        events_by_notice.setdefault(event.notice_id, []).append(event)
+    summaries: list[dict[str, Any]] = []
+    warnings: list[dict[str, Any]] = []
+    for notice in notices:
+        history = events_by_notice.get(notice.id, [])
+        status, opened, response = _notice_follow_up_state(history, now)
+        summary = {
+            "notice_id": notice.id,
+            "notice_type": notice.notice_type,
+            "recipient_name": notice.recipient_name,
+            "status": status,
+            "response_due_at": opened.response_due_at if opened is not None else None,
+            "response_event_id": response.id if response is not None else None,
+            "evidence_reference": response.evidence_reference if response is not None else None,
+        }
+        summaries.append(summary)
+        if status == "overdue":
+            warnings.append({
+                "code": "customer_notice_response_overdue",
+                "notice_id": notice.id,
+                "recipient_name": notice.recipient_name,
+                "response_due_at": opened.response_due_at.isoformat() if opened else None,
+            })
+        elif status == "not_opened":
+            warnings.append({
+                "code": "customer_notice_follow_up_not_opened",
+                "notice_id": notice.id,
+                "recipient_name": notice.recipient_name,
+            })
+    return summaries, warnings
 
 
 def _notice_follow_up_state(events: list[Any], now: datetime) -> tuple[str, Any | None, Any | None]:
