@@ -328,7 +328,6 @@ class LaboratoryOptocouplerReportNoticeFollowUpEvent(Base):
     __tablename__ = "laboratory_optocoupler_report_notice_follow_up_events"
     __table_args__ = (
         Index("ix_lab_opto_notice_followup_notice", "notice_id", "id"),
-        Index("ix_lab_opto_followup_notice_id", "notice_id"),
         CheckConstraint(
             "(event_type = 'opened' AND response_due_at IS NOT NULL AND evidence_reference IS NULL) "
             "OR (event_type IN ('acknowledged', 'disputed') AND response_due_at IS NULL "
