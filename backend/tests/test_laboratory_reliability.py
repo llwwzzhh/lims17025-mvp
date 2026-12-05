@@ -1215,10 +1215,33 @@ class ReliabilityDeliveryPdfArchiveTests(unittest.TestCase):
             acknowledged_at=None, acknowledgement_reference=None,
             acknowledged_by=None, replacement_delivery_id=4,
         )
-        valid_delivery = SimpleNamespace(id=4, report_id=2)
+        valid_delivery = SimpleNamespace(
+            id=4, report_id=2, channel="email",
+            recipient_name="Customer A", recipient_email="a@example.com",
+        )
         _validate_reliability_notice_linkage(
             notice, original, replacement, original_delivery, valid_delivery
         )
+        for crossed in (
+            SimpleNamespace(
+                id=4, report_id=2, channel="postal",
+                recipient_name="Customer A", recipient_email="a@example.com",
+            ),
+            SimpleNamespace(
+                id=4, report_id=2, channel="email",
+                recipient_name="Customer B", recipient_email="a@example.com",
+            ),
+            SimpleNamespace(
+                id=4, report_id=2, channel="email",
+                recipient_name="Customer A", recipient_email="other@example.com",
+            ),
+        ):
+            with self.subTest(delivery=crossed):
+                with self.assertRaises(HTTPException) as context:
+                    _validate_reliability_notice_linkage(
+                        notice, original, replacement, original_delivery, crossed
+                    )
+                self.assertEqual(context.exception.status_code, 409)
         with self.assertRaises(HTTPException) as crossed_report:
             _validate_reliability_notice_linkage(
                 notice, original, replacement, original_delivery,
