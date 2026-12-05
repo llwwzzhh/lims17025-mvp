@@ -1448,6 +1448,17 @@ async def get_report_quality_traceability(
             "capa_action_id": item.capa_action_id,
             "capa_status": capa_by_id[item.capa_action_id].status
                 if item.capa_action_id in capa_by_id else None,
+            "resolution_status": _dispute_traceability_resolution_status(
+                event_type=(
+                    follow_up_by_id[item.follow_up_event_id].event_type
+                    if item.follow_up_event_id in follow_up_by_id else None
+                ),
+                link=item,
+                complaint=complaint_by_id.get(item.complaint_id),
+                nonconformity=nc_by_id.get(item.nonconformity_id),
+                capa=capa_by_id.get(item.capa_action_id),
+                complaint_nonconformity_pairs=complaint_nonconformity_pairs,
+            ),
         } for item in links],
         "complaint_workflows": [{
             "complaint_id": complaint.id,
@@ -2549,6 +2560,31 @@ def _customer_dispute_quality_resolution_status(
     ):
         return "capa_verification_incomplete"
     return "resolved"
+
+
+def _dispute_traceability_resolution_status(
+    *,
+    event_type: str | None,
+    link: Any,
+    complaint: Any | None,
+    nonconformity: Any | None,
+    capa: Any | None,
+    complaint_nonconformity_pairs: set[tuple[int, int]],
+) -> str | None:
+    """Combine lifecycle readiness with the integrity of the complaint-to-NCR history."""
+    if event_type is None:
+        return "quality_link_not_attached_to_dispute"
+    if event_type != "disputed":
+        return None
+    if link is not None and link.nonconformity_id is not None and (
+        link.complaint_id, link.nonconformity_id
+    ) not in complaint_nonconformity_pairs:
+        return "complaint_nonconformity_link_missing"
+    return _customer_dispute_quality_resolution_status(
+        event_type=event_type, link=link, complaint=complaint,
+        nonconformity=nonconformity, capa=capa,
+    )
+
 
 def _notice_follow_up_state(events: list[Any], now: datetime) -> tuple[str, Any | None, Any | None]:
     opened = next((event for event in events if event.event_type == "opened"), None)
