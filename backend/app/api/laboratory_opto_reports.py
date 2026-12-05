@@ -3011,8 +3011,8 @@ class ReportNoticeFollowUpEventCreate(BaseModel):
     @classmethod
     def valid_follow_up_event_type(cls, value: str) -> str:
         value = value.strip().lower()
-        if value not in {"opened", "acknowledged", "disputed"}:
-            raise ValueError("Follow-up event must be opened, acknowledged or disputed")
+        if value not in {"opened", "acknowledged", "disputed", "escalated"}:
+            raise ValueError("Follow-up event must be opened, acknowledged, disputed or escalated")
         return value
 
     @field_validator("evidence_reference")
@@ -3030,6 +3030,11 @@ class ReportNoticeFollowUpEventCreate(BaseModel):
                 raise ValueError("Opening follow-up requires a timezone-aware response deadline")
             if self.evidence_reference is not None:
                 raise ValueError("An opening event must not contain customer response evidence")
+        elif self.event_type == "escalated":
+            if self.response_due_at is not None:
+                raise ValueError("Escalation events cannot change the original response deadline")
+            if not self.evidence_reference:
+                raise ValueError("Escalation requires a traceable internal escalation reference")
         else:
             if self.response_due_at is not None:
                 raise ValueError("Customer response events cannot change the original response deadline")
@@ -3310,10 +3315,16 @@ def check_notice_follow_up_transition(*, current_status: str, event_type: str,
         if evidence_reference:
             raise HTTPException(422, "Opening follow-up cannot claim customer response evidence")
         return
+    if event_type == "escalated":
+        if current_status != "overdue":
+            raise HTTPException(409, "Customer notice can only be escalated after its response deadline is overdue")
+        if response_due_at is not None or len((evidence_reference or "").strip()) < 5:
+            raise HTTPException(422, "Escalation requires a traceable internal escalation reference and cannot alter the original deadline")
+        return
     if event_type not in {"acknowledged", "disputed"}:
         raise HTTPException(422, "Unsupported customer follow-up event")
-    if current_status not in {"pending", "overdue"}:
-        raise HTTPException(409, "Customer response can only be recorded while follow-up is pending or overdue")
+    if current_status not in {"pending", "overdue", "escalated"}:
+        raise HTTPException(409, "Customer response can only be recorded while follow-up is pending, overdue or escalated")
     if response_due_at is not None or len((evidence_reference or "").strip()) < 5:
         raise HTTPException(422, "Customer response requires evidence and cannot alter the original deadline")
 
@@ -3582,8 +3593,14 @@ def _customer_notice_follow_up_summary(
             "recipient_name": notice.recipient_name,
             "status": status,
             "response_due_at": opened.response_due_at if opened is not None else None,
-            "response_event_id": response.id if response is not None else None,
+            "response_event_id": (
+                response.id if response is not None and status in {"acknowledged", "disputed"} else None
+            ),
             "evidence_reference": response.evidence_reference if response is not None else None,
+            "escalation_event_id": response.id if response is not None and status == "escalated" else None,
+            "escalation_evidence_reference": (
+                response.evidence_reference if response is not None and status == "escalated" else None
+            ),
         }
         summaries.append(summary)
         if status == "overdue":
@@ -3592,6 +3609,13 @@ def _customer_notice_follow_up_summary(
                 "notice_id": notice.id,
                 "recipient_name": notice.recipient_name,
                 "response_due_at": opened.response_due_at.isoformat() if opened else None,
+            })
+        elif status == "escalated":
+            warnings.append({
+                "code": "customer_notice_response_escalated",
+                "notice_id": notice.id,
+                "recipient_name": notice.recipient_name,
+                "escalation_evidence_reference": response.evidence_reference if response else None,
             })
         elif status == "not_opened":
             warnings.append({
@@ -3614,8 +3638,13 @@ def _notice_follow_up_state(events: list[Any], now: datetime) -> tuple[str, Any 
     opened = next((event for event in history if event.event_type == "opened"), None)
     response = next((event for event in reversed(history)
                      if event.event_type in {"acknowledged", "disputed"}), None)
-    if response is not None:
+    escalation = next((event for event in reversed(history)
+                       if event.event_type == "escalated"), None)
+    latest = history[-1] if history else None
+    if response is not None and latest is response:
         return response.event_type, opened, response
+    if escalation is not None and latest is escalation:
+        return "escalated", opened, escalation
     if opened is None:
         return "not_opened", None, None
     if opened.response_due_at and opened.response_due_at <= now:
