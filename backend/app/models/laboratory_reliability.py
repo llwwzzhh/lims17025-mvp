@@ -241,6 +241,14 @@ def _block_reliability_artifact_delete(mapper, connection, target):
     raise ValueError("Issued reliability report PDF artifacts are immutable and cannot be deleted")
 
 
+def _block_reliability_delivery_mutation(mapper, connection, target):
+    raise ValueError("Reliability report delivery evidence is append-only and cannot be modified")
+
+
+def _block_reliability_delivery_delete(mapper, connection, target):
+    raise ValueError("Reliability report delivery evidence is append-only and cannot be deleted")
+
+
 def _guard_reliability_report_snapshot_update(mapper, connection, target):
     """Permit lifecycle decisions while keeping the issued report snapshot immutable."""
     mutable_lifecycle_fields = {
@@ -268,5 +276,7 @@ event.listen(LaboratoryReliabilityEvent, "before_update", _block_reliability_eve
 event.listen(LaboratoryReliabilityEvent, "before_delete", _block_reliability_event_delete)
 event.listen(LaboratoryReliabilityReportArtifact, "before_update", _block_reliability_artifact_mutation)
 event.listen(LaboratoryReliabilityReportArtifact, "before_delete", _block_reliability_artifact_delete)
+event.listen(LaboratoryReliabilityReportDelivery, "before_update", _block_reliability_delivery_mutation)
+event.listen(LaboratoryReliabilityReportDelivery, "before_delete", _block_reliability_delivery_delete)
 event.listen(LaboratoryReliabilityReport, "before_update", _guard_reliability_report_snapshot_update)
 event.listen(LaboratoryReliabilityReport, "before_delete", _block_reliability_report_delete)
