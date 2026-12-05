@@ -1894,3 +1894,39 @@ def test_recalled_report_notice_can_open_customer_follow_up():
     assert result is db.added
     assert result.notice_id == 71
     assert result.event_type == "opened"
+
+
+def test_customer_notice_follow_up_summary_flags_overdue_and_unopened():
+    from app.api.laboratory_opto_reports import _customer_notice_follow_up_summary
+
+    now = datetime(2026, 12, 5, 12, tzinfo=timezone.utc)
+    notices = [
+        SimpleNamespace(id=1, notice_type="recalled", recipient_name="Customer A"),
+        SimpleNamespace(id=2, notice_type="superseded", recipient_name="Customer B"),
+        SimpleNamespace(id=3, notice_type="recalled", recipient_name="Customer C"),
+    ]
+    events = [
+        SimpleNamespace(
+            id=10, notice_id=1, event_type="opened",
+            recorded_at=datetime(2026, 12, 4, 8, tzinfo=timezone.utc),
+            response_due_at=datetime(2026, 12, 5, 9, tzinfo=timezone.utc),
+        ),
+        SimpleNamespace(
+            id=11, notice_id=3, event_type="opened",
+            recorded_at=datetime(2026, 12, 5, 8, tzinfo=timezone.utc),
+            response_due_at=datetime(2026, 12, 6, 9, tzinfo=timezone.utc),
+        ),
+        SimpleNamespace(
+            id=12, notice_id=3, event_type="acknowledged",
+            recorded_at=datetime(2026, 12, 5, 10, tzinfo=timezone.utc),
+            response_due_at=None, evidence_reference="email-confirmation-123",
+        ),
+    ]
+    summaries, warnings = _customer_notice_follow_up_summary(
+        notices=notices, events=events, now=now,
+    )
+    assert [item["status"] for item in summaries] == ["overdue", "not_opened", "acknowledged"]
+    assert {item["code"] for item in warnings} == {
+        "customer_notice_response_overdue",
+        "customer_notice_follow_up_not_opened",
+    }
