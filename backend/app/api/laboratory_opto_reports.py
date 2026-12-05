@@ -1221,6 +1221,15 @@ def _report_lineage_integrity(reports: list[Any]) -> dict[str, Any]:
         if predecessor.version >= row.version:
             warnings.append({"code": "non_increasing_version", "report_id": row.id,
                              "related_report_id": predecessor_id})
+        elif row.version != predecessor.version + 1:
+            warnings.append({"code": "non_consecutive_version", "report_id": row.id,
+                             "related_report_id": predecessor_id,
+                             "predecessor_version": predecessor.version,
+                             "report_version": row.version})
+        if predecessor.status not in {"superseded", "recalled"}:
+            warnings.append({"code": "predecessor_not_retired", "report_id": row.id,
+                             "related_report_id": predecessor_id,
+                             "predecessor_status": predecessor.status})
         children.setdefault(predecessor_id, []).append(row.id)
     for predecessor_id, child_ids in children.items():
         if len(child_ids) > 1:
