@@ -19,25 +19,28 @@ def upgrade() -> None:
             IF ROW(
                 NEW.original_filename, NEW.file_format, NEW.content_type,
                 NEW.file_size, NEW.sha256, NEW.raw_file_data,
-                NEW.column_mapping, NEW.source_headers, NEW.template_id,
-                NEW.template_snapshot, NEW.retest_of_record_id, NEW.retest_reason,
+                NEW.template_id, NEW.retest_of_record_id, NEW.retest_reason,
                 NEW.sample_id, NEW.product_id, NEW.equipment_id,
                 NEW.method_document_id, NEW.method_version,
-                NEW.specification_revision, NEW.parsed_rows,
-                NEW.row_count, NEW.valid_count, NEW.invalid_count,
+                NEW.specification_revision, NEW.row_count, NEW.valid_count, NEW.invalid_count,
                 NEW.imported_by, NEW.imported_at
             ) IS DISTINCT FROM ROW(
                 OLD.original_filename, OLD.file_format, OLD.content_type,
                 OLD.file_size, OLD.sha256, OLD.raw_file_data,
-                OLD.column_mapping, OLD.source_headers, OLD.template_id,
-                OLD.template_snapshot, OLD.retest_of_record_id, OLD.retest_reason,
+                OLD.template_id, OLD.retest_of_record_id, OLD.retest_reason,
                 OLD.sample_id, OLD.product_id, OLD.equipment_id,
                 OLD.method_document_id, OLD.method_version,
-                OLD.specification_revision, OLD.parsed_rows,
-                OLD.row_count, OLD.valid_count, OLD.invalid_count,
+                OLD.specification_revision, OLD.row_count, OLD.valid_count, OLD.invalid_count,
                 OLD.imported_by, OLD.imported_at
             ) THEN
                 RAISE EXCEPTION 'Optocoupler import batch source evidence is immutable';
+            END IF;
+
+            IF NEW.column_mapping::jsonb IS DISTINCT FROM OLD.column_mapping::jsonb
+                OR NEW.source_headers::jsonb IS DISTINCT FROM OLD.source_headers::jsonb
+                OR NEW.template_snapshot::jsonb IS DISTINCT FROM OLD.template_snapshot::jsonb
+                OR NEW.parsed_rows::jsonb IS DISTINCT FROM OLD.parsed_rows::jsonb THEN
+                RAISE EXCEPTION 'Optocoupler import batch JSON evidence is immutable';
             END IF;
 
             IF NEW.status IS DISTINCT FROM OLD.status THEN
