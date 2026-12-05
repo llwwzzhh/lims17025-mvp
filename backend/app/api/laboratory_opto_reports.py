@@ -891,6 +891,34 @@ def _validate_report_task_link(*, record, task, template, sample_id: int) -> dic
     }
 
 
+
+def _build_report_retest_snapshot(*, retest_record, original_record, retest_link) -> dict[str, Any] | None:
+    """Freeze both sides of the retest edge into the report's immutable observation snapshot."""
+    if retest_link is None:
+        return None
+    _validate_report_retest_link(
+        retest_record=retest_record, original_record=original_record,
+        retest_link=retest_link,
+    )
+    return {
+        "original_test_record_id": original_record.id,
+        "original_verdict": original_record.verdict,
+        "original_measured_at": original_record.measured_at.isoformat(),
+        "original_method_document_id": original_record.method_document_id,
+        "original_method_version": original_record.method_version,
+        "original_equipment_id": original_record.equipment_id,
+        "original_specification_revision": original_record.specification_revision,
+        "original_measured_value": original_record.measured_value,
+        "original_unit": original_record.unit,
+        "original_lower_limit": original_record.lower_limit,
+        "original_upper_limit": original_record.upper_limit,
+        "retest_test_record_id": retest_record.id,
+        "reason": retest_link.reason,
+        "initiated_by": retest_link.initiated_by,
+        "created_at": retest_link.created_at.isoformat(),
+        "measured_at": retest_record.measured_at.isoformat(),
+    }
+
 def _validate_report_retest_import_provenance(*, retest_link, import_batch) -> None:
     """Keep the report's retest edge consistent with its retained import-batch declaration."""
     if import_batch is None:
@@ -1073,13 +1101,10 @@ async def create_report(
             "source_file_sha256": import_batch.sha256 if import_batch else None,
             "source_template": import_batch.template_snapshot if import_batch else {},
             "source_file_row": row.source_file_row,
-            "retest_link": ({
-                "original_test_record_id": retest_link.original_test_record_id,
-                "reason": retest_link.reason,
-                "initiated_by": retest_link.initiated_by,
-                "created_at": retest_link.created_at.isoformat(),
-                "measured_at": row.measured_at.isoformat() if row.measured_at else None,
-            } if retest_link else None),
+            "retest_link": _build_report_retest_snapshot(
+                retest_record=row, original_record=original_retest_record,
+                retest_link=retest_link,
+            ),
             "measurement_time_basis": row.measurement_time_basis,
             "source_verdict": row.source_verdict,
             "unit": row.unit,
