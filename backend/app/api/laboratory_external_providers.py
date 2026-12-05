@@ -534,4 +534,4 @@ async def list_external_provider_recurrence_analysis(
             "last_seen": row.last_seen.isoformat() if row.last_seen else None,
             "management_action": "supplier_quality_review" if row.occurrences >= 4 else "investigate_root_cause",
         })
-    return {"window_days": days, "items": items}
+    return {**window_metadata, "items": items}
