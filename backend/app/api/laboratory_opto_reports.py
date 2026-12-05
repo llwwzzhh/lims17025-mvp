@@ -1259,9 +1259,12 @@ def _report_lineage_integrity(reports: list[Any]) -> dict[str, Any]:
     }
 
 
-def _delivery_lineage_integrity(deliveries: list[Any]) -> list[dict[str, Any]]:
-    """Find broken or cyclic links in immutable replacement-delivery history."""
+def _delivery_lineage_integrity(
+    deliveries: list[Any], reports: list[Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Find broken, cross-series, or cyclic links in immutable replacement-delivery history."""
     by_id = {item.id: item for item in deliveries}
+    report_by_id = {item.id: item for item in (reports or [])}
     warnings: list[dict[str, Any]] = []
     for item in deliveries:
         predecessor_id = item.replaces_delivery_id
@@ -1272,6 +1275,17 @@ def _delivery_lineage_integrity(deliveries: list[Any]) -> list[dict[str, Any]]:
                              "delivery_id": item.id, "related_delivery_id": predecessor_id})
             continue
         predecessor = by_id[predecessor_id]
+        if reports is not None and item.report_id != predecessor.report_id:
+            current_report = report_by_id.get(item.report_id)
+            if (current_report is None
+                    or current_report.supersedes_report_id != predecessor.report_id):
+                warnings.append({
+                    "code": "delivery_replacement_report_lineage_mismatch",
+                    "delivery_id": item.id,
+                    "related_delivery_id": predecessor_id,
+                    "report_id": item.report_id,
+                    "predecessor_report_id": predecessor.report_id,
+                })
         if predecessor.delivered_at and item.delivered_at and predecessor.delivered_at > item.delivered_at:
             warnings.append({"code": "replacement_delivery_precedes_original",
                              "delivery_id": item.id, "related_delivery_id": predecessor_id})
@@ -1566,7 +1580,7 @@ async def get_report_quality_traceability(
         list(lineage["warnings"])
         + complaint_history_warnings
         + complaint_audit_warnings
-        + _delivery_lineage_integrity(deliveries)
+        + _delivery_lineage_integrity(deliveries, reports=series)
         + _report_notice_integrity(notices=notices, reports=series, deliveries=deliveries)
         + _notice_follow_up_history_integrity(notices=notices, events=events)
         + _complaint_quality_link_integrity(
