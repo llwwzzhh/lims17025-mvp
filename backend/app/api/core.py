@@ -13,6 +13,7 @@ from app.db import get_db
 from app.models.core import Contract, ControlledDocument, Customer, DocumentVersion, Equipment, Sample, SampleEvent, SampleReceiptInspection, SampleCustodyTransfer, SampleAliquot, SampleRetentionPlan, SampleDisposition, TestTask, TestTemplate, EquipmentUsageRecord
 from app.models.laboratory_reliability import LaboratoryReliabilityStudy
 from app.models.method_change_impact import MethodChangeImpactAssessment
+from app.models.method_validation import MethodValidation
 from app.models.optocoupler import LaboratoryOptocouplerTestRecord
 from app.models.external_test_results import ExternalTestResultSubmission, ExternalTestResultReview
 from app.models.identity import User
@@ -182,6 +183,38 @@ def _validate_task_method_revision(task_version: str | None, template_version: s
     if task_version and task_version != pinned:
         raise HTTPException(409, "Task method revision does not match the controlled test template")
     return pinned
+
+
+def _method_validation_requirement(template: TestTemplate) -> str | None:
+    """Return the required product family for templates that mandate method validation."""
+    parameters = template.parameters or {}
+    required = parameters.get("method_validation_required", False)
+    if not isinstance(required, bool):
+        raise HTTPException(409, "Template method_validation_required must be a boolean")
+    if not required:
+        return None
+    product_family = parameters.get("method_validation_product_family")
+    if not isinstance(product_family, str) or not product_family.strip():
+        raise HTTPException(409, "A template requiring method validation must declare method_validation_product_family")
+    return product_family.strip()
+
+
+def _approved_method_validation_query(*, method_document_id: int, method_version: str, test_stage: str, product_family: str):
+    """Lock an approved verification/validation record matching the exact task scope."""
+    return (
+        select(MethodValidation)
+        .where(
+            MethodValidation.method_document_id == method_document_id,
+            MethodValidation.method_version == method_version,
+            MethodValidation.test_stage == test_stage,
+            MethodValidation.product_family == product_family,
+            MethodValidation.status == "approved",
+            MethodValidation.activity_type.in_({"verification", "validation"}),
+        )
+        .order_by(MethodValidation.reviewed_at.desc(), MethodValidation.id.desc())
+        .limit(1)
+        .with_for_update()
+    )
 
 def _validate_in_progress_task_method_transition(
     *, task_method_version: str | None, current_method_version: str,
@@ -1680,6 +1713,16 @@ async def start_task(task_id: int, actor: Annotated[User, Depends(require_permis
         item.method_version, template.method_version, method_document.current_version
     )
     item.method_version = pinned_method_version
+    required_validation_family = _method_validation_requirement(template)
+    if required_validation_family is not None:
+        approved_validation = await db.scalar(_approved_method_validation_query(
+            method_document_id=method_document.id,
+            method_version=pinned_method_version,
+            test_stage=template.test_type,
+            product_family=required_validation_family,
+        ))
+        if approved_validation is None:
+            raise HTTPException(409, "This test template requires an approved method verification/validation record for the exact controlled method revision, test stage and product family")
     await require_current_authorization(
         db,
         user_id=actor.id,
