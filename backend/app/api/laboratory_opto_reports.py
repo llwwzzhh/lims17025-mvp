@@ -2460,8 +2460,8 @@ class ReportRecallNoticeCreate(BaseModel):
     @classmethod
     def meaningful_recall_evidence(cls, value: str) -> str:
         value = value.strip()
-        if not value:
-            raise ValueError("Traceable recall notice evidence is required")
+        if len(value) < 3:
+            raise ValueError("Traceable recall notice evidence must contain at least 3 non-whitespace characters")
         return value
 
 
@@ -2493,8 +2493,8 @@ class ReportSupersessionNoticeCreate(BaseModel):
     @classmethod
     def required_notice_evidence(cls, value: str) -> str:
         value = value.strip()
-        if not value:
-            raise ValueError("A traceable customer notice evidence reference is required")
+        if len(value) < 3:
+            raise ValueError("A traceable customer notice evidence reference must contain at least 3 non-whitespace characters")
         return value
 
 
