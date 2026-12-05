@@ -3611,8 +3611,8 @@ async def link_report_dispute_to_quality_workflow(
 ):
     """Link a customer dispute to its matching complaint and optional NCR/CAPA."""
     notice = await db.get(LaboratoryOptocouplerReportNotice, notice_id, with_for_update=True)
-    if notice is None or notice.notice_type != "superseded":
-        raise HTTPException(404, "Supersession customer notice not found")
+    if notice is None or notice.notice_type not in {"superseded", "recalled"}:
+        raise HTTPException(404, "Customer report notice not found")
     follow_up = await db.get(LaboratoryOptocouplerReportNoticeFollowUpEvent, event_id)
     if follow_up is None or follow_up.notice_id != notice.id:
         raise HTTPException(404, "Customer follow-up event not found for this notice")
