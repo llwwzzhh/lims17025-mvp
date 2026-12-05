@@ -119,3 +119,40 @@ def test_method_validation_review_is_one_time_and_independent():
     item.status = "rejected"
     with pytest.raises(ValueError, match="must start from draft"):
         _guard_method_validation_update(None, None, item)
+
+
+def test_method_validation_acceptance_criteria_must_cover_each_characteristic():
+    payload = {
+        "validation_code": "MV-OPTO-003", "method_document_id": 1,
+        "method_version": "2.0", "activity_type": "validation",
+        "intended_use": "Validate optocoupler electrical test method over the intended range.",
+        "product_family": "Optocoupler", "test_stage": "electrical",
+        "characteristics": {
+            "repeatability": "Evaluate repeatability across repeated measurements.",
+            "linearity": "Evaluate response across the measurement range.",
+        },
+        "acceptance_criteria": {"repeatability": "Within the approved repeatability limit."},
+        "protocol_reference": "PRO-MV-003",
+        "evidence_references": ["raw-data.csv"],
+    }
+    with pytest.raises(ValidationError, match="cover exactly"):
+        MethodValidationCreate(**payload)
+
+
+def test_method_validation_rejects_duplicate_evidence_references_and_blank_criteria():
+    payload = {
+        "validation_code": "MV-OPTO-004", "method_document_id": 1,
+        "method_version": "2.0", "activity_type": "verification",
+        "intended_use": "Verify optocoupler reliability test method for intended use.",
+        "product_family": "Optocoupler", "test_stage": "reliability",
+        "characteristics": {"repeatability": "Evaluate repeated measurements."},
+        "acceptance_criteria": {"repeatability": "Within approved limits."},
+        "protocol_reference": "PRO-MV-004",
+        "evidence_references": ["raw-data.csv", " RAW-DATA.CSV "],
+    }
+    with pytest.raises(ValidationError, match="must be unique"):
+        MethodValidationCreate(**payload)
+    payload["evidence_references"] = ["raw-data.csv"]
+    payload["acceptance_criteria"] = {"repeatability": " "}
+    with pytest.raises(ValidationError, match="non-empty acceptance"):
+        MethodValidationCreate(**payload)
