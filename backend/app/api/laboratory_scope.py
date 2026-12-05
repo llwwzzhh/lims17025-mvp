@@ -215,7 +215,18 @@ async def check_optocoupler_record_scope_coverage(
         raise HTTPException(409, "The product linked to this test record no longer exists")
     scopes = list((await db.scalars(
         select(LaboratoryTechnicalScope)
-        .where(LaboratoryTechnicalScope.status == "active")
+        .join(ControlledDocument, ControlledDocument.id == LaboratoryTechnicalScope.method_document_id)
+        .join(
+            DocumentVersion,
+            (DocumentVersion.document_id == LaboratoryTechnicalScope.method_document_id)
+            & (DocumentVersion.version == LaboratoryTechnicalScope.method_version),
+        )
+        .where(
+            LaboratoryTechnicalScope.status == "active",
+            ControlledDocument.status == "active",
+            ControlledDocument.current_version == LaboratoryTechnicalScope.method_version,
+            DocumentVersion.status == "approved",
+        )
         .order_by(LaboratoryTechnicalScope.scope_code, LaboratoryTechnicalScope.revision.desc())
         .limit(1000)
     )).all())
