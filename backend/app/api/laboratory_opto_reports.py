@@ -41,6 +41,18 @@ from app.api.laboratory_scope import _technical_scope_covers_observation
 router = APIRouter(prefix="/api/laboratory/optocoupler-tests/reports", tags=["independent laboratory optocoupler reports"])
 
 
+def _locked_dispute_nonconformity_query(nonconformity_id: int):
+    return select(Nonconformity).where(
+        Nonconformity.id == nonconformity_id
+    ).order_by(Nonconformity.id).with_for_update()
+
+
+def _locked_dispute_capa_action_query(action_id: int):
+    return select(CAPAAction).where(
+        CAPAAction.id == action_id
+    ).order_by(CAPAAction.id).with_for_update()
+
+
 class ReportCreate(BaseModel):
     report_code: str = Field(min_length=3, max_length=80)
     sample_id: int = Field(gt=0)
@@ -3259,12 +3271,28 @@ async def link_report_dispute_to_quality_workflow(
     report_customer_id = customer_snapshot.get("id") if isinstance(customer_snapshot, dict) else None
     if not isinstance(report_customer_id, int) or isinstance(report_customer_id, bool):
         raise HTTPException(409, "Disputed report has no verifiable customer identity")
-    nc = await db.get(Nonconformity, payload.nonconformity_id) if payload.nonconformity_id else None
-    if payload.nonconformity_id and nc is None:
-        raise HTTPException(404, "Linked nonconformity not found")
-    capa = await db.get(CAPAAction, payload.capa_action_id) if payload.capa_action_id else None
-    if payload.capa_action_id and capa is None:
+    # Lock the NCR parent before its CAPA child, matching every CAPA workflow
+    # and complaint-closure path. Pre-read only to discover the parent relationship.
+    capa_candidate = await db.get(CAPAAction, payload.capa_action_id) if payload.capa_action_id else None
+    if payload.capa_action_id and capa_candidate is None:
         raise HTTPException(404, "Linked CAPA action not found")
+    if (
+        payload.nonconformity_id is not None
+        and capa_candidate is not None
+        and capa_candidate.nonconformity_id != payload.nonconformity_id
+    ):
+        raise HTTPException(422, "The selected CAPA action must belong to the selected nonconformity")
+    quality_nc_id = payload.nonconformity_id or (
+        capa_candidate.nonconformity_id if capa_candidate is not None else None
+    )
+    nc = await db.scalar(_locked_dispute_nonconformity_query(quality_nc_id)) if quality_nc_id is not None else None
+    if quality_nc_id is not None and nc is None:
+        raise HTTPException(404, "Linked nonconformity not found")
+    capa = await db.scalar(_locked_dispute_capa_action_query(payload.capa_action_id)) if payload.capa_action_id else None
+    if payload.capa_action_id and (
+        capa is None or nc is None or capa.nonconformity_id != nc.id
+    ):
+        raise HTTPException(409, "CAPA action relationship changed while the quality link was being created")
     check_dispute_quality_link(
         event_type=follow_up.event_type,
         complaint_status=complaint.status,
