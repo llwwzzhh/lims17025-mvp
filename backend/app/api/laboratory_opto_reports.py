@@ -1327,6 +1327,15 @@ async def get_report_quality_traceability(
         select(LaboratoryComplaint).where(LaboratoryComplaint.id.in_(complaint_ids))
     )).all()) if complaint_ids else []
     complaint_by_id = {item.id: item for item in complaints}
+    complaint_nonconformity_links = list((await db.scalars(
+        select(LaboratoryComplaintNonconformity).where(
+            LaboratoryComplaintNonconformity.complaint_id.in_(complaint_ids)
+        ).order_by(LaboratoryComplaintNonconformity.id)
+    )).all()) if complaint_ids else []
+    complaint_nonconformity_pairs = {
+        (item.complaint_id, item.nonconformity_id)
+        for item in complaint_nonconformity_links
+    }
     complaint_events = list((await db.scalars(
         select(LaboratoryComplaintEvent).where(
             LaboratoryComplaintEvent.complaint_id.in_(complaint_ids)
@@ -1345,7 +1354,14 @@ async def get_report_quality_traceability(
     complaint_history: dict[int, list[Any]] = {}
     for complaint_event in complaint_events:
         complaint_history.setdefault(complaint_event.complaint_id, []).append(complaint_event)
-    consistency_warnings = list(lineage["warnings"]) + _delivery_lineage_integrity(deliveries)
+    consistency_warnings = (
+        list(lineage["warnings"])
+        + _delivery_lineage_integrity(deliveries)
+        + _complaint_quality_link_integrity(
+            dispute_links=links,
+            complaint_nonconformity_pairs=complaint_nonconformity_pairs,
+        )
+    )
     follow_up_by_id = {item.id: item for item in events}
     for link in links:
         linked_follow_up = follow_up_by_id.get(link.follow_up_event_id)
@@ -1439,6 +1455,13 @@ async def get_report_quality_traceability(
             "status": complaint.status,
             "closed_at": complaint.closed_at,
             "closed_by": complaint.closed_by,
+            "nonconformity_links": [{
+                "nonconformity_id": item.nonconformity_id,
+                "linkage_reason": item.linkage_reason,
+                "linked_by": item.linked_by,
+                "linked_at": item.linked_at,
+            } for item in complaint_nonconformity_links
+              if item.complaint_id == complaint.id],
             "events": [{
                 "event_id": event.id, "action": event.action,
                 "from_status": event.from_status, "to_status": event.to_status,
@@ -2245,6 +2268,23 @@ class ReportDisputeQualityLinkCreate(BaseModel):
         if len(value) < 10:
             raise ValueError("A substantive quality linkage reason is required")
         return value
+
+
+def _complaint_quality_link_integrity(*, dispute_links: list[Any],
+                                       complaint_nonconformity_pairs: set[tuple[int, int]]) -> list[dict[str, Any]]:
+    """Report dispute/NCR links that are not represented in the complaint's quality history."""
+    warnings = []
+    for link in dispute_links:
+        if link.nonconformity_id is not None and (
+            link.complaint_id, link.nonconformity_id
+        ) not in complaint_nonconformity_pairs:
+            warnings.append({
+                "code": "complaint_nonconformity_link_missing",
+                "complaint_id": link.complaint_id,
+                "nonconformity_id": link.nonconformity_id,
+                "quality_link_id": link.id,
+            })
+    return warnings
 
 
 def check_dispute_quality_link(*, event_type: str, complaint_status: str, complaint_report_id: int | None,
