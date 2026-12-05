@@ -61,7 +61,8 @@ def upgrade() -> None:
                     IS DISTINCT FROM (to_jsonb(NEW) - 'replacement_delivery_id') THEN
                     RAISE EXCEPTION 'Notice evidence can only change during its lifecycle transition';
                 END IF;
-                IF OLD.replacement_delivery_id IS NOT NULL
+                IF OLD.status NOT IN ('notified', 'acknowledged')
+                    OR OLD.replacement_delivery_id IS NOT NULL
                     OR NEW.replacement_delivery_id IS NULL
                 THEN
                     RAISE EXCEPTION 'Replacement delivery can only be linked once';
