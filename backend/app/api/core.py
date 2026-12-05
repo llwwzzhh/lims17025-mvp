@@ -12,6 +12,7 @@ from app.core.security import current_user, require_permission
 from app.db import get_db
 from app.models.core import Contract, ControlledDocument, Customer, DocumentVersion, Equipment, Sample, SampleEvent, SampleReceiptInspection, SampleCustodyTransfer, SampleAliquot, SampleRetentionPlan, SampleDisposition, TestTask, TestTemplate, EquipmentUsageRecord
 from app.models.laboratory_reliability import LaboratoryReliabilityStudy
+from app.models.method_change_impact import MethodChangeImpactAssessment
 from app.models.optocoupler import LaboratoryOptocouplerTestRecord
 from app.models.external_test_results import ExternalTestResultSubmission, ExternalTestResultReview
 from app.models.identity import User
@@ -181,6 +182,19 @@ def _validate_task_method_revision(task_version: str | None, template_version: s
     if task_version and task_version != pinned:
         raise HTTPException(409, "Task method revision does not match the controlled test template")
     return pinned
+
+def _validate_in_progress_task_method_transition(
+    *, task_method_version: str | None, current_method_version: str,
+    assessment_status: str | None, disposition: str | None,
+) -> None:
+    """Do not complete work against a superseded method without an approved no-impact decision."""
+    if task_method_version == current_method_version:
+        return
+    if assessment_status != "approved" or disposition != "no_impact":
+        raise HTTPException(
+            409,
+            "The controlled method changed during task execution; completion is blocked until an approved impact assessment explicitly permits the existing task to continue",
+        )
 
 
 def _task_environmental_requirements(template: TestTemplate) -> tuple[str, list[str], int] | None:
@@ -1723,6 +1737,24 @@ async def complete_task(
     template = await db.scalar(select(TestTemplate).where(TestTemplate.id == item.template_id).with_for_update())
     if template is None:
         raise HTTPException(409, "The controlled task template no longer exists")
+    if template.method_document_id is None or not item.method_version:
+        raise HTTPException(409, "The task must retain its controlled method document and pinned revision")
+    method_document = await db.get(ControlledDocument, template.method_document_id)
+    if method_document is None or method_document.status != "active":
+        raise HTTPException(409, "The task's controlled method is no longer active")
+    assessment = None
+    if method_document.current_version != item.method_version:
+        assessment = await db.scalar(select(MethodChangeImpactAssessment).where(
+            MethodChangeImpactAssessment.method_document_id == method_document.id,
+            MethodChangeImpactAssessment.from_version == item.method_version,
+            MethodChangeImpactAssessment.to_version == method_document.current_version,
+        ))
+    _validate_in_progress_task_method_transition(
+        task_method_version=item.method_version,
+        current_method_version=method_document.current_version,
+        assessment_status=assessment.status if assessment is not None else None,
+        disposition=assessment.proposed_disposition if assessment is not None else None,
+    )
     evidence_ids: list[int] = []
     if item.external_provider_id is not None:
         submission = await db.scalar(select(ExternalTestResultSubmission).where(
