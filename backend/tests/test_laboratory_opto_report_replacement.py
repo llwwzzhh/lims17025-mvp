@@ -309,7 +309,7 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
 
     def test_customer_dispute_quality_link_allows_complaint_without_optional_ncr(self):
         check_dispute_quality_link(
-            event_type="disputed", complaint_status="received", complaint_report_id=10,
+            event_type="disputed", complaint_status="received", complaint_report_id=10, notice_report_id=10,
             complaint_customer_id=7, report_customer_id=7,
             complaint_sample_id=None, report_sample_id=22,
             nonconformity_sample_id=None, nonconformity_status=None, nonconformity_id=None,
