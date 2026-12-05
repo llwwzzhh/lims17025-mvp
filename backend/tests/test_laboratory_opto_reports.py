@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from fastapi import HTTPException
 from types import SimpleNamespace
 
-from app.api.laboratory_opto_reports import (_retest_report_time_label, check_report_revision_predecessor, build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance, _report_content_digest, _verify_report_snapshot, _verify_delivery_artifact_integrity, _locked_report_query, _locked_report_snapshot_source_query, check_legacy_snapshot_verification, check_legacy_delivery_artifact_verification, check_replacement_delivery, check_supersession_notice, check_notice_recipient, check_report_business_identity, calculate_corrected_verdict, _has_pending_scope_reassessment, check_report_recall, check_report_pdf_export, ReportRecallNoticeCreate, ReportSupersessionNoticeCreate, _validate_report_calibration_quality_gate)
+from app.api.laboratory_opto_reports import (_retest_report_time_label, check_report_revision_predecessor, build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance, _report_content_digest, _verify_report_snapshot, _verify_delivery_artifact_integrity, _locked_report_query, _locked_report_snapshot_source_query, check_legacy_snapshot_verification, check_legacy_delivery_artifact_verification, check_replacement_delivery, check_supersession_notice, check_notice_recipient, check_report_business_identity, calculate_corrected_verdict, _has_pending_scope_reassessment, check_report_recall, check_report_pdf_export, ReportRecallNoticeCreate, ReportSupersessionNoticeCreate, _validate_report_calibration_quality_gate, _assert_no_pending_report_revision)
 
 
 class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
@@ -1777,3 +1777,22 @@ class CalibrationReportApprovalGateTests(unittest.IsolatedAsyncioTestCase):
     async def test_approval_gate_allows_report_without_unresolved_calibration_actions(self):
         db = self.FakeDB([[], []])
         await _validate_report_calibration_quality_gate(db, 42)
+
+
+
+class PendingRevisionUseBlockTests(unittest.IsolatedAsyncioTestCase):
+    class FakeDB:
+        def __init__(self, successor_id):
+            self.successor_id = successor_id
+        async def scalar(self, _statement):
+            return self.successor_id
+
+    async def test_pending_revision_blocks_predecessor_use(self):
+        db = self.FakeDB(81)
+        with self.assertRaises(HTTPException) as raised:
+            await _assert_no_pending_report_revision(db, 42)
+        self.assertEqual(raised.exception.status_code, 409)
+        self.assertIn("81", raised.exception.detail)
+
+    async def test_no_pending_revision_allows_predecessor_check(self):
+        await _assert_no_pending_report_revision(self.FakeDB(None), 42)
