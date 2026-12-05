@@ -1028,7 +1028,19 @@ async def create_report(
             disposition=change_assessment.proposed_disposition if change_assessment is not None else None,
         )
         method_revalidation = None
-        if change_assessment is not None and change_assessment.proposed_disposition == "revalidation_required":
+        revalidation_assessment = change_assessment
+        if revalidation_assessment is None:
+            # A result measured with the new/current version still belongs to the
+            # approved transition that introduced that version.
+            revalidation_assessment = await db.scalar(select(MethodChangeImpactAssessment).where(
+                MethodChangeImpactAssessment.method_document_id == method.id,
+                MethodChangeImpactAssessment.to_version == method.current_version,
+                MethodChangeImpactAssessment.status == "approved",
+                MethodChangeImpactAssessment.proposed_disposition == "revalidation_required",
+            ).order_by(MethodChangeImpactAssessment.id.desc()).with_for_update())
+        if revalidation_assessment is not None and revalidation_assessment.proposed_disposition == "revalidation_required":
+            if revalidation_assessment.status != "approved":
+                raise HTTPException(409, "The method change assessment must be approved before revised-method results can enter a report")
             validation = await db.scalar(select(MethodValidation).where(
                 MethodValidation.method_document_id == method.id,
                 MethodValidation.method_version == method.current_version,
@@ -1089,7 +1101,12 @@ async def create_report(
                 "reviewed_by": change_assessment.reviewed_by,
                 "reviewed_at": change_assessment.reviewed_at.isoformat() if change_assessment.reviewed_at else None,
             } if change_assessment is not None else None),
-            "method_revalidation": method_revalidation,
+            "method_revalidation": ({
+                **method_revalidation,
+                "method_change_assessment_id": revalidation_assessment.id,
+                "from_version": revalidation_assessment.from_version,
+                "to_version": revalidation_assessment.to_version,
+            } if method_revalidation is not None else None),
             "specification_revision": row.specification_revision,
             "recorded_by": row.recorded_by,
             "measured_at": row.measured_at.isoformat() if row.measured_at else None,
