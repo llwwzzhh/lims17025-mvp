@@ -120,6 +120,50 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
         )
         self.assertEqual(warnings, [])
 
+    def test_complaint_event_audit_integrity_pairs_mismatches_by_recorded_timeline(self):
+        from datetime import datetime, timezone, timedelta
+        from types import SimpleNamespace
+
+        base = datetime(2026, 12, 5, 9, 0, tzinfo=timezone.utc)
+        complaint = SimpleNamespace(id=37)
+        # Event IDs and audit IDs intentionally run opposite to business time.
+        later_event = SimpleNamespace(
+            id=10, complaint_id=37, action="response_sent",
+            actor_user_id=9, from_status="responded", to_status="closed",
+            occurred_at=base + timedelta(hours=1),
+        )
+        earlier_event = SimpleNamespace(
+            id=90, complaint_id=37, action="response_sent",
+            actor_user_id=8, from_status="investigating", to_status="responded",
+            occurred_at=base,
+        )
+        later_audit = SimpleNamespace(
+            id=10, entity_type="laboratory_complaint", entity_id="37",
+            action="laboratory.complaint.response_sent", actor_user_id=7,
+            details={"from_status": "other", "to_status": "closed"},
+            created_at=base + timedelta(hours=1),
+        )
+        earlier_audit = SimpleNamespace(
+            id=90, entity_type="laboratory_complaint", entity_id="37",
+            action="laboratory.complaint.response_sent", actor_user_id=6,
+            details={"from_status": "other", "to_status": "responded"},
+            created_at=base,
+        )
+
+        warnings = _complaint_event_audit_integrity(
+            complaints=[complaint],
+            events=[later_event, earlier_event],
+            audit_logs=[later_audit, earlier_audit],
+        )
+        self.assertEqual(
+            [(item["event_id"], item["audit_log_id"]) for item in warnings],
+            [(90, 90), (10, 10)],
+        )
+        self.assertTrue(all(
+            item["code"] == "complaint_event_audit_record_mismatch"
+            for item in warnings
+        ))
+
     def test_complaint_event_audit_integrity_reserves_later_exact_match(self):
         from types import SimpleNamespace
         complaint = SimpleNamespace(id=35)
