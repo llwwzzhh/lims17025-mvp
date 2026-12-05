@@ -2374,6 +2374,24 @@ async def list_report_notice_follow_up(
     by_notice: dict[int, list[Any]] = {}
     for event in events:
         by_notice.setdefault(event.notice_id, []).append(event)
+    event_ids = [event.id for event in events]
+    quality_links = []
+    if event_ids:
+        quality_links = list((await db.scalars(
+            select(LaboratoryOptocouplerReportDisputeQualityLink).where(
+                LaboratoryOptocouplerReportDisputeQualityLink.follow_up_event_id.in_(event_ids)
+            ).order_by(LaboratoryOptocouplerReportDisputeQualityLink.id)
+        )).all())
+    links_by_event: dict[int, list[Any]] = {}
+    for link in quality_links:
+        links_by_event.setdefault(link.follow_up_event_id, []).append(link)
+    complaint_ids = list({link.complaint_id for link in quality_links})
+    complaints_by_id = {}
+    if complaint_ids:
+        linked_complaints = list((await db.scalars(
+            select(LaboratoryComplaint).where(LaboratoryComplaint.id.in_(complaint_ids))
+        )).all())
+        complaints_by_id = {complaint.id: complaint for complaint in linked_complaints}
     now = datetime.now(timezone.utc)
     rows = []
     for notice in notices:
@@ -2394,6 +2412,16 @@ async def list_report_notice_follow_up(
             "response_evidence_reference": response.evidence_reference if response else None,
             "response_notes": response.notes if response else None,
             "response_recorded_at": response.recorded_at if response else None,
+            "quality_links": [{
+                "follow_up_event_id": link.follow_up_event_id,
+                "complaint_id": link.complaint_id,
+                "complaint_status": complaints_by_id[link.complaint_id].status
+                    if link.complaint_id in complaints_by_id else "missing_record",
+                "nonconformity_id": link.nonconformity_id,
+                "capa_action_id": link.capa_action_id,
+                "linkage_reason": link.linkage_reason,
+                "linked_at": link.linked_at,
+            } for event in history for link in links_by_event.get(event.id, [])],
             "event_history": [{
                 "event_id": event.id, "event_type": event.event_type,
                 "response_due_at": event.response_due_at,
