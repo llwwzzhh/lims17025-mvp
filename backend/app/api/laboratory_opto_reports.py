@@ -1462,9 +1462,14 @@ def _report_notice_integrity(*, notices: list[Any], reports: list[Any], deliveri
                 "related_record_id": notice.replacement_report_id,
             })
         elif (
-            getattr(replacement_report, "supersedes_report_id", None) != notice.original_report_id
-            or getattr(replacement_report, "report_code", None)
-            != getattr(original_report, "report_code", None)
+            original_report is not None
+            and hasattr(replacement_report, "supersedes_report_id")
+            and hasattr(replacement_report, "report_code")
+            and hasattr(original_report, "report_code")
+            and (
+                replacement_report.supersedes_report_id != notice.original_report_id
+                or replacement_report.report_code != original_report.report_code
+            )
         ):
             warnings.append({
                 "code": "notice_replacement_report_lineage_mismatch",
