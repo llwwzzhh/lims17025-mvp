@@ -1247,6 +1247,52 @@ class ReliabilityReportRevisionConstraintTests(unittest.TestCase):
         self.assertIn(("supersedes_report_id",), unique_columns)
 
 
+class ReliabilityDeliveryReportPairConstraintTests(unittest.TestCase):
+    def test_artifact_and_notice_delivery_report_pairs_are_composite_foreign_keys(self):
+        from sqlalchemy import ForeignKeyConstraint, UniqueConstraint
+        from app.models.laboratory_reliability import (
+            LaboratoryReliabilityReportArtifact,
+            LaboratoryReliabilityReportDelivery,
+            LaboratoryReliabilityReportNotice,
+        )
+
+        delivery_constraints = LaboratoryReliabilityReportDelivery.__table__.constraints
+        delivery_unique_pairs = {
+            tuple(column.name for column in constraint.columns)
+            for constraint in delivery_constraints
+            if isinstance(constraint, UniqueConstraint)
+        }
+        self.assertIn(("id", "report_id"), delivery_unique_pairs)
+
+        expected = {
+            "fk_lab_rel_artifact_delivery_report": (
+                LaboratoryReliabilityReportArtifact.__table__,
+                ("delivery_id", "report_id"),
+            ),
+            "fk_lab_rel_notice_original_delivery_report": (
+                LaboratoryReliabilityReportNotice.__table__,
+                ("original_delivery_id", "original_report_id"),
+            ),
+            "fk_lab_rel_notice_replacement_delivery_report": (
+                LaboratoryReliabilityReportNotice.__table__,
+                ("replacement_delivery_id", "replacement_report_id"),
+            ),
+        }
+        for name, (table, columns) in expected.items():
+            constraint = next(
+                item for item in table.constraints
+                if isinstance(item, ForeignKeyConstraint) and item.name == name
+            )
+            self.assertEqual(tuple(column.name for column in constraint.columns), columns)
+            self.assertEqual(
+                tuple(element.target_fullname for element in constraint.elements),
+                (
+                    "laboratory_reliability_report_deliveries.id",
+                    "laboratory_reliability_report_deliveries.report_id",
+                ),
+            )
+
+
 class ReliabilityStudyNumberConstraintTests(unittest.TestCase):
     def test_study_number_has_database_unique_constraint(self):
         from sqlalchemy import UniqueConstraint
