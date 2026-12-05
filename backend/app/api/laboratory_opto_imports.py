@@ -45,6 +45,26 @@ def _locked_import_sample_query(sample_id: int):
     return select(Sample).where(Sample.id == sample_id).with_for_update()
 
 
+async def _lock_import_batch_after_sample(db: AsyncSession, batch_id: int):
+    """Acquire the sample lock before the batch lock, matching report preparation."""
+    candidate = await db.scalar(
+        select(LaboratoryOptocouplerImportBatch).where(
+            LaboratoryOptocouplerImportBatch.id == batch_id
+        )
+    )
+    if candidate is None:
+        return None, None
+    sample = await db.scalar(_locked_import_sample_query(candidate.sample_id))
+    batch = await db.scalar(_locked_import_batch_query(batch_id))
+    if batch is None:
+        return None, None
+    if batch.sample_id != candidate.sample_id:
+        raise HTTPException(409, "The import batch sample changed while confirmation was waiting; reload the batch")
+    if sample is None:
+        raise HTTPException(409, "The customer sample for this import batch no longer exists")
+    return batch, sample
+
+
 def _locked_import_batch_query(batch_id: int):
     """Serialize confirmation of a single immutable source-file import batch."""
     return select(LaboratoryOptocouplerImportBatch).where(
@@ -434,8 +454,12 @@ def _validate_import_method_version(method: ControlledDocument | None, version_r
     return method
 
 
-async def _validate_batch_context(db: AsyncSession, batch: LaboratoryOptocouplerImportBatch, actor: User):
-    sample = await db.scalar(_locked_import_sample_query(batch.sample_id))
+async def _validate_batch_context(
+    db: AsyncSession, batch: LaboratoryOptocouplerImportBatch, actor: User,
+    sample: Sample | None = None,
+):
+    if sample is None:
+        sample = await db.scalar(_locked_import_sample_query(batch.sample_id))
     product = await db.get(ICProduct, batch.product_id)
     if sample is None or product is None:
         raise HTTPException(404, "客户样品或实验室产品目录不存在")
@@ -803,7 +827,7 @@ async def preview_test_system_export(
         valid_count=0, invalid_count=len(rows), status="previewed", imported_by=actor.id,
     )
     try:
-        sample, _, _, _, spec = await _validate_batch_context(db, batch, actor)
+        sample, _, _, _, spec = await _validate_batch_context(db, batch, actor, sample=locked_sample)
         existing_result = await db.execute(select(
             LaboratoryOptocouplerTestRecord.unit_identifier,
             LaboratoryOptocouplerTestRecord.parameter_code,
@@ -887,7 +911,7 @@ async def commit_import_batch(
     actor: Annotated[User, Depends(require_permission("laboratory.opto_tests.execute"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    batch = await db.scalar(_locked_import_batch_query(batch_id))
+    batch, locked_sample = await _lock_import_batch_after_sample(db, batch_id)
     if batch is None:
         raise HTTPException(404, "导入批次不存在")
     if batch.status != "previewed":
