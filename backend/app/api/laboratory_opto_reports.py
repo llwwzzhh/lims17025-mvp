@@ -2404,6 +2404,18 @@ def _complaint_event_audit_integrity(
             mismatches.append("from_status")
         if details.get("to_status") != event.to_status:
             mismatches.append("to_status")
+        if hasattr(event, "notes") and details.get("notes") != event.notes:
+            mismatches.append("notes")
+        complaint = next(
+            (item for item in complaints if item.id == event.complaint_id),
+            None,
+        )
+        if (
+            complaint is not None
+            and hasattr(complaint, "complaint_code")
+            and details.get("complaint_code") != complaint.complaint_code
+        ):
+            mismatches.append("complaint_code")
         return mismatches
 
     for complaint_id in sorted(complaint_ids):
