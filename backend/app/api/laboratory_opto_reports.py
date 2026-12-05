@@ -729,7 +729,11 @@ async def _validate_report_current_method_impacts(db: AsyncSession, content: dic
         record_version = observation.get("method_version")
         if isinstance(document_id, bool) or not isinstance(document_id, int) or not isinstance(record_version, str):
             raise HTTPException(409, "The report is missing controlled method revision provenance")
-        method = await db.get(ControlledDocument, document_id)
+        # Lock the controlled document through the caller's transaction so a concurrent
+        # method revision cannot slip between this check and approval/delivery commit.
+        method = await db.scalar(select(ControlledDocument).where(
+            ControlledDocument.id == document_id,
+        ).with_for_update())
         if method is None or method.status != "active":
             raise HTTPException(409, "A report method is no longer active")
         change_assessment = None
@@ -738,7 +742,7 @@ async def _validate_report_current_method_impacts(db: AsyncSession, content: dic
                 MethodChangeImpactAssessment.method_document_id == document_id,
                 MethodChangeImpactAssessment.from_version == record_version,
                 MethodChangeImpactAssessment.to_version == method.current_version,
-            ))
+            ).with_for_update())
         _validate_report_method_change(
             record_method_version=record_version,
             current_method_version=method.current_version,
