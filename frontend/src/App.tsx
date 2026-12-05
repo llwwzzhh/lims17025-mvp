@@ -2377,7 +2377,7 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
                 catch(e){setError(e instanceof Error?e.message:'登记客户异议失败');}
                 finally{setBusy(false);}
               }}>客户提出异议</button></>}
-              {notice&&events.length>0&&<span className="muted">跟进事件：{events.map(x=>x.event_type).join(' → ')}；最近记录：{new Date(latest.recorded_at).toLocaleString()}</span>}
+              {notice&&events.length>0&&<span className="muted">跟进事件：{events.map(x=>x.event_type).join(' → ')}；最近记录：{new Date(latest?.recorded_at??'').toLocaleString()}</span>}
             </div>;
           })}
         </div>;
