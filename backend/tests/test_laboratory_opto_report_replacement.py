@@ -5,7 +5,7 @@ from sqlalchemy.dialects import postgresql
 
 from app.api.laboratory_opto_reports import (
     ReportDeliveryCreate, ReportSupersessionNoticeCreate, ReportNoticeFollowUpEventCreate,
-    check_notice_contact, check_notice_recipient, check_report_business_identity, check_replacement_delivery, check_supersession_notice, check_supersession_report_series, check_supersession_report_series, check_revision, check_notice_follow_up_transition, _require_latest_approved_report, _locked_report_series_query,
+    check_notice_contact, check_notice_recipient, check_report_business_identity, check_replacement_delivery, check_supersession_notice, check_supersession_report_series, check_supersession_report_series, check_revision, check_notice_follow_up_transition, _notice_follow_up_state, _require_latest_approved_report, _locked_report_series_query,
 )
 
 
@@ -153,6 +153,31 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
                         response_due_at=deadline, evidence_reference=evidence,
                         notes="Substantive customer response evidence",
                     )
+
+    def test_customer_notice_follow_up_state_distinguishes_pending_overdue_and_terminal(self):
+        from datetime import datetime, timezone, timedelta
+        from types import SimpleNamespace
+
+        now = datetime.now(timezone.utc)
+        self.assertEqual(_notice_follow_up_state([], now)[0], "not_opened")
+        pending = [SimpleNamespace(
+            event_type="opened", response_due_at=now + timedelta(days=1),
+        )]
+        self.assertEqual(_notice_follow_up_state(pending, now)[0], "pending")
+        overdue = [SimpleNamespace(
+            event_type="opened", response_due_at=now - timedelta(seconds=1),
+        )]
+        self.assertEqual(_notice_follow_up_state(overdue, now)[0], "overdue")
+        acknowledged = overdue + [SimpleNamespace(
+            event_type="acknowledged", response_due_at=None,
+            evidence_reference="ACK-001",
+        )]
+        self.assertEqual(_notice_follow_up_state(acknowledged, now)[0], "acknowledged")
+        disputed = pending + [SimpleNamespace(
+            event_type="disputed", response_due_at=None,
+            evidence_reference="DISPUTE-001",
+        )]
+        self.assertEqual(_notice_follow_up_state(disputed, now)[0], "disputed")
 
     def test_customer_notice_follow_up_payload_requires_timezone_and_evidence(self):
         from datetime import datetime, timezone, timedelta
