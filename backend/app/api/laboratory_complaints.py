@@ -307,10 +307,8 @@ def _check_customer_dispute_quality_closure(
                 f"Customer dispute event {event_id} has no complaint/NCR quality linkage; complaint closure is blocked",
             )
         if link.complaint_id != complaint_id:
-            raise HTTPException(
-                409,
-                f"Customer dispute event {event_id} is assigned to a different complaint",
-            )
+            # Another complaint owns this dispute event; it must not block this complaint's cycle.
+            continue
         if link.nonconformity_id is None:
             raise HTTPException(
                 409,
