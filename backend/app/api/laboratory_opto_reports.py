@@ -3256,6 +3256,22 @@ async def list_report_notice_follow_up(
     return {"report_id": report_id, "notice_count": len(rows), "items": rows}
 
 
+def _report_notice_listing_statement(report_id: int, *, supersession_only: bool = False):
+    """Build a report-centric notice query that includes both sides of a replacement."""
+    query = select(LaboratoryOptocouplerReportNotice).where(
+        or_(
+            LaboratoryOptocouplerReportNotice.original_report_id == report_id,
+            LaboratoryOptocouplerReportNotice.replacement_report_id == report_id,
+        )
+    )
+    if supersession_only:
+        query = query.where(LaboratoryOptocouplerReportNotice.notice_type == "superseded")
+    return query.order_by(
+        LaboratoryOptocouplerReportNotice.notified_at.desc(),
+        LaboratoryOptocouplerReportNotice.id.desc(),
+    )
+
+
 @router.get("/{report_id}/notices")
 async def list_report_customer_notices(
     report_id: int,
@@ -3264,16 +3280,7 @@ async def list_report_customer_notices(
 ):
     """List every immutable customer notice for a report, including recalls and replacements."""
     await _report_or_404(db, report_id)
-    query = select(LaboratoryOptocouplerReportNotice).where(
-        or_(
-            LaboratoryOptocouplerReportNotice.original_report_id == report_id,
-            LaboratoryOptocouplerReportNotice.replacement_report_id == report_id,
-        )
-    ).order_by(
-        LaboratoryOptocouplerReportNotice.notified_at.desc(),
-        LaboratoryOptocouplerReportNotice.id.desc(),
-    )
-    return list((await db.scalars(query)).all())
+    return list((await db.scalars(_report_notice_listing_statement(report_id))).all())
 
 
 @router.get("/{report_id}/supersession-notices")
@@ -3283,11 +3290,9 @@ async def list_report_supersession_notices(
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     await _report_or_404(db, report_id)
-    query = select(LaboratoryOptocouplerReportNotice).where(
-        LaboratoryOptocouplerReportNotice.original_report_id == report_id
-    ).order_by(LaboratoryOptocouplerReportNotice.notified_at.desc(),
-               LaboratoryOptocouplerReportNotice.id.desc())
-    return list((await db.scalars(query)).all())
+    return list((await db.scalars(
+        _report_notice_listing_statement(report_id, supersession_only=True)
+    )).all())
 
 
 @router.get("/{report_id}/deliveries/{delivery_id}/pdf")
