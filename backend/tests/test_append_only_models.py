@@ -358,7 +358,7 @@ class OptocouplerHistoryProtectionTests(unittest.TestCase):
         invalid.status = "previewed"
         invalid.committed_by = 9
         invalid.committed_at = datetime.now(timezone.utc)
-        with self.assertRaisesRegex(ValueError, "only during previewed -> committed"):
+        with self.assertRaisesRegex(ValueError, "updates require previewed -> committed"):
             _guard_opto_import_batch_update(None, None, invalid)
 
         with self.assertRaisesRegex(ValueError, "cannot be deleted"):
