@@ -113,6 +113,9 @@ def test_method_validation_review_is_one_time_and_independent():
     item.reviewed_by = 11
     item.reviewed_at = datetime(2026, 12, 5, tzinfo=timezone.utc)
     _guard_method_validation_update(None, None, item)
+    # Simulate the ORM state after the approved review has been committed.
+    for name in ("status", "conclusion", "reviewed_by", "reviewed_at"):
+        set_committed_value(item, name, getattr(item, name))
     item.status = "rejected"
     with pytest.raises(ValueError, match="must start from draft"):
         _guard_method_validation_update(None, None, item)
