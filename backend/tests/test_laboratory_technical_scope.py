@@ -1,7 +1,7 @@
 import unittest
 from sqlalchemy.dialects import postgresql
 from fastapi import HTTPException
-from app.api.laboratory_scope import TechnicalScopeCreate, _validate_scope_approval, _validate_scope_revision_sequence, _locked_scope_method_version_query
+from app.api.laboratory_scope import TechnicalScopeCreate, _validate_scope_approval, _validate_scope_revision_sequence, _locked_scope_method_version_query, _active_scope_coverage_query
 
 
 def valid_payload(**overrides):
@@ -70,6 +70,17 @@ class TechnicalScopeTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as caught:
             _validate_scope_approval(status="active", created_by=7, actor_id=8)
         self.assertEqual(caught.exception.status_code, 409)
+
+
+def test_scope_coverage_query_requires_current_active_approved_method():
+    sql = str(_active_scope_coverage_query().compile(
+        dialect=postgresql.dialect()
+    )).upper()
+    assert "LABORATORY_TECHNICAL_SCOPES.STATUS = 'ACTIVE'" in sql
+    assert "CONTROLLED_DOCUMENTS.STATUS = 'ACTIVE'" in sql
+    assert "CURRENT_VERSION" in sql
+    assert "DOCUMENT_VERSIONS.STATUS = 'APPROVED'" in sql
+    assert "DOCUMENT_VERSIONS.VERSION = LABORATORY_TECHNICAL_SCOPES.METHOD_VERSION" in sql
 
 
 def test_scope_method_version_query_locks_exact_document_revision():
