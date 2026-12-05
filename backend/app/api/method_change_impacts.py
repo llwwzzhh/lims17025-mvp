@@ -34,12 +34,26 @@ def _locked_method_change_reports_query(task_ids: list[int]):
   Report.task_id.in_(task_ids)
  ).order_by(Report.id).with_for_update()
 
+def _validate_method_change_impact_snapshot(
+ *, recorded_template_ids: list[int], current_template_ids: list[int],
+ recorded_task_ids: list[int], current_task_ids: list[int],
+ recorded_report_ids: list[int], current_report_ids: list[int],
+) -> None:
+ if sorted(recorded_template_ids) != sorted(current_template_ids):
+  raise HTTPException(409, "Affected method templates changed after assessment creation; reassess the method change")
+ if sorted(recorded_task_ids) != sorted(current_task_ids):
+  raise HTTPException(409, "Affected test tasks changed after assessment creation; reassess the method change")
+ if sorted(recorded_report_ids) != sorted(current_report_ids):
+  raise HTTPException(409, "Affected reports changed after assessment creation; reassess the method change")
+
 @router.post("",response_model=MethodChangeImpactView,status_code=201)
 async def create_change_impact(payload:MethodChangeImpactCreate,actor:Annotated[User,Depends(require_permission("laboratory.methods.manage"))],db:Annotated[AsyncSession,Depends(get_db)]):
  doc=await db.scalar(select(ControlledDocument).where(ControlledDocument.id==payload.method_document_id).with_for_update())
  if doc is None or doc.status!="active" or doc.current_version!=payload.to_version:raise HTTPException(409,"New method version must be the current active controlled document version")
  new_version=await db.scalar(select(DocumentVersion).where(DocumentVersion.document_id==doc.id,DocumentVersion.version==payload.to_version).with_for_update())
  if new_version is None or new_version.status!="approved":raise HTTPException(409,"New method document version must be approved")
+ old_version=await db.scalar(select(DocumentVersion).where(DocumentVersion.document_id==doc.id,DocumentVersion.version==payload.from_version).with_for_update())
+ if old_version is None or old_version.status!="approved":raise HTTPException(409,"The previous method document version must exist and be approved")
  old_validation=await db.scalar(select(MethodValidation.id).where(MethodValidation.method_document_id==doc.id,MethodValidation.method_version==payload.from_version,MethodValidation.status=="approved"))
  if old_validation is None:raise HTTPException(409,"A prior approved validation/verification record for the old method version is required")
  if await db.scalar(select(MethodChangeImpactAssessment.id).where(MethodChangeImpactAssessment.change_code==payload.change_code)):raise HTTPException(409,"Change code already exists")
@@ -80,6 +94,24 @@ async def review_change_impact(assessment_id:int,payload:MethodChangeImpactRevie
  if doc is None or doc.status!="active" or doc.current_version!=item.to_version:raise HTTPException(409,"The proposed new method version is no longer the current active version; reassess the change")
  new_version=await db.scalar(select(DocumentVersion).where(DocumentVersion.document_id==doc.id,DocumentVersion.version==item.to_version).with_for_update())
  if new_version is None or new_version.status!="approved":raise HTTPException(409,"New method version is no longer approved")
+ templates=list((await db.scalars(_locked_method_change_templates_query(doc.id,item.from_version))).all())
+ template_ids=sorted(t.id for t in templates)
+ tasks=[]
+ if template_ids:
+  tasks=list((await db.scalars(_locked_method_change_tasks_query(template_ids))).all())
+ task_ids=sorted(t.id for t in tasks)
+ reports=[]
+ if task_ids:
+  reports=list((await db.scalars(_locked_method_change_reports_query(task_ids))).all())
+ report_ids=sorted(r.id for r in reports)
+ _validate_method_change_impact_snapshot(
+  recorded_template_ids=item.affected_template_ids,
+  current_template_ids=template_ids,
+  recorded_task_ids=item.affected_task_ids,
+  current_task_ids=task_ids,
+  recorded_report_ids=item.affected_report_ids,
+  current_report_ids=report_ids,
+ )
  if payload.disposition=="revalidation_required":
   validation=await db.scalar(select(MethodValidation.id).where(MethodValidation.method_document_id==doc.id,MethodValidation.method_version==item.to_version,MethodValidation.status=="approved"))
   if validation is None:raise HTTPException(409,"An independently approved method validation/verification for the new version is required before this disposition can be approved")
