@@ -5,11 +5,56 @@ from sqlalchemy.dialects import postgresql
 
 from app.api.laboratory_opto_reports import (
     ReportDeliveryCreate, ReportSupersessionNoticeCreate, ReportNoticeFollowUpEventCreate,
-    check_notice_contact, check_notice_recipient, check_report_business_identity, check_replacement_delivery, check_supersession_notice, check_supersession_report_series, check_revision, check_notice_follow_up_transition, _notice_follow_up_state, _customer_dispute_quality_resolution_status, _dispute_traceability_resolution_status, check_dispute_quality_link, _require_latest_approved_report, _locked_report_series_query, _report_lineage_integrity, _delivery_lineage_integrity, _complaint_quality_link_integrity, _complaint_event_history_integrity, _complaint_event_audit_integrity,
+    check_notice_contact, check_notice_recipient, check_report_business_identity, check_replacement_delivery, check_supersession_notice, check_supersession_report_series, check_revision, check_notice_follow_up_transition, _notice_follow_up_state, _customer_dispute_quality_resolution_status, _dispute_traceability_resolution_status, check_dispute_quality_link, _require_latest_approved_report, _locked_report_series_query, _report_lineage_integrity, _delivery_lineage_integrity, _complaint_quality_link_integrity, _complaint_event_history_integrity, _complaint_event_audit_integrity, _notice_follow_up_history_integrity,
 )
 
 
 class OptocouplerReportReplacementTests(unittest.TestCase):
+    def test_notice_follow_up_history_integrity_uses_recorded_timeline(self):
+        from datetime import datetime, timezone, timedelta
+        from types import SimpleNamespace
+
+        base = datetime(2026, 12, 5, 9, 0, tzinfo=timezone.utc)
+        notice = SimpleNamespace(id=71)
+        # IDs deliberately disagree with the business timeline.
+        events = [
+            SimpleNamespace(
+                id=30, notice_id=71, event_type="acknowledged",
+                recorded_at=base + timedelta(hours=1),
+                response_due_at=None, evidence_reference="ACK-EMAIL-71",
+            ),
+            SimpleNamespace(
+                id=20, notice_id=71, event_type="opened",
+                recorded_at=base, response_due_at=base + timedelta(days=2),
+                evidence_reference=None,
+            ),
+            SimpleNamespace(
+                id=10, notice_id=71, event_type="opened",
+                recorded_at=base + timedelta(hours=2),
+                response_due_at=base + timedelta(days=3), evidence_reference=None,
+            ),
+            SimpleNamespace(
+                id=40, notice_id=71, event_type="disputed",
+                recorded_at=base + timedelta(hours=3),
+                response_due_at=None, evidence_reference="DISPUTE-71",
+            ),
+        ]
+
+        warnings = _notice_follow_up_history_integrity(
+            notices=[notice], events=events,
+        )
+        codes = [item["code"] for item in warnings]
+        self.assertIn("follow_up_open_event_duplicate", codes)
+        self.assertIn("follow_up_multiple_customer_responses", codes)
+        after_response = [
+            item for item in warnings
+            if item["code"] == "follow_up_event_after_customer_response"
+        ]
+        self.assertEqual(
+            [item["event_id"] for item in after_response], [10, 40],
+        )
+
+
     def test_complaint_event_audit_integrity_accepts_matching_audit_record(self):
         from types import SimpleNamespace
         complaint = SimpleNamespace(id=31)
