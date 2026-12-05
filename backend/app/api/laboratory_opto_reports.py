@@ -2286,7 +2286,7 @@ async def link_report_dispute_to_quality_workflow(
     complaint = await db.get(LaboratoryComplaint, payload.complaint_id, with_for_update=True)
     if complaint is None:
         raise HTTPException(404, "Customer complaint not found")
-    report = await _report_or_404(db, notice.original_report_id)
+    report = await _report_or_404(db, notice.replacement_report_id)
     customer_snapshot = report.content.get("customer") if isinstance(report.content, dict) else None
     report_customer_id = customer_snapshot.get("id") if isinstance(customer_snapshot, dict) else None
     if not isinstance(report_customer_id, int) or isinstance(report_customer_id, bool):
@@ -2300,7 +2300,7 @@ async def link_report_dispute_to_quality_workflow(
     check_dispute_quality_link(
         event_type=follow_up.event_type,
         complaint_report_id=complaint.laboratory_report_id,
-        notice_report_id=notice.original_report_id,
+        notice_report_id=notice.replacement_report_id,
         complaint_customer_id=complaint.customer_id,
         report_customer_id=report_customer_id,
         complaint_sample_id=complaint.sample_id,
