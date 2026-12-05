@@ -970,6 +970,12 @@ function OptocouplerWorkspace({ token, canManage, canExecute, canApproveSpec, ca
     let inspectionData: Record<string, unknown>;
     try { inspectionData = JSON.parse(packageForm.inspection_data); if (!inspectionData || Array.isArray(inspectionData) || typeof inspectionData !== 'object') throw new Error(); }
     catch { setError('检查数据必须是有效的 JSON 对象'); return; }
+    if (packageForm.result === 'fail') {
+      if (!packageForm.defect_code.trim()) { setError('FAIL 必须填写缺陷代码'); return; }
+      if (!packageForm.evidence_reference.trim() && Object.keys(inspectionData).length === 0) {
+        setError('FAIL 必须提供证据引用或非空结构化检查数据'); return;
+      }
+    }
     setBusy(true); setError('');
     try {
       await api('/api/ic/quality/package-inspections', token, { method: 'POST', body: JSON.stringify({
@@ -1144,6 +1150,7 @@ U003,105.1'} value={batchText} onChange={e=>setBatchText(e.target.value)} /><but
           <label>检查项目<select value={packageForm.inspection_item} onChange={e=>setPackageForm({...packageForm,inspection_item:e.target.value})}><option value="">请选择标准项目</option>{(packageProfiles.find(x=>x.id===Number(packageForm.profile_id))?.inspection_items??[]).map(x=><option key={x.code} value={x.name}>{x.code} · {x.name} ({x.unit})</option>)}</select></label>
           <label>检查结果<select value={packageForm.result} onChange={e=>setPackageForm({...packageForm,result:e.target.value})}><option value="pass">PASS</option><option value="fail">FAIL</option><option value="conditional">条件接收</option><option value="not_applicable">不适用</option></select></label>
           <label>缺陷代码<input value={packageForm.defect_code} onChange={e=>setPackageForm({...packageForm,defect_code:e.target.value})}/></label>
+          {packageForm.result==='fail'&&<p className="muted">FAIL 记录必须填写缺陷代码，并提供证据引用或非空结构化检查数据；系统会自动创建 NCR 并隔离批次。</p>}
           <label>证据引用<input value={packageForm.evidence_reference} onChange={e=>setPackageForm({...packageForm,evidence_reference:e.target.value})}/></label>
           <label>受控方法<select value={packageForm.method_document_id} onChange={e=>{const doc=packageMethods.find(x=>x.id===Number(e.target.value));setPackageForm({...packageForm,method_document_id:e.target.value,method_version:doc?.current_version??''});}}><option value="">请选择已批准方法</option>{packageMethods.map(x=><option key={x.id} value={x.id}>{x.document_code} · {x.title} · v{x.current_version}</option>)}</select></label>
           <label>方法版本<input readOnly value={packageForm.method_version} placeholder="选择方法后自动带入"/></label>
