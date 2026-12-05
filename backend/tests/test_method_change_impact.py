@@ -71,3 +71,29 @@ def test_method_change_create_rejects_whitespace_only_required_fields():
             MethodChangeImpactCreate(**{**valid, field: "   "})
     with pytest.raises(ValidationError):
         MethodChangeImpactCreate(**{**valid, "evidence_references": ["   "]})
+
+
+def test_method_change_impact_review_rejects_changed_affected_snapshot():
+    from fastapi import HTTPException
+    from app.api.method_change_impacts import _validate_method_change_impact_snapshot
+
+    _validate_method_change_impact_snapshot(
+        recorded_template_ids=[1, 2], current_template_ids=[2, 1],
+        recorded_task_ids=[3], current_task_ids=[3],
+        recorded_report_ids=[4], current_report_ids=[4],
+    )
+    cases = [
+        {"recorded_template_ids": [1], "current_template_ids": [1, 2],
+         "recorded_task_ids": [3], "current_task_ids": [3],
+         "recorded_report_ids": [4], "current_report_ids": [4]},
+        {"recorded_template_ids": [1], "current_template_ids": [1],
+         "recorded_task_ids": [3], "current_task_ids": [3, 5],
+         "recorded_report_ids": [4], "current_report_ids": [4]},
+        {"recorded_template_ids": [1], "current_template_ids": [1],
+         "recorded_task_ids": [3], "current_task_ids": [3],
+         "recorded_report_ids": [4], "current_report_ids": [4, 6]},
+    ]
+    for case in cases:
+        with pytest.raises(HTTPException) as exc:
+            _validate_method_change_impact_snapshot(**case)
+        assert exc.value.status_code == 409
