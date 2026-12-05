@@ -487,6 +487,13 @@ def _require_latest_approved_report(series: list[LaboratoryOptocouplerReport], r
     return report
 
 
+def _locked_report_methods_query(method_document_ids: set[int] | list[int]):
+    """Lock every method used by a report in stable ID order before snapshot assembly."""
+    return select(ControlledDocument).where(
+        ControlledDocument.id.in_(sorted(set(method_document_ids)))
+    ).order_by(ControlledDocument.id).with_for_update()
+
+
 def _locked_report_snapshot_source_query(model: Any, source_id: int):
     """Lock mutable provenance rows while a report snapshot is assembled."""
     return select(model).where(model.id == source_id).with_for_update()
@@ -1076,11 +1083,18 @@ async def create_report(
     scope_assessment = _build_report_scope_assessment(
         records=records, product_family=product.device_family, active_scopes=active_scopes,
     )
+    # A sample can contain records measured with multiple methods. Lock the
+    # complete method set by ID before per-record provenance/assessment reads.
+    # This prevents two report preparations with opposite method sequences
+    # from acquiring method locks in opposite orders.
+    method_ids = {row.method_document_id for row in records if row.method_document_id is not None}
+    locked_methods = list((await db.scalars(_locked_report_methods_query(method_ids))).all())
+    methods_by_id = {method.id: method for method in locked_methods}
     observations = []
     verified_import_batch_ids: set[int] = set()
     records_by_id = {item.id: item for item in records}
     for row in records:
-        method = await db.scalar(_locked_report_snapshot_source_query(ControlledDocument, row.method_document_id))
+        method = methods_by_id.get(row.method_document_id)
         method_version_record = await db.scalar(select(DocumentVersion).where(
             DocumentVersion.document_id == row.method_document_id,
             DocumentVersion.version == row.method_version,
