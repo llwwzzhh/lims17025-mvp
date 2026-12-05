@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 
-from sqlalchemy import event, inspect
+from sqlalchemy import event, inspect, text
 from sqlalchemy import CheckConstraint, DateTime, Float, ForeignKey, ForeignKeyConstraint, Index, Integer, JSON, LargeBinary, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 from app.models.mutable_json import NestedMutableDict, NestedMutableList
@@ -120,6 +120,14 @@ class ICOptocouplerReport(Base):
 class LaboratoryOptocouplerTestRecord(Base):
     """Optocoupler measurements performed on customer-submitted laboratory samples."""
     __tablename__ = "laboratory_optocoupler_test_records"
+    __table_args__ = (
+        Index(
+            "uq_lab_opto_import_batch_source_row",
+            "import_batch_id", "source_file_row",
+            unique=True,
+            postgresql_where=text("import_batch_id IS NOT NULL AND source_file_row IS NOT NULL"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     sample_id: Mapped[int] = mapped_column(ForeignKey("samples.id"), index=True)
