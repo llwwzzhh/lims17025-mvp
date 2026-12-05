@@ -1,12 +1,12 @@
 """Impact assessment and immutable event history for controlled method revisions."""
 from datetime import datetime,timezone
-from sqlalchemy import DateTime,ForeignKey,Integer,JSON,String,Text,Index,event
+from sqlalchemy import DateTime,ForeignKey,Integer,JSON,String,Text,Index,UniqueConstraint,event
 from sqlalchemy.orm import Mapped,mapped_column
 from app.models.base import Base
 def utcnow():return datetime.now(timezone.utc)
 class MethodChangeImpactAssessment(Base):
  __tablename__="method_change_impact_assessments"
- __table_args__=(Index("ix_method_change_assessments_document_versions","method_document_id","from_version","to_version"),)
+ __table_args__=(Index("ix_method_change_assessments_document_versions","method_document_id","from_version","to_version"),UniqueConstraint("method_document_id","from_version","to_version",name="uq_method_change_impact_transition"))
  id:Mapped[int]=mapped_column(Integer,primary_key=True)
  change_code:Mapped[str]=mapped_column(String(80),unique=True,index=True)
  method_document_id:Mapped[int]=mapped_column(ForeignKey("controlled_documents.id",ondelete="RESTRICT"),index=True)
