@@ -1950,6 +1950,9 @@ async def approve_reliability_observation_correction(
     candidate = await db.get(LaboratoryReliabilityObservationCorrection, correction_id)
     if candidate is None:
         raise HTTPException(404, "数据更正申请不存在")
+    # Match calibration-impact review: lock the reliability study and source
+    # observation before entering the report-version lock domain.
+    study, source_observation = await _lock_reliability_correction_source(db, candidate)
     report_candidate = await db.get(LaboratoryReliabilityReport, candidate.report_id)
     if report_candidate is None:
         raise HTTPException(409, "更正申请关联报告不存在")
@@ -1978,8 +1981,7 @@ async def approve_reliability_observation_correction(
     snapshot_observation = next((row for row in report.content.get("observations", []) if row.get("id") == correction.observation_id), None)
     if snapshot_observation is None or _correction_field_value(snapshot_observation, correction.field_name) != correction.original_value:
         raise HTTPException(409, "更正原值已与报告快照不一致，不能批准")
-    study, source_observation = await _lock_reliability_correction_source(db, correction)
-    if study.id != report.study_id:
+    if source_observation.study_id != study.id or study.id != report.study_id:
         raise HTTPException(409, "更正所引用的原始观察记录不属于该报告的可靠性试验")
     source_values = {
         "result": source_observation.result,
@@ -2028,6 +2030,9 @@ async def assess_reliability_correction_impact(
     candidate = await db.get(LaboratoryReliabilityObservationCorrection, correction_id)
     if candidate is None:
         raise HTTPException(404, "数据更正申请不存在")
+    # Match calibration-impact review: lock the reliability study and source
+    # observation before entering the report-version lock domain.
+    study, source_observation = await _lock_reliability_correction_source(db, candidate)
     report_candidate = await db.get(LaboratoryReliabilityReport, candidate.report_id)
     if report_candidate is None:
         raise HTTPException(409, "更正申请关联报告不存在")
@@ -2048,8 +2053,8 @@ async def assess_reliability_correction_impact(
         raise HTTPException(409, "该更正不处于待影响评估状态")
     if actor.id in {correction.requested_by, correction.reviewed_by, correction.approved_by}:
         raise HTTPException(403, "更正申请人、技术审核人和批准人不得执行更正影响评估")
-    study, observation = await _lock_reliability_correction_source(db, correction)
-    if study.id != report.study_id:
+    observation = source_observation
+    if observation.study_id != study.id or study.id != report.study_id:
         raise HTTPException(409, "观察记录与报告不属于同一可靠性试验")
     linked_nc = await _find_reliability_observation_nonconformity(db, observation, actor.id)
     _validate_correction_impact_decision(
