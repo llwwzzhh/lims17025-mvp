@@ -75,6 +75,36 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
         )
         self.assertEqual(warnings, [])
 
+    def test_complaint_event_audit_integrity_reserves_later_exact_match(self):
+        from types import SimpleNamespace
+        complaint = SimpleNamespace(id=35)
+        unmatched_event = SimpleNamespace(
+            id=45, complaint_id=35, action="response_sent",
+            actor_user_id=99, from_status="investigating", to_status="responded",
+        )
+        exact_event = SimpleNamespace(
+            id=46, complaint_id=35, action="response_sent",
+            actor_user_id=8, from_status="responded", to_status="closed",
+        )
+        exact_audit = SimpleNamespace(
+            id=56, entity_type="laboratory_complaint", entity_id="35",
+            action="laboratory.complaint.response_sent", actor_user_id=8,
+            details={"from_status": "responded", "to_status": "closed"},
+        )
+        other_audit = SimpleNamespace(
+            id=57, entity_type="laboratory_complaint", entity_id="35",
+            action="laboratory.complaint.response_sent", actor_user_id=7,
+            details={"from_status": "received", "to_status": "investigating"},
+        )
+        warnings = _complaint_event_audit_integrity(
+            complaints=[complaint], events=[unmatched_event, exact_event],
+            audit_logs=[other_audit, exact_audit],
+        )
+        self.assertEqual(len(warnings), 1)
+        self.assertEqual(warnings[0]["code"], "complaint_event_audit_record_mismatch")
+        self.assertEqual(warnings[0]["event_id"], 45)
+        self.assertEqual(warnings[0]["audit_log_id"], 57)
+
     def test_complaint_event_audit_integrity_reports_orphan_audit_record(self):
         from types import SimpleNamespace
         complaint = SimpleNamespace(id=34)
