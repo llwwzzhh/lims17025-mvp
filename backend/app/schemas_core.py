@@ -414,11 +414,37 @@ class DocumentCreate(BaseModel):
     document_type: str = Field(min_length=1, max_length=40)
     current_version: str = Field(min_length=1, max_length=40)
 
+    @field_validator("document_code", "title", "document_type", "current_version", mode="before")
+    @classmethod
+    def trim_required_text(cls, value):
+        if isinstance(value, str):
+            value = value.strip()
+            if not value:
+                raise ValueError("Value must not be blank")
+        return value
+
 
 class DocumentVersionCreate(BaseModel):
     version: str = Field(min_length=1, max_length=40)
     change_summary: str
     file_reference: str | None = None
+
+    @field_validator("version", "change_summary", mode="before")
+    @classmethod
+    def trim_required_text(cls, value):
+        if isinstance(value, str):
+            value = value.strip()
+            if not value:
+                raise ValueError("Value must not be blank")
+        return value
+
+    @field_validator("file_reference", mode="before")
+    @classmethod
+    def normalize_file_reference(cls, value):
+        if isinstance(value, str):
+            value = value.strip()
+            return value or None
+        return value
 
 
 class DocumentView(ORMModel):
