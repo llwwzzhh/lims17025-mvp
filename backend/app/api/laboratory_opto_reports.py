@@ -2212,6 +2212,47 @@ async def record_report_supersession_notice(
     return item
 
 
+
+def _customer_dispute_quality_resolution_status(
+    *,
+    event_type: str,
+    link: Any | None,
+    complaint: Any | None,
+    nonconformity: Any | None,
+    capa: Any | None,
+) -> str | None:
+    if event_type != "disputed":
+        return None
+    if link is None:
+        return "quality_link_required"
+    if complaint is None:
+        return "quality_record_missing"
+    if complaint.status != "closed":
+        return "quality_workflow_open"
+    if (
+        nonconformity is None
+        or nonconformity.status != "closed"
+        or nonconformity.effectiveness_outcome != "passed"
+        or not (nonconformity.effectiveness_check or "").strip()
+        or not (nonconformity.effectiveness_evidence_reference or "").strip()
+        or nonconformity.effectiveness_verified_by is None
+        or nonconformity.effectiveness_verified_at is None
+        or nonconformity.effectiveness_verified_by in {nonconformity.created_by, nonconformity.owner_id}
+    ):
+        return "quality_verification_incomplete"
+    if capa is not None and (
+        capa.nonconformity_id != nonconformity.id
+        or capa.status != "verified"
+        or capa.verification_outcome != "effective"
+        or not (capa.verification_evidence or "").strip()
+        or not (capa.verification_notes or "").strip()
+        or capa.verified_by is None
+        or capa.verified_at is None
+        or capa.verified_by in {capa.proposed_by, capa.owner_id, capa.implemented_by}
+    ):
+        return "capa_verification_incomplete"
+    return "resolved"
+
 def _notice_follow_up_state(events: list[Any], now: datetime) -> tuple[str, Any | None, Any | None]:
     opened = next((event for event in events if event.event_type == "opened"), None)
     response = next((event for event in reversed(events)
@@ -2421,6 +2462,18 @@ async def list_report_notice_follow_up(
     for notice in notices:
         history = by_notice.get(notice.id, [])
         status, opened, response = _notice_follow_up_state(history, now)
+        dispute_events = [event for event in history if event.event_type == "disputed"]
+        dispute_resolution_statuses = []
+        for dispute_event in dispute_events:
+            event_links = links_by_event.get(dispute_event.id, [])
+            dispute_link = event_links[0] if event_links else None
+            dispute_complaint = complaints_by_id.get(dispute_link.complaint_id) if dispute_link else None
+            dispute_nc = nonconformities_by_id.get(dispute_link.nonconformity_id) if dispute_link and dispute_link.nonconformity_id else None
+            dispute_capa = capas_by_id.get(dispute_link.capa_action_id) if dispute_link and dispute_link.capa_action_id else None
+            dispute_resolution_statuses.append(_customer_dispute_quality_resolution_status(
+                event_type=dispute_event.event_type, link=dispute_link,
+                complaint=dispute_complaint, nonconformity=dispute_nc, capa=dispute_capa,
+            ))
         rows.append({
             "notice_id": notice.id,
             "original_delivery_id": notice.original_delivery_id,
@@ -2431,6 +2484,11 @@ async def list_report_notice_follow_up(
             "notified_at": notice.notified_at,
             "notice_evidence_reference": notice.evidence_reference,
             "response_status": status,
+            "dispute_resolution_status": (
+                "resolved" if dispute_resolution_statuses and all(
+                    value == "resolved" for value in dispute_resolution_statuses
+                ) else (dispute_resolution_statuses[-1] if dispute_resolution_statuses else None)
+            ),
             "response_due_at": opened.response_due_at if opened else None,
             "response_event_id": response.id if response else None,
             "response_evidence_reference": response.evidence_reference if response else None,
