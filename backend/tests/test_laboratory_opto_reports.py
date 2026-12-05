@@ -1401,3 +1401,37 @@ def test_notice_follow_up_history_detects_broken_response_sequence():
     assert "follow_up_multiple_customer_responses" in codes
     assert "follow_up_response_precedes_open" in codes
     assert "follow_up_event_after_customer_response" in codes
+
+
+
+def test_report_notice_integrity_checks_recipient_identity_and_delivery_timing():
+    from app.api.laboratory_opto_reports import _report_notice_integrity
+
+    delivered_at = datetime(2026, 12, 5, 10, tzinfo=timezone.utc)
+    notice = SimpleNamespace(
+        id=201, notice_type="superseded", original_report_id=1,
+        original_delivery_id=10, replacement_report_id=2,
+        replacement_delivery_id=20, recipient_name="Different Contact",
+        recipient_email="wrong@example.com",
+        notified_at=datetime(2026, 12, 5, 9, tzinfo=timezone.utc),
+    )
+    deliveries = [
+        SimpleNamespace(
+            id=10, report_id=1, recipient_name="Quality Contact",
+            recipient_email="quality@example.com", delivered_at=delivered_at,
+        ),
+        SimpleNamespace(
+            id=20, report_id=2, recipient_name="Quality Contact",
+            recipient_email="quality@example.com",
+            delivered_at=datetime(2026, 12, 5, 11, tzinfo=timezone.utc),
+        ),
+    ]
+    warnings = _report_notice_integrity(
+        notices=[notice],
+        reports=[SimpleNamespace(id=1), SimpleNamespace(id=2)],
+        deliveries=deliveries,
+    )
+    codes = {item["code"] for item in warnings}
+    assert "notice_original_delivery_recipient_mismatch" in codes
+    assert "notice_precedes_original_delivery" in codes
+    assert "notice_precedes_replacement_delivery" in codes
