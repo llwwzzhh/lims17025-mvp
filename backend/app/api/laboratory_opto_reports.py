@@ -1987,19 +1987,24 @@ async def create_report_revision(
     candidate = await db.get(LaboratoryOptocouplerReport, report_id)
     if candidate is None:
         raise HTTPException(404, "Optocoupler laboratory report not found")
+    # Keep the correction workflow's lock order: correction -> complaint -> report series.
+    correction = await db.scalar(select(LaboratoryOptocouplerDataCorrection).where(
+        LaboratoryOptocouplerDataCorrection.id == payload.correction_request_id
+    ).with_for_update())
+    if correction is None or correction.status != "approved":
+        raise HTTPException(409, "A separately approved source-data correction is required before report revision")
+    complaint = await db.scalar(select(LaboratoryComplaint).where(
+        LaboratoryComplaint.id == correction.complaint_id
+    ).with_for_update())
+    if complaint is None:
+        raise HTTPException(409, "The linked customer complaint is unavailable")
     series = list((await db.scalars(_locked_report_series_query(candidate.report_code))).all())
     original = _require_latest_approved_report(series, report_id)
     check_revision(status=original.status, reason=payload.reason)
     _verify_report_snapshot(original)
-    correction = await db.scalar(select(LaboratoryOptocouplerDataCorrection).where(LaboratoryOptocouplerDataCorrection.id == payload.correction_request_id).with_for_update())
-    if correction is None or correction.status != "approved":
-        raise HTTPException(409, "A separately approved source-data correction is required before report revision")
     if correction.report_id != original.id:
         raise HTTPException(422, "Correction request does not belong to the predecessor report")
-    complaint = await db.scalar(select(LaboratoryComplaint).where(
-        LaboratoryComplaint.id == correction.complaint_id
-    ).with_for_update())
-    if complaint is None or complaint.laboratory_report_id != original.id or complaint.status not in {"response_approved", "response_sent", "closed"}:
+    if complaint.laboratory_report_id != original.id or complaint.status not in {"response_approved", "response_sent", "closed"}:
         raise HTTPException(409, "The linked customer complaint must have completed investigation and independent response review")
     corrected_content = json.loads(json.dumps(original.content or {}, ensure_ascii=False))
     corrected_content["predecessor_snapshot_report_id"] = original.id
