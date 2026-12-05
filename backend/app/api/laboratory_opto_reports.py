@@ -2098,7 +2098,7 @@ def check_supersession_notice(*, original_status: str, replacement_status: str,
                               original_report_id: int, replacement_predecessor_id: int | None,
                               original_report_code: str, replacement_report_code: str,
                               original_delivery_report_id: int | None,
-                              replacement_delivery_exists: bool, recall_notice_exists: bool,
+                              replacement_delivery_exists: bool,
                               notice_exists: bool) -> None:
     if original_status != "superseded" or replacement_status != "approved":
         raise HTTPException(409, "The predecessor must be superseded and its replacement report approved")
@@ -2108,8 +2108,6 @@ def check_supersession_notice(*, original_status: str, replacement_status: str,
         raise HTTPException(422, "Original delivery does not belong to the superseded report")
     if not replacement_delivery_exists:
         raise HTTPException(409, "The replacement report must first be delivered to this exact customer recipient")
-    if not recall_notice_exists:
-        raise HTTPException(409, "A recall notice with evidence must be recorded for this exact predecessor delivery before supersession notice")
     if notice_exists:
         raise HTTPException(409, "A customer supersession notice is already recorded for this original delivery")
 
@@ -2934,10 +2932,6 @@ async def record_report_supersession_notice(
             LaboratoryOptocouplerReportDelivery.replaces_delivery_id == original_delivery.id,
             LaboratoryOptocouplerReportDelivery.report_id == replacement.id,
         ).with_for_update())
-        recall_notice = await db.scalar(select(LaboratoryOptocouplerReportNotice.id).where(
-            LaboratoryOptocouplerReportNotice.original_delivery_id == original_delivery.id,
-            LaboratoryOptocouplerReportNotice.notice_type == "recalled"
-        ).limit(1))
         existing = await db.scalar(select(LaboratoryOptocouplerReportNotice.id).where(
             LaboratoryOptocouplerReportNotice.original_delivery_id == original_delivery.id,
             LaboratoryOptocouplerReportNotice.notice_type == "superseded"
@@ -2960,7 +2954,6 @@ async def record_report_supersession_notice(
         original_report_code=original.report_code, replacement_report_code=replacement.report_code,
         original_delivery_report_id=original_delivery.report_id if original_delivery else None,
         replacement_delivery_exists=replacement_delivery is not None,
-        recall_notice_exists=recall_notice is not None,
         notice_exists=existing is not None,
     )
     item = LaboratoryOptocouplerReportNotice(
