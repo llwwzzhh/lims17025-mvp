@@ -5,7 +5,7 @@ from sqlalchemy.dialects import postgresql
 
 from app.api.laboratory_opto_reports import (
     ReportDeliveryCreate, ReportSupersessionNoticeCreate, ReportNoticeFollowUpEventCreate,
-    check_notice_contact, check_notice_recipient, check_report_business_identity, check_replacement_delivery, check_supersession_notice, check_supersession_report_series, check_revision, check_notice_follow_up_transition, _notice_follow_up_state, _customer_dispute_quality_resolution_status, check_dispute_quality_link, _require_latest_approved_report, _locked_report_series_query, _report_lineage_integrity, _delivery_lineage_integrity, _complaint_quality_link_integrity,
+    check_notice_contact, check_notice_recipient, check_report_business_identity, check_replacement_delivery, check_supersession_notice, check_supersession_report_series, check_revision, check_notice_follow_up_transition, _notice_follow_up_state, _customer_dispute_quality_resolution_status, _dispute_traceability_resolution_status, check_dispute_quality_link, _require_latest_approved_report, _locked_report_series_query, _report_lineage_integrity, _delivery_lineage_integrity, _complaint_quality_link_integrity,
 )
 
 
@@ -459,6 +459,40 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
         self.assertIn("delivery_replacement_cycle", codes)
         self.assertIn("missing_replaced_delivery", codes)
         self.assertIn("replacement_delivery_precedes_original", codes)
+
+
+    def test_traceability_status_detects_missing_complaint_ncr_history_link(self):
+        from types import SimpleNamespace
+
+        link = SimpleNamespace(complaint_id=10, nonconformity_id=31, capa_action_id=41)
+        complaint = SimpleNamespace(status="closed")
+        nc = SimpleNamespace(
+            id=31, status="closed", effectiveness_outcome="passed",
+            effectiveness_check="Repeat measurements passed",
+            effectiveness_evidence_reference="EV-NC",
+            effectiveness_verified_by=8, effectiveness_verified_at=object(),
+            created_by=3, owner_id=4,
+        )
+        capa = SimpleNamespace(
+            nonconformity_id=31, status="verified", verification_outcome="effective",
+            verification_evidence="EV-CAPA", verification_notes="Independent verification",
+            verified_by=9, verified_at=object(), proposed_by=3, owner_id=4, implemented_by=5,
+        )
+        args = dict(
+            event_type="disputed", link=link, complaint=complaint,
+            nonconformity=nc, capa=capa,
+        )
+        self.assertEqual(_dispute_traceability_resolution_status(
+            **args, complaint_nonconformity_pairs=set()
+        ), "complaint_nonconformity_link_missing")
+        self.assertEqual(_dispute_traceability_resolution_status(
+            **args, complaint_nonconformity_pairs={(10, 31)}
+        ), "resolved")
+        self.assertEqual(_dispute_traceability_resolution_status(
+            event_type=None, link=link, complaint=complaint, nonconformity=nc,
+            capa=capa, complaint_nonconformity_pairs={(10, 31)}
+        ), "quality_link_not_attached_to_dispute")
+
 
 
 if __name__ == "__main__":
