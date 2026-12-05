@@ -6,6 +6,7 @@ from fastapi import HTTPException
 from app.api.core import (
     _validate_no_pending_custody_transfer,
     _validate_custody_transfer_source,
+    _validate_custody_transfer_recipient,
     _validate_no_open_reliability_studies,
 )
 from app.schemas_core import SampleCustodyTransferCreate, SampleCustodyTransferDecision
@@ -121,3 +122,25 @@ def test_custody_transfer_rejects_route_edits_and_second_decisions():
     item.status = "rejected"
     with unittest.TestCase().assertRaisesRegex(ValueError, "pending-to-accepted/rejected"):
         _guard_sample_custody_transfer_update(None, None, item)
+
+
+
+class SampleCustodyRecipientEligibilityTests(unittest.TestCase):
+    def test_only_designated_active_recipient_can_confirm_handover(self):
+        _validate_custody_transfer_recipient(
+            recipient_active=True, recipient_user_id=12, actor_id=12,
+        )
+
+    def test_non_recipient_cannot_confirm_handover(self):
+        with self.assertRaises(HTTPException) as context:
+            _validate_custody_transfer_recipient(
+                recipient_active=True, recipient_user_id=12, actor_id=13,
+            )
+        self.assertEqual(context.exception.status_code, 403)
+
+    def test_deactivated_recipient_cannot_accept_handover(self):
+        with self.assertRaises(HTTPException) as context:
+            _validate_custody_transfer_recipient(
+                recipient_active=False, recipient_user_id=12, actor_id=12,
+            )
+        self.assertEqual(context.exception.status_code, 409)
