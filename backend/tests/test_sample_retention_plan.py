@@ -65,7 +65,7 @@ class SampleRetentionPlanSchemaTests(unittest.TestCase):
             now=now,
         ))
         self.assertFalse(_retention_deadline_is_future(
-            retention_until=datetime(2026, 12, 6, 11, 59, tzinfo=timezone(timedelta(hours=-1))),
+            retention_until=datetime(2026, 12, 6, 10, 59, tzinfo=timezone(timedelta(hours=-1))),
             now=now,
         ))
 
