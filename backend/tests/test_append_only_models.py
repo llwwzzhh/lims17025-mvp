@@ -365,6 +365,23 @@ class OptocouplerHistoryProtectionTests(unittest.TestCase):
             _block_opto_import_batch_delete(None, None, pending_batch())
 
 
+    def test_imported_observation_source_row_is_unique_per_batch(self):
+        from app.models.optocoupler import LaboratoryOptocouplerTestRecord
+
+        index = next(
+            item for item in LaboratoryOptocouplerTestRecord.__table__.indexes
+            if item.name == "uq_lab_opto_import_batch_source_row"
+        )
+        self.assertTrue(index.unique)
+        self.assertEqual(
+            tuple(column.name for column in index.columns),
+            ("import_batch_id", "source_file_row"),
+        )
+        predicate = str(index.dialect_options["postgresql"]["where"])
+        self.assertIn("import_batch_id IS NOT NULL", predicate)
+        self.assertIn("source_file_row IS NOT NULL", predicate)
+
+
     def test_laboratory_opto_retest_rejects_same_original_and_retest_record(self):
         from sqlalchemy import CheckConstraint
         from app.models.optocoupler import LaboratoryOptocouplerRetest
