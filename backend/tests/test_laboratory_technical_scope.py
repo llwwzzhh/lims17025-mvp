@@ -74,7 +74,7 @@ class TechnicalScopeTests(unittest.TestCase):
 
 def test_scope_coverage_query_requires_current_active_approved_method():
     sql = str(_active_scope_coverage_query().compile(
-        dialect=postgresql.dialect()
+        dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
     )).upper()
     assert "LABORATORY_TECHNICAL_SCOPES.STATUS = 'ACTIVE'" in sql
     assert "CONTROLLED_DOCUMENTS.STATUS = 'ACTIVE'" in sql
