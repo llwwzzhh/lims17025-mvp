@@ -717,6 +717,36 @@ def _validate_report_method_change(*, record_method_version: str, current_method
             "Report preparation or approval is blocked because a referenced method revision was superseded without an approved no-impact assessment",
         )
 
+async def _validate_report_current_method_impacts(db: AsyncSession, content: dict[str, Any]) -> None:
+    """Recheck every method lineage before approval or customer delivery."""
+    observations = (content or {}).get("observations")
+    if not isinstance(observations, list) or not observations:
+        raise HTTPException(409, "The report has no valid method provenance observations")
+    for observation in observations:
+        if not isinstance(observation, dict):
+            raise HTTPException(409, "The report contains malformed method provenance")
+        document_id = observation.get("method_document_id")
+        record_version = observation.get("method_version")
+        if isinstance(document_id, bool) or not isinstance(document_id, int) or not isinstance(record_version, str):
+            raise HTTPException(409, "The report is missing controlled method revision provenance")
+        method = await db.get(ControlledDocument, document_id)
+        if method is None or method.status != "active":
+            raise HTTPException(409, "A report method is no longer active")
+        change_assessment = None
+        if method.current_version != record_version:
+            change_assessment = await db.scalar(select(MethodChangeImpactAssessment).where(
+                MethodChangeImpactAssessment.method_document_id == document_id,
+                MethodChangeImpactAssessment.from_version == record_version,
+                MethodChangeImpactAssessment.to_version == method.current_version,
+            ))
+        _validate_report_method_change(
+            record_method_version=record_version,
+            current_method_version=method.current_version,
+            assessment_status=change_assessment.status if change_assessment is not None else None,
+            disposition=change_assessment.proposed_disposition if change_assessment is not None else None,
+        )
+
+
 def _validate_report_record_provenance(*, record, sample_id: int, product_id: int, method, method_version_record, equipment, import_batch) -> None:
     """Reject report observations whose source links are absent or inconsistent."""
     if record.sample_id != sample_id or record.product_id != product_id:
@@ -1156,29 +1186,7 @@ async def approve_report(
     _verify_report_snapshot(item)
     if _has_pending_scope_reassessment(item.content or {}):
         raise HTTPException(409, "A corrected observation requires a fresh internal technical-scope assessment before report approval")
-    for observation in (item.content or {}).get("observations", []):
-        if not isinstance(observation, dict):
-            raise HTTPException(409, "The report contains malformed method provenance")
-        document_id = observation.get("method_document_id")
-        record_version = observation.get("method_version")
-        if isinstance(document_id, bool) or not isinstance(document_id, int) or not isinstance(record_version, str):
-            raise HTTPException(409, "The report is missing controlled method revision provenance")
-        method = await db.get(ControlledDocument, document_id)
-        if method is None or method.status != "active":
-            raise HTTPException(409, "A report method is no longer active")
-        change_assessment = None
-        if method.current_version != record_version:
-            change_assessment = await db.scalar(select(MethodChangeImpactAssessment).where(
-                MethodChangeImpactAssessment.method_document_id == document_id,
-                MethodChangeImpactAssessment.from_version == record_version,
-                MethodChangeImpactAssessment.to_version == method.current_version,
-            ))
-        _validate_report_method_change(
-            record_method_version=record_version,
-            current_method_version=method.current_version,
-            assessment_status=change_assessment.status if change_assessment is not None else None,
-            disposition=change_assessment.proposed_disposition if change_assessment is not None else None,
-        )
+    await _validate_report_current_method_impacts(db, item.content or {})
     item.status = "approved"
     item.approved_by = actor.id
     item.approved_at = datetime.now(timezone.utc)
@@ -1484,6 +1492,7 @@ async def record_report_delivery(
         raise HTTPException(404, "Optocoupler laboratory report not found")
     series = list((await db.scalars(_locked_report_series_query(candidate.report_code))).all())
     report = _require_latest_approved_report(series, report_id)
+    await _validate_report_current_method_impacts(db, report.content or {})
     await _assert_report_not_restricted(db, report.id)
     snapshot_digest = _verify_report_snapshot(report)
     pdf_content = build_report_pdf(report)
