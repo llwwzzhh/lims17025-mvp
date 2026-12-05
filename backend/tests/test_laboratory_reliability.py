@@ -67,6 +67,7 @@ from app.api.laboratory_reliability import (
     _validate_reliability_import_preview_integrity,
     _normalize_and_validate_reliability_import_rows,
     _validate_reliability_failure_nc_coverage,
+    _validate_reliability_nonconformity_sample_link,
 )
 
 
@@ -1391,6 +1392,30 @@ class ReliabilityFailureNonconformityCoverageTests(unittest.TestCase):
                 with self.assertRaises(HTTPException) as context:
                     _validate_reliability_failure_nc_coverage(observations, invalid_ids)
                 self.assertEqual(context.exception.status_code, 409)
+
+    def test_existing_nonconformity_cannot_be_linked_across_customer_samples(self):
+        with self.assertRaises(HTTPException) as wrong_sample:
+            _validate_reliability_nonconformity_sample_link(
+                nc_sample_id=901, study_sample_id=902, observation_id=41,
+                linked_observation_id=None,
+            )
+        self.assertEqual(wrong_sample.exception.status_code, 409)
+
+        with self.assertRaises(HTTPException) as wrong_observation:
+            _validate_reliability_nonconformity_sample_link(
+                nc_sample_id=902, study_sample_id=902, observation_id=41,
+                linked_observation_id=42,
+            )
+        self.assertEqual(wrong_observation.exception.status_code, 409)
+
+        _validate_reliability_nonconformity_sample_link(
+            nc_sample_id=902, study_sample_id=902, observation_id=41,
+            linked_observation_id=41,
+        )
+        _validate_reliability_nonconformity_sample_link(
+            nc_sample_id=None, study_sample_id=902, observation_id=41,
+            linked_observation_id=None,
+        )
 
     def test_pass_observations_do_not_require_failure_nonconformities(self):
         observations = [SimpleNamespace(id=31, result="pass")]
