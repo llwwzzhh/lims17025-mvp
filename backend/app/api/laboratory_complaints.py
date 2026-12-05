@@ -338,6 +338,31 @@ def _check_customer_dispute_quality_closure(
                 )
 
 
+
+def _disputed_report_series_events_statement(*, report_code: str):
+    """Load disputes for every version in the complaint's report-code lineage."""
+    return (
+        select(LaboratoryOptocouplerReportNoticeFollowUpEvent)
+        .join(
+            LaboratoryOptocouplerReportNotice,
+            LaboratoryOptocouplerReportNotice.id
+            == LaboratoryOptocouplerReportNoticeFollowUpEvent.notice_id,
+        )
+        .join(
+            LaboratoryOptocouplerReport,
+            LaboratoryOptocouplerReport.id
+            == LaboratoryOptocouplerReportNotice.replacement_report_id,
+        )
+        .where(
+            LaboratoryOptocouplerReportNotice.notice_type == "superseded",
+            LaboratoryOptocouplerReportNoticeFollowUpEvent.event_type == "disputed",
+            LaboratoryOptocouplerReport.report_code == report_code,
+        )
+        .order_by(LaboratoryOptocouplerReportNoticeFollowUpEvent.id)
+        .with_for_update()
+    )
+
+
 def _check_optocoupler_report_customer(*, content: Any, customer_id: int) -> None:
     customer_snapshot = content.get("customer") if isinstance(content, dict) else None
     report_customer_id = customer_snapshot.get("id") if isinstance(customer_snapshot, dict) else None
@@ -601,16 +626,7 @@ async def close_complaint(
     _check_linked_nonconformity_effectiveness(linked_ncs)
     if item.laboratory_report_id is not None:
         disputed_events = list((await db.scalars(
-            select(LaboratoryOptocouplerReportNoticeFollowUpEvent)
-            .join(LaboratoryOptocouplerReportNotice,
-                  LaboratoryOptocouplerReportNotice.id == LaboratoryOptocouplerReportNoticeFollowUpEvent.notice_id)
-            .where(
-                LaboratoryOptocouplerReportNotice.notice_type == "superseded",
-                LaboratoryOptocouplerReportNotice.replacement_report_id == item.laboratory_report_id,
-                LaboratoryOptocouplerReportNoticeFollowUpEvent.event_type == "disputed",
-            )
-            .order_by(LaboratoryOptocouplerReportNoticeFollowUpEvent.id)
-            .with_for_update()
+            _disputed_report_series_events_statement(report_code=linked_report.report_code)
         )).all())
         disputed_event_ids = [event.id for event in disputed_events]
         dispute_links = []
