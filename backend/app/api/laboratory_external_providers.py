@@ -476,6 +476,16 @@ def _classify_provider_recurrence(occurrences: int) -> str:
     return "isolated"
 
 
+def _provider_recurrence_response(*, days: int, window_start: datetime, window_end: datetime, items: list[dict]) -> dict:
+    """Keep populated and empty recurrence responses on the same auditable window contract."""
+    return {
+        "window_days": days,
+        "window_start": window_start.isoformat(),
+        "window_end": window_end.isoformat(),
+        "items": items,
+    }
+
+
 def _provider_recurrence_window(*, days: int, now: datetime | None = None) -> tuple[datetime, datetime]:
     if days < 30 or days > 1825:
         raise HTTPException(422, "days must be between 30 and 1825")
@@ -497,9 +507,8 @@ async def list_external_provider_recurrence_analysis(
     providers = list((await db.scalars(
         select(LaboratoryExternalProvider).order_by(LaboratoryExternalProvider.provider_name).limit(1000)
     )).all())
-    window_metadata = {"window_days": days, "window_start": cutoff.isoformat(), "window_end": window_end.isoformat()}
     if not providers:
-        return {**window_metadata, "items": []}
+        return _provider_recurrence_response(days=days, window_start=cutoff, window_end=window_end, items=[])
     provider_by_id = {item.id: item for item in providers}
     rows = (await db.execute(
         select(
@@ -534,4 +543,4 @@ async def list_external_provider_recurrence_analysis(
             "last_seen": row.last_seen.isoformat() if row.last_seen else None,
             "management_action": "supplier_quality_review" if row.occurrences >= 4 else "investigate_root_cause",
         })
-    return {**window_metadata, "items": items}
+    return _provider_recurrence_response(days=days, window_start=cutoff, window_end=window_end, items=items)
