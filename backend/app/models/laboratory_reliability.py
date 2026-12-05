@@ -324,6 +324,8 @@ def _guard_reliability_notice_update(mapper, connection, target):
         new_value = replacement_history.added[0] if replacement_history.added else None
         if old_value is not None or new_value is None:
             raise ValueError("Replacement delivery can only be linked once")
+        if target.status not in {"notified", "acknowledged"}:
+            raise ValueError("Replacement delivery can only be linked after customer notification")
 
 
 def _block_reliability_notice_delete(mapper, connection, target):
