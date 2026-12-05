@@ -1281,6 +1281,75 @@ def _delivery_lineage_integrity(deliveries: list[Any]) -> list[dict[str, Any]]:
     return warnings
 
 
+def _report_notice_integrity(*, notices: list[Any], reports: list[Any], deliveries: list[Any]) -> list[dict[str, Any]]:
+    """Validate notice-to-report and notice-to-delivery edges across a report series."""
+    report_by_id = {item.id: item for item in reports}
+    delivery_by_id = {item.id: item for item in deliveries}
+    warnings: list[dict[str, Any]] = []
+    for notice in notices:
+        original_report = report_by_id.get(notice.original_report_id)
+        if original_report is None:
+            warnings.append({
+                "code": "notice_original_report_outside_report_series",
+                "notice_id": notice.id,
+                "related_record_id": notice.original_report_id,
+            })
+        original_delivery = delivery_by_id.get(notice.original_delivery_id)
+        if original_delivery is None:
+            warnings.append({
+                "code": "notice_original_delivery_missing",
+                "notice_id": notice.id,
+                "related_record_id": notice.original_delivery_id,
+            })
+        elif original_delivery.report_id != notice.original_report_id:
+            warnings.append({
+                "code": "notice_original_delivery_report_mismatch",
+                "notice_id": notice.id,
+                "related_record_id": notice.original_delivery_id,
+            })
+
+        if notice.notice_type == "recalled":
+            if notice.replacement_report_id is not None or notice.replacement_delivery_id is not None:
+                warnings.append({
+                    "code": "recall_notice_has_replacement_reference",
+                    "notice_id": notice.id,
+                })
+            continue
+        if notice.notice_type != "superseded":
+            warnings.append({
+                "code": "unknown_report_notice_type",
+                "notice_id": notice.id,
+                "notice_type": notice.notice_type,
+            })
+        if notice.replacement_report_id is None or notice.replacement_delivery_id is None:
+            warnings.append({
+                "code": "supersession_notice_replacement_pair_incomplete",
+                "notice_id": notice.id,
+            })
+            continue
+        replacement_report = report_by_id.get(notice.replacement_report_id)
+        if replacement_report is None:
+            warnings.append({
+                "code": "notice_replacement_report_outside_report_series",
+                "notice_id": notice.id,
+                "related_record_id": notice.replacement_report_id,
+            })
+        replacement_delivery = delivery_by_id.get(notice.replacement_delivery_id)
+        if replacement_delivery is None:
+            warnings.append({
+                "code": "notice_replacement_delivery_missing",
+                "notice_id": notice.id,
+                "related_record_id": notice.replacement_delivery_id,
+            })
+        elif replacement_delivery.report_id != notice.replacement_report_id:
+            warnings.append({
+                "code": "notice_replacement_delivery_report_mismatch",
+                "notice_id": notice.id,
+                "related_record_id": notice.replacement_delivery_id,
+            })
+    return warnings
+
+
 @router.get("/{report_id}/quality-traceability")
 async def get_report_quality_traceability(
     report_id: int,
@@ -1372,6 +1441,7 @@ async def get_report_quality_traceability(
         + complaint_history_warnings
         + complaint_audit_warnings
         + _delivery_lineage_integrity(deliveries)
+        + _report_notice_integrity(notices=notices, reports=series, deliveries=deliveries)
         + _complaint_quality_link_integrity(
             dispute_links=links,
             complaint_nonconformity_pairs=complaint_nonconformity_pairs,
