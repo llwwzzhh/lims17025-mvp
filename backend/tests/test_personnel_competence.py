@@ -110,7 +110,7 @@ def test_personnel_authorization_and_competence_inputs_reject_blank_scope_and_in
     assessment = {
         "user_id": 12, "test_type": " final ", "method_code": " OPTO-FINAL-01 ",
         "assessment_type": "witness", "outcome": "competent",
-        "assessment_notes": " 已完成现场见证并核对原始检测记录。 ",
+        "assessment_notes": " 已完成现场见证并核对原始检测记录，确认人员具备独立操作资格。 ",
         "evidence_reference": " WITNESS-001.pdf ", "assessed_at": now,
     }
     normalized_assessment = CompetenceAssessmentCreate(**assessment)
