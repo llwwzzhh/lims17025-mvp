@@ -2981,7 +2981,13 @@ def _dispute_traceability_resolution_status(
 
 def _notice_follow_up_state(events: list[Any], now: datetime) -> tuple[str, Any | None, Any | None]:
     # Event IDs are insertion order, not a substitute for the recorded business timeline.
-    history = sorted(events, key=lambda event: (event.recorded_at, event.id))
+    # Legacy/in-memory event projections may omit audit ordering fields; keep those
+    # stable in their supplied order rather than failing the read-only status view.
+    fallback_time = datetime.min.replace(tzinfo=timezone.utc)
+    history = sorted(events, key=lambda event: (
+        getattr(event, "recorded_at", None) or fallback_time,
+        getattr(event, "id", None) or 0,
+    ))
     opened = next((event for event in history if event.event_type == "opened"), None)
     response = next((event for event in reversed(history)
                      if event.event_type in {"acknowledged", "disputed"}), None)
