@@ -5,8 +5,47 @@ from sqlalchemy.dialects import postgresql
 
 from app.api.laboratory_opto_reports import (
     ReportDeliveryCreate, ReportSupersessionNoticeCreate, ReportNoticeFollowUpEventCreate,
-    check_notice_contact, check_notice_recipient, check_report_business_identity, check_replacement_delivery, check_supersession_notice, check_supersession_report_series, check_revision, check_notice_follow_up_transition, _notice_follow_up_state, _customer_dispute_quality_resolution_status, _dispute_traceability_resolution_status, check_dispute_quality_link, _require_latest_approved_report, _locked_report_series_query, _report_lineage_integrity, _delivery_lineage_integrity, _complaint_quality_link_integrity, _complaint_event_history_integrity,
+    check_notice_contact, check_notice_recipient, check_report_business_identity, check_replacement_delivery, check_supersession_notice, check_supersession_report_series, check_revision, check_notice_follow_up_transition, _notice_follow_up_state, _customer_dispute_quality_resolution_status, _dispute_traceability_resolution_status, check_dispute_quality_link, _require_latest_approved_report, _locked_report_series_query, _report_lineage_integrity, _delivery_lineage_integrity, _complaint_quality_link_integrity, _complaint_event_history_integrity, _complaint_event_audit_integrity,
 )
+
+
+    def test_complaint_event_audit_integrity_accepts_matching_audit_record(self):
+        from types import SimpleNamespace
+        complaint = SimpleNamespace(id=31)
+        event = SimpleNamespace(
+            id=41, complaint_id=31, action="investigating",
+            actor_user_id=8, from_status="received", to_status="investigating",
+        )
+        audit = SimpleNamespace(
+            id=51, entity_type="laboratory_complaint", entity_id="31",
+            action="laboratory.complaint.investigating", actor_user_id=8,
+            details={"from_status": "received", "to_status": "investigating"},
+        )
+        self.assertEqual(_complaint_event_audit_integrity(
+            complaints=[complaint], events=[event], audit_logs=[audit],
+        ), [])
+
+    def test_complaint_event_audit_integrity_detects_missing_and_mismatched_records(self):
+        from types import SimpleNamespace
+        complaint = SimpleNamespace(id=32)
+        event = SimpleNamespace(
+            id=42, complaint_id=32, action="closed",
+            actor_user_id=9, from_status="investigating", to_status="closed",
+        )
+        missing = _complaint_event_audit_integrity(
+            complaints=[complaint], events=[event], audit_logs=[],
+        )
+        self.assertEqual(missing[0]["code"], "complaint_event_audit_record_missing")
+        audit = SimpleNamespace(
+            id=52, entity_type="laboratory_complaint", entity_id="32",
+            action="laboratory.complaint.closed", actor_user_id=10,
+            details={"from_status": "received", "to_status": "closed"},
+        )
+        mismatch = _complaint_event_audit_integrity(
+            complaints=[complaint], events=[event], audit_logs=[audit],
+        )
+        self.assertEqual(mismatch[0]["code"], "complaint_event_audit_record_mismatch")
+        self.assertEqual(set(mismatch[0]["mismatched_fields"]), {"actor_user_id", "from_status"})
 
 
 class OptocouplerReportReplacementTests(unittest.TestCase):
