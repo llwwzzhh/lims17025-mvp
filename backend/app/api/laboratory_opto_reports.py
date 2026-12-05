@@ -2380,7 +2380,8 @@ def _complaint_event_audit_integrity(
     *, complaints: list[Any], events: list[Any], audit_logs: list[Any],
 ) -> list[dict[str, Any]]:
     """Cross-check immutable complaint workflow events against central audit records."""
-    complaint_ids = {item.id for item in complaints}
+    complaint_by_id = {item.id: item for item in complaints}
+    complaint_ids = set(complaint_by_id)
     events_by_complaint: dict[int, list[Any]] = {}
     audits_by_complaint: dict[int, list[Any]] = {}
     for event in events:
@@ -2406,10 +2407,7 @@ def _complaint_event_audit_integrity(
             mismatches.append("to_status")
         if hasattr(event, "notes") and details.get("notes") != event.notes:
             mismatches.append("notes")
-        complaint = next(
-            (item for item in complaints if item.id == event.complaint_id),
-            None,
-        )
+        complaint = complaint_by_id.get(event.complaint_id)
         if (
             complaint is not None
             and hasattr(complaint, "complaint_code")
