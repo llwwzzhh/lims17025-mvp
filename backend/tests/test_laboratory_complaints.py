@@ -32,6 +32,16 @@ class IndependentLaboratoryComplaintTests(unittest.TestCase):
                 subject="x", description="   ", received_at="2026-11-30T10:00:00Z",
             )
 
+    def test_complaint_received_time_cannot_be_in_the_future(self):
+        from datetime import datetime, timedelta, timezone
+
+        with self.assertRaises(ValidationError):
+            ComplaintCreate(
+                complaint_code="CMP-FUTURE", customer_id=2, source="customer",
+                subject="Future complaint", description="A complaint with a future received timestamp.",
+                received_at=datetime.now(timezone.utc) + timedelta(minutes=1),
+            )
+
     def test_optocoupler_report_customer_snapshot_must_be_well_formed_and_match(self):
         _check_optocoupler_report_customer(content={"customer": {"id": 2}}, customer_id=2)
         for content in (None, [], {}, {"customer": None}, {"customer": []}, {"customer": {"id": True}}, {"customer": {"id": "2"}}, {"customer": {"id": 3}}):
