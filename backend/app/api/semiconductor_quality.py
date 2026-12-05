@@ -333,10 +333,11 @@ class FailureCaseUpdate(BaseModel):
     analysis_method: str | None = Field(default=None, max_length=160)
     root_cause: str | None = Field(default=None, max_length=4000)
     corrective_action: str | None = Field(default=None, max_length=4000)
+    effectiveness_verification: str | None = Field(default=None, max_length=4000)
     evidence_references: list[str] | None = Field(default=None, max_length=100)
     owner_user_id: int | None = None
 
-    @field_validator("failure_mode", "analysis_method", "root_cause", "corrective_action")
+    @field_validator("failure_mode", "analysis_method", "root_cause", "corrective_action", "effectiveness_verification")
     @classmethod
     def trim_optional_analysis_text(cls, value: str | None) -> str | None:
         if value is None:
@@ -399,6 +400,7 @@ def _validate_failure_case_closure(case: Any, actor_user_id: int, evidence_count
         "analysis method": case.analysis_method,
         "root cause": case.root_cause,
         "corrective action": case.corrective_action,
+        "effectiveness verification": case.effectiveness_verification,
     }
     missing = [label for label, value in required.items() if not value or not value.strip()]
     if missing:
@@ -1098,7 +1100,7 @@ async def close_failure_case(case_id: int, actor: Annotated[User, Depends(requir
     attachment_count = await db.scalar(select(func.count(ICFailureAnalysisAttachment.id)).where(ICFailureAnalysisAttachment.case_id == item.id))
     _validate_failure_case_closure(item, actor.id, (linked_count or 0) + (attachment_count or 0))
     item.status, item.closed_at = "closed", datetime.now(timezone.utc)
-    db.add(ICFailureAnalysisEvent(case_id=item.id, event_type="closed", event_data={"root_cause": item.root_cause, "corrective_action": item.corrective_action}, actor_user_id=actor.id))
+    db.add(ICFailureAnalysisEvent(case_id=item.id, event_type="closed", event_data={"root_cause": item.root_cause, "corrective_action": item.corrective_action, "effectiveness_verification": item.effectiveness_verification}, actor_user_id=actor.id))
     await write_audit(db, actor_user_id=actor.id, action="ic.fa.close", entity_type="ic_failure_analysis_case", entity_id=item.case_number)
     await db.commit()
     await db.refresh(item)
