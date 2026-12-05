@@ -1205,6 +1205,22 @@ def test_report_code_and_version_are_protected_by_database_unique_constraint():
         )
         self.assertTrue(method_query._for_update_arg)
 
+    def test_report_preparation_locks_all_methods_in_stable_id_order(self):
+        from sqlalchemy.dialects import postgresql
+        from app.api.laboratory_opto_reports import _locked_report_methods_query
+
+        statement = _locked_report_methods_query([9, 3, 9, 5])
+        sql = str(statement.compile(
+            dialect=postgresql.dialect(),
+            compile_kwargs={"literal_binds": True},
+        )).lower()
+        self.assertIn("controlled_documents.id in (3, 5, 9)", sql)
+        self.assertEqual(
+            [column.name for column in statement._order_by_clauses],
+            ["id"],
+        )
+        self.assertTrue(statement._for_update_arg)
+
     def test_report_method_impact_is_rechecked_before_approval_and_delivery(self):
         import asyncio
         from types import SimpleNamespace
