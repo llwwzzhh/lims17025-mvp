@@ -31,6 +31,7 @@ from app.models.core import Contract, Customer, Equipment, Sample, SampleDisposi
 from app.models.identity import User
 from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportArtifact, LaboratoryOptocouplerLegacyDeliveryArtifact, LaboratoryOptocouplerLegacySnapshotVerification, LaboratoryOptocouplerDataCorrection, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerReportNoticeFollowUpEvent, LaboratoryOptocouplerReportDisputeQualityLink, LaboratoryOptocouplerImportBatch, LaboratoryOptocouplerRetest
 from app.models.laboratory_complaints import LaboratoryComplaint, LaboratoryComplaintNonconformity
+from app.models.quality import CAPAAction, Nonconformity
 from app.models.method_change_impact import MethodChangeImpactAssessment
 from app.models.method_validation import MethodValidation
 from app.models.semiconductor import ICProduct
