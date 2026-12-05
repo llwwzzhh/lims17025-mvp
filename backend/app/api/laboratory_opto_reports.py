@@ -1781,8 +1781,8 @@ def _report_notice_integrity(*, notices: list[Any], reports: list[Any], deliveri
     # report recall/supersession; one recipient's notice cannot cover other deliveries.
     for report_item in reports:
         required_notice_type = (
-            "recalled" if report_item.status == "recalled"
-            else "superseded" if report_item.status == "superseded"
+            "recalled" if getattr(report_item, "status", None) == "recalled"
+            else "superseded" if getattr(report_item, "status", None) == "superseded"
             else None
         )
         if required_notice_type is None:
