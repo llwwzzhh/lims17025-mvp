@@ -1,7 +1,8 @@
 import unittest
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
-from app.api.laboratory_opto_summary import build_sample_test_summary
+from app.api.laboratory_opto_summary import build_optocoupler_trends, build_sample_test_summary
 
 
 class CustomerSampleOptocouplerSummaryTests(unittest.TestCase):
@@ -41,6 +42,50 @@ class CustomerSampleOptocouplerSummaryTests(unittest.TestCase):
         self.assertFalse(ctr["limits_consistent"])
         self.assertIsNone(ctr["lower_limit"])
         self.assertIsNone(ctr["upper_limit"])
+
+
+    def test_trends_keep_units_specifications_and_methods_in_separate_cohorts(self):
+        base_time = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        records = [
+            SimpleNamespace(id=1, parameter_code="CTR", unit="%", specification_revision="A",
+                            method_version="M1", measured_at=base_time, unit_identifier="U001",
+                            measured_value=120.0, verdict="pass"),
+            SimpleNamespace(id=2, parameter_code="CTR", unit="%", specification_revision="A",
+                            method_version="M1", measured_at=base_time, unit_identifier="U002",
+                            measured_value=140.0, verdict="pass"),
+            SimpleNamespace(id=3, parameter_code="CTR", unit="mA", specification_revision="A",
+                            method_version="M1", measured_at=base_time, unit_identifier="U003",
+                            measured_value=1.4, verdict="pass"),
+            SimpleNamespace(id=4, parameter_code="CTR", unit="%", specification_revision="B",
+                            method_version="M1", measured_at=base_time, unit_identifier="U004",
+                            measured_value=150.0, verdict="fail"),
+            SimpleNamespace(id=5, parameter_code="CTR", unit="%", specification_revision="A",
+                            method_version="M2", measured_at=base_time, unit_identifier="U005",
+                            measured_value=160.0, verdict="pass"),
+        ]
+
+        result = build_optocoupler_trends(records)
+        self.assertEqual(result["record_count"], 5)
+        self.assertEqual(result["cohort_count"], 4)
+        cohort = next(item for item in result["cohorts"]
+                      if item["unit"] == "%" and item["specification_revision"] == "A"
+                      and item["method_version"] == "M1")
+        self.assertEqual(cohort["record_count"], 2)
+        self.assertEqual(cohort["mean"], 130.0)
+        self.assertEqual(cohort["median"], 130.0)
+        self.assertAlmostEqual(cohort["standard_deviation"], 14.1421356, places=5)
+        self.assertEqual([point["record_id"] for point in cohort["trend_points"]], [1, 2])
+
+    def test_single_measurement_does_not_claim_a_standard_deviation(self):
+        record = SimpleNamespace(
+            id=1, parameter_code="VF", unit="V", specification_revision="R1",
+            method_version="M1", measured_at=None, unit_identifier="U001",
+            measured_value=1.2, verdict="pass",
+        )
+        result = build_optocoupler_trends([record])
+        cohort = result["cohorts"][0]
+        self.assertIsNone(cohort["standard_deviation"])
+        self.assertEqual(cohort["standard_deviation_status"], "insufficient_sample")
 
 
 if __name__ == "__main__":
