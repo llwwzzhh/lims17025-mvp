@@ -1666,27 +1666,54 @@ async def list_method_change_customer_follow_up(
         notices_by_delivery: dict[int, list[Any]] = {}
         for notice in notices:
             notices_by_delivery.setdefault(notice.original_delivery_id, []).append(notice)
-        delivery_rows = [{
-            "delivery_id": delivery.id,
-            "channel": delivery.channel,
-            "recipient_name": delivery.recipient_name,
-            "recipient_email": delivery.recipient_email,
-            "delivered_at": delivery.delivered_at,
-            "notices": [{
-                "notice_id": notice.id,
-                "notice_type": notice.notice_type,
-                "notified_at": notice.notified_at,
-                "evidence_reference": notice.evidence_reference,
-            } for notice in notices_by_delivery.get(delivery.id, [])],
-            "recall_notice_recorded": any(
-                notice.notice_type == "recalled"
-                for notice in notices_by_delivery.get(delivery.id, [])
-            ),
-            "supersession_notice_recorded": any(
-                notice.notice_type == "superseded"
-                for notice in notices_by_delivery.get(delivery.id, [])
-            ),
-        } for delivery in deliveries]
+        replacement_deliveries = []
+        if delivery_ids:
+            replacement_deliveries = list((await db.scalars(
+                select(LaboratoryOptocouplerReportDelivery).where(
+                    LaboratoryOptocouplerReportDelivery.replaces_delivery_id.in_(delivery_ids)
+                ).order_by(LaboratoryOptocouplerReportDelivery.id)
+            )).all())
+        replacements_by_original_delivery = {
+            row.replaces_delivery_id: row for row in replacement_deliveries
+        }
+        reports_by_id = {row.id: row for row in reports}
+        delivery_rows = []
+        for delivery in deliveries:
+            delivery_notices = notices_by_delivery.get(delivery.id, [])
+            recall_recorded = any(notice.notice_type == "recalled" for notice in delivery_notices)
+            supersession_recorded = any(notice.notice_type == "superseded" for notice in delivery_notices)
+            replacement_delivery = replacements_by_original_delivery.get(delivery.id)
+            replacement_report = reports_by_id.get(replacement_delivery.report_id) if replacement_delivery else None
+            if not recall_recorded:
+                replacement_follow_up = "recall_notice_required_for_original_delivery"
+            elif replacement_delivery is None:
+                replacement_follow_up = "replacement_delivery_required"
+            elif replacement_report is None or replacement_report.status != "approved":
+                replacement_follow_up = "replacement_report_approval_or_integrity_review_required"
+            elif not supersession_recorded:
+                replacement_follow_up = "customer_supersession_notice_required"
+            else:
+                replacement_follow_up = "replacement_notice_recorded_customer_acknowledgement_not_tracked"
+            delivery_rows.append({
+                "delivery_id": delivery.id,
+                "channel": delivery.channel,
+                "recipient_name": delivery.recipient_name,
+                "recipient_email": delivery.recipient_email,
+                "delivered_at": delivery.delivered_at,
+                "notices": [{
+                    "notice_id": notice.id,
+                    "notice_type": notice.notice_type,
+                    "notified_at": notice.notified_at,
+                    "evidence_reference": notice.evidence_reference,
+                } for notice in delivery_notices],
+                "recall_notice_recorded": recall_recorded,
+                "supersession_notice_recorded": supersession_recorded,
+                "replacement_delivery_id": replacement_delivery.id if replacement_delivery else None,
+                "replacement_report_id": replacement_report.id if replacement_report else None,
+                "replacement_report_version": replacement_report.version if replacement_report else None,
+                "replacement_report_status": replacement_report.status if replacement_report else None,
+                "replacement_follow_up_status": replacement_follow_up,
+            })
         disposition = assessment.proposed_disposition if assessment.status == "approved" else None
         # An adverse method disposition requires an explicit recall notice for
         # each delivered copy; a supersession notice alone is not proof of recall.
