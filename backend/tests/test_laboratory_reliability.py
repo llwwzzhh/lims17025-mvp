@@ -184,6 +184,12 @@ class ReliabilityEvidenceImmutabilityTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "linked once"):
             _guard_reliability_notice_update(None, None, notice)
 
+    def test_replacement_delivery_cannot_be_linked_before_notification(self):
+        notice = self._notice()
+        notice.replacement_delivery_id = 55
+        with self.assertRaisesRegex(ValueError, "after customer notification"):
+            _guard_reliability_notice_update(None, None, notice)
+
     def test_notice_lifecycle_rejects_skipped_or_reversed_transitions(self):
         skipped = self._notice()
         skipped.status = "acknowledged"
