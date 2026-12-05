@@ -1839,3 +1839,56 @@ class PendingRevisionUseBlockTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_no_pending_revision_allows_predecessor_check(self):
         await _assert_no_pending_report_revision(self.FakeDB(None), 42)
+
+
+def test_recalled_report_notice_can_open_customer_follow_up():
+    import asyncio
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, patch
+    from app.api.laboratory_opto_reports import record_report_notice_follow_up_event
+
+    notice = SimpleNamespace(
+        id=71, notice_type="recalled", recipient_name="Customer QA",
+    )
+
+    class FakeScalars:
+        def all(self):
+            return []
+
+    class FakeResult:
+        def scalars(self):
+            return FakeScalars()
+
+    class FakeDB:
+        def __init__(self):
+            self.added = None
+        async def get(self, model, record_id, **kwargs):
+            return notice if record_id == 71 else None
+        async def scalars(self, statement):
+            return FakeResult()
+        def add(self, item):
+            self.added = item
+        async def flush(self):
+            pass
+        async def commit(self):
+            pass
+        async def refresh(self, item):
+            pass
+
+    db = FakeDB()
+    payload = SimpleNamespace(
+        event_type="opened",
+        response_due_at=datetime.now(timezone.utc) + timedelta(days=2),
+        evidence_reference=None,
+        notes="Recall receipt confirmation requested from customer QA",
+    )
+    with patch(
+        "app.api.laboratory_opto_reports.write_audit", new=AsyncMock(),
+    ):
+        result = asyncio.run(record_report_notice_follow_up_event(
+            notice_id=71, payload=payload, actor=SimpleNamespace(id=9), db=db,
+        ))
+    assert result is db.added
+    assert result.notice_id == 71
+    assert result.event_type == "opened"
