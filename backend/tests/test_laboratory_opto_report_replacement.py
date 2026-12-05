@@ -284,15 +284,15 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
 
     def test_customer_dispute_quality_link_requires_matching_complaint_and_sample(self):
         args = dict(
-            event_type="disputed", complaint_report_id=10, notice_report_id=10,
+            event_type="disputed", complaint_status="investigating", complaint_report_id=10, notice_report_id=10,
             complaint_customer_id=7, report_customer_id=7,
             complaint_sample_id=22, report_sample_id=22,
-            nonconformity_sample_id=22, nonconformity_id=31,
+            nonconformity_sample_id=22, nonconformity_status="open", nonconformity_id=31,
             capa_nonconformity_id=31, capa_action_id=41,
         )
         check_dispute_quality_link(**args)
         invalid_cases = [
-            {"event_type": "acknowledged"},
+            {"event_type": "acknowledged"},\n            {"complaint_status": "closed"},\n            {"nonconformity_status": "closed"},
             {"complaint_report_id": 11},
             {"complaint_customer_id": 8},
             {"complaint_sample_id": 23},
@@ -307,10 +307,10 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
 
     def test_customer_dispute_quality_link_allows_complaint_without_optional_ncr(self):
         check_dispute_quality_link(
-            event_type="disputed", complaint_report_id=10, notice_report_id=10,
+            event_type="disputed", complaint_status="received", complaint_report_id=10,
             complaint_customer_id=7, report_customer_id=7,
             complaint_sample_id=None, report_sample_id=22,
-            nonconformity_sample_id=None, nonconformity_id=None,
+            nonconformity_sample_id=None, nonconformity_status=None, nonconformity_id=None,
             capa_nonconformity_id=None, capa_action_id=None,
         )
 
