@@ -1139,9 +1139,14 @@ def test_report_code_and_version_are_protected_by_database_unique_constraint():
             record_method_version="B", current_method_version="B",
             assessment_status=None, disposition=None,
         )
+        valid_review = dict(
+            assessment_created_by=1, assessment_reviewed_by=2,
+            assessment_reviewed_at=datetime.now(timezone.utc),
+            assessment_review_conclusion="Independent review confirms no impact.",
+        )
         _validate_report_method_change(
             record_method_version="A", current_method_version="B",
-            assessment_status="approved", disposition="no_impact",
+            assessment_status="approved", disposition="no_impact", **valid_review,
         )
         invalid_cases = (
             (None, None),
@@ -1157,6 +1162,7 @@ def test_report_code_and_version_are_protected_by_database_unique_constraint():
                     _validate_report_method_change(
                         record_method_version="A", current_method_version="B",
                         assessment_status=status, disposition=disposition,
+                        **(valid_review if status == "approved" and disposition == "no_impact" else {}),
                     )
                 self.assertEqual(error.exception.status_code, 409)
 
@@ -1179,7 +1185,11 @@ def test_report_code_and_version_are_protected_by_database_unique_constraint():
         current = SimpleNamespace(id=7, current_version="A", status="active")
         asyncio.run(_validate_report_current_method_impacts(FakeDB(current, None), content))
         superseded = SimpleNamespace(id=7, current_version="B", status="active")
-        no_impact = SimpleNamespace(status="approved", proposed_disposition="no_impact")
+        no_impact = SimpleNamespace(
+            status="approved", proposed_disposition="no_impact",
+            created_by=1, reviewed_by=2, reviewed_at=datetime.now(timezone.utc),
+            review_conclusion="Independent review confirms no impact.",
+        )
         asyncio.run(_validate_report_current_method_impacts(FakeDB(superseded, no_impact), content))
         invalid_assessments = (
             None,
@@ -1187,6 +1197,15 @@ def test_report_code_and_version_are_protected_by_database_unique_constraint():
             SimpleNamespace(status="approved", proposed_disposition="retest_required"),
             SimpleNamespace(status="approved", proposed_disposition="revalidation_required"),
             SimpleNamespace(status="approved", proposed_disposition="withdraw_method"),
+            SimpleNamespace(
+                status="approved", proposed_disposition="no_impact",
+                created_by=1, reviewed_by=None, reviewed_at=None, review_conclusion=None,
+            ),
+            SimpleNamespace(
+                status="approved", proposed_disposition="no_impact",
+                created_by=1, reviewed_by=1, reviewed_at=datetime.now(timezone.utc),
+                review_conclusion="Same-person review must not pass.",
+            ),
         )
         for assessment in invalid_assessments:
             with self.subTest(assessment=assessment):
