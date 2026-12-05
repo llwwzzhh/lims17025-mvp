@@ -1596,6 +1596,17 @@ def _validate_reliability_notice_linkage(
             or replacement_delivery.report_id != replacement.id
         ):
             raise HTTPException(409, "客户替代通知关联的新版交付记录与替代报告不一致")
+        try:
+            _validate_reliability_replacement_delivery(
+                original_channel=original_delivery.channel,
+                original_recipient_name=original_delivery.recipient_name,
+                original_recipient_email=original_delivery.recipient_email,
+                replacement_channel=replacement_delivery.channel,
+                replacement_recipient_name=replacement_delivery.recipient_name,
+                replacement_recipient_email=replacement_delivery.recipient_email,
+            )
+        except HTTPException as exc:
+            raise HTTPException(409, "新版交付记录的渠道或接收人已偏离原始客户交付") from exc
     elif replacement_delivery is not None:
         raise HTTPException(409, "尚未登记的新版交付记录不能作为客户通知关联凭证")
     try:
