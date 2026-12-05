@@ -1269,6 +1269,19 @@ class ReliabilityReportRevisionConstraintTests(unittest.TestCase):
         self.assertIn(("report_code", "version"), unique_columns)
         self.assertIn(("supersedes_report_id",), unique_columns)
 
+    def test_customer_notice_is_unique_per_original_and_replacement_delivery(self):
+        from sqlalchemy import UniqueConstraint
+        from app.models.laboratory_reliability import LaboratoryReliabilityReportNotice
+
+        constraints = LaboratoryReliabilityReportNotice.__table__.constraints
+        unique_columns = {
+            tuple(column.name for column in constraint.columns)
+            for constraint in constraints
+            if isinstance(constraint, UniqueConstraint)
+        }
+        self.assertIn(("original_delivery_id",), unique_columns)
+        self.assertIn(("replacement_delivery_id",), unique_columns)
+
 
 class ReliabilityDeliveryReportPairConstraintTests(unittest.TestCase):
     def test_artifact_and_notice_delivery_report_pairs_are_composite_foreign_keys(self):
