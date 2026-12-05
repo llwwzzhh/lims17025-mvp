@@ -317,8 +317,6 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
         )
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
     def test_customer_dispute_resolution_requires_closed_complaint_and_effective_ncr_capa(self):
@@ -348,3 +346,7 @@ if __name__ == "__main__":
         self.assertEqual(_customer_dispute_quality_resolution_status(
             event_type="disputed", link=None, complaint=None, nonconformity=None, capa=None
         ), "quality_link_required")
+
+
+if __name__ == "__main__":
+    unittest.main()
