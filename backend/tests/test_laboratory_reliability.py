@@ -66,6 +66,7 @@ from app.api.laboratory_reliability import (
     _match_planned_reliability_timepoint,
     _validate_reliability_import_preview_integrity,
     _normalize_and_validate_reliability_import_rows,
+    _validate_reliability_failure_nc_coverage,
 )
 
 
@@ -924,6 +925,31 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
         # follow_up_required is an assessed outcome; the linked NC/CAPA workflow
         # must still complete its own independent effectiveness verification.
         _validate_reliability_correction_nc_closure(["follow_up_required"])
+
+
+    def test_failed_reliability_observations_require_linked_quality_nonconformities(self):
+        observations = [
+            SimpleNamespace(id=11, result="pass"),
+            SimpleNamespace(id=12, result="fail"),
+            SimpleNamespace(id=13, result="fail"),
+        ]
+        _validate_reliability_failure_nc_coverage(observations, {12, 13})
+        with self.assertRaises(HTTPException) as missing:
+            _validate_reliability_failure_nc_coverage(observations, {12})
+        self.assertEqual(missing.exception.status_code, 409)
+        self.assertIn("13", str(missing.exception.detail))
+
+    def test_pass_only_reliability_study_does_not_require_nonconformities(self):
+        _validate_reliability_failure_nc_coverage(
+            [SimpleNamespace(id=21, result="pass")], set()
+        )
+
+    def test_failure_nonconformity_coverage_rejects_invalid_link_ids(self):
+        with self.assertRaises(HTTPException) as invalid:
+            _validate_reliability_failure_nc_coverage(
+                [SimpleNamespace(id=31, result="fail")], {True}
+            )
+        self.assertEqual(invalid.exception.status_code, 409)
 
     def test_reliability_study_quantity_must_meet_approved_specification(self):
         _validate_reliability_specimen_quantity(20, 10, 8)
