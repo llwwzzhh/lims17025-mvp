@@ -36,6 +36,46 @@ def test_task_start_rejects_missing_or_stale_method_revision(task_version, templ
     assert exc.value.status_code == 409
 
 
+def test_method_validation_gate_is_opt_in_and_requires_declared_product_family():
+    from app.api.core import _method_validation_requirement
+
+    assert _method_validation_requirement(_TestTemplate(parameters={})) is None
+    assert _method_validation_requirement(_TestTemplate(parameters={"method_validation_required": False})) is None
+    template = _TestTemplate(parameters={
+        "method_validation_required": True,
+        "method_validation_product_family": "Optocoupler",
+    })
+    assert _method_validation_requirement(template) == "Optocoupler"
+    for parameters in (
+        {"method_validation_required": "yes"},
+        {"method_validation_required": True},
+        {"method_validation_required": True, "method_validation_product_family": "  "},
+    ):
+        with pytest.raises(HTTPException) as exc:
+            _method_validation_requirement(_TestTemplate(parameters=parameters))
+        assert exc.value.status_code == 409
+
+
+def test_approved_method_validation_query_is_scoped_to_exact_method_revision_and_test_stage():
+    from sqlalchemy.dialects import postgresql
+    from app.api.core import _approved_method_validation_query
+
+    statement = _approved_method_validation_query(
+        method_document_id=31, method_version="REV-03",
+        test_stage="reliability", product_family="Optocoupler",
+    )
+    sql = str(statement.compile(dialect=postgresql.dialect())).lower()
+    for expected in (
+        "method_validations.method_document_id = 31",
+        "method_validations.method_version = 'rev-03'",
+        "method_validations.test_stage = 'reliability'",
+        "method_validations.product_family = 'optocoupler'",
+        "method_validations.status = 'approved'",
+        "for update",
+    ):
+        assert expected in sql
+
+
 def test_environmental_gate_is_opt_in_and_parses_explicit_template_scope():
     assert _task_environmental_requirements(_TestTemplate(parameters={})) is None
     template = _TestTemplate(parameters={
