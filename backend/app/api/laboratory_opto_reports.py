@@ -3410,6 +3410,7 @@ async def download_issued_delivery_pdf(
     ).with_for_update())
     if delivery is None:
         raise HTTPException(404, "Report delivery record not found")
+    await _assert_report_not_restricted(db, report.id)
     artifact = await _verified_delivery_artifact(db, delivery, report)
     await write_audit(
         db, actor_user_id=actor.id,
