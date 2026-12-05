@@ -699,6 +699,28 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
         self.assertEqual(warnings[0]["quality_link_id"], 3)
 
 
+    def test_supersession_notice_integrity_requires_direct_replacement_report(self):
+        from types import SimpleNamespace
+        original = SimpleNamespace(id=1, report_code="OPTO-NOTICE")
+        replacement = SimpleNamespace(id=3, report_code="OPTO-NOTICE", supersedes_report_id=2)
+        original_delivery = SimpleNamespace(id=11, report_id=1, recipient_name="Customer",
+                                             recipient_email="a@example.com", delivered_at=None)
+        replacement_delivery = SimpleNamespace(id=13, report_id=3, delivered_at=None)
+        notice = SimpleNamespace(
+            id=21, original_report_id=1, original_delivery_id=11,
+            replacement_report_id=3, replacement_delivery_id=13,
+            notice_type="superseded", recipient_name="Customer",
+            recipient_email="a@example.com", notified_at=None,
+        )
+        warnings = _report_notice_integrity(
+            notices=[notice], reports=[original, replacement],
+            deliveries=[original_delivery, replacement_delivery],
+        )
+        self.assertIn(
+            "notice_replacement_report_lineage_mismatch",
+            {item["code"] for item in warnings},
+        )
+
     def test_delivery_lineage_allows_reissue_of_same_report_without_false_warning(self):
         from datetime import datetime, timezone, timedelta
         from types import SimpleNamespace
