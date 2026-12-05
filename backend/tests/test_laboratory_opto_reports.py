@@ -1621,3 +1621,64 @@ def test_dispute_quality_link_locks_ncr_before_capa_in_stable_id_order():
     assert "order by nonconformities.id" in nc_sql
     assert "for update" in capa_sql
     assert "order by capa_actions.id" in capa_sql
+
+
+class ReportQualityChecklistTests(unittest.TestCase):
+    def test_quality_checklist_reports_traceability_gaps_without_changing_verdicts(self):
+        from app.api.laboratory_opto_reports import _build_report_quality_checklist
+
+        observations = [
+            {
+                "record_id": 101, "verdict": "fail", "method_document_id": 8,
+                "method_code": "WI-CTR", "method_version": "A", "equipment_id": 9,
+                "equipment_code": "EQ-009", "import_batch_id": 5,
+                "source_filename": "ctr.csv", "source_file_sha256": "a" * 64,
+                "source_file_row": 3, "raw_readings": [10.0, 11.0],
+                "data_quality_warnings": ["summary outside raw range"],
+            },
+            {
+                "record_id": 102, "verdict": "pass", "method_document_id": 8,
+                "method_code": "WI-CTR", "method_version": "A", "equipment_id": None,
+                "equipment_code": None, "import_batch_id": None, "raw_readings": [],
+                "data_quality_warnings": [],
+            },
+        ]
+        checklist = _build_report_quality_checklist(
+            sample={"id": 7, "code": "S-007", "model": "OPTO-X", "lot_number": None, "serial_number": None},
+            specification_revision="R2",
+            observations=observations,
+            technical_scope_assessment={
+                "observations": [
+                    {"record_id": 101, "covered": True},
+                    {"record_id": 102, "covered": False},
+                ],
+            },
+        )
+        by_code = {item["code"]: item for item in checklist["checks"]}
+        self.assertEqual(by_code["sample_traceability"]["status"], "pass")
+        self.assertEqual(by_code["controlled_method_traceability"]["status"], "pass")
+        self.assertEqual(by_code["equipment_traceability"]["status"], "warning")
+        self.assertEqual(by_code["import_source_evidence"]["status"], "pass")
+        self.assertEqual(by_code["raw_reading_consistency"]["status"], "warning")
+        self.assertEqual(by_code["internal_technical_scope_match"]["status"], "warning")
+        self.assertEqual(checklist["overall_status"], "attention_required")
+        self.assertEqual([row["verdict"] for row in observations], ["fail", "pass"])
+
+    def test_quality_checklist_marks_manual_import_evidence_not_applicable(self):
+        from app.api.laboratory_opto_reports import _build_report_quality_checklist
+
+        checklist = _build_report_quality_checklist(
+            sample={"id": 1, "code": "S-1", "model": None, "lot_number": None, "serial_number": None},
+            specification_revision="R1",
+            observations=[{
+                "record_id": 1, "method_document_id": 2, "method_code": "WI-1",
+                "method_version": "B", "equipment_id": 3, "equipment_code": "EQ-3",
+                "import_batch_id": None, "raw_readings": [], "data_quality_warnings": [],
+            }],
+            technical_scope_assessment=None,
+        )
+        by_code = {item["code"]: item for item in checklist["checks"]}
+        self.assertEqual(by_code["sample_traceability"]["status"], "warning")
+        self.assertEqual(by_code["import_source_evidence"]["status"], "not_applicable")
+        self.assertEqual(by_code["raw_reading_consistency"]["status"], "not_applicable")
+        self.assertEqual(checklist["overall_status"], "attention_required")
