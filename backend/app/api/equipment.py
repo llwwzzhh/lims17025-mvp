@@ -18,6 +18,49 @@ from app.models.laboratory_reliability import LaboratoryReliabilityStudy, Labora
 
 router = APIRouter(prefix="/api/equipment", tags=["equipment lifecycle"])
 
+def _locked_calibration_report_restriction_query(restriction_id: int):
+    return select(EquipmentCalibrationReportRestriction).where(
+        EquipmentCalibrationReportRestriction.id == restriction_id
+    ).with_for_update()
+
+
+async def _lock_calibration_report_restriction_for_approval(db: AsyncSession, restriction_id: int):
+    """Lock assessment -> action -> report -> restriction, matching action completion."""
+    candidate = await db.get(EquipmentCalibrationReportRestriction, restriction_id)
+    if candidate is None:
+        raise HTTPException(404, "Report restriction not found")
+    action_candidate = await db.get(EquipmentCalibrationImpactReportAction, candidate.report_action_id)
+    if action_candidate is None:
+        raise HTTPException(409, "The restriction action is no longer available")
+    assessment = await db.scalar(_locked_calibration_impact_assessment_query(action_candidate.assessment_id))
+    if assessment is None:
+        raise HTTPException(409, "The restriction assessment is no longer available")
+    action = await db.scalar(_locked_calibration_report_action_query(action_candidate.id))
+    if action is None or action.assessment_id != assessment.id:
+        raise HTTPException(409, "The restriction action relationship changed")
+    report = await db.get(LaboratoryOptocouplerReport, action.report_id, with_for_update=True)
+    if report is None:
+        raise HTTPException(409, "The issued report is no longer available")
+    item = await db.scalar(_locked_calibration_report_restriction_query(restriction_id))
+    if item is None or item.report_action_id != action.id or item.report_id != report.id:
+        raise HTTPException(409, "The restriction relationship changed while acquiring locks")
+    return item, action, report
+
+
+async def _lock_calibration_report_restriction_for_release(db: AsyncSession, restriction_id: int):
+    """Lock report -> restriction before checking delivery and notice coverage."""
+    candidate = await db.get(EquipmentCalibrationReportRestriction, restriction_id)
+    if candidate is None:
+        raise HTTPException(404, "Report restriction not found")
+    report = await db.scalar(_locked_report_restriction_report_query(candidate.report_id))
+    if report is None:
+        raise HTTPException(409, "The restricted report is no longer available")
+    item = await db.scalar(_locked_calibration_report_restriction_query(restriction_id))
+    if item is None or item.report_id != report.id:
+        raise HTTPException(409, "The restriction relationship changed while acquiring locks")
+    return item, report
+
+
 def _locked_equipment_retest_sample_query(sample_id: int):
     """Serialize retest-result attachment with report preparation for the same sample."""
     return select(Sample).where(Sample.id == sample_id).with_for_update()
@@ -1561,14 +1604,8 @@ async def approve_calibration_report_restriction(
     actor: Annotated[User, Depends(require_permission("reports.approve"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    item = await db.get(EquipmentCalibrationReportRestriction, restriction_id, with_for_update=True)
-    if item is None:
-        raise HTTPException(404, "Report restriction not found")
+    item, action, report = await _lock_calibration_report_restriction_for_approval(db, restriction_id)
     _validate_report_restriction_approval(status=item.status, created_by=item.created_by, actor_id=actor.id)
-    action = await db.scalar(_locked_calibration_report_action_query(item.report_action_id))
-    report = await db.get(LaboratoryOptocouplerReport, item.report_id, with_for_update=True)
-    if action is None or report is None:
-        raise HTTPException(409, "The restriction action or issued report is no longer available")
     _validate_calibration_report_restriction_approval(
         action_type=action.action_type, action_status=action.status,
         action_report_id=action.report_id, restriction_report_id=item.report_id,
@@ -1597,22 +1634,13 @@ async def release_calibration_report_restriction(
     actor: Annotated[User, Depends(require_permission("reports.approve"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    item = await db.get(EquipmentCalibrationReportRestriction, restriction_id, with_for_update=True)
-    if item is None:
-        raise HTTPException(404, "Report restriction not found")
+    # Match report-action completion and delivery creation: report before restriction.
+    # The parent report lock also prevents a concurrent delivery phantom.
+    item, report = await _lock_calibration_report_restriction_for_release(db, restriction_id)
     _validate_report_restriction_release(
         status=item.status, created_by=item.created_by,
         approved_by=item.approved_by, actor_id=actor.id,
     )
-    # Lock both sides of the coverage check in stable order. This prevents a
-    # concurrent delivery/notice mutation from changing the release decision
-    # between reading the required delivery set and committing the release.
-    # The delivery-creation endpoint locks the report row before inserting.
-    # Locking the same parent here prevents a concurrent new delivery from
-    # appearing after the coverage query (a phantom-row race).
-    report = await db.scalar(_locked_report_restriction_report_query(item.report_id))
-    if report is None:
-        raise HTTPException(409, "The restricted report is no longer available")
     original_deliveries = (await db.scalars(
         _locked_report_restriction_delivery_query(item.report_id)
     )).all()
