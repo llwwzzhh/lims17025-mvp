@@ -32,6 +32,7 @@ from app.models.identity import User
 from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportArtifact, LaboratoryOptocouplerLegacyDeliveryArtifact, LaboratoryOptocouplerLegacySnapshotVerification, LaboratoryOptocouplerDataCorrection, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerImportBatch, LaboratoryOptocouplerRetest
 from app.models.laboratory_complaints import LaboratoryComplaint
 from app.models.method_change_impact import MethodChangeImpactAssessment
+from app.models.method_validation import MethodValidation
 from app.models.semiconductor import ICProduct
 from app.models.laboratory_scope import LaboratoryTechnicalScope
 from app.api.laboratory_scope import _technical_scope_covers_observation
@@ -1026,6 +1027,21 @@ async def create_report(
             assessment_status=change_assessment.status if change_assessment is not None else None,
             disposition=change_assessment.proposed_disposition if change_assessment is not None else None,
         )
+        method_revalidation = None
+        if change_assessment is not None and change_assessment.proposed_disposition == "revalidation_required":
+            validation = await db.scalar(select(MethodValidation).where(
+                MethodValidation.method_document_id == method.id,
+                MethodValidation.method_version == method.current_version,
+                MethodValidation.product_family == product.device_family,
+                MethodValidation.test_stage == row.test_stage,
+                MethodValidation.activity_type == "validation",
+                MethodValidation.status == "approved",
+            ).order_by(MethodValidation.reviewed_at.desc(), MethodValidation.id.desc()).with_for_update())
+            method_revalidation = _validate_method_revalidation_evidence(
+                validation=validation, method_document_id=method.id,
+                method_version=method.current_version, product_family=product.device_family,
+                test_stage=row.test_stage,
+            )
         _validate_report_record_provenance(
             record=row, sample_id=sample.id, product_id=product.id,
             method=method, method_version_record=method_version_record,
@@ -1073,6 +1089,7 @@ async def create_report(
                 "reviewed_by": change_assessment.reviewed_by,
                 "reviewed_at": change_assessment.reviewed_at.isoformat() if change_assessment.reviewed_at else None,
             } if change_assessment is not None else None),
+            "method_revalidation": method_revalidation,
             "specification_revision": row.specification_revision,
             "recorded_by": row.recorded_by,
             "measured_at": row.measured_at.isoformat() if row.measured_at else None,
@@ -1483,6 +1500,39 @@ def check_supersession_notice(*, original_status: str, replacement_status: str,
     if notice_exists:
         raise HTTPException(409, "A customer supersession notice is already recorded for this original delivery")
 
+
+
+def _validate_method_revalidation_evidence(*, validation, method_document_id: int,
+                                           method_version: str, product_family: str,
+                                           test_stage: str) -> dict[str, Any]:
+    """Require an independently approved validation for the exact revised method and use."""
+    if validation is None:
+        raise HTTPException(409, "The revised method requires an approved validation record for this product family and test stage before report preparation")
+    if (
+        validation.method_document_id != method_document_id
+        or validation.method_version != method_version
+        or validation.product_family.strip().casefold() != product_family.strip().casefold()
+        or validation.test_stage.strip().casefold() != test_stage.strip().casefold()
+        or validation.activity_type != "validation"
+        or validation.status != "approved"
+        or not validation.evidence_references
+        or not validation.reviewed_by
+        or not validation.reviewed_at
+    ):
+        raise HTTPException(409, "The method validation evidence is not approved or does not match the exact revised method, product family and test stage")
+    return {
+        "validation_id": validation.id,
+        "validation_code": validation.validation_code,
+        "method_document_id": validation.method_document_id,
+        "method_version": validation.method_version,
+        "activity_type": validation.activity_type,
+        "product_family": validation.product_family,
+        "test_stage": validation.test_stage,
+        "reviewed_by": validation.reviewed_by,
+        "reviewed_at": validation.reviewed_at.isoformat(),
+        "evidence_references": list(validation.evidence_references),
+        "conclusion": validation.conclusion,
+    }
 
 def _method_change_report_follow_up(*, assessment_status: str, disposition: str | None,
                                       report_status: str, delivery_count: int,
