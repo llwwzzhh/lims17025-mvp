@@ -2287,6 +2287,14 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
         {report.status==='technical_review' && canReviewReport && report.created_by!==userId && <button className="secondary" disabled={busy} onClick={async()=>{const notes=window.prompt('填写技术审核依据、检查内容和结论');if(!notes?.trim())return;setBusy(true);setError('');try{await api<LabOptoReport>('/api/laboratory/optocoupler-tests/reports/'+report.id+'/technical-review',token,{method:'POST',body:JSON.stringify({decision:'accepted',notes:notes.trim()})});await loadReports(sampleId);}catch(e){setError(e instanceof Error?e.message:'技术审核失败');}finally{setBusy(false);}}}>技术审核通过</button>}
         {report.status==='technically_reviewed' && canApproveReport && report.created_by!==userId && report.technical_reviewed_by!==userId && <button className="primary" disabled={busy} onClick={async()=>{if(!window.confirm('确认批准该客户样品检测报告？'))return;setBusy(true);setError('');try{await api<LabOptoReport>('/api/laboratory/optocoupler-tests/reports/'+report.id+'/approve',token,{method:'POST'});await loadReports(sampleId);}catch(e){setError(e instanceof Error?e.message:'批准报告失败');}finally{setBusy(false);}}}>批准正式报告</button>}
         {['approved','superseded'].includes(report.status) && canReadReport && <button className="secondary" disabled={busy} onClick={()=>void downloadReportPdf(report.id,report.report_code,report.version)}>下载正式 PDF</button>}
+        {report.status==='approved'&&canApproveReport&&(deliveries[report.id]??[]).length>0&&<button className="secondary" disabled={busy} onClick={async()=>{
+          const reason=window.prompt('报告召回原因（至少10个字符，说明发现的问题和潜在影响）');if(!reason||reason.trim().length<10)return;
+          if(!window.confirm('确认召回该已交付报告？召回后需要逐一通知所有原始接收人并跟踪客户确认。'))return;
+          setBusy(true);setError('');
+          try{await api<LabOptoReport>('/api/laboratory/optocoupler-tests/reports/'+report.id+'/recall',token,{method:'POST',body:JSON.stringify({reason:reason.trim()})});await loadReports(sampleId);}
+          catch(e){setError(e instanceof Error?e.message:'报告召回失败');}
+          finally{setBusy(false);}
+        }}>发起报告召回</button>}
         {report.status==='approved' && canDeliverReport && <button className="primary" disabled={busy} onClick={async()=>{
           const priorDeliveries=report.supersedes_report_id?deliveries[report.supersedes_report_id]??[]:[];
           let replacesDeliveryId:number|null=null;
