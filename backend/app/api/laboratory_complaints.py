@@ -14,9 +14,9 @@ from app.core.security import require_permission
 from app.db import get_db
 from app.models.core import Customer, Sample, TestTask
 from app.models.identity import User
-from app.models.quality import Nonconformity, Report
+from app.models.quality import CAPAAction, Nonconformity, Report
 from app.models.laboratory_complaints import LaboratoryComplaint, LaboratoryComplaintEvent, LaboratoryComplaintNonconformity
-from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportNotice
+from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerReportNoticeFollowUpEvent, LaboratoryOptocouplerReportDisputeQualityLink
 
 router = APIRouter(prefix="/api/laboratory", tags=["independent laboratory complaints"])
 
@@ -289,6 +289,57 @@ def _check_linked_nonconformity_effectiveness(nonconformities: list) -> None:
             )
 
 
+
+def _check_customer_dispute_quality_closure(
+    *,
+    complaint_id: int,
+    disputed_event_ids: list[int],
+    links_by_event: dict[int, Any],
+    nonconformities_by_id: dict[int, Any],
+    capas_by_id: dict[int, Any],
+) -> None:
+    """A disputed replacement notice cannot close outside its fully verified quality trail."""
+    for event_id in disputed_event_ids:
+        link = links_by_event.get(event_id)
+        if link is None:
+            raise HTTPException(
+                409,
+                f"Customer dispute event {event_id} has no complaint/NCR quality linkage; complaint closure is blocked",
+            )
+        if link.complaint_id != complaint_id:
+            raise HTTPException(
+                409,
+                f"Customer dispute event {event_id} is assigned to a different complaint",
+            )
+        if link.nonconformity_id is None:
+            raise HTTPException(
+                409,
+                f"Customer dispute event {event_id} has no linked nonconformity; quality assessment is required before closure",
+            )
+        nc = nonconformities_by_id.get(link.nonconformity_id)
+        if nc is None:
+            raise HTTPException(409, "Linked customer-dispute nonconformity is missing")
+        _check_linked_nonconformities_closed([nc.status])
+        _check_linked_nonconformity_effectiveness([nc])
+        if link.capa_action_id is not None:
+            capa = capas_by_id.get(link.capa_action_id)
+            if capa is None or capa.nonconformity_id != nc.id:
+                raise HTTPException(409, "Linked customer-dispute CAPA is missing or belongs to another nonconformity")
+            if (
+                capa.status != "verified"
+                or capa.verification_outcome != "effective"
+                or not (capa.verification_evidence or "").strip()
+                or not (capa.verification_notes or "").strip()
+                or capa.verified_by is None
+                or capa.verified_at is None
+                or capa.verified_by in {capa.proposed_by, capa.owner_id, capa.implemented_by}
+            ):
+                raise HTTPException(
+                    409,
+                    f"CAPA action {capa.id} has not passed independent effectiveness verification",
+                )
+
+
 def _check_optocoupler_report_customer(*, content: Any, customer_id: int) -> None:
     customer_snapshot = content.get("customer") if isinstance(content, dict) else None
     report_customer_id = customer_snapshot.get("id") if isinstance(customer_snapshot, dict) else None
@@ -551,6 +602,46 @@ async def close_complaint(
     _check_linked_nonconformities_closed([nc.status for nc in linked_ncs])
     _check_linked_nonconformity_effectiveness(linked_ncs)
     if item.laboratory_report_id is not None:
+        disputed_events = list((await db.scalars(
+            select(LaboratoryOptocouplerReportNoticeFollowUpEvent)
+            .join(LaboratoryOptocouplerReportNotice,
+                  LaboratoryOptocouplerReportNotice.id == LaboratoryOptocouplerReportNoticeFollowUpEvent.notice_id)
+            .where(
+                LaboratoryOptocouplerReportNotice.notice_type == "superseded",
+                LaboratoryOptocouplerReportNotice.replacement_report_id == item.laboratory_report_id,
+                LaboratoryOptocouplerReportNoticeFollowUpEvent.event_type == "disputed",
+            )
+            .order_by(LaboratoryOptocouplerReportNoticeFollowUpEvent.id)
+            .with_for_update()
+        )).all())
+        disputed_event_ids = [event.id for event in disputed_events]
+        dispute_links = []
+        if disputed_event_ids:
+            dispute_links = list((await db.scalars(
+                select(LaboratoryOptocouplerReportDisputeQualityLink).where(
+                    LaboratoryOptocouplerReportDisputeQualityLink.follow_up_event_id.in_(disputed_event_ids)
+                ).with_for_update()
+            )).all())
+        links_by_event = {link.follow_up_event_id: link for link in dispute_links}
+        dispute_nc_ids = {link.nonconformity_id for link in dispute_links if link.nonconformity_id is not None}
+        dispute_ncs = []
+        if dispute_nc_ids:
+            dispute_ncs = list((await db.scalars(
+                select(Nonconformity).where(Nonconformity.id.in_(dispute_nc_ids)).with_for_update()
+            )).all())
+        dispute_capas_ids = {link.capa_action_id for link in dispute_links if link.capa_action_id is not None}
+        dispute_capas = []
+        if dispute_capas_ids:
+            dispute_capas = list((await db.scalars(
+                select(CAPAAction).where(CAPAAction.id.in_(dispute_capas_ids)).with_for_update()
+            )).all())
+        _check_customer_dispute_quality_closure(
+            complaint_id=item.id,
+            disputed_event_ids=disputed_event_ids,
+            links_by_event=links_by_event,
+            nonconformities_by_id={nc.id: nc for nc in dispute_ncs},
+            capas_by_id={capa.id: capa for capa in dispute_capas},
+        )
         linked_report = await db.scalar(select(LaboratoryOptocouplerReport).where(
             LaboratoryOptocouplerReport.id == item.laboratory_report_id
         ).with_for_update())
