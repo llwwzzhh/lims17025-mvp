@@ -19,9 +19,29 @@ class MethodValidationCreate(BaseModel):
         return value.strip() if isinstance(value, str) else value
 
     @model_validator(mode="after")
-    def trim_refs(self):
-        self.evidence_references=[x.strip() for x in self.evidence_references if x.strip()]
-        if not self.evidence_references: raise ValueError("At least one evidence reference is required")
+    def validate_protocol_and_evidence(self):
+        self.evidence_references = [
+            reference.strip() for reference in self.evidence_references
+            if isinstance(reference, str) and reference.strip()
+        ]
+        if not self.evidence_references:
+            raise ValueError("At least one evidence reference is required")
+        if len({reference.casefold() for reference in self.evidence_references}) != len(self.evidence_references):
+            raise ValueError("Method validation evidence references must be unique")
+        characteristic_keys = set()
+        for key, description in self.characteristics.items():
+            normalized = str(key).strip()
+            if not normalized or not isinstance(description, str) or not description.strip():
+                raise ValueError("Every method characteristic requires a non-empty name and description")
+            characteristic_keys.add(normalized.casefold())
+        acceptance_keys = set()
+        for key, criterion in self.acceptance_criteria.items():
+            normalized = str(key).strip()
+            if not normalized or not isinstance(criterion, str) or not criterion.strip():
+                raise ValueError("Every method characteristic requires a non-empty acceptance criterion")
+            acceptance_keys.add(normalized.casefold())
+        if characteristic_keys != acceptance_keys:
+            raise ValueError("Acceptance criteria must cover exactly the declared method characteristics")
         return self
 class MethodValidationReview(BaseModel):
     conclusion:str=Field(min_length=20,max_length=4000)
