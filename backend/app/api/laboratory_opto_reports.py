@@ -2482,7 +2482,9 @@ def _complaint_quality_link_integrity(*, dispute_links: list[Any],
     links_by_event: dict[int, list[Any]] = {}
     links_by_complaint_ncr: dict[tuple[int, int], list[Any]] = {}
     for link in dispute_links:
-        links_by_event.setdefault(link.follow_up_event_id, []).append(link)
+        follow_up_event_id = getattr(link, "follow_up_event_id", None)
+        if follow_up_event_id is not None:
+            links_by_event.setdefault(follow_up_event_id, []).append(link)
         if link.nonconformity_id is not None:
             pair = (link.complaint_id, link.nonconformity_id)
             links_by_complaint_ncr.setdefault(pair, []).append(link)
