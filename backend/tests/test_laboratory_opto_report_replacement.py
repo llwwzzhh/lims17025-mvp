@@ -694,6 +694,51 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
         codes = {item["code"] for item in warnings}
         self.assertIn("complaint_event_status_chain_broken", codes)
 
+    def test_complaint_event_history_checks_current_closer_after_reopen(self):
+        from datetime import datetime, timezone
+        from types import SimpleNamespace
+
+        closed_at = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+        complaint = SimpleNamespace(
+            id=17, status="closed", closed_at=closed_at, closed_by=9,
+        )
+        events = [
+            SimpleNamespace(
+                id=1, complaint_id=17, action="received",
+                from_status="", to_status="received", actor_user_id=2,
+                occurred_at=datetime(2026, 12, 5, 8, 0, tzinfo=timezone.utc),
+            ),
+            SimpleNamespace(
+                id=2, complaint_id=17, action="closed",
+                from_status="response_review", to_status="closed", actor_user_id=7,
+                occurred_at=datetime(2026, 12, 5, 9, 0, tzinfo=timezone.utc),
+            ),
+            SimpleNamespace(
+                id=3, complaint_id=17, action="reopened",
+                from_status="closed", to_status="received", actor_user_id=8,
+                occurred_at=datetime(2026, 12, 5, 10, 0, tzinfo=timezone.utc),
+            ),
+            SimpleNamespace(
+                id=4, complaint_id=17, action="closed",
+                from_status="response_review", to_status="closed", actor_user_id=10,
+                occurred_at=datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc),
+            ),
+        ]
+
+        warnings = _complaint_event_history_integrity(
+            complaints=[complaint], events=events,
+        )
+        self.assertEqual(
+            [item for item in warnings if item["code"] == "complaint_closed_actor_mismatch"],
+            [{
+                "code": "complaint_closed_actor_mismatch",
+                "complaint_id": 17,
+                "event_id": 4,
+                "event_actor_user_id": 10,
+                "closed_by": 9,
+            }],
+        )
+
     def test_complaint_event_history_uses_recorded_timeline_not_event_ids(self):
         from datetime import datetime, timezone, timedelta
         from types import SimpleNamespace
