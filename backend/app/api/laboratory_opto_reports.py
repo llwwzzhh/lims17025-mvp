@@ -2308,6 +2308,19 @@ def _complaint_event_history_integrity(
             by_complaint.get(complaint.id, []),
             key=lambda item: (item.occurred_at, item.id),
         )
+        if complaint.status == "closed":
+            if complaint.closed_at is None or complaint.closed_by is None or not any(
+                item.action == "closed" for item in history
+            ):
+                warnings.append({
+                    "code": "complaint_closed_metadata_incomplete",
+                    "complaint_id": complaint.id,
+                })
+        elif complaint.closed_at is not None or complaint.closed_by is not None:
+            warnings.append({
+                "code": "complaint_open_with_stale_closure_metadata",
+                "complaint_id": complaint.id,
+            })
         if not history:
             warnings.append({
                 "code": "complaint_event_history_missing",
@@ -2338,18 +2351,6 @@ def _complaint_event_history_integrity(
                 "event_id": history[-1].id,
                 "event_status": history[-1].to_status,
                 "current_status": complaint.status,
-            })
-        has_close_event = any(item.action == "closed" for item in history)
-        if complaint.status == "closed":
-            if complaint.closed_at is None or complaint.closed_by is None or not has_close_event:
-                warnings.append({
-                    "code": "complaint_closed_metadata_incomplete",
-                    "complaint_id": complaint.id,
-                })
-        elif complaint.closed_at is not None or complaint.closed_by is not None:
-            warnings.append({
-                "code": "complaint_open_with_stale_closure_metadata",
-                "complaint_id": complaint.id,
             })
     return warnings
 
