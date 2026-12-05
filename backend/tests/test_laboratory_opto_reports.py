@@ -1286,3 +1286,65 @@ def test_revised_method_report_requires_exact_approved_validation_evidence():
         self.assertIsNone(_build_report_retest_snapshot(
             retest_record=retest, original_record=None, retest_link=None,
         ))
+
+
+def test_report_notice_integrity_validates_report_and_delivery_edges():
+    from app.api.laboratory_opto_reports import _report_notice_integrity
+
+    reports = [SimpleNamespace(id=1), SimpleNamespace(id=2)]
+    deliveries = [
+        SimpleNamespace(id=10, report_id=1),
+        SimpleNamespace(id=20, report_id=2),
+    ]
+    notices = [
+        SimpleNamespace(
+            id=100, notice_type="superseded", original_report_id=1,
+            original_delivery_id=10, replacement_report_id=2,
+            replacement_delivery_id=20,
+        ),
+        SimpleNamespace(
+            id=101, notice_type="recalled", original_report_id=2,
+            original_delivery_id=20, replacement_report_id=None,
+            replacement_delivery_id=None,
+        ),
+    ]
+    assert _report_notice_integrity(
+        notices=notices, reports=reports, deliveries=deliveries,
+    ) == []
+
+
+def test_report_notice_integrity_detects_missing_and_mismatched_references():
+    from app.api.laboratory_opto_reports import _report_notice_integrity
+
+    reports = [SimpleNamespace(id=1), SimpleNamespace(id=2)]
+    deliveries = [
+        SimpleNamespace(id=10, report_id=2),
+        SimpleNamespace(id=20, report_id=1),
+    ]
+    notices = [
+        SimpleNamespace(
+            id=100, notice_type="superseded", original_report_id=1,
+            original_delivery_id=10, replacement_report_id=99,
+            replacement_delivery_id=20,
+        ),
+        SimpleNamespace(
+            id=101, notice_type="recalled", original_report_id=1,
+            original_delivery_id=404, replacement_report_id=2,
+            replacement_delivery_id=20,
+        ),
+        SimpleNamespace(
+            id=102, notice_type="superseded", original_report_id=1,
+            original_delivery_id=10, replacement_report_id=2,
+            replacement_delivery_id=None,
+        ),
+    ]
+    warnings = _report_notice_integrity(
+        notices=notices, reports=reports, deliveries=deliveries,
+    )
+    codes = {(item["notice_id"], item["code"]) for item in warnings}
+    assert (100, "notice_original_delivery_report_mismatch") in codes
+    assert (100, "notice_replacement_report_outside_report_series") not in codes
+    assert (100, "notice_replacement_delivery_report_mismatch") in codes
+    assert (101, "notice_original_delivery_missing") in codes
+    assert (101, "recall_notice_has_replacement_reference") in codes
+    assert (102, "supersession_notice_replacement_pair_incomplete") in codes
