@@ -1281,6 +1281,88 @@ def _delivery_lineage_integrity(deliveries: list[Any]) -> list[dict[str, Any]]:
     return warnings
 
 
+def _notice_follow_up_history_integrity(
+    *, notices: list[Any], events: list[Any],
+) -> list[dict[str, Any]]:
+    """Check the append-only customer-response timeline for each report notice."""
+    by_notice: dict[int, list[Any]] = {}
+    for event in events:
+        by_notice.setdefault(event.notice_id, []).append(event)
+    warnings: list[dict[str, Any]] = []
+    for notice in notices:
+        history = sorted(
+            by_notice.get(notice.id, []),
+            key=lambda item: (item.recorded_at, item.id),
+        )
+        opened = [item for item in history if item.event_type == "opened"]
+        responses = [
+            item for item in history
+            if item.event_type in {"acknowledged", "disputed"}
+        ]
+        if history and not opened:
+            warnings.append({
+                "code": "follow_up_open_event_missing",
+                "notice_id": notice.id,
+            })
+        if len(opened) > 1:
+            warnings.append({
+                "code": "follow_up_open_event_duplicate",
+                "notice_id": notice.id,
+                "event_ids": [item.id for item in opened],
+            })
+        if len(responses) > 1:
+            warnings.append({
+                "code": "follow_up_multiple_customer_responses",
+                "notice_id": notice.id,
+                "event_ids": [item.id for item in responses],
+            })
+        if responses and not opened:
+            warnings.append({
+                "code": "follow_up_response_without_open",
+                "notice_id": notice.id,
+                "event_id": responses[0].id,
+            })
+        if opened and responses and (
+            (responses[0].recorded_at, responses[0].id)
+            <= (opened[0].recorded_at, opened[0].id)
+        ):
+            warnings.append({
+                "code": "follow_up_response_precedes_open",
+                "notice_id": notice.id,
+                "event_id": responses[0].id,
+                "opened_event_id": opened[0].id,
+            })
+        for event in history:
+            valid_open = (
+                event.event_type == "opened"
+                and event.response_due_at is not None
+                and event.evidence_reference is None
+            )
+            valid_response = (
+                event.event_type in {"acknowledged", "disputed"}
+                and event.response_due_at is None
+                and isinstance(event.evidence_reference, str)
+                and len(event.evidence_reference.strip()) >= 5
+            )
+            if not (valid_open or valid_response):
+                warnings.append({
+                    "code": "follow_up_event_payload_invalid",
+                    "notice_id": notice.id,
+                    "event_id": event.id,
+                })
+        if len(history) > 1 and responses:
+            response_key = (responses[0].recorded_at, responses[0].id)
+            for event in history:
+                if (event.recorded_at, event.id) > response_key:
+                    warnings.append({
+                        "code": "follow_up_event_after_customer_response",
+                        "notice_id": notice.id,
+                        "event_id": event.id,
+                        "response_event_id": responses[0].id,
+                    })
+    return warnings
+
+
 def _report_notice_integrity(*, notices: list[Any], reports: list[Any], deliveries: list[Any]) -> list[dict[str, Any]]:
     """Validate notice-to-report and notice-to-delivery edges across a report series."""
     report_by_id = {item.id: item for item in reports}
@@ -1442,6 +1524,7 @@ async def get_report_quality_traceability(
         + complaint_audit_warnings
         + _delivery_lineage_integrity(deliveries)
         + _report_notice_integrity(notices=notices, reports=series, deliveries=deliveries)
+        + _notice_follow_up_history_integrity(notices=notices, events=events)
         + _complaint_quality_link_integrity(
             dispute_links=links,
             complaint_nonconformity_pairs=complaint_nonconformity_pairs,
