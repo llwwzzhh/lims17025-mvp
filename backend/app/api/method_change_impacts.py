@@ -86,12 +86,20 @@ async def list_change_impacts(_:Annotated[User,Depends(require_permission("labor
  return list((await db.scalars(q)).all())
 @router.post("/{assessment_id}/review",response_model=MethodChangeImpactView)
 async def review_change_impact(assessment_id:int,payload:MethodChangeImpactReview,actor:Annotated[User,Depends(require_permission("laboratory.methods.review"))],db:Annotated[AsyncSession,Depends(get_db)]):
- item=await db.get(MethodChangeImpactAssessment,assessment_id,with_for_update=True)
+ candidate=await db.get(MethodChangeImpactAssessment,assessment_id)
+ if candidate is None:raise HTTPException(404,"Method change impact assessment not found")
+ # Lock the controlled method before the assessment row. Report approval and
+ # delivery use this same method -> assessment -> report-series lock order.
+ doc=await db.get(ControlledDocument,candidate.method_document_id,with_for_update=True)
+ if doc is None:raise HTTPException(409,"The controlled method for this impact assessment is missing")
+ item=await db.scalar(select(MethodChangeImpactAssessment).where(
+  MethodChangeImpactAssessment.id==assessment_id
+ ).with_for_update())
  if item is None:raise HTTPException(404,"Method change impact assessment not found")
+ if item.method_document_id!=doc.id:raise HTTPException(409,"The method linked to this assessment changed; reload and reassess")
  if item.status!="pending":raise HTTPException(409,"Only pending method change assessments can be reviewed")
  if actor.id==item.created_by:raise HTTPException(403,"Assessment author cannot independently approve the change impact")
- doc=await db.get(ControlledDocument,item.method_document_id,with_for_update=True)
- if doc is None or doc.status!="active" or doc.current_version!=item.to_version:raise HTTPException(409,"The proposed new method version is no longer the current active version; reassess the change")
+ if doc.status!="active" or doc.current_version!=item.to_version:raise HTTPException(409,"The proposed new method version is no longer the current active version; reassess the change")
  new_version=await db.scalar(select(DocumentVersion).where(DocumentVersion.document_id==doc.id,DocumentVersion.version==item.to_version).with_for_update())
  if new_version is None or new_version.status!="approved":raise HTTPException(409,"New method version is no longer approved")
  templates=list((await db.scalars(_locked_method_change_templates_query(doc.id,item.from_version))).all())
