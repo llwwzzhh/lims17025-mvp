@@ -232,5 +232,15 @@ def _block_reliability_event_delete(mapper, connection, target):
     raise ValueError("Laboratory reliability events are append-only and cannot be deleted")
 
 
+def _block_reliability_artifact_mutation(mapper, connection, target):
+    raise ValueError("Issued reliability report PDF artifacts are immutable and cannot be modified")
+
+
+def _block_reliability_artifact_delete(mapper, connection, target):
+    raise ValueError("Issued reliability report PDF artifacts are immutable and cannot be deleted")
+
+
 event.listen(LaboratoryReliabilityEvent, "before_update", _block_reliability_event_mutation)
 event.listen(LaboratoryReliabilityEvent, "before_delete", _block_reliability_event_delete)
+event.listen(LaboratoryReliabilityReportArtifact, "before_update", _block_reliability_artifact_mutation)
+event.listen(LaboratoryReliabilityReportArtifact, "before_delete", _block_reliability_artifact_delete)
