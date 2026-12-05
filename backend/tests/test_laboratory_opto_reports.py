@@ -1476,6 +1476,7 @@ def test_report_notice_integrity_checks_recipient_identity_and_delivery_timing()
 
 def test_restricted_report_blocks_download_of_historical_delivery_pdf():
     import asyncio
+    import pytest
     from types import SimpleNamespace
     from unittest.mock import AsyncMock, patch
     from fastapi import HTTPException
