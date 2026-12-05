@@ -484,6 +484,36 @@ class LaboratoryOptocouplerImportBatch(Base):
     committed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+def _guard_opto_import_batch_update(mapper, connection, target):
+    """Freeze original import evidence; permit only the one-way preview-to-commit transition."""
+    state = inspect(target)
+    changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
+    if not changed:
+        return
+    status_history = state.attrs.status.history
+    if not status_history.has_changes():
+        raise ValueError("Optocoupler import batch evidence is immutable; updates require previewed -> committed")
+    old_status = status_history.deleted[0] if status_history.deleted else None
+    if (old_status, target.status) != ("previewed", "committed"):
+        raise ValueError(
+            f"Optocoupler import batch has an invalid status transition: {old_status!r} -> {target.status!r}"
+        )
+    permitted = {"status", "committed_by", "committed_at"}
+    forbidden = changed - permitted
+    if forbidden:
+        raise ValueError(
+            "Optocoupler import batch source evidence is immutable; cannot change: "
+            + ", ".join(sorted(forbidden))
+        )
+    if (not isinstance(target.committed_by, int) or isinstance(target.committed_by, bool)
+            or target.committed_by <= 0 or target.committed_at is None):
+        raise ValueError("Committing an optocoupler import batch requires an actor and timestamp")
+
+
+def _block_opto_import_batch_delete(mapper, connection, target):
+    raise ValueError("Optocoupler import batch source evidence cannot be deleted")
+
+
 def _block_opto_history_mutation(mapper, connection, target):
     raise ValueError(f"{type(target).__name__} is append-only and cannot be updated")
 
@@ -705,6 +735,9 @@ for _test_evidence_model in (ICOptocouplerTestRecord, LaboratoryOptocouplerTestR
 
 event.listen(ICOptocouplerReport, "before_delete", _block_opto_history_delete)
 
+
+event.listen(LaboratoryOptocouplerImportBatch, "before_update", _guard_opto_import_batch_update)
+event.listen(LaboratoryOptocouplerImportBatch, "before_delete", _block_opto_import_batch_delete)
 
 event.listen(LaboratoryOptocouplerReportArtifact, "before_update", _block_opto_history_mutation)
 event.listen(LaboratoryOptocouplerReportArtifact, "before_delete", _block_opto_history_delete)
