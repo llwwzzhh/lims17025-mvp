@@ -5,7 +5,7 @@ from sqlalchemy.dialects import postgresql
 
 from app.api.laboratory_opto_reports import (
     ReportDeliveryCreate, ReportSupersessionNoticeCreate, ReportNoticeFollowUpEventCreate,
-    check_notice_contact, check_notice_recipient, check_report_business_identity, check_replacement_delivery, check_supersession_notice, check_supersession_report_series, check_supersession_report_series, check_revision, check_notice_follow_up_transition, _notice_follow_up_state, _customer_dispute_quality_resolution_status, check_dispute_quality_link, _require_latest_approved_report, _locked_report_series_query, _report_lineage_integrity,
+    check_notice_contact, check_notice_recipient, check_report_business_identity, check_replacement_delivery, check_supersession_notice, check_supersession_report_series, check_revision, check_notice_follow_up_transition, _notice_follow_up_state, _customer_dispute_quality_resolution_status, check_dispute_quality_link, _require_latest_approved_report, _locked_report_series_query, _report_lineage_integrity,
 )
 
 
@@ -380,6 +380,18 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
         self.assertEqual(result["integrity_status"], "consistent")
         self.assertEqual([row["report_id"] for row in result["reports"]], [10, 11, 12])
         self.assertEqual(result["warnings"], [])
+
+
+    def test_reopened_complaint_keeps_customer_dispute_unresolved(self):
+        from types import SimpleNamespace
+        from app.api.laboratory_opto_reports import _customer_dispute_quality_resolution_status
+        link = SimpleNamespace(id=1)
+        reopened = SimpleNamespace(status="received")
+        result = _customer_dispute_quality_resolution_status(
+            event_type="disputed", link=link, complaint=reopened,
+            nonconformity=None, capa=None,
+        )
+        self.assertEqual(result, "quality_workflow_open")
 
 
 if __name__ == "__main__":
