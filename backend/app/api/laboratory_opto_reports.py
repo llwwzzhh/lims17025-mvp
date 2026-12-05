@@ -28,7 +28,7 @@ from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
 from app.models.core import Contract, Customer, Equipment, Sample, SampleDisposition, ControlledDocument, DocumentVersion, EquipmentCalibrationReportRestriction, TestTask, TestTemplate
-from app.models.identity import User
+from app.models.identity import AuditLog, User
 from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportArtifact, LaboratoryOptocouplerLegacyDeliveryArtifact, LaboratoryOptocouplerLegacySnapshotVerification, LaboratoryOptocouplerDataCorrection, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerReportNoticeFollowUpEvent, LaboratoryOptocouplerReportDisputeQualityLink, LaboratoryOptocouplerImportBatch, LaboratoryOptocouplerRetest
 from app.models.laboratory_complaints import LaboratoryComplaint, LaboratoryComplaintEvent, LaboratoryComplaintNonconformity
 from app.models.quality import CAPAAction, Nonconformity
@@ -1341,6 +1341,13 @@ async def get_report_quality_traceability(
             LaboratoryComplaintEvent.complaint_id.in_(complaint_ids)
         ).order_by(LaboratoryComplaintEvent.occurred_at, LaboratoryComplaintEvent.id)
     )).all()) if complaint_ids else []
+    complaint_audit_logs = list((await db.scalars(
+        select(AuditLog).where(
+            AuditLog.entity_type == "laboratory_complaint",
+            AuditLog.entity_id.in_([str(item) for item in complaint_ids]),
+            AuditLog.action.like("laboratory.complaint.%"),
+        ).order_by(AuditLog.created_at, AuditLog.id)
+    )).all()) if complaint_ids else []
     nc_ids = sorted({link.nonconformity_id for link in links if link.nonconformity_id is not None})
     ncs = list((await db.scalars(
         select(Nonconformity).where(Nonconformity.id.in_(nc_ids))
@@ -1357,9 +1364,13 @@ async def get_report_quality_traceability(
     complaint_history_warnings = _complaint_event_history_integrity(
         complaints=complaints, events=complaint_events,
     )
+    complaint_audit_warnings = _complaint_event_audit_integrity(
+        complaints=complaints, events=complaint_events, audit_logs=complaint_audit_logs,
+    )
     consistency_warnings = (
         list(lineage["warnings"])
         + complaint_history_warnings
+        + complaint_audit_warnings
         + _delivery_lineage_integrity(deliveries)
         + _complaint_quality_link_integrity(
             dispute_links=links,
@@ -1477,6 +1488,15 @@ async def get_report_quality_traceability(
             ),
             "history_warnings": [
                 warning for warning in complaint_history_warnings
+                if warning["complaint_id"] == complaint.id
+            ],
+            "audit_integrity_status": (
+                "attention_required"
+                if any(warning["complaint_id"] == complaint.id for warning in complaint_audit_warnings)
+                else "consistent"
+            ),
+            "audit_warnings": [
+                warning for warning in complaint_audit_warnings
                 if warning["complaint_id"] == complaint.id
             ],
             "nonconformity_links": [{
@@ -2354,6 +2374,68 @@ def _complaint_event_history_integrity(
             })
     return warnings
 
+
+
+def _complaint_event_audit_integrity(
+    *, complaints: list[Any], events: list[Any], audit_logs: list[Any],
+) -> list[dict[str, Any]]:
+    """Cross-check immutable complaint workflow events against central audit records."""
+    complaint_ids = {item.id for item in complaints}
+    events_by_complaint: dict[int, list[Any]] = {}
+    audits_by_complaint: dict[int, list[Any]] = {}
+    for event in events:
+        events_by_complaint.setdefault(event.complaint_id, []).append(event)
+    for audit in audit_logs:
+        try:
+            complaint_id = int(audit.entity_id)
+        except (TypeError, ValueError):
+            continue
+        if audit.entity_type == "laboratory_complaint" and complaint_id in complaint_ids:
+            audits_by_complaint.setdefault(complaint_id, []).append(audit)
+
+    warnings: list[dict[str, Any]] = []
+    for complaint_id in complaint_ids:
+        unused_audits = list(audits_by_complaint.get(complaint_id, []))
+        for event in events_by_complaint.get(complaint_id, []):
+            expected_action = f"laboratory.complaint.{event.action}"
+            candidates = [
+                audit for audit in unused_audits
+                if audit.action == expected_action
+            ]
+            if not candidates:
+                warnings.append({
+                    "code": "complaint_event_audit_record_missing",
+                    "complaint_id": complaint_id,
+                    "event_id": event.id,
+                    "expected_action": expected_action,
+                })
+                continue
+            audit = candidates[0]
+            unused_audits.remove(audit)
+            details = audit.details if isinstance(audit.details, dict) else {}
+            mismatches = []
+            if audit.actor_user_id != event.actor_user_id:
+                mismatches.append("actor_user_id")
+            if details.get("from_status") != event.from_status:
+                mismatches.append("from_status")
+            if details.get("to_status") != event.to_status:
+                mismatches.append("to_status")
+            if mismatches:
+                warnings.append({
+                    "code": "complaint_event_audit_record_mismatch",
+                    "complaint_id": complaint_id,
+                    "event_id": event.id,
+                    "audit_log_id": audit.id,
+                    "mismatched_fields": mismatches,
+                })
+        for audit in unused_audits:
+            warnings.append({
+                "code": "complaint_event_audit_without_event",
+                "complaint_id": complaint_id,
+                "audit_log_id": audit.id,
+                "action": audit.action,
+            })
+    return warnings
 
 def _complaint_quality_link_integrity(*, dispute_links: list[Any],
                                        complaint_nonconformity_pairs: set[tuple[int, int]]) -> list[dict[str, Any]]:
