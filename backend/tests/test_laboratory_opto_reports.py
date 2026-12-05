@@ -1210,12 +1210,19 @@ def test_report_code_and_version_are_protected_by_database_unique_constraint():
         from types import SimpleNamespace
         from app.api.laboratory_opto_reports import _validate_report_current_method_impacts
 
+        class FakeResult:
+            def __init__(self, rows):
+                self.rows = rows
+
+            def all(self):
+                return self.rows
+
         class FakeDB:
             def __init__(self, method, assessment):
-                self.results = [method, assessment]
+                self.results = [[method], [] if assessment is None else [assessment]]
 
-            async def scalar(self, query):
-                return self.results.pop(0)
+            async def scalars(self, query):
+                return FakeResult(self.results.pop(0))
 
         content = {"observations": [{
             "method_document_id": 7, "method_version": "A",
