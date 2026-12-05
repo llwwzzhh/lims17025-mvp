@@ -5,7 +5,7 @@ from sqlalchemy.dialects import postgresql
 
 from app.api.laboratory_opto_reports import (
     ReportDeliveryCreate, ReportSupersessionNoticeCreate, ReportNoticeFollowUpEventCreate,
-    check_notice_contact, check_notice_recipient, check_report_business_identity, check_replacement_delivery, check_supersession_notice, check_supersession_report_series, check_supersession_report_series, check_revision, check_notice_follow_up_transition, _notice_follow_up_state, _require_latest_approved_report, _locked_report_series_query,
+    check_notice_contact, check_notice_recipient, check_report_business_identity, check_replacement_delivery, check_supersession_notice, check_supersession_report_series, check_supersession_report_series, check_revision, check_notice_follow_up_transition, _notice_follow_up_state, check_dispute_quality_link, _require_latest_approved_report, _locked_report_series_query,
 )
 
 
@@ -280,6 +280,39 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
                 replacement_report_id=11, original_delivery_id=20,
                 channel="fax", evidence_reference="NOTICE-001",
             )
+
+
+    def test_customer_dispute_quality_link_requires_matching_complaint_and_sample(self):
+        args = dict(
+            event_type="disputed", complaint_report_id=10, notice_report_id=10,
+            complaint_customer_id=7, report_customer_id=7,
+            complaint_sample_id=22, report_sample_id=22,
+            nonconformity_sample_id=22, nonconformity_id=31,
+            capa_nonconformity_id=31, capa_action_id=41,
+        )
+        check_dispute_quality_link(**args)
+        invalid_cases = [
+            {"event_type": "acknowledged"},
+            {"complaint_report_id": 11},
+            {"complaint_customer_id": 8},
+            {"complaint_sample_id": 23},
+            {"nonconformity_sample_id": 24},
+            {"capa_nonconformity_id": 32},
+            {"nonconformity_id": None, "capa_action_id": 41},
+        ]
+        for changes in invalid_cases:
+            with self.subTest(changes=changes):
+                with self.assertRaises(HTTPException):
+                    check_dispute_quality_link(**{**args, **changes})
+
+    def test_customer_dispute_quality_link_allows_complaint_without_optional_ncr(self):
+        check_dispute_quality_link(
+            event_type="disputed", complaint_report_id=10, notice_report_id=10,
+            complaint_customer_id=7, report_customer_id=7,
+            complaint_sample_id=None, report_sample_id=22,
+            nonconformity_sample_id=None, nonconformity_id=None,
+            capa_nonconformity_id=None, capa_action_id=None,
+        )
 
 
 if __name__ == "__main__":
