@@ -1575,6 +1575,7 @@ def _validate_reliability_notice_linkage(
     original: LaboratoryReliabilityReport,
     replacement: LaboratoryReliabilityReport,
     original_delivery: LaboratoryReliabilityReportDelivery,
+    replacement_delivery: LaboratoryReliabilityReportDelivery | None = None,
 ) -> None:
     """Fail closed if notice, predecessor, replacement or customer delivery drift apart."""
     _validate_reliability_notice_state(notice)
@@ -1588,6 +1589,15 @@ def _validate_reliability_notice_linkage(
     ):
         raise HTTPException(409, "客户替代通知与原报告、原交付或替代报告关联不一致")
     _validate_reliability_revision_link(replacement, original)
+    if notice.replacement_delivery_id is not None:
+        if (
+            replacement_delivery is None
+            or replacement_delivery.id != notice.replacement_delivery_id
+            or replacement_delivery.report_id != replacement.id
+        ):
+            raise HTTPException(409, "客户替代通知关联的新版交付记录与替代报告不一致")
+    elif replacement_delivery is not None:
+        raise HTTPException(409, "尚未登记的新版交付记录不能作为客户通知关联凭证")
     try:
         _validate_reliability_replacement_delivery(
             original_channel=original_delivery.channel,
@@ -2466,7 +2476,16 @@ async def record_reliability_report_notice_acknowledgement(
     ).with_for_update())
     if original is None or replacement is None or original_delivery is None:
         raise HTTPException(409, "客户替代通知关联记录不完整，不能登记客户确认")
-    _validate_reliability_notice_linkage(notice, original, replacement, original_delivery)
+    replacement_delivery = None
+    if notice.replacement_delivery_id is not None:
+        replacement_delivery = await db.scalar(select(LaboratoryReliabilityReportDelivery).where(
+            LaboratoryReliabilityReportDelivery.id == notice.replacement_delivery_id
+        ).with_for_update())
+        if replacement_delivery is None:
+            raise HTTPException(409, "客户替代通知关联的新版交付记录不存在")
+    _validate_reliability_notice_linkage(
+        notice, original, replacement, original_delivery, replacement_delivery
+    )
     notice.status = "acknowledged"
     notice.acknowledged_at = datetime.now(timezone.utc)
     notice.acknowledgement_reference = payload.acknowledgement_reference
