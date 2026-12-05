@@ -365,6 +365,13 @@ def _parse_raw_readings(value: Any) -> list[float]:
     return result
 
 
+def _detect_import_row_warnings(measured_value: float, raw_readings: list[float]) -> list[str]:
+    """Flag objective source-data inconsistencies without changing a result verdict."""
+    if raw_readings and (measured_value < min(raw_readings) or measured_value > max(raw_readings)):
+        return ["汇总测量值超出同一记录的原始读数范围，请核对仪器导出规则和数据映射"]
+    return []
+
+
 def _map_export_rows(headers: list[str], rows: list[list[Any]], mapping: dict[str, str]) -> list[dict[str, Any]]:
     header_indexes = {_normalize_header(header): index for index, header in enumerate(headers)}
     indexes: dict[str, int] = {}
@@ -411,6 +418,7 @@ def _map_export_rows(headers: list[str], rows: list[list[Any]], mapping: dict[st
                 "parameter_code": payload.parameter_code,
                 "measured_value": payload.measured_value,
                 "raw_readings": payload.raw_readings,
+                "warnings": _detect_import_row_warnings(payload.measured_value, payload.raw_readings),
                 "measured_at": source_timestamp,
                 "measurement_time_basis": "source_export" if source_timestamp else "import_time_fallback",
                 "source_verdict": source_verdict,
@@ -427,6 +435,7 @@ def _map_export_rows(headers: list[str], rows: list[list[Any]], mapping: dict[st
                 "parameter_code": str(raw.get("parameter_code") or "").strip().upper(),
                 "measured_value": None,
                 "raw_readings": [],
+                "warnings": [],
                 "measured_at": None,
                 "measurement_time_basis": "import_time_fallback",
                 "source_verdict": None,
