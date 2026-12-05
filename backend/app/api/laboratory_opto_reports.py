@@ -745,31 +745,66 @@ def _validate_report_method_change(*, record_method_version: str, current_method
         )
 
 async def _validate_report_current_method_impacts(db: AsyncSession, content: dict[str, Any]) -> None:
-    """Recheck every method lineage before approval or customer delivery."""
+    """Recheck method lineage while acquiring all mutable locks in deterministic order."""
     observations = (content or {}).get("observations")
     if not isinstance(observations, list) or not observations:
         raise HTTPException(409, "The report has no valid method provenance observations")
+
+    method_versions: set[tuple[int, str]] = set()
+    document_ids: set[int] = set()
     for observation in observations:
         if not isinstance(observation, dict):
             raise HTTPException(409, "The report contains malformed method provenance")
         document_id = observation.get("method_document_id")
         record_version = observation.get("method_version")
-        if isinstance(document_id, bool) or not isinstance(document_id, int) or not isinstance(record_version, str):
+        if (isinstance(document_id, bool) or not isinstance(document_id, int)
+                or not isinstance(record_version, str)):
             raise HTTPException(409, "The report is missing controlled method revision provenance")
-        # Lock the controlled document through the caller's transaction so a concurrent
-        # method revision cannot slip between this check and approval/delivery commit.
-        method = await db.scalar(select(ControlledDocument).where(
-            ControlledDocument.id == document_id,
-        ).with_for_update())
+        document_ids.add(document_id)
+        method_versions.add((document_id, record_version))
+
+    # Reports can contain observations in arbitrary order. Lock each distinct
+    # controlled method by primary key first, then each applicable impact assessment
+    # by (method_document_id, assessment_id), avoiding order-dependent deadlocks
+    # when concurrent reports reference the same methods in opposite sequences.
+    methods = list((await db.scalars(
+        select(ControlledDocument)
+        .where(ControlledDocument.id.in_(sorted(document_ids)))
+        .order_by(ControlledDocument.id)
+        .with_for_update()
+    )).all())
+    methods_by_id = {method.id: method for method in methods}
+    for document_id in sorted(document_ids):
+        method = methods_by_id.get(document_id)
         if method is None or method.status != "active":
             raise HTTPException(409, "A report method is no longer active")
-        change_assessment = None
-        if method.current_version != record_version:
-            change_assessment = await db.scalar(select(MethodChangeImpactAssessment).where(
-                MethodChangeImpactAssessment.method_document_id == document_id,
-                MethodChangeImpactAssessment.from_version == record_version,
-                MethodChangeImpactAssessment.to_version == method.current_version,
-            ).with_for_update())
+
+    assessment_pairs = sorted(
+        (document_id, version)
+        for document_id, version in method_versions
+        if methods_by_id[document_id].current_version != version
+    )
+    assessments_by_pair = {}
+    if assessment_pairs:
+        pair_filters = [
+            (MethodChangeImpactAssessment.method_document_id == document_id)
+            & (MethodChangeImpactAssessment.from_version == version)
+            & (MethodChangeImpactAssessment.to_version == methods_by_id[document_id].current_version)
+            for document_id, version in assessment_pairs
+        ]
+        assessments = list((await db.scalars(
+            select(MethodChangeImpactAssessment)
+            .where(or_(*pair_filters))
+            .order_by(MethodChangeImpactAssessment.method_document_id, MethodChangeImpactAssessment.id)
+            .with_for_update()
+        )).all())
+        assessments_by_pair = {
+            (item.method_document_id, item.from_version): item for item in assessments
+        }
+
+    for document_id, record_version in sorted(method_versions):
+        method = methods_by_id[document_id]
+        change_assessment = assessments_by_pair.get((document_id, record_version))
         _validate_report_method_change(
             record_method_version=record_version,
             current_method_version=method.current_version,
