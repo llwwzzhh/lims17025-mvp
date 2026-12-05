@@ -1167,6 +1167,44 @@ def test_report_code_and_version_are_protected_by_database_unique_constraint():
                 self.assertEqual(error.exception.status_code, 409)
 
 
+    def test_report_method_locks_are_deduplicated_and_sorted_independent_of_observation_order(self):
+        import asyncio
+        from types import SimpleNamespace
+        from app.api.laboratory_opto_reports import _validate_report_current_method_impacts
+
+        class FakeResult:
+            def __init__(self, rows):
+                self.rows = rows
+            def all(self):
+                return self.rows
+
+        class FakeDB:
+            def __init__(self):
+                self.queries = []
+            async def scalars(self, query):
+                self.queries.append(query)
+                if len(self.queries) == 1:
+                    return FakeResult([
+                        SimpleNamespace(id=3, current_version="A", status="active"),
+                        SimpleNamespace(id=9, current_version="B", status="active"),
+                    ])
+                return FakeResult([])
+
+        observations = [
+            {"method_document_id": 9, "method_version": "B"},
+            {"method_document_id": 3, "method_version": "A"},
+            {"method_document_id": 9, "method_version": "B"},
+        ]
+        db = FakeDB()
+        asyncio.run(_validate_report_current_method_impacts(db, {"observations": observations}))
+        self.assertEqual(len(db.queries), 1)
+        method_query = db.queries[0]
+        self.assertEqual(
+            [column.name for column in method_query._order_by_clauses],
+            ["id"],
+        )
+        self.assertTrue(method_query._for_update_arg)
+
     def test_report_method_impact_is_rechecked_before_approval_and_delivery(self):
         import asyncio
         from types import SimpleNamespace
