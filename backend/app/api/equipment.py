@@ -631,6 +631,30 @@ def _should_apply_calibration_to_equipment_state(
     return latest_calibrated_at is None or _as_utc(calibrated_at) >= _as_utc(latest_calibrated_at)
 
 
+def _latest_equipment_calibration_query(equipment_id: int):
+    return select(EquipmentCalibration).where(
+        EquipmentCalibration.equipment_id == equipment_id
+    ).order_by(
+        EquipmentCalibration.calibrated_at.desc(), EquipmentCalibration.id.desc()
+    ).limit(1).with_for_update()
+
+
+def _latest_equipment_check_query(equipment_id: int):
+    return select(EquipmentCheck).where(
+        EquipmentCheck.equipment_id == equipment_id
+    ).order_by(
+        EquipmentCheck.checked_at.desc(), EquipmentCheck.id.desc()
+    ).limit(1).with_for_update()
+
+
+def _latest_equipment_maintenance_query(equipment_id: int):
+    return select(EquipmentMaintenance).where(
+        EquipmentMaintenance.equipment_id == equipment_id
+    ).order_by(
+        EquipmentMaintenance.performed_at.desc(), EquipmentMaintenance.id.desc()
+    ).limit(1).with_for_update()
+
+
 def _validate_equipment_return_to_service(
     *,
     status: str,
@@ -719,24 +743,9 @@ async def return_equipment_to_service(
     equipment = await db.get(Equipment, equipment_id, with_for_update=True)
     if equipment is None:
         raise HTTPException(404, "Equipment not found")
-    calibration = await db.scalar(
-        select(EquipmentCalibration)
-        .where(EquipmentCalibration.equipment_id == equipment_id)
-        .order_by(EquipmentCalibration.calibrated_at.desc(), EquipmentCalibration.id.desc())
-        .limit(1)
-    )
-    check = await db.scalar(
-        select(EquipmentCheck)
-        .where(EquipmentCheck.equipment_id == equipment_id)
-        .order_by(EquipmentCheck.checked_at.desc(), EquipmentCheck.id.desc())
-        .limit(1)
-    )
-    maintenance = await db.scalar(
-        select(EquipmentMaintenance)
-        .where(EquipmentMaintenance.equipment_id == equipment_id)
-        .order_by(EquipmentMaintenance.performed_at.desc(), EquipmentMaintenance.id.desc())
-        .limit(1)
-    )
+    calibration = await db.scalar(_latest_equipment_calibration_query(equipment_id))
+    check = await db.scalar(_latest_equipment_check_query(equipment_id))
+    maintenance = await db.scalar(_latest_equipment_maintenance_query(equipment_id))
     now = datetime.now(timezone.utc)
     _validate_equipment_return_to_service(
         status=equipment.status,
