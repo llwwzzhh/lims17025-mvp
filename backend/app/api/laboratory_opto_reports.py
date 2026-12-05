@@ -3565,8 +3565,8 @@ async def record_report_notice_follow_up_event(
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     notice = await db.get(LaboratoryOptocouplerReportNotice, notice_id, with_for_update=True)
-    if notice is None or notice.notice_type != "superseded":
-        raise HTTPException(404, "Supersession customer notice not found")
+    if notice is None or notice.notice_type not in {"superseded", "recalled"}:
+        raise HTTPException(404, "Customer report notice not found")
     events = list((await db.scalars(
         select(LaboratoryOptocouplerReportNoticeFollowUpEvent).where(
             LaboratoryOptocouplerReportNoticeFollowUpEvent.notice_id == notice.id
@@ -3623,7 +3623,12 @@ async def link_report_dispute_to_quality_workflow(
     complaint = await db.get(LaboratoryComplaint, payload.complaint_id, with_for_update=True)
     if complaint is None:
         raise HTTPException(404, "Customer complaint not found")
-    report = await _report_or_404(db, notice.replacement_report_id)
+    target_report_id = (
+        notice.replacement_report_id
+        if notice.notice_type == "superseded"
+        else notice.original_report_id
+    )
+    report = await _report_or_404(db, target_report_id)
     complaint_report = (
         await db.get(LaboratoryOptocouplerReport, complaint.laboratory_report_id)
         if complaint.laboratory_report_id is not None else None
