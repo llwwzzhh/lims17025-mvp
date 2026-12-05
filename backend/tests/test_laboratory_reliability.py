@@ -3,6 +3,14 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 
 from fastapi import HTTPException
+from sqlalchemy import event
+
+from app.models.laboratory_reliability import (
+    LaboratoryReliabilityEvent,
+    LaboratoryReliabilityReportArtifact,
+    _block_reliability_artifact_delete,
+    _block_reliability_artifact_mutation,
+)
 
 from app.api.quality import _validate_optocoupler_nc_transition, _validate_reliability_correction_nc_closure
 from app.api.laboratory_reliability import (
@@ -49,6 +57,27 @@ from app.api.laboratory_reliability import (
     _validate_reliability_import_preview_integrity,
     _normalize_and_validate_reliability_import_rows,
 )
+
+
+class ReliabilityEvidenceImmutabilityTests(unittest.TestCase):
+    def test_issued_pdf_artifacts_reject_orm_updates_and_deletes(self):
+        artifact = SimpleNamespace(id=7)
+        with self.assertRaisesRegex(ValueError, "immutable"):
+            _block_reliability_artifact_mutation(None, None, artifact)
+        with self.assertRaisesRegex(ValueError, "immutable"):
+            _block_reliability_artifact_delete(None, None, artifact)
+
+    def test_issued_pdf_artifact_immutability_hooks_are_registered(self):
+        self.assertTrue(event.contains(
+            LaboratoryReliabilityReportArtifact,
+            "before_update",
+            _block_reliability_artifact_mutation,
+        ))
+        self.assertTrue(event.contains(
+            LaboratoryReliabilityReportArtifact,
+            "before_delete",
+            _block_reliability_artifact_delete,
+        ))
 
 
 class ReliabilityCorrectionLockOrderTests(unittest.IsolatedAsyncioTestCase):
