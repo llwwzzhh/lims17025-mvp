@@ -70,5 +70,6 @@ def downgrade() -> None:
     op.execute("DROP TRIGGER IF EXISTS trg_lab_reliability_reports_immutable ON laboratory_reliability_reports")
     op.execute("DROP FUNCTION IF EXISTS guard_laboratory_reliability_report_snapshot()")
     op.execute("DROP TRIGGER IF EXISTS trg_lab_reliability_artifacts_immutable ON laboratory_reliability_report_artifacts")
+    op.execute("DROP TRIGGER IF EXISTS trg_lab_reliability_deliveries_immutable ON laboratory_reliability_report_deliveries")
     op.execute("DROP TRIGGER IF EXISTS trg_lab_reliability_events_immutable ON laboratory_reliability_events")
     op.execute("DROP FUNCTION IF EXISTS reject_laboratory_reliability_history_mutation()")
