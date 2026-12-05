@@ -1129,14 +1129,10 @@ def test_report_code_and_version_are_protected_by_database_unique_constraint():
 
         class FakeDB:
             def __init__(self, method, assessment):
-                self.method = method
-                self.assessment = assessment
-
-            async def get(self, model, key):
-                return self.method if key == self.method.id else None
+                self.results = [method, assessment]
 
             async def scalar(self, query):
-                return self.assessment
+                return self.results.pop(0)
 
         content = {"observations": [{
             "method_document_id": 7, "method_version": "A",
