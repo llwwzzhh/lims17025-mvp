@@ -104,7 +104,7 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
                     original_report_id=10, replacement_predecessor_id=10,
                     original_report_code="OPTO-001", replacement_report_code="OPTO-001",
                     original_delivery_report_id=10, replacement_delivery_exists=True,
-                    notice_exists=False)
+                    recall_notice_exists=True, notice_exists=False)
         check_supersession_notice(**args)
         for changes, status in [
             ({"replacement_status":"draft"}, 409),
@@ -112,6 +112,7 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
             ({"replacement_report_code":"OPTO-OTHER"}, 422),
             ({"original_delivery_report_id":11}, 422),
             ({"replacement_delivery_exists":False}, 409),
+            ({"recall_notice_exists":False}, 409),
             ({"notice_exists":True}, 409),
         ]:
             with self.subTest(changes=changes):
