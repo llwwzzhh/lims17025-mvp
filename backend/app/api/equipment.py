@@ -113,8 +113,9 @@ async def list_equipment_due(
             "status": item.status,
             "calibration_due_at": item.calibration_due_at,
             "maintenance_due_at": item.maintenance_due_at,
-            "calibration_overdue": calibration_due is not None and calibration_due < now,
-            "maintenance_overdue": maintenance_due is not None and maintenance_due < now,
+            # Match the task-start interlock: a deadline at the current instant is already due.
+            "calibration_overdue": calibration_due is not None and calibration_due <= now,
+            "maintenance_overdue": maintenance_due is not None and maintenance_due <= now,
         })
     return result
 
