@@ -3,7 +3,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy.dialects import postgresql
 
-from app.models.optocoupler import LaboratoryOptocouplerReportDisputeQualityLink
+from app.models.optocoupler import LaboratoryOptocouplerReportDisputeQualityLink, LaboratoryOptocouplerReportNotice
 from app.api.laboratory_opto_reports import (
     ReportDeliveryCreate, ReportRecallNoticeCreate, ReportSupersessionNoticeCreate, ReportNoticeFollowUpEventCreate,
     check_notice_contact, check_notice_recipient, check_report_business_identity, check_replacement_delivery, check_supersession_notice, check_supersession_report_series, check_revision, check_notice_follow_up_transition, _notice_follow_up_state, _customer_dispute_quality_resolution_status, _dispute_traceability_resolution_status, check_dispute_quality_link, _require_latest_approved_report, _locked_report_series_query, _report_lineage_integrity, _delivery_lineage_integrity, _complaint_quality_link_integrity, _complaint_event_history_integrity, _complaint_event_audit_integrity, _notice_follow_up_history_integrity, _report_notice_integrity, _aggregate_dispute_resolution_status,
@@ -26,6 +26,23 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
             "capa_action_id IS NULL OR nonconformity_id IS NOT NULL",
             str(capa_guard.sqltext),
         )
+
+    def test_report_notice_database_constraints_enforce_one_notice_per_delivery_and_valid_pair(self):
+        constraints = {
+            constraint.name: constraint
+            for constraint in LaboratoryOptocouplerReportNotice.__table__.constraints
+        }
+        unique = constraints["uq_lab_opto_notice_delivery_type"]
+        self.assertEqual(
+            [column.name for column in unique.columns],
+            ["original_delivery_id", "notice_type"],
+        )
+        pair_guard = constraints["ck_lab_opto_notice_replacement_pair"]
+        expression = str(pair_guard.sqltext)
+        self.assertIn("notice_type = 'recalled'", expression)
+        self.assertIn("notice_type = 'superseded'", expression)
+        self.assertIn("replacement_report_id IS NOT NULL", expression)
+        self.assertIn("replacement_delivery_id IS NOT NULL", expression)
 
     def test_dispute_resolution_aggregate_never_hides_an_unresolved_dispute(self):
         self.assertEqual(
