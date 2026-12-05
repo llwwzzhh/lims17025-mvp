@@ -31,6 +31,7 @@ from app.models.core import Contract, Customer, Equipment, Sample, SampleDisposi
 from app.models.identity import User
 from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportArtifact, LaboratoryOptocouplerLegacyDeliveryArtifact, LaboratoryOptocouplerLegacySnapshotVerification, LaboratoryOptocouplerDataCorrection, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerImportBatch, LaboratoryOptocouplerRetest
 from app.models.laboratory_complaints import LaboratoryComplaint
+from app.models.method_change_impact import MethodChangeImpactAssessment
 from app.models.semiconductor import ICProduct
 from app.models.laboratory_scope import LaboratoryTechnicalScope
 from app.api.laboratory_scope import _technical_scope_covers_observation
@@ -704,6 +705,18 @@ def _validate_report_sample_receipt(sample) -> None:
         raise HTTPException(409, "A sample with an unaccepted or pending receipt disposition cannot enter report preparation")
 
 
+
+def _validate_report_method_change(*, record_method_version: str, current_method_version: str,
+                                   assessment_status: str | None, disposition: str | None) -> None:
+    """A report may rely on an older method revision only after approved no-impact disposition."""
+    if record_method_version == current_method_version:
+        return
+    if assessment_status != "approved" or disposition != "no_impact":
+        raise HTTPException(
+            409,
+            "Report preparation or approval is blocked because a referenced method revision was superseded without an approved no-impact assessment",
+        )
+
 def _validate_report_record_provenance(*, record, sample_id: int, product_id: int, method, method_version_record, equipment, import_batch) -> None:
     """Reject report observations whose source links are absent or inconsistent."""
     if record.sample_id != sample_id or record.product_id != product_id:
@@ -964,6 +977,21 @@ async def create_report(
         _validate_report_retest_import_provenance(
             retest_link=retest_link, import_batch=import_batch,
         )
+        if method is None:
+            raise HTTPException(409, f"Test record #{row.id} has no controlled method")
+        change_assessment = None
+        if method.current_version != row.method_version:
+            change_assessment = await db.scalar(select(MethodChangeImpactAssessment).where(
+                MethodChangeImpactAssessment.method_document_id == method.id,
+                MethodChangeImpactAssessment.from_version == row.method_version,
+                MethodChangeImpactAssessment.to_version == method.current_version,
+            ).with_for_update())
+        _validate_report_method_change(
+            record_method_version=row.method_version,
+            current_method_version=method.current_version,
+            assessment_status=change_assessment.status if change_assessment is not None else None,
+            disposition=change_assessment.proposed_disposition if change_assessment is not None else None,
+        )
         _validate_report_record_provenance(
             record=row, sample_id=sample.id, product_id=product.id,
             method=method, method_version_record=method_version_record,
@@ -1120,6 +1148,29 @@ async def approve_report(
     _verify_report_snapshot(item)
     if _has_pending_scope_reassessment(item.content or {}):
         raise HTTPException(409, "A corrected observation requires a fresh internal technical-scope assessment before report approval")
+    for observation in (item.content or {}).get("observations", []):
+        if not isinstance(observation, dict):
+            raise HTTPException(409, "The report contains malformed method provenance")
+        document_id = observation.get("method_document_id")
+        record_version = observation.get("method_version")
+        if isinstance(document_id, bool) or not isinstance(document_id, int) or not isinstance(record_version, str):
+            raise HTTPException(409, "The report is missing controlled method revision provenance")
+        method = await db.get(ControlledDocument, document_id)
+        if method is None or method.status != "active":
+            raise HTTPException(409, "A report method is no longer active")
+        change_assessment = None
+        if method.current_version != record_version:
+            change_assessment = await db.scalar(select(MethodChangeImpactAssessment).where(
+                MethodChangeImpactAssessment.method_document_id == document_id,
+                MethodChangeImpactAssessment.from_version == record_version,
+                MethodChangeImpactAssessment.to_version == method.current_version,
+            ))
+        _validate_report_method_change(
+            record_method_version=record_version,
+            current_method_version=method.current_version,
+            assessment_status=change_assessment.status if change_assessment is not None else None,
+            disposition=change_assessment.proposed_disposition if change_assessment is not None else None,
+        )
     item.status = "approved"
     item.approved_by = actor.id
     item.approved_at = datetime.now(timezone.utc)
