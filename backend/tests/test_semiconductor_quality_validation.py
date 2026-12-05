@@ -29,6 +29,8 @@ from app.api.semiconductor_quality import (
     _locked_quality_report_query,
     _locked_reliability_study_query,
     _validate_reliability_observation_checkpoint,
+    _validate_reliability_unit_capacity,
+    _validate_reliability_checkpoint_due,
     ReliabilityReportCreate,
     ReliabilityReportRevisionCreate,
     _validate_reliability_report_revision,
@@ -198,6 +200,42 @@ class SemiconductorQualityValidationTests(unittest.TestCase):
         for invalid in (0, -1, float("inf"), float("nan")):
             with self.subTest(duration=invalid), self.assertRaises(ValidationError):
                 ReliabilityStudyCreate(**{**base, "planned_duration_hours": invalid})
+
+    def test_reliability_observation_cannot_exceed_approved_sample_quantity(self):
+        _validate_reliability_unit_capacity(
+            existing_unit_identifiers={"U1", "U2"},
+            new_unit_identifier="U2",
+            sample_quantity=2,
+        )
+        with self.assertRaises(HTTPException) as raised:
+            _validate_reliability_unit_capacity(
+                existing_unit_identifiers={"U1", "U2"},
+                new_unit_identifier="U3",
+                sample_quantity=2,
+            )
+        self.assertEqual(raised.exception.status_code, 409)
+
+    def test_reliability_observation_checkpoint_must_already_be_due(self):
+        from datetime import datetime, timezone, timedelta
+        started = datetime(2026, 12, 1, 0, tzinfo=timezone.utc)
+        _validate_reliability_checkpoint_due(
+            started_at=started,
+            observation_time_hours=24,
+            now=started + timedelta(hours=24),
+        )
+        with self.assertRaises(HTTPException) as raised:
+            _validate_reliability_checkpoint_due(
+                started_at=started,
+                observation_time_hours=24,
+                now=started + timedelta(hours=23, minutes=59),
+            )
+        self.assertEqual(raised.exception.status_code, 409)
+        with self.assertRaises(HTTPException):
+            _validate_reliability_checkpoint_due(
+                started_at=None,
+                observation_time_hours=0,
+                now=started,
+            )
 
     def test_reliability_observation_must_match_an_approved_checkpoint(self):
         _validate_reliability_observation_checkpoint(
