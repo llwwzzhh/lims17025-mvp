@@ -3227,6 +3227,15 @@ async def list_report_notice_follow_up(
             select(LaboratoryComplaint).where(LaboratoryComplaint.id.in_(complaint_ids))
         )).all())
         complaints_by_id = {complaint.id: complaint for complaint in linked_complaints}
+    complaint_nonconformity_links = list((await db.scalars(
+        select(LaboratoryComplaintNonconformity).where(
+            LaboratoryComplaintNonconformity.complaint_id.in_(complaint_ids)
+        )
+    )).all()) if complaint_ids else []
+    complaint_nonconformity_pairs = {
+        (item.complaint_id, item.nonconformity_id)
+        for item in complaint_nonconformity_links
+    }
     nc_ids = list({link.nonconformity_id for link in quality_links if link.nonconformity_id is not None})
     nonconformities_by_id = {}
     if nc_ids:
@@ -3254,9 +3263,10 @@ async def list_report_notice_follow_up(
             dispute_complaint = complaints_by_id.get(dispute_link.complaint_id) if dispute_link else None
             dispute_nc = nonconformities_by_id.get(dispute_link.nonconformity_id) if dispute_link and dispute_link.nonconformity_id else None
             dispute_capa = capas_by_id.get(dispute_link.capa_action_id) if dispute_link and dispute_link.capa_action_id else None
-            dispute_resolution_statuses.append(_customer_dispute_quality_resolution_status(
+            dispute_resolution_statuses.append(_dispute_traceability_resolution_status(
                 event_type=dispute_event.event_type, link=dispute_link,
                 complaint=dispute_complaint, nonconformity=dispute_nc, capa=dispute_capa,
+                complaint_nonconformity_pairs=complaint_nonconformity_pairs,
             ))
         rows.append({
             "notice_id": notice.id,
