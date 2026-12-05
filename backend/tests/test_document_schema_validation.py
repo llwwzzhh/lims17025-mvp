@@ -17,15 +17,15 @@ def test_document_metadata_is_trimmed_and_required():
     assert payload.title == "Method"
     assert payload.document_type == "procedure"
     assert payload.current_version == "A"
-    for field in ("document_code", "title", "document_type", "current_version"):
+    base = {
+        "document_code": "SOP-01",
+        "title": "Method",
+        "document_type": "procedure",
+        "current_version": "A",
+    }
+    for field in base:
         with pytest.raises(ValidationError):
-            DocumentCreate(
-                document_code="SOP-01",
-                title="Method",
-                document_type="procedure",
-                current_version="A",
-                **{field: "   "},
-            )
+            DocumentCreate(**{**base, field: "   "})
 
 
 def test_document_version_requires_trimmed_identity_and_change_summary():
@@ -36,6 +36,7 @@ def test_document_version_requires_trimmed_identity_and_change_summary():
     assert payload.change_summary == "Revision details"
     assert payload.file_reference == "file.pdf"
     assert DocumentVersionCreate(version="C", change_summary="Change", file_reference="  ").file_reference is None
-    for field in ("version", "change_summary"):
+    base = {"version": "B", "change_summary": "Change"}
+    for field in base:
         with pytest.raises(ValidationError):
-            DocumentVersionCreate(version="B", change_summary="Change", **{field: "   "})
+            DocumentVersionCreate(**{**base, field: "   "})
