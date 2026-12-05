@@ -77,6 +77,12 @@ async def _lock_calibration_retest_sample(db: AsyncSession, original_record_id: 
     return original_candidate, sample
 
 
+def _is_equipment_deadline_overdue(due_at: datetime | None, now: datetime) -> bool:
+    """Treat an exact deadline as due, consistent with the task execution interlock."""
+    normalized_due = _as_utc(due_at) if due_at is not None else None
+    return normalized_due is not None and normalized_due <= _as_utc(now)
+
+
 def _equipment_due_query(cutoff: datetime):
     """Find equipment with calibration or preventive maintenance due by the cutoff."""
     return (
@@ -114,8 +120,8 @@ async def list_equipment_due(
             "calibration_due_at": item.calibration_due_at,
             "maintenance_due_at": item.maintenance_due_at,
             # Match the task-start interlock: a deadline at the current instant is already due.
-            "calibration_overdue": calibration_due is not None and calibration_due <= now,
-            "maintenance_overdue": maintenance_due is not None and maintenance_due <= now,
+            "calibration_overdue": _is_equipment_deadline_overdue(item.calibration_due_at, now),
+            "maintenance_overdue": _is_equipment_deadline_overdue(item.maintenance_due_at, now),
         })
     return result
 
