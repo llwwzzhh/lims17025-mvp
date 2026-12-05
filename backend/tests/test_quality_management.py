@@ -3,7 +3,7 @@ import unittest
 import pytest
 from datetime import datetime, timedelta, timezone
 from pydantic import ValidationError
-from app.schemas_quality_management import AuditCreate, ManagementReviewCreate
+from app.schemas_quality_management import AuditCreate, AuditComplete, ManagementReviewCreate
 
 
 class QualityManagementSchemaTests(unittest.TestCase):
@@ -22,6 +22,36 @@ class QualityManagementSchemaTests(unittest.TestCase):
             AuditCreate(**{**base, "auditor_ids": [10]})
         with self.assertRaises(ValidationError):
             AuditCreate(**{**base, "planned_end": start - timedelta(hours=1)})
+
+    def test_audit_rejects_duplicate_roster_and_incomplete_checklist(self):
+        start = datetime.now(timezone.utc)
+        base = {
+            "audit_code": "IA-TEST-02", "title": "独立实验室体系审核",
+            "scope": "光电耦合器样品接收、检测、数据处理和报告活动",
+            "criteria": "ISO/IEC 17025:2017及受控程序文件",
+            "audit_type": "system", "planned_start": start,
+            "planned_end": start + timedelta(days=1), "lead_auditor_id": 10,
+            "auditor_ids": [11, 12],
+            "checklist": [{"clause": "7.5", "topic": "技术记录"}],
+        }
+        AuditCreate(**base)
+        with self.assertRaises(ValidationError):
+            AuditCreate(**{**base, "auditor_ids": [11, 11]})
+        with self.assertRaises(ValidationError):
+            AuditCreate(**{**base, "checklist": [{"clause": "7.5", "topic": ""}]})
+
+    def test_audit_findings_require_unique_codes_and_objective_evidence(self):
+        valid = {
+            "finding_code": "IA-01", "classification": "minor_nc",
+            "requirement": "ISO/IEC 17025 clause 7.5",
+            "objective_evidence": "抽查记录缺少原始仪器文件索引",
+            "description": "技术记录未能完整追溯原始数据",
+        }
+        AuditComplete(findings=[valid], conclusion="已完成审核，所有发现项均已记录并安排跟踪处理。")
+        with self.assertRaises(ValidationError):
+            AuditComplete(findings=[{**valid, "objective_evidence": " "}], conclusion="已完成审核，所有发现项均已记录并安排跟踪处理。")
+        with self.assertRaises(ValidationError):
+            AuditComplete(findings=[valid, valid], conclusion="已完成审核，所有发现项均已记录并安排跟踪处理。")
 
     def test_management_review_requires_inputs_outputs_and_action_items(self):
         now = datetime.now(timezone.utc)
