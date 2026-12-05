@@ -1250,6 +1250,40 @@ def _report_lineage_integrity(reports: list[Any]) -> dict[str, Any]:
     }
 
 
+def _delivery_lineage_integrity(deliveries: list[Any]) -> list[dict[str, Any]]:
+    """Find broken or cyclic links in immutable replacement-delivery history."""
+    by_id = {item.id: item for item in deliveries}
+    warnings: list[dict[str, Any]] = []
+    for item in deliveries:
+        predecessor_id = item.replaces_delivery_id
+        if predecessor_id is None:
+            continue
+        if predecessor_id not in by_id:
+            warnings.append({"code": "missing_replaced_delivery",
+                             "delivery_id": item.id, "related_delivery_id": predecessor_id})
+            continue
+        predecessor = by_id[predecessor_id]
+        if predecessor.report_id == item.report_id:
+            warnings.append({"code": "replacement_delivery_same_report",
+                             "delivery_id": item.id, "related_delivery_id": predecessor_id})
+        if predecessor.delivered_at and item.delivered_at and predecessor.delivered_at > item.delivered_at:
+            warnings.append({"code": "replacement_delivery_precedes_original",
+                             "delivery_id": item.id, "related_delivery_id": predecessor_id})
+    for item in deliveries:
+        seen: set[int] = set()
+        current = item
+        while current.replaces_delivery_id is not None:
+            if current.id in seen:
+                warnings.append({"code": "delivery_replacement_cycle", "delivery_id": item.id})
+                break
+            seen.add(current.id)
+            parent = by_id.get(current.replaces_delivery_id)
+            if parent is None:
+                break
+            current = parent
+    return warnings
+
+
 @router.get("/{report_id}/quality-traceability")
 async def get_report_quality_traceability(
     report_id: int,
@@ -1314,7 +1348,7 @@ async def get_report_quality_traceability(
     complaint_history: dict[int, list[Any]] = {}
     for complaint_event in complaint_events:
         complaint_history.setdefault(complaint_event.complaint_id, []).append(complaint_event)
-    consistency_warnings = list(lineage["warnings"])
+    consistency_warnings = list(lineage["warnings"]) + _delivery_lineage_integrity(deliveries)
     for link in links:
         if link.complaint_id not in complaint_by_id:
             consistency_warnings.append({"code": "missing_linked_complaint",
