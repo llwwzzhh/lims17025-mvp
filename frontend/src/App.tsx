@@ -357,7 +357,7 @@ function App() {
         {section === 'reports' && <DataTable columns={['报告编号', '任务 ID', '版本', '状态', '创建时间']} rows={reports.map(x => [x.report_code, String(x.task_id), `v${x.version}`, label(x.status), new Date(x.created_at).toLocaleDateString()])} empty="暂无报告" />}
         {section === 'impartiality' && <ImpartialityWorkspace token={token} canManage={can('laboratory.impartiality.manage')} canReview={can('laboratory.impartiality.review')} />}
         {section === 'confidentiality' && <ConfidentialityWorkspace token={token} canManage={can('laboratory.confidentiality.manage')} canReview={can('laboratory.confidentiality.review')} />}
-        {section === 'sampleOptoTests' && <LaboratoryOptocouplerTestWorkspace token={token} canExecute={can('laboratory.opto_tests.execute')} userId={user.id} canReadReport={can('reports.read')} canCreateReport={can('reports.create')} canReviewReport={can('reports.review')} canApproveReport={can('reports.approve')} canDeliverReport={can('reports.deliver')} canReadComplaints={can('laboratory.complaints.read')} canReviewCorrection={can('laboratory.complaints.review')} canReadImportTemplates={can('laboratory.opto_import_templates.read')} canManageImportTemplates={can('laboratory.opto_import_templates.manage')} />}
+        {section === 'sampleOptoTests' && <LaboratoryOptocouplerTestWorkspace token={token} canExecute={can('laboratory.opto_tests.execute')} userId={user.id} canReadReport={can('reports.read')} canCreateReport={can('reports.create')} canReviewReport={can('reports.review')} canApproveReport={can('reports.approve')} canDeliverReport={can('reports.deliver')} canReadComplaints={can('laboratory.complaints.read')} canManageComplaints={can('laboratory.complaints.manage')} canReviewCorrection={can('laboratory.complaints.review')} canReadImportTemplates={can('laboratory.opto_import_templates.read')} canManageImportTemplates={can('laboratory.opto_import_templates.manage')} />}
         {section === 'reliability' && <LaboratoryReliabilityWorkspace token={token} canManage={can('laboratory.reliability.manage')} canManageNonconformities={can('nonconformities.manage')} canExecute={can('laboratory.reliability.execute')} canCreateReport={can('reports.create')} canReviewReport={can('reports.review')} canApproveReport={can('reports.approve')} canReadReports={can('reports.read')} canDeliverReport={can('reports.deliver')} />}
         {section === 'scope' && <LaboratoryTechnicalScopeWorkspace token={token} canManage={can('laboratory.scope.manage')} canApprove={can('laboratory.scope.approve')} />}
         {section === 'externalProviders' && <ExternalProvidersWorkspace token={token} canManage={can('laboratory.providers.manage')} canApprove={can('laboratory.providers.approve')} canEvaluate={can('laboratory.providers.evaluate')} />}
@@ -2044,7 +2044,7 @@ type LabOptoImportBatch = {id:number;original_filename:string;file_format:string
 type LabOptoImportTemplate = {id:number;template_code:string;name:string;source_system:string;file_format:string;version:number;column_mapping:Record<string,string>;status:string};
 type LabOptoRetestHistory = {record_id:number;is_original_failed_record:boolean;retests:Array<{id:number;original_test_record_id:number;retest_test_record_id:number;reason:string;initiated_by:number;created_at:string;original_verdict:string|null;retest_verdict:string|null;retest_measured_value:number|null;retest_unit:string|null;retest_import_batch_id:number|null;retest_source_file_row:number|null}>};
 
-function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadReport,canCreateReport,canReviewReport,canApproveReport,canDeliverReport,canReadComplaints,canReviewCorrection,canReadImportTemplates,canManageImportTemplates}:{token:string;canExecute:boolean;userId:number;canReadReport:boolean;canCreateReport:boolean;canReviewReport:boolean;canApproveReport:boolean;canDeliverReport:boolean;canReadComplaints:boolean;canReviewCorrection:boolean;canReadImportTemplates:boolean;canManageImportTemplates:boolean}){
+function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadReport,canCreateReport,canReviewReport,canApproveReport,canDeliverReport,canReadComplaints,canManageComplaints,canReviewCorrection,canReadImportTemplates,canManageImportTemplates}:{token:string;canExecute:boolean;userId:number;canReadReport:boolean;canCreateReport:boolean;canReviewReport:boolean;canApproveReport:boolean;canDeliverReport:boolean;canReadComplaints:boolean;canManageComplaints:boolean;canReviewCorrection:boolean;canReadImportTemplates:boolean;canManageImportTemplates:boolean}){
   const [samples,setSamples]=useState<LabSampleOption[]>([]);
   const [products,setProducts]=useState<LabProductOption[]>([]);
   const [equipment,setEquipment]=useState<LabEquipmentOption[]>([]);
@@ -2382,6 +2382,19 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
                 catch(e){setError(e instanceof Error?e.message:'升级客户通知跟进失败');}
                 finally{setBusy(false);}
               }}>逾期升级</button>}
+              {notice&&latest?.event_type==='disputed'&&canManageComplaints&&<button className="secondary" disabled={busy} onClick={async()=>{
+                const complaintId=window.prompt('关联客户投诉/申诉编号 ID');if(!complaintId)return;
+                const nonconformityId=window.prompt('关联不符合项 ID（可留空）','');
+                const capaActionId=window.prompt('关联 CAPA 措施 ID（可留空）','');
+                const reason=window.prompt('说明客户异议与投诉/NCR/CAPA的关联依据（至少10个字符）');if(!reason||reason.trim().length<10)return;
+                const parseOptionalId=(value:string|null)=>value?.trim()?Number(value):null;
+                const ncId=parseOptionalId(nonconformityId), actionId=parseOptionalId(capaActionId);
+                if((ncId!==null&&!Number.isInteger(ncId))||(actionId!==null&&!Number.isInteger(actionId))){setError('不符合项和 CAPA 编号必须为整数');return;}
+                setBusy(true);setError('');
+                try{await api('/api/laboratory/optocoupler-tests/reports/notices/'+notice.id+'/follow-up-events/'+latest.id+'/quality-links',token,{method:'POST',body:JSON.stringify({complaint_id:Number(complaintId),nonconformity_id:ncId,capa_action_id:actionId,linkage_reason:reason.trim()})});await loadReports(sampleId);}
+                catch(e){setError(e instanceof Error?e.message:'关联客户异议质量流程失败');}
+                finally{setBusy(false);}
+              }}>关联投诉 / NCR / CAPA</button>}
               {notice&&canDeliverReport&&latest&&['opened','escalated'].includes(latest.event_type)&&<><button className="secondary" disabled={busy} onClick={async()=>{
                 const evidence=window.prompt('客户确认凭证（邮件编号、门户回执等）');if(!evidence?.trim())return;
                 const notes=window.prompt('客户确认内容（至少10个字符）');if(!notes||notes.trim().length<10)return;
