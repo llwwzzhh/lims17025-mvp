@@ -7,9 +7,12 @@ from sqlalchemy import event
 
 from app.models.laboratory_reliability import (
     LaboratoryReliabilityEvent,
+    LaboratoryReliabilityReport,
     LaboratoryReliabilityReportArtifact,
     _block_reliability_artifact_delete,
     _block_reliability_artifact_mutation,
+    _block_reliability_report_delete,
+    _guard_reliability_report_snapshot_update,
 )
 
 from app.api.quality import _validate_optocoupler_nc_transition, _validate_reliability_correction_nc_closure
@@ -60,6 +63,53 @@ from app.api.laboratory_reliability import (
 
 
 class ReliabilityEvidenceImmutabilityTests(unittest.TestCase):
+    def test_report_snapshot_changes_are_rejected_but_lifecycle_updates_are_allowed(self):
+        report = LaboratoryReliabilityReport(
+            report_code="REL-TEST-001",
+            version=1,
+            study_id=9,
+            status="draft",
+            content={"observations": []},
+            snapshot_sha256="a" * 64,
+            created_by=4,
+        )
+        report.status = "approved"
+        _guard_reliability_report_snapshot_update(None, None, report)
+
+        report.content = {"observations": [{"id": 1}]}
+        with self.assertRaisesRegex(ValueError, "snapshot are immutable"):
+            _guard_reliability_report_snapshot_update(None, None, report)
+
+    def test_report_identity_and_snapshot_fields_cannot_be_changed(self):
+        report = LaboratoryReliabilityReport(
+            report_code="REL-TEST-001",
+            version=1,
+            study_id=9,
+            status="draft",
+            content={"observations": []},
+            snapshot_sha256="a" * 64,
+            created_by=4,
+        )
+        report.snapshot_sha256 = "b" * 64
+        with self.assertRaisesRegex(ValueError, "snapshot are immutable"):
+            _guard_reliability_report_snapshot_update(None, None, report)
+
+    def test_report_history_cannot_be_deleted(self):
+        with self.assertRaisesRegex(ValueError, "cannot be deleted|cannot be deleted"):
+            _block_reliability_report_delete(None, None, SimpleNamespace(id=11))
+
+    def test_report_snapshot_immutability_hooks_are_registered(self):
+        self.assertTrue(event.contains(
+            LaboratoryReliabilityReport,
+            "before_update",
+            _guard_reliability_report_snapshot_update,
+        ))
+        self.assertTrue(event.contains(
+            LaboratoryReliabilityReport,
+            "before_delete",
+            _block_reliability_report_delete,
+        ))
+
     def test_issued_pdf_artifacts_reject_orm_updates_and_deletes(self):
         artifact = SimpleNamespace(id=7)
         with self.assertRaisesRegex(ValueError, "immutable"):
