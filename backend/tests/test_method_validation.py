@@ -62,3 +62,57 @@ def test_method_validation_rejects_whitespace_only_required_text():
     for field in ("validation_code", "method_version", "intended_use", "product_family", "test_stage", "protocol_reference"):
         with pytest.raises(ValidationError):
             MethodValidationCreate(**{**payload, field: "   "})
+
+
+def test_method_validation_protocol_evidence_cannot_be_changed_or_deleted():
+    from app.models.method_validation import (
+        MethodValidation,
+        _block_method_validation_delete,
+        _guard_method_validation_update,
+    )
+
+    item = MethodValidation(
+        id=1, validation_code="MV-IMM-001", method_document_id=2,
+        method_version="1.0", activity_type="verification",
+        intended_use="Verify the optocoupler electrical test method.",
+        product_family="Optocoupler", test_stage="electrical",
+        characteristics={"repeatability": "study"},
+        acceptance_criteria={"repeatability": "within limit"},
+        protocol_reference="PRO-001", evidence_references=["raw.csv"],
+        status="draft", created_by=10,
+    )
+    from sqlalchemy.orm.attributes import set_committed_value
+    for column in item.__table__.columns:
+        set_committed_value(item, column.key, getattr(item, column.key))
+    item.evidence_references = ["changed.csv"]
+    with pytest.raises(ValueError, match="protocol and evidence are immutable"):
+        _guard_method_validation_update(None, None, item)
+    with pytest.raises(ValueError, match="cannot be deleted"):
+        _block_method_validation_delete(None, None, item)
+
+
+def test_method_validation_review_is_one_time_and_independent():
+    from datetime import datetime, timezone
+    from sqlalchemy.orm.attributes import set_committed_value
+    from app.models.method_validation import MethodValidation, _guard_method_validation_update
+
+    item = MethodValidation(
+        id=2, validation_code="MV-IMM-002", method_document_id=2,
+        method_version="1.0", activity_type="verification",
+        intended_use="Verify the optocoupler reliability test method.",
+        product_family="Optocoupler", test_stage="reliability",
+        characteristics={"repeatability": "study"},
+        acceptance_criteria={"repeatability": "within limit"},
+        protocol_reference="PRO-002", evidence_references=["raw.csv"],
+        status="draft", created_by=10,
+    )
+    for column in item.__table__.columns:
+        set_committed_value(item, column.key, getattr(item, column.key))
+    item.status = "approved"
+    item.conclusion = "Evidence reviewed and method meets the documented intended use."
+    item.reviewed_by = 11
+    item.reviewed_at = datetime(2026, 12, 5, tzinfo=timezone.utc)
+    _guard_method_validation_update(None, None, item)
+    item.status = "rejected"
+    with pytest.raises(ValueError, match="one-time draft review"):
+        _guard_method_validation_update(None, None, item)
