@@ -413,6 +413,19 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
         self.assertEqual(result, "quality_workflow_open")
 
 
+    def test_delivery_lineage_allows_reissue_of_same_report_without_false_warning(self):
+        from datetime import datetime, timezone, timedelta
+        from types import SimpleNamespace
+        now = datetime.now(timezone.utc)
+        rows = [
+            SimpleNamespace(id=31, report_id=5, replaces_delivery_id=None, delivered_at=now),
+            SimpleNamespace(id=32, report_id=5, replaces_delivery_id=31,
+                            delivered_at=now + timedelta(minutes=1)),
+        ]
+        warnings = _delivery_lineage_integrity(rows)
+        self.assertEqual(warnings, [])
+
+
     def test_delivery_lineage_reports_missing_predecessor_and_cycle(self):
         from datetime import datetime, timezone, timedelta
         from types import SimpleNamespace
