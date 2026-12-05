@@ -58,3 +58,24 @@ def test_overdue_risk_opportunity_query_excludes_closed_records_and_orders_by_du
     assert "laboratory_risk_opportunities.due_at is not null" in sql
     assert "laboratory_risk_opportunities.due_at <" in sql
     assert "order by laboratory_risk_opportunities.due_at asc" in sql
+
+
+def test_risk_opportunity_rejects_whitespace_only_required_fields_and_nonpositive_owner():
+    base = dict(
+        record_code="RISK-001", record_type="risk", process_area="final",
+        source="source", description="A sufficiently long risk description.",
+        potential_effect="A possible adverse impact.", likelihood=3, impact=2,
+        existing_controls="Existing controls", planned_action="Planned actions", owner_id=1,
+    )
+    with pytest.raises(ValidationError):
+        RiskOpportunityCreate(**{**base, "description": "          "})
+    with pytest.raises(ValidationError):
+        RiskOpportunityCreate(**{**base, "owner_id": 0})
+
+
+def test_risk_review_rejects_whitespace_only_effectiveness_evidence():
+    with pytest.raises(ValidationError):
+        RiskOpportunityReview(
+            status="effective", residual_likelihood=1, residual_impact=1,
+            effectiveness_evidence="          ",
+        )
