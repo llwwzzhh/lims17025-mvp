@@ -333,13 +333,13 @@ class LaboratoryOptocouplerReportNotice(Base):
 
 
 class LaboratoryOptocouplerReportNoticeFollowUpEvent(Base):
-    """Append-only customer acknowledgement/dispute and response-deadline evidence."""
+    """Append-only customer response, escalation and response-deadline evidence."""
     __tablename__ = "laboratory_optocoupler_report_notice_follow_up_events"
     __table_args__ = (
         Index("ix_lab_opto_notice_followup_notice", "notice_id", "id"),
         CheckConstraint(
             "(event_type = 'opened' AND response_due_at IS NOT NULL AND evidence_reference IS NULL) "
-            "OR (event_type IN ('acknowledged', 'disputed') AND response_due_at IS NULL "
+            "OR (event_type IN ('acknowledged', 'disputed', 'escalated') AND response_due_at IS NULL "
             "AND evidence_reference IS NOT NULL)",
             name="ck_lab_opto_notice_followup_event_payload",
         ),
