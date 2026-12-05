@@ -1484,7 +1484,6 @@ def check_supersession_notice(*, original_status: str, replacement_status: str,
         raise HTTPException(409, "A customer supersession notice is already recorded for this original delivery")
 
 
-@router.get("/method-change-impacts/{assessment_id}/customer-follow-up")
 def _method_change_report_follow_up(*, assessment_status: str, disposition: str | None,
                                       report_status: str, delivery_count: int,
                                       missing_notice_count: int) -> str:
@@ -1514,6 +1513,7 @@ def _method_change_report_follow_up(*, assessment_status: str, disposition: str 
     return "manual_quality_review_required"
 
 
+@router.get("/method-change-impacts/{assessment_id}/customer-follow-up")
 async def list_method_change_customer_follow_up(
     assessment_id: int,
     _: Annotated[User, Depends(require_permission("reports.read"))],
