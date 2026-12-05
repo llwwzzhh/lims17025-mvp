@@ -588,15 +588,27 @@ def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
     retest_rows = [row for row in content.get("observations", []) if row.get("retest_link")]
     if retest_rows:
         content_flow.extend([Spacer(1, 4*mm), Paragraph("首次失败与复测关联记录", heading_style)])
-        history_rows = [[Paragraph(escape(value), body_style) for value in ["复测记录 ID", "首次失败记录 ID", "复测原因", "首次结果", "复测结果", "复测时间"]]]
+        history_rows = [[Paragraph(escape(value), body_style) for value in [
+            "复测记录 ID", "首次失败记录 ID", "复测原因", "首次测量值",
+            "首次方法版本", "设备 ID", "首次结果", "复测结果", "复测时间",
+        ]]]
         for row in retest_rows:
             link = row["retest_link"]
+            original_value = link.get("original_measured_value")
+            original_unit = link.get("original_unit") or ""
             history_rows.append([Paragraph(escape(str(value or "—")), body_style) for value in [
                 row.get("record_id", ""), link.get("original_test_record_id", ""),
-                link.get("reason", ""), "FAIL", str(row.get("verdict", "")).upper(),
+                link.get("reason", ""),
+                f"{original_value} {original_unit}".strip() if original_value is not None else "—",
+                link.get("original_method_version", ""),
+                link.get("original_equipment_id", ""),
+                str(link.get("original_verdict", "fail")).upper(),
+                str(row.get("verdict", "")).upper(),
                 _retest_report_time_label(link),
             ]])
-        history_table = Table(history_rows, repeatRows=1, colWidths=[25*mm, 28*mm, 75*mm, 18*mm, 18*mm, 40*mm])
+        history_table = Table(history_rows, repeatRows=1, colWidths=[
+            22*mm, 24*mm, 60*mm, 20*mm, 18*mm, 16*mm, 16*mm, 16*mm, 30*mm,
+        ])
         history_table.setStyle(TableStyle([
             ("FONTNAME", (0,0), (-1,-1), "STSong-Light"),
             ("BACKGROUND", (0,0), (-1,0), colors.lightgrey),
