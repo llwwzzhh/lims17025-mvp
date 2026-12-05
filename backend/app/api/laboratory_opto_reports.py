@@ -2480,14 +2480,12 @@ def _complaint_quality_link_integrity(*, dispute_links: list[Any],
     """Report missing complaint/NCR history and duplicate dispute-quality associations."""
     warnings = []
     links_by_event: dict[int, list[Any]] = {}
-    links_by_complaint_ncr: dict[tuple[int, int], list[Any]] = {}
     for link in dispute_links:
         follow_up_event_id = getattr(link, "follow_up_event_id", None)
         if follow_up_event_id is not None:
             links_by_event.setdefault(follow_up_event_id, []).append(link)
         if link.nonconformity_id is not None:
             pair = (link.complaint_id, link.nonconformity_id)
-            links_by_complaint_ncr.setdefault(pair, []).append(link)
             if pair not in complaint_nonconformity_pairs:
                 warnings.append({
                     "code": "complaint_nonconformity_link_missing",
@@ -2500,14 +2498,6 @@ def _complaint_quality_link_integrity(*, dispute_links: list[Any],
             warnings.append({
                 "code": "duplicate_dispute_quality_links_for_event",
                 "follow_up_event_id": event_id,
-                "quality_link_ids": sorted(item.id for item in grouped),
-            })
-    for (complaint_id, nonconformity_id), grouped in sorted(links_by_complaint_ncr.items()):
-        if len(grouped) > 1:
-            warnings.append({
-                "code": "duplicate_complaint_nonconformity_dispute_links",
-                "complaint_id": complaint_id,
-                "nonconformity_id": nonconformity_id,
                 "quality_link_ids": sorted(item.id for item in grouped),
             })
     return warnings
