@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 from fastapi import HTTPException
 from sqlalchemy import event
+from sqlalchemy.orm.attributes import set_committed_value
 
 from app.models.laboratory_reliability import (
     LaboratoryReliabilityEvent,
@@ -63,6 +64,10 @@ from app.api.laboratory_reliability import (
 
 
 class ReliabilityEvidenceImmutabilityTests(unittest.TestCase):
+    def _mark_report_persisted(self, report):
+        for attribute in report.__mapper__.column_attrs:
+            set_committed_value(report, attribute.key, getattr(report, attribute.key))
+
     def test_report_snapshot_changes_are_rejected_but_lifecycle_updates_are_allowed(self):
         report = LaboratoryReliabilityReport(
             report_code="REL-TEST-001",
@@ -73,6 +78,7 @@ class ReliabilityEvidenceImmutabilityTests(unittest.TestCase):
             snapshot_sha256="a" * 64,
             created_by=4,
         )
+        self._mark_report_persisted(report)
         report.status = "approved"
         _guard_reliability_report_snapshot_update(None, None, report)
 
@@ -90,6 +96,7 @@ class ReliabilityEvidenceImmutabilityTests(unittest.TestCase):
             snapshot_sha256="c" * 64,
             created_by=5,
         )
+        self._mark_report_persisted(report)
         report.content["observations"][0]["measurements"]["voltage"] = 1.3
         with self.assertRaisesRegex(ValueError, "snapshot are immutable"):
             _guard_reliability_report_snapshot_update(None, None, report)
@@ -104,6 +111,7 @@ class ReliabilityEvidenceImmutabilityTests(unittest.TestCase):
             snapshot_sha256="a" * 64,
             created_by=4,
         )
+        self._mark_report_persisted(report)
         report.snapshot_sha256 = "b" * 64
         with self.assertRaisesRegex(ValueError, "snapshot are immutable"):
             _guard_reliability_report_snapshot_update(None, None, report)
