@@ -114,5 +114,5 @@ def test_method_validation_review_is_one_time_and_independent():
     item.reviewed_at = datetime(2026, 12, 5, tzinfo=timezone.utc)
     _guard_method_validation_update(None, None, item)
     item.status = "rejected"
-    with pytest.raises(ValueError, match="one-time draft review"):
+    with pytest.raises(ValueError, match="must start from draft"):
         _guard_method_validation_update(None, None, item)
