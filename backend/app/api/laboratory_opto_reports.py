@@ -1484,6 +1484,90 @@ def check_supersession_notice(*, original_status: str, replacement_status: str,
         raise HTTPException(409, "A customer supersession notice is already recorded for this original delivery")
 
 
+@router.get("/method-change-impacts/{assessment_id}/customer-follow-up")
+async def list_method_change_customer_follow_up(
+    assessment_id: int,
+    _: Annotated[User, Depends(require_permission("reports.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    """Show issued customer reports and delivery notices affected by a controlled method change."""
+    assessment = await db.get(MethodChangeImpactAssessment, assessment_id)
+    if assessment is None:
+        raise HTTPException(404, "Method change impact assessment not found")
+    reports = list((await db.scalars(
+        select(LaboratoryOptocouplerReport).order_by(LaboratoryOptocouplerReport.id)
+    )).all())
+    affected = []
+    for report in reports:
+        observations = (report.content or {}).get("observations", [])
+        matched = [
+            row for row in observations
+            if isinstance(row, dict)
+            and row.get("method_document_id") == assessment.method_document_id
+            and row.get("method_version") == assessment.from_version
+        ] if isinstance(observations, list) else []
+        if not matched:
+            continue
+        deliveries = list((await db.scalars(
+            select(LaboratoryOptocouplerReportDelivery).where(
+                LaboratoryOptocouplerReportDelivery.report_id == report.id
+            ).order_by(LaboratoryOptocouplerReportDelivery.delivered_at, LaboratoryOptocouplerReportDelivery.id)
+        )).all())
+        delivery_ids = [row.id for row in deliveries]
+        notices = []
+        if delivery_ids:
+            notices = list((await db.scalars(
+                select(LaboratoryOptocouplerReportNotice).where(
+                    LaboratoryOptocouplerReportNotice.original_delivery_id.in_(delivery_ids),
+                    LaboratoryOptocouplerReportNotice.notice_type.in_(["recalled", "superseded"]),
+                ).order_by(LaboratoryOptocouplerReportNotice.id)
+            )).all())
+        notice_by_delivery = {row.original_delivery_id: row for row in notices}
+        delivery_rows = [{
+            "delivery_id": delivery.id,
+            "channel": delivery.channel,
+            "recipient_name": delivery.recipient_name,
+            "recipient_email": delivery.recipient_email,
+            "delivered_at": delivery.delivered_at,
+            "notice_type": notice_by_delivery[delivery.id].notice_type if delivery.id in notice_by_delivery else None,
+            "notice_id": notice_by_delivery[delivery.id].id if delivery.id in notice_by_delivery else None,
+        } for delivery in deliveries]
+        disposition = assessment.proposed_disposition if assessment.status == "approved" else None
+        if disposition == "no_impact":
+            follow_up = "none_required_by_method_impact"
+        elif deliveries and any(row["notice_id"] is None for row in delivery_rows):
+            follow_up = "customer_recall_or_supersession_notice_review_required"
+        elif not deliveries:
+            follow_up = "hold_customer_delivery_pending_method_impact_resolution"
+        else:
+            follow_up = "customer_notice_evidence_recorded_review_required"
+        affected.append({
+            "report_id": report.id,
+            "report_code": report.report_code,
+            "version": report.version,
+            "report_status": report.status,
+            "affected_test_record_ids": sorted(
+                row.get("record_id") for row in matched
+                if isinstance(row.get("record_id"), int) and not isinstance(row.get("record_id"), bool)
+            ),
+            "delivery_count": len(deliveries),
+            "deliveries": delivery_rows,
+            "follow_up_status": follow_up,
+        })
+    return {
+        "assessment_id": assessment.id,
+        "change_code": assessment.change_code,
+        "method_document_id": assessment.method_document_id,
+        "from_version": assessment.from_version,
+        "to_version": assessment.to_version,
+        "assessment_status": assessment.status,
+        "disposition": assessment.proposed_disposition,
+        "affected_customer_report_count": len(affected),
+        "reports": affected,
+        "disclaimer": "This is a traceability worklist, not an automatic recall or customer notification. Complete required recall or supersession workflows and retain evidence.",
+    }
+
+
 @router.post("/{report_id}/deliveries", status_code=201)
 async def record_report_delivery(
     report_id: int,
