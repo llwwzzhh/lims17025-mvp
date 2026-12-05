@@ -2085,3 +2085,13 @@ def test_notice_follow_up_payload_accepts_escalation_reference():
     )
     assert item.event_type == "escalated"
     assert item.evidence_reference == "QUALITY-TICKET-903"
+
+
+def test_customer_notice_follow_up_history_route_is_registered():
+    from app.api.laboratory_opto_reports import router
+
+    route = next(
+        item for item in router.routes
+        if getattr(item, "path", None) == "/api/laboratory/optocoupler-tests/reports/notices/{notice_id}/follow-up-events"
+    )
+    assert "GET" in route.methods
