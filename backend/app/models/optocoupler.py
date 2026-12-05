@@ -153,6 +153,7 @@ class LaboratoryOptocouplerReport(Base):
     __tablename__ = "laboratory_optocoupler_reports"
     __table_args__ = (
         UniqueConstraint("report_code", "version", name="uq_laboratory_opto_report_code_version"),
+        UniqueConstraint("supersedes_report_id", name="uq_lab_opto_report_single_successor"),
         UniqueConstraint("id", "report_code", name="uq_lab_opto_report_id_code"),
         CheckConstraint(
             "supersedes_report_id IS NULL OR supersedes_report_id != id",
