@@ -2628,11 +2628,17 @@ def _complaint_event_audit_integrity(
     for complaint_id in sorted(complaint_ids):
         ordered_events = sorted(
             events_by_complaint.get(complaint_id, []),
-            key=lambda item: item.id,
+            key=lambda item: (
+                getattr(item, "occurred_at", None) or datetime.min.replace(tzinfo=timezone.utc),
+                getattr(item, "id", 0),
+            ),
         )
         unused_audits = sorted(
             audits_by_complaint.get(complaint_id, []),
-            key=lambda audit: audit.id,
+            key=lambda audit: (
+                getattr(audit, "created_at", None) or datetime.min.replace(tzinfo=timezone.utc),
+                getattr(audit, "id", 0),
+            ),
         )
         unmatched_events = []
 
