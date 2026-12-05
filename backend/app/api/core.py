@@ -840,7 +840,7 @@ async def create_sample_retention_plan(
     await _ensure_no_open_disposition_for_retention(db, sample.id, payload.aliquot_id)
     await _ensure_no_open_test_tasks(db, sample.id)
     now = datetime.now(timezone.utc)
-    if payload.retention_until <= now:
+    if not _retention_deadline_is_future(retention_until=payload.retention_until, now=now):
         raise HTTPException(422, "Retention deadline must be in the future")
     responsible = await db.get(User, payload.responsible_user_id)
     if responsible is None or not responsible.is_active:
@@ -918,7 +918,7 @@ async def approve_sample_retention_plan(
     await _ensure_no_open_test_tasks(db, sample.id)
     if item.created_by == actor.id:
         raise HTTPException(403, "The retention plan author cannot approve their own plan")
-    if item.retention_until <= datetime.now(timezone.utc):
+    if not _retention_deadline_is_future(retention_until=item.retention_until, now=datetime.now(timezone.utc)):
         raise HTTPException(409, "Expired retention deadlines cannot be approved")
     responsible = await db.get(User, item.responsible_user_id)
     if responsible is None or not responsible.is_active:
@@ -1007,6 +1007,15 @@ async def list_sample_retention_due(
         ).order_by(SampleRetentionPlan.retention_until)
     )).all())
 
+
+
+
+def _retention_deadline_is_future(*, retention_until: datetime, now: datetime) -> bool:
+    """Compare retention deadlines consistently when SQLite returns naive UTC datetimes."""
+    def as_utc(value: datetime) -> datetime:
+        return value.replace(tzinfo=timezone.utc) if value.tzinfo is None or value.utcoffset() is None else value.astimezone(timezone.utc)
+
+    return as_utc(retention_until) > as_utc(now)
 
 
 def _validate_retention_release_request(*, status: str, retention_until: datetime, now: datetime, created_by: int, approved_by: int | None, actor_id: int) -> None:
