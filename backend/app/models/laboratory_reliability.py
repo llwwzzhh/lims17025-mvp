@@ -2,7 +2,7 @@
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, JSON, LargeBinary, String, Text, UniqueConstraint, event, inspect
+from sqlalchemy import DateTime, Float, ForeignKey, ForeignKeyConstraint, Index, Integer, JSON, LargeBinary, String, Text, UniqueConstraint, event, inspect
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -131,7 +131,10 @@ class LaboratoryReliabilityReport(Base):
 class LaboratoryReliabilityReportDelivery(Base):
     """Append-only evidence that an approved reliability report was delivered."""
     __tablename__ = "laboratory_reliability_report_deliveries"
-    __table_args__ = (Index("ix_lab_rel_report_delivery_report_time", "report_id", "delivered_at"),)
+    __table_args__ = (
+        Index("ix_lab_rel_report_delivery_report_time", "report_id", "delivered_at"),
+        UniqueConstraint("id", "report_id", name="uq_lab_rel_delivery_id_report"),
+    )
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     report_id: Mapped[int] = mapped_column(ForeignKey("laboratory_reliability_reports.id"), index=True)
     channel: Mapped[str] = mapped_column(String(20), nullable=False)
@@ -147,7 +150,15 @@ class LaboratoryReliabilityReportDelivery(Base):
 class LaboratoryReliabilityReportArtifact(Base):
     """Immutable exact PDF bytes issued for one reliability-report delivery."""
     __tablename__ = "laboratory_reliability_report_artifacts"
-    __table_args__ = (UniqueConstraint("delivery_id", name="uq_lab_reliability_report_artifact_delivery"),)
+    __table_args__ = (
+        UniqueConstraint("delivery_id", name="uq_lab_reliability_report_artifact_delivery"),
+        ForeignKeyConstraint(
+            ["delivery_id", "report_id"],
+            ["laboratory_reliability_report_deliveries.id", "laboratory_reliability_report_deliveries.report_id"],
+            name="fk_lab_rel_artifact_delivery_report",
+            ondelete="RESTRICT",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     delivery_id: Mapped[int] = mapped_column(ForeignKey("laboratory_reliability_report_deliveries.id", ondelete="RESTRICT"), nullable=False)
@@ -202,6 +213,18 @@ class LaboratoryReliabilityReportNotice(Base):
         UniqueConstraint("original_delivery_id", name="uq_lab_rel_notice_original_delivery"),
         UniqueConstraint("replacement_delivery_id", name="uq_lab_rel_notice_replacement_delivery"),
         Index("ix_lab_rel_notice_redelivery_id", "replacement_delivery_id"),
+        ForeignKeyConstraint(
+            ["original_delivery_id", "original_report_id"],
+            ["laboratory_reliability_report_deliveries.id", "laboratory_reliability_report_deliveries.report_id"],
+            name="fk_lab_rel_notice_original_delivery_report",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["replacement_delivery_id", "replacement_report_id"],
+            ["laboratory_reliability_report_deliveries.id", "laboratory_reliability_report_deliveries.report_id"],
+            name="fk_lab_rel_notice_replacement_delivery_report",
+            ondelete="RESTRICT",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
