@@ -1951,3 +1951,71 @@ class ApprovedCorrectionReportUseBlockTests(unittest.IsolatedAsyncioTestCase):
         from app.api.laboratory_opto_reports import _assert_no_unapplied_approved_correction
 
         await _assert_no_unapplied_approved_correction(self.FakeDB(None), 42)
+
+
+def test_customer_notice_escalation_is_only_allowed_after_deadline_and_can_be_acknowledged():
+    from app.api.laboratory_opto_reports import check_notice_follow_up_transition
+
+    check_notice_follow_up_transition(
+        current_status="overdue", event_type="escalated",
+        response_due_at=None, evidence_reference="internal-escalation-2026-004",
+        notes="Escalated to laboratory quality manager for customer follow-up",
+    )
+    with pytest.raises(HTTPException) as error:
+        check_notice_follow_up_transition(
+            current_status="pending", event_type="escalated",
+            response_due_at=None, evidence_reference="internal-escalation-2026-004",
+            notes="Escalated before the customer response deadline",
+        )
+    assert error.value.status_code == 409
+    check_notice_follow_up_transition(
+        current_status="escalated", event_type="acknowledged",
+        response_due_at=None, evidence_reference="customer-email-2026-004",
+        notes="Customer confirmed receipt of the recall notice",
+    )
+
+
+def test_customer_notice_follow_up_state_preserves_escalation_until_customer_response():
+    from app.api.laboratory_opto_reports import _notice_follow_up_state
+
+    opened = SimpleNamespace(
+        id=1, event_type="opened",
+        recorded_at=datetime(2026, 12, 1, 8, tzinfo=timezone.utc),
+        response_due_at=datetime(2026, 12, 2, 8, tzinfo=timezone.utc),
+    )
+    escalated = SimpleNamespace(
+        id=2, event_type="escalated",
+        recorded_at=datetime(2026, 12, 3, 8, tzinfo=timezone.utc),
+        response_due_at=None, evidence_reference="internal-ticket-88",
+    )
+    status, deadline, event = _notice_follow_up_state(
+        [opened, escalated], datetime(2026, 12, 4, 8, tzinfo=timezone.utc),
+    )
+    assert status == "escalated"
+    assert deadline is opened
+    assert event is escalated
+
+
+def test_customer_notice_follow_up_summary_surfaces_escalated_notices():
+    from app.api.laboratory_opto_reports import _customer_notice_follow_up_summary
+
+    notice = SimpleNamespace(id=8, notice_type="recalled", recipient_name="Customer QA")
+    events = [
+        SimpleNamespace(
+            id=80, notice_id=8, event_type="opened",
+            recorded_at=datetime(2026, 12, 1, 8, tzinfo=timezone.utc),
+            response_due_at=datetime(2026, 12, 2, 8, tzinfo=timezone.utc),
+        ),
+        SimpleNamespace(
+            id=81, notice_id=8, event_type="escalated",
+            recorded_at=datetime(2026, 12, 3, 8, tzinfo=timezone.utc),
+            response_due_at=None, evidence_reference="internal-ticket-88",
+        ),
+    ]
+    summaries, warnings = _customer_notice_follow_up_summary(
+        notices=[notice], events=events,
+        now=datetime(2026, 12, 4, 8, tzinfo=timezone.utc),
+    )
+    assert summaries[0]["status"] == "escalated"
+    assert summaries[0]["escalation_event_id"] == 81
+    assert warnings[0]["code"] == "customer_notice_response_escalated"
