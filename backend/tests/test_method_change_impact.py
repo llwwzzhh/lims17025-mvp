@@ -97,3 +97,16 @@ def test_method_change_impact_review_rejects_changed_affected_snapshot():
         with pytest.raises(HTTPException) as exc:
             _validate_method_change_impact_snapshot(**case)
         assert exc.value.status_code == 409
+
+
+def test_method_change_transition_is_database_unique():
+    from app.models.method_change_impact import MethodChangeImpactAssessment
+
+    constraints = {
+        constraint.name: tuple(column.name for column in constraint.columns)
+        for constraint in MethodChangeImpactAssessment.__table__.constraints
+        if constraint.name
+    }
+    assert constraints["uq_method_change_impact_transition"] == (
+        "method_document_id", "from_version", "to_version"
+    )
