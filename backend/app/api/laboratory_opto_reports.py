@@ -1571,6 +1571,14 @@ async def list_method_change_customer_follow_up(
                 "notified_at": notice.notified_at,
                 "evidence_reference": notice.evidence_reference,
             } for notice in notices_by_delivery.get(delivery.id, [])],
+            "recall_notice_recorded": any(
+                notice.notice_type == "recalled"
+                for notice in notices_by_delivery.get(delivery.id, [])
+            ),
+            "supersession_notice_recorded": any(
+                notice.notice_type == "superseded"
+                for notice in notices_by_delivery.get(delivery.id, [])
+            ),
         } for delivery in deliveries]
         disposition = assessment.proposed_disposition if assessment.status == "approved" else None
         # An adverse method disposition requires an explicit recall notice for
