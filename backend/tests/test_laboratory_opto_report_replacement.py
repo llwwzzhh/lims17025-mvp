@@ -48,6 +48,51 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
         self.assertEqual(mismatch[0]["code"], "complaint_event_audit_record_mismatch")
         self.assertEqual(set(mismatch[0]["mismatched_fields"]), {"actor_user_id", "from_status"})
 
+    def test_complaint_event_audit_integrity_matches_repeated_actions_by_details(self):
+        from types import SimpleNamespace
+        complaint = SimpleNamespace(id=33)
+        first_event = SimpleNamespace(
+            id=43, complaint_id=33, action="response_sent",
+            actor_user_id=7, from_status="investigating", to_status="responded",
+        )
+        second_event = SimpleNamespace(
+            id=44, complaint_id=33, action="response_sent",
+            actor_user_id=8, from_status="responded", to_status="closed",
+        )
+        first_audit = SimpleNamespace(
+            id=53, entity_type="laboratory_complaint", entity_id="33",
+            action="laboratory.complaint.response_sent", actor_user_id=7,
+            details={"from_status": "investigating", "to_status": "responded"},
+        )
+        second_audit = SimpleNamespace(
+            id=54, entity_type="laboratory_complaint", entity_id="33",
+            action="laboratory.complaint.response_sent", actor_user_id=8,
+            details={"from_status": "responded", "to_status": "closed"},
+        )
+        warnings = _complaint_event_audit_integrity(
+            complaints=[complaint], events=[second_event, first_event],
+            audit_logs=[first_audit, second_audit],
+        )
+        self.assertEqual(warnings, [])
+
+    def test_complaint_event_audit_integrity_reports_orphan_audit_record(self):
+        from types import SimpleNamespace
+        complaint = SimpleNamespace(id=34)
+        orphan = SimpleNamespace(
+            id=55, entity_type="laboratory_complaint", entity_id="34",
+            action="laboratory.complaint.reopened", actor_user_id=8,
+            details={"from_status": "closed", "to_status": "received"},
+        )
+        warnings = _complaint_event_audit_integrity(
+            complaints=[complaint], events=[], audit_logs=[orphan],
+        )
+        self.assertEqual(warnings, [{
+            "code": "complaint_event_audit_without_event",
+            "complaint_id": 34,
+            "audit_log_id": 55,
+            "action": "laboratory.complaint.reopened",
+        }])
+
     def test_revision_requires_approved_predecessor_and_reason(self):
         check_revision(status="approved", reason="Corrected source measurement")
         for status in ("draft", "technically_reviewed", "superseded", "recalled"):
