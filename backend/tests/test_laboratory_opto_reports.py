@@ -1348,3 +1348,56 @@ def test_report_notice_integrity_detects_missing_and_mismatched_references():
     assert (101, "notice_original_delivery_missing") in codes
     assert (101, "recall_notice_has_replacement_reference") in codes
     assert (102, "supersession_notice_replacement_pair_incomplete") in codes
+
+
+def test_notice_follow_up_history_accepts_open_then_single_customer_response():
+    from app.api.laboratory_opto_reports import _notice_follow_up_history_integrity
+
+    notice = SimpleNamespace(id=7)
+    events = [
+        SimpleNamespace(
+            id=1, notice_id=7, event_type="opened",
+            response_due_at=datetime(2026, 12, 6, 9, tzinfo=timezone.utc),
+            evidence_reference=None,
+            recorded_at=datetime(2026, 12, 5, 9, tzinfo=timezone.utc),
+        ),
+        SimpleNamespace(
+            id=2, notice_id=7, event_type="acknowledged",
+            response_due_at=None, evidence_reference="CUSTOMER-ACK-001",
+            recorded_at=datetime(2026, 12, 5, 10, tzinfo=timezone.utc),
+        ),
+    ]
+    assert _notice_follow_up_history_integrity(
+        notices=[notice], events=events,
+    ) == []
+
+
+def test_notice_follow_up_history_detects_broken_response_sequence():
+    from app.api.laboratory_opto_reports import _notice_follow_up_history_integrity
+
+    notice = SimpleNamespace(id=8)
+    events = [
+        SimpleNamespace(
+            id=11, notice_id=8, event_type="disputed",
+            response_due_at=None, evidence_reference="DISPUTE-001",
+            recorded_at=datetime(2026, 12, 5, 10, tzinfo=timezone.utc),
+        ),
+        SimpleNamespace(
+            id=12, notice_id=8, event_type="acknowledged",
+            response_due_at=None, evidence_reference="ACK-002",
+            recorded_at=datetime(2026, 12, 5, 11, tzinfo=timezone.utc),
+        ),
+        SimpleNamespace(
+            id=13, notice_id=8, event_type="opened",
+            response_due_at=datetime(2026, 12, 6, 9, tzinfo=timezone.utc),
+            evidence_reference=None,
+            recorded_at=datetime(2026, 12, 5, 12, tzinfo=timezone.utc),
+        ),
+    ]
+    warnings = _notice_follow_up_history_integrity(
+        notices=[notice], events=events,
+    )
+    codes = {item["code"] for item in warnings}
+    assert "follow_up_multiple_customer_responses" in codes
+    assert "follow_up_response_precedes_open" in codes
+    assert "follow_up_event_after_customer_response" in codes
