@@ -944,6 +944,9 @@ async def export_approved_report_pdf(
     _: Annotated[User, Depends(require_permission("reports.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
+    # Lock correction records before the report row, matching correction review's
+    # correction -> complaint -> report lock order.
+    await _assert_no_unapplied_approved_correction(db, report_id)
     item = await db.scalar(select(LaboratoryOptocouplerReport).where(
         LaboratoryOptocouplerReport.id == report_id
     ).with_for_update())
@@ -951,7 +954,6 @@ async def export_approved_report_pdf(
         raise HTTPException(404, "Optocoupler laboratory report not found")
     check_report_pdf_export(status=item.status)
     await _assert_no_pending_report_revision(db, item.id)
-    await _assert_no_unapplied_approved_correction(db, item.id)
     snapshot_digest = _verify_report_snapshot(item)
     await _assert_report_not_restricted(db, item.id)
     latest_delivery = await db.scalar(select(LaboratoryOptocouplerReportDelivery).where(
@@ -2854,12 +2856,13 @@ async def record_report_delivery(
     candidate = await db.get(LaboratoryOptocouplerReport, report_id)
     if candidate is None:
         raise HTTPException(404, "Optocoupler laboratory report not found")
+    # Match correction review lock order: correction before report series.
+    await _assert_no_unapplied_approved_correction(db, candidate.id)
     # Match method-change review lock order: methods/assessments before report series.
     await _validate_report_current_method_impacts(db, candidate.content or {})
     series = list((await db.scalars(_locked_report_series_query(candidate.report_code))).all())
     report = _require_latest_approved_report(series, report_id)
     await _assert_no_pending_report_revision(db, report.id)
-    await _assert_no_unapplied_approved_correction(db, report.id)
     await _assert_report_not_restricted(db, report.id)
     snapshot_digest = _verify_report_snapshot(report)
     pdf_content = build_report_pdf(report)
