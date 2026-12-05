@@ -1845,9 +1845,16 @@ async def create_reliability_report_revision(
         created_by=actor.id,
     )
     db.add(revised)
-    await db.flush()
-    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.report.revision.create", entity_type="laboratory_reliability_report", entity_id=str(revised.id), details={"supersedes_report_id": original.id, "report_code": revised.report_code, "version": revised.version, "reason": payload.reason, "snapshot_sha256": revised.snapshot_sha256})
-    await db.commit()
+    try:
+        # The series row lock serializes normal revision requests, while the
+        # unique successor/version constraints are the final defense against
+        # a concurrent transaction whose statement snapshot predates a commit.
+        await db.flush()
+        await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.report.revision.create", entity_type="laboratory_reliability_report", entity_id=str(revised.id), details={"supersedes_report_id": original.id, "report_code": revised.report_code, "version": revised.version, "reason": payload.reason, "snapshot_sha256": revised.snapshot_sha256})
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(409, "该报告版本已被另一项并发修订占用，请刷新报告后重新发起修订") from exc
     await db.refresh(revised)
     return _reliability_report_view(revised)
 
