@@ -2000,16 +2000,20 @@ def check_dispute_quality_link(*, event_type: str, complaint_status: str, compla
                                notice_report_id: int, complaint_customer_id: int,
                                report_customer_id: int, complaint_sample_id: int | None,
                                report_sample_id: int, nonconformity_sample_id: int | None,
-                               nonconformity_id: int | None, capa_nonconformity_id: int | None,
+                               nonconformity_status: str | None, nonconformity_id: int | None, capa_nonconformity_id: int | None,
                                capa_action_id: int | None) -> None:
     if event_type != "disputed":
         raise HTTPException(409, "Only a recorded customer dispute can be linked to quality records")
+    if complaint_status == "closed":
+        raise HTTPException(409, "A customer dispute cannot be linked to an already closed complaint")
     if complaint_report_id != notice_report_id or complaint_customer_id != report_customer_id:
-        raise HTTPException(422, "Complaint must reference the same original report and customer as the dispute")
+        raise HTTPException(422, "Complaint must reference the same replacement report and customer as the dispute")
     if complaint_sample_id is not None and complaint_sample_id != report_sample_id:
         raise HTTPException(422, "Complaint sample does not match the disputed report")
     if nonconformity_id is not None and nonconformity_sample_id != report_sample_id:
         raise HTTPException(422, "Linked nonconformity must concern the disputed report sample")
+    if nonconformity_id is not None and nonconformity_status == "closed":
+        raise HTTPException(409, "A closed nonconformity cannot be reused for a new customer dispute; assess and reopen through the controlled quality process")
     if capa_action_id is not None and (
         nonconformity_id is None or capa_nonconformity_id != nonconformity_id
     ):
@@ -2307,6 +2311,7 @@ async def link_report_dispute_to_quality_workflow(
         complaint_sample_id=complaint.sample_id,
         report_sample_id=report.sample_id,
         nonconformity_sample_id=nc.sample_id if nc else None,
+        nonconformity_status=nc.status if nc else None,
         nonconformity_id=nc.id if nc else None,
         capa_nonconformity_id=capa.nonconformity_id if capa else None,
         capa_action_id=capa.id if capa else None,
