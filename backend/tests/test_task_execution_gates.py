@@ -64,7 +64,7 @@ def test_approved_method_validation_query_is_scoped_to_exact_method_revision_and
         method_document_id=31, method_version="REV-03",
         test_stage="reliability", product_family="Optocoupler",
     )
-    sql = str(statement.compile(dialect=postgresql.dialect())).lower()
+    sql = str(statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})).lower()
     for expected in (
         "method_validations.method_document_id = 31",
         "method_validations.method_version = 'rev-03'",
