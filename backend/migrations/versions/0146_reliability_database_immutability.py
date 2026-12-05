@@ -21,6 +21,7 @@ def upgrade() -> None:
     """)
     for table, trigger in (
         ("laboratory_reliability_events", "trg_lab_reliability_events_immutable"),
+        ("laboratory_reliability_report_deliveries", "trg_lab_reliability_deliveries_immutable"),
         ("laboratory_reliability_report_artifacts", "trg_lab_reliability_artifacts_immutable"),
     ):
         op.execute(f"""
