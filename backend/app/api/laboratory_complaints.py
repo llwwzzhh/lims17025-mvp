@@ -371,6 +371,11 @@ def _disputed_report_series_events_statement(*, report_code: str):
     )
 
 
+def _locked_active_complaint_assignee_query(user_id: int):
+    """Lock the investigator account while checking assignment eligibility."""
+    return select(User).where(User.id == user_id).with_for_update()
+
+
 def _locked_complaint_nonconformities_query(complaint_id: int):
     """Lock linked NCRs in primary-key order for concurrent complaint closures."""
     return (
@@ -568,7 +573,7 @@ async def assign_complaint(
         raise HTTPException(404, "Complaint not found")
     if item.status != "received":
         raise HTTPException(409, "Only newly received complaints can be assigned")
-    assignee = await db.get(User, payload.assigned_to)
+    assignee = await db.scalar(_locked_active_complaint_assignee_query(payload.assigned_to))
     if assignee is None or not assignee.is_active:
         raise HTTPException(422, "Assigned investigator must be an active laboratory user")
     if assignee.id == item.created_by:
