@@ -32,6 +32,7 @@ from app.api.equipment import (
     _locked_report_restriction_notice_query,
     _locked_report_restriction_report_query,
     _validate_calibration_impact_snapshot,
+    _calibration_impact_assessment_audit_details,
     _validate_calibration_impact_nc_link,
     _validate_calibration_report_action,
     _validate_replacement_report,
@@ -41,6 +42,38 @@ from app.api.equipment import (
 
 
 class EquipmentCalibrationImpactQueryTests(unittest.TestCase):
+
+    def test_calibration_impact_assessment_audit_details_capture_scope_and_review(self):
+        item = SimpleNamespace(
+            equipment_id=7, calibration_id=8,
+            candidate_test_record_ids=[11, 12],
+            candidate_usage_record_ids=[21],
+            candidate_task_ids=[31],
+            candidate_reliability_study_ids=[41],
+            affected_report_ids=[51],
+            affected_reliability_report_ids=[61],
+            assessment_rationale="Calibration result outside tolerance",
+            evidence_reference="CERT-IMPACT-2026",
+            status="reviewed", disposition="report_restriction",
+            review_notes="Restrict affected reports pending customer notification",
+            created_by=3, reviewed_by=4,
+            reviewed_at=datetime(2026, 12, 6, 11, 0, tzinfo=timezone.utc),
+        )
+        details = _calibration_impact_assessment_audit_details(item)
+        self.assertEqual(details["candidate_test_record_ids"], [11, 12])
+        self.assertEqual(details["candidate_usage_record_ids"], [21])
+        self.assertEqual(details["candidate_task_ids"], [31])
+        self.assertEqual(details["candidate_reliability_study_ids"], [41])
+        self.assertEqual(details["affected_report_ids"], [51])
+        self.assertEqual(details["affected_reliability_report_ids"], [61])
+        self.assertEqual(details["assessment_rationale"], item.assessment_rationale)
+        self.assertEqual(details["evidence_reference"], "CERT-IMPACT-2026")
+        self.assertEqual(details["disposition"], "report_restriction")
+        self.assertEqual(details["review_notes"], item.review_notes)
+        self.assertEqual(details["reviewed_by"], 4)
+        self.assertEqual(details["reviewed_at"], item.reviewed_at.isoformat())
+
+
     def test_calibration_retest_attachment_locks_sample_before_other_rows(self):
         import asyncio
 
