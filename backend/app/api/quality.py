@@ -1343,7 +1343,7 @@ async def create_capa_action(nc_id: int, payload: CAPAActionCreate, actor: Annot
     db.add(item)
     await db.flush()
     _append_nonconformity_event(db, nonconformity_id=nc.id, event_type="capa_action_proposed", actor_id=actor.id, details={"action_id": item.id, "action_type": item.action_type, "description": item.description, "owner_id": item.owner_id, "due_at": item.due_at.isoformat(), "supersedes_action_id": item.supersedes_action_id})
-    await write_audit(db, actor_user_id=actor.id, action="capa_action.create", entity_type="capa_action", entity_id=str(item.id), details={"nonconformity_id": nc.id, "action_type": item.action_type, "owner_id": item.owner_id})
+    await write_audit(db, actor_user_id=actor.id, action="capa_action.create", entity_type="capa_action", entity_id=str(item.id), details={"nonconformity_id": nc.id, "action_type": item.action_type, "owner_id": item.owner_id, "supersedes_action_id": item.supersedes_action_id})
     await db.commit()
     await db.refresh(item)
     return item
