@@ -204,3 +204,29 @@ def test_capa_closure_query_locks_complete_action_state_and_follow_up_links():
     assert "capa_actions.status" in sql
     assert "capa_actions.supersedes_action_id" in sql
     assert "order by capa_actions.id" in sql
+
+
+
+def test_capa_verification_requires_non_whitespace_evidence_and_notes():
+    from pydantic import ValidationError
+    from app.schemas_quality import CAPAActionVerification
+
+    CAPAActionVerification(
+        outcome="effective",
+        evidence_reference="EV-2026-009",
+        notes="Reviewed the follow-up sample results and confirmed the action is effective.",
+    )
+    for evidence, notes in (
+        ("   ", "Reviewed the follow-up sample results and confirmed the action is effective."),
+        ("EV-2026-009", "          "),
+    ):
+        try:
+            CAPAActionVerification(
+                outcome="effective",
+                evidence_reference=evidence,
+                notes=notes,
+            )
+        except ValidationError:
+            pass
+        else:
+            raise AssertionError("whitespace-only CAPA verification data must be rejected")
