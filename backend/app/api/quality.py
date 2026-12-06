@@ -1280,6 +1280,10 @@ async def update_nonconformity(nc_id: int, payload: NonconformityUpdate, actor: 
 def _check_capa_closure(actions: list[tuple[int, str, int | None]]) -> None:
     # A replacement may itself prove ineffective and be replaced again. Resolve
     # the whole supersession chain back to an independently verified action.
+    action_states = {action_id: state for action_id, state, _ in actions}
+    for action_id, _, supersedes_id in actions:
+        if supersedes_id is not None and action_states.get(supersedes_id) != "ineffective":
+            raise HTTPException(409, "CAPA follow-up links must reference an ineffective action in the same nonconformity")
     resolved_ids = {action_id for action_id, state, _ in actions if state == "verified"}
     successors: dict[int, set[int]] = {}
     for action_id, _, supersedes_id in actions:
