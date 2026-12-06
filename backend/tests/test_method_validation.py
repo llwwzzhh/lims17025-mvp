@@ -2,6 +2,31 @@ from pydantic import ValidationError
 import pytest
 from app.schemas_method_validation import MethodValidationCreate,MethodValidationReview
 
+
+def test_method_validation_audit_details_capture_protocol_and_decision_evidence():
+    from types import SimpleNamespace
+    from app.api.method_validations import _method_validation_audit_details
+
+    item = SimpleNamespace(
+        validation_code="MV-OPTO-010", method_document_id=8,
+        method_version="2.1", activity_type="validation",
+        intended_use="Validate optocoupler electrical testing.",
+        product_family="Optocoupler", test_stage="electrical",
+        characteristics={"linearity": "range study"},
+        acceptance_criteria={"linearity": "within limit"},
+        protocol_reference="PRO-010", evidence_references=["raw.csv"],
+    )
+    details = _method_validation_audit_details(
+        item, status="approved", conclusion="Criteria met after independent review."
+    )
+    assert details["method_document_id"] == 8
+    assert details["evidence_references"] == ["raw.csv"]
+    assert details["acceptance_criteria"]["linearity"] == "within limit"
+    assert details["status"] == "approved"
+    assert details["conclusion"] == "Criteria met after independent review."
+
+
+
 def test_method_validation_requires_protocol_criteria_and_evidence():
     payload=MethodValidationCreate(validation_code="MV-OPTO-001",method_document_id=1,method_version="2.0",activity_type="verification",intended_use="Verify the laboratory method for optocoupler reliability testing.",product_family="Optocoupler",test_stage="reliability",characteristics={"repeatability":"precision study"},acceptance_criteria={"repeatability":"within predefined limit"},protocol_reference="PRO-MV-001 rev A",evidence_references=["raw-data.csv","validation-report.pdf"])
     assert payload.activity_type=="verification"
