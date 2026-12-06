@@ -390,6 +390,29 @@ def _locked_complaint_nonconformities_query(complaint_id: int):
     )
 
 
+def _locked_report_deliveries_for_closure_query(report_id: int):
+    """Lock the original customer delivery ledger before checking recall closure."""
+    return (
+        select(LaboratoryOptocouplerReportDelivery)
+        .where(LaboratoryOptocouplerReportDelivery.report_id == report_id)
+        .order_by(LaboratoryOptocouplerReportDelivery.id)
+        .with_for_update()
+    )
+
+
+def _locked_report_notices_for_closure_query(report_id: int, delivery_ids: list[int]):
+    """Lock all notices for the original deliveries in stable order during closure."""
+    return (
+        select(LaboratoryOptocouplerReportNotice)
+        .where(
+            LaboratoryOptocouplerReportNotice.original_report_id == report_id,
+            LaboratoryOptocouplerReportNotice.original_delivery_id.in_(delivery_ids),
+        )
+        .order_by(LaboratoryOptocouplerReportNotice.id)
+        .with_for_update()
+    )
+
+
 def _locked_dispute_quality_links_query(event_ids: list[int]):
     return (
         select(LaboratoryOptocouplerReportDisputeQualityLink)
@@ -732,16 +755,15 @@ async def close_complaint(
             capas_by_id={capa.id: capa for capa in dispute_capas},
         )
         if linked_report.status in {"superseded", "recalled"}:
-            deliveries = list((await db.scalars(select(LaboratoryOptocouplerReportDelivery).where(
-                LaboratoryOptocouplerReportDelivery.report_id == linked_report.id
-            ))).all())
+            deliveries = list((await db.scalars(
+                _locked_report_deliveries_for_closure_query(linked_report.id)
+            )).all())
             delivery_ids = [delivery.id for delivery in deliveries]
             notices = []
             if delivery_ids:
-                notices = list((await db.scalars(select(LaboratoryOptocouplerReportNotice).where(
-                    LaboratoryOptocouplerReportNotice.original_report_id == linked_report.id,
-                    LaboratoryOptocouplerReportNotice.original_delivery_id.in_(delivery_ids),
-                ))).all())
+                notices = list((await db.scalars(
+                    _locked_report_notices_for_closure_query(linked_report.id, delivery_ids)
+                )).all())
             if linked_report.status == "superseded":
                 _check_superseded_report_closure(report_status=linked_report.status, deliveries=deliveries, notices=notices)
             else:
