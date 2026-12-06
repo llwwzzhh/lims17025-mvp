@@ -15,6 +15,45 @@ from app.api.equipment import (
 
 
 class CalibrationReportRestrictionWorkflowTests(unittest.TestCase):
+
+    def test_customer_notice_audit_details_capture_delivery_evidence(self):
+        from types import SimpleNamespace
+        from app.api.equipment import _calibration_restriction_notice_audit_details
+
+        sent_at = datetime(2026, 12, 6, 9, 30, tzinfo=timezone.utc)
+        item = SimpleNamespace(
+            restriction_id=3, report_id=4, original_delivery_id=5,
+            channel="email", recipient_name="Quality contact",
+            recipient_email="qa@example.com", sent_at=sent_at,
+            evidence_reference="MAIL-TRACE-77", notes="Recall notice sent",
+        )
+        details = _calibration_restriction_notice_audit_details(item)
+        self.assertEqual(details["original_delivery_id"], 5)
+        self.assertEqual(details["recipient_email"], "qa@example.com")
+        self.assertEqual(details["sent_at"], sent_at.isoformat())
+        self.assertEqual(details["evidence_reference"], "MAIL-TRACE-77")
+        self.assertEqual(details["notes"], "Recall notice sent")
+
+    def test_customer_acknowledgement_audit_details_capture_time_and_evidence(self):
+        from types import SimpleNamespace
+        from app.api.equipment import _calibration_restriction_acknowledgement_audit_details
+
+        acknowledged_at = datetime(2026, 12, 6, 10, 15, tzinfo=timezone.utc)
+        item = SimpleNamespace(
+            restriction_id=3, acknowledged_by_name="Customer QA",
+            acknowledged_at=acknowledged_at,
+            acknowledgement_reference="ACK-TRACE-88",
+            acknowledgement_recorded_by=12,
+        )
+        details = _calibration_restriction_acknowledgement_audit_details(
+            item, report_id=4
+        )
+        self.assertEqual(details["report_id"], 4)
+        self.assertEqual(details["acknowledged_at"], acknowledged_at.isoformat())
+        self.assertEqual(details["acknowledgement_reference"], "ACK-TRACE-88")
+        self.assertEqual(details["acknowledgement_recorded_by"], 12)
+
+
     def test_assessment_disposition_maps_to_exact_report_action(self):
         expected = {
             "no_impact": "no_action",
