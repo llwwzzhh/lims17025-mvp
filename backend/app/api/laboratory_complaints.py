@@ -510,6 +510,13 @@ def _complaint_event_audit_details(
     }
 
 
+def _complaint_reopen_audit_details(reason: str, previous_cycle: dict[str, Any]) -> dict[str, Any]:
+    """Keep the reopen reason and prior closed-cycle snapshot as structured audit data."""
+    return {
+        "reopen_reason": reason,
+        "previous_closed_cycle": previous_cycle,
+    }
+
 def _complaint_closure_audit_details(
     item: LaboratoryComplaint, linked_ncs: list[Any],
     linked_report: LaboratoryOptocouplerReport | None,
@@ -837,7 +844,10 @@ async def reopen_complaint(
     item.closure_notes = None
     item.closed_by = None
     item.closed_at = None
-    await _event(db, item, actor.id, "reopened", old, reopen_event_notes)
+    await _event(
+        db, item, actor.id, "reopened", old, reopen_event_notes,
+        audit_details=_complaint_reopen_audit_details(payload.reason, previous_cycle),
+    )
     await db.commit()
     await db.refresh(item)
     return item
