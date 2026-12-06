@@ -3899,6 +3899,14 @@ async def link_report_dispute_to_quality_workflow(
     }
 
 
+def _report_notice_follow_up_statement(series_report_ids: list[int]):
+    """Include recall and supersession notices across every version in a report series."""
+    return select(LaboratoryOptocouplerReportNotice).where(
+        LaboratoryOptocouplerReportNotice.original_report_id.in_(series_report_ids),
+        LaboratoryOptocouplerReportNotice.notice_type.in_(("superseded", "recalled")),
+    ).order_by(LaboratoryOptocouplerReportNotice.id)
+
+
 @router.get("/{report_id}/notice-follow-up")
 async def list_report_notice_follow_up(
     report_id: int,
@@ -3913,10 +3921,7 @@ async def list_report_notice_follow_up(
         )
     )).all())
     notices = list((await db.scalars(
-        select(LaboratoryOptocouplerReportNotice).where(
-            LaboratoryOptocouplerReportNotice.original_report_id.in_(series_report_ids),
-            LaboratoryOptocouplerReportNotice.notice_type.in_(("superseded", "recalled")),
-        ).order_by(LaboratoryOptocouplerReportNotice.id)
+        _report_notice_follow_up_statement(series_report_ids)
     )).all())
     notice_ids = [notice.id for notice in notices]
     events = []
