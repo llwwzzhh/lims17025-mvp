@@ -715,6 +715,7 @@ async def approve_sample_disposition(
         raise HTTPException(404, "Sample disposition request not found")
     _validate_sample_disposition_approval(status=item.status, requested_by=item.requested_by, actor_id=actor.id)
     _validate_sample_disposition_parent_eligibility(receipt_status=sample.receipt_status, sample_status=sample.status)
+    await _ensure_no_pending_custody_transfer(db, sample.id)
     await _ensure_no_open_sample_tasks(db, sample.id)
     await _ensure_no_overlapping_open_disposition(db, sample.id, item.aliquot_id, exclude_id=item.id)
     await _ensure_no_active_retention_for_disposition(db, sample.id, item.aliquot_id)
@@ -775,6 +776,7 @@ async def complete_sample_disposition(
         actor_id=actor.id, witness_user_id=item.witness_user_id,
     )
     _validate_sample_disposition_parent_eligibility(receipt_status=sample.receipt_status, sample_status=sample.status)
+    await _ensure_no_pending_custody_transfer(db, sample.id)
     if item.witness_user_id is not None:
         witness = await db.scalar(_locked_disposition_witness_query(item.witness_user_id))
         if witness is None or not witness.is_active:
