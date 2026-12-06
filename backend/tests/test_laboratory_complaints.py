@@ -16,6 +16,7 @@ from app.api.laboratory_complaints import (
     _locked_dispute_nonconformities_query, _locked_dispute_capa_actions_query,
     _locked_report_deliveries_for_closure_query, _locked_report_notices_for_closure_query,
     _complaint_closure_audit_details,
+    _complaint_reopen_audit_details,
 )
 
 
@@ -169,6 +170,19 @@ class IndependentLaboratoryComplaintTests(unittest.TestCase):
         self.assertNotEqual(first_event, second_event)
         self.assertEqual(len(first_event), 15)
         self.assertEqual(len(second_event), 15)
+
+    def test_reopen_audit_keeps_structured_previous_cycle_and_reason(self):
+        previous_cycle = {
+            "investigation_summary": "Prior investigation",
+            "response_evidence_reference": "mail-previous-001",
+            "closed_by": 19,
+        }
+        details = _complaint_reopen_audit_details(
+            "New customer evidence received", previous_cycle,
+        )
+        self.assertEqual(details["reopen_reason"], "New customer evidence received")
+        self.assertEqual(details["previous_closed_cycle"], previous_cycle)
+        self.assertEqual(details["previous_closed_cycle"]["closed_by"], 19)
 
     def test_reopen_reason_is_mandatory_and_trimmed(self):
         item = ComplaintReopen(reason="  Independent reassessment required after new evidence  ")
