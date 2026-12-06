@@ -1864,6 +1864,9 @@ def test_recalled_report_notice_can_open_customer_follow_up():
 
     notice = SimpleNamespace(
         id=71, notice_type="recalled", recipient_name="Customer QA",
+        original_report_id=22, replacement_report_id=None,
+        original_delivery_id=31, replacement_delivery_id=None,
+        recipient_email="qa@example.com",
     )
 
     class FakeScalars:
