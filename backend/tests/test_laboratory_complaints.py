@@ -15,6 +15,7 @@ from app.api.laboratory_complaints import (
     _locked_active_complaint_assignee_query, _locked_complaint_nonconformities_query, _locked_dispute_quality_links_query,
     _locked_dispute_nonconformities_query, _locked_dispute_capa_actions_query,
     _locked_report_deliveries_for_closure_query, _locked_report_notices_for_closure_query,
+    _complaint_closure_audit_details,
 )
 
 
@@ -385,6 +386,29 @@ class IndependentLaboratoryComplaintTests(unittest.TestCase):
                 sql = str(statement.compile(dialect=postgresql.dialect())).lower()
                 self.assertIn(expected, sql)
                 self.assertIn("for update", sql)
+
+    def test_complaint_closure_audit_captures_linked_quality_scope(self):
+        from datetime import datetime, timezone
+        from types import SimpleNamespace
+
+        closed_at = datetime(2026, 12, 6, 10, 30, tzinfo=timezone.utc)
+        complaint = SimpleNamespace(
+            complaint_code="CMP-2026-004", closed_by=8, closed_at=closed_at,
+            closure_notes="Customer response and linked CAPA verified",
+        )
+        ncs = [SimpleNamespace(id=31, nc_code="NC-031"), SimpleNamespace(id=32, nc_code="NC-032")]
+        report = SimpleNamespace(id=17, report_code="OPTO-2026-017", status="recalled")
+
+        details = _complaint_closure_audit_details(complaint, ncs, report)
+
+        self.assertEqual(details["laboratory_report_id"], 17)
+        self.assertEqual(details["laboratory_report_code"], "OPTO-2026-017")
+        self.assertEqual(details["laboratory_report_status"], "recalled")
+        self.assertEqual(details["linked_nonconformity_ids"], [31, 32])
+        self.assertEqual(details["linked_nonconformity_codes"], ["NC-031", "NC-032"])
+        self.assertEqual(details["closed_by"], 8)
+        self.assertEqual(details["closed_at"], closed_at.isoformat())
+        self.assertEqual(details["closure_notes"], complaint.closure_notes)
 
     def test_report_recall_closure_locks_delivery_and_notice_evidence(self):
         delivery_sql = str(
