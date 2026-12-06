@@ -3704,6 +3704,27 @@ async def list_report_notice_follow_up_events(
     )).all())
 
 
+def _notice_follow_up_event_audit_details(notice: LaboratoryOptocouplerReportNotice, event: LaboratoryOptocouplerReportNoticeFollowUpEvent) -> dict[str, Any]:
+    """Capture customer notice identity, source delivery and follow-up accountability."""
+    return {
+        "notice_id": notice.id,
+        "notice_type": notice.notice_type,
+        "original_report_id": notice.original_report_id,
+        "replacement_report_id": notice.replacement_report_id,
+        "original_delivery_id": notice.original_delivery_id,
+        "replacement_delivery_id": notice.replacement_delivery_id,
+        "recipient_name": notice.recipient_name,
+        "recipient_email": notice.recipient_email,
+        "event_id": event.id,
+        "event_type": event.event_type,
+        "recorded_by": event.recorded_by,
+        "recorded_at": event.recorded_at.isoformat() if event.recorded_at else None,
+        "response_due_at": event.response_due_at.isoformat() if event.response_due_at else None,
+        "evidence_reference": event.evidence_reference,
+        "notes": event.notes,
+    }
+
+
 @router.post("/notices/{notice_id}/follow-up-events", status_code=201)
 async def record_report_notice_follow_up_event(
     notice_id: int,
@@ -3738,12 +3759,7 @@ async def record_report_notice_follow_up_event(
         db, actor_user_id=actor.id,
         action="laboratory.optocoupler_report.notice_follow_up_event",
         entity_type="laboratory_optocoupler_report_notice", entity_id=str(notice.id),
-        details={"notice_id": notice.id, "event_id": item.id, "event_type": item.event_type,
-                 "recipient_name": notice.recipient_name,
-                 "evidence_reference": item.evidence_reference,
-                 "notes": item.notes,
-                 "recorded_at": item.recorded_at.isoformat(),
-                 "response_due_at": item.response_due_at.isoformat() if item.response_due_at else None},
+        details=_notice_follow_up_event_audit_details(notice, item),
     )
     await db.commit()
     await db.refresh(item)
