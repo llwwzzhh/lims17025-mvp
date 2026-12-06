@@ -9,9 +9,23 @@ from app.core.security import require_permission
 from app.db import get_db
 from app.models.identity import User
 from app.models.quality_management import InternalAudit, ManagementReview
+from app.models.audit_finding_links import AuditFindingNonconformityLink
 from app.schemas_quality_management import AuditCreate, AuditComplete, AuditView, ManagementReviewCreate, ManagementReviewView
 
 router = APIRouter(prefix="/api/quality-management", tags=["ISO/IEC 17025 quality management"])
+
+
+def _validate_audit_findings_have_nc_links(findings: list[dict], linked_finding_codes: set[str]) -> None:
+    """Require every classified audit NC to enter the controlled NC/CAPA workflow before approval."""
+    required_codes = {
+        str(finding.get("finding_code", ""))
+        for finding in (findings or [])
+        if finding.get("classification") in {"minor_nc", "major_nc"}
+    }
+    missing = sorted(required_codes - linked_finding_codes)
+    if missing:
+        raise HTTPException(409, f"Internal audit cannot be approved until NC findings are converted and linked: {missing}")
+
 
 
 @router.post("/internal-audits", response_model=AuditView, status_code=201)
@@ -70,6 +84,12 @@ async def approve_internal_audit(audit_id: int, actor: Annotated[User, Depends(r
         raise HTTPException(409, "Only completed audits can be approved")
     if actor.id in item.auditor_ids or actor.id == item.lead_auditor_id or actor.id == item.created_by:
         raise HTTPException(403, "Auditors and audit planner cannot approve their own audit")
+    linked_finding_codes = set((await db.scalars(
+        select(AuditFindingNonconformityLink.finding_code).where(
+            AuditFindingNonconformityLink.audit_id == item.id,
+        )
+    )).all())
+    _validate_audit_findings_have_nc_links(item.findings or [], linked_finding_codes)
     item.status = "approved"
     item.approved_by = actor.id
     item.approved_at = datetime.now(timezone.utc)
