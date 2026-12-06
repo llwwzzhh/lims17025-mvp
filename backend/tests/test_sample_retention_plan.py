@@ -3,6 +3,7 @@ import pytest
 from datetime import datetime, timedelta, timezone
 from pydantic import ValidationError
 from fastapi import HTTPException
+from sqlalchemy.dialects import postgresql
 
 from app.schemas_core import SampleRetentionPlanCreate
 from app.models.core import SampleRetentionPlan, _guard_sample_retention_plan_update
@@ -14,10 +15,18 @@ from app.api.core import (
     _validate_no_pending_custody_transfer,
     _validate_no_open_disposition_for_retention,
     _retention_deadline_is_future,
+    _locked_retention_aliquot_query,
 )
 
 
 class SampleRetentionPlanSchemaTests(unittest.TestCase):
+    def test_retention_release_locks_only_the_target_sample_aliquot(self):
+        statement = str(_locked_retention_aliquot_query(sample_id=5, aliquot_id=9).compile(dialect=postgresql.dialect()))
+        self.assertIn("FROM sample_aliquots", statement)
+        self.assertIn("sample_aliquots.id =", statement)
+        self.assertIn("sample_aliquots.sample_id =", statement)
+        self.assertIn("FOR UPDATE", statement.upper())
+
     def test_pending_custody_transfer_blocks_retention_plan_changes(self):
         _validate_no_pending_custody_transfer(False)
         with self.assertRaises(HTTPException) as context:
