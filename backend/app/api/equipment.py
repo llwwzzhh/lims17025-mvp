@@ -1,6 +1,6 @@
 """Equipment calibration, intermediate verification and maintenance endpoints."""
 from datetime import datetime, timedelta, timezone
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, ValidationInfo, field_validator
