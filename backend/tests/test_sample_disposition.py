@@ -3,18 +3,26 @@ from datetime import datetime, timezone
 from sqlalchemy.orm.attributes import set_committed_value
 from fastapi import HTTPException
 from pydantic import ValidationError
+from sqlalchemy.dialects import postgresql
 
 from app.api.core import (
     _validate_sample_disposition_approval, _validate_sample_disposition_completion,
     _validate_sample_disposition_parent_eligibility, _validate_sample_disposition_rejection,
     _validate_no_open_reliability_studies, _validate_no_active_retention_for_disposition,
     _validate_whole_sample_disposition_eligibility, _ensure_no_overlapping_open_disposition,
+    _locked_disposition_witness_query,
 )
 from app.schemas_core import SampleDispositionCreate, SampleDispositionComplete
 from app.models.core import SampleDisposition, _guard_sample_disposition_update
 
 
 class SampleDispositionOverlapQueryTests(unittest.IsolatedAsyncioTestCase):
+    def test_disposition_witness_lookup_locks_user_row(self):
+        statement = str(_locked_disposition_witness_query(19).compile(dialect=postgresql.dialect()))
+        self.assertIn("FROM users", statement)
+        self.assertIn("WHERE users.id =", statement)
+        self.assertIn("FOR UPDATE", statement.upper())
+
     async def test_whole_sample_disposition_query_covers_every_open_aliquot_request(self):
         class Result:
             statement = None
