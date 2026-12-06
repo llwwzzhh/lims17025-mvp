@@ -509,7 +509,7 @@ async def create_complaint(
             raise HTTPException(422, "Selected sample does not match the related report")
         related_sample_id = sample.id
     if payload.laboratory_report_id is not None:
-        report = await db.get(LaboratoryOptocouplerReport, payload.laboratory_report_id)
+        report = await db.get(LaboratoryOptocouplerReport, payload.laboratory_report_id, with_for_update=True)
         if report is None:
             raise HTTPException(404, "Related optocoupler laboratory report not found")
         _check_optocoupler_report_customer(content=report.content, customer_id=payload.customer_id)
