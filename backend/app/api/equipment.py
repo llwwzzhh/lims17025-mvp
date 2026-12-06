@@ -385,6 +385,33 @@ class CalibrationReportRestrictionAcknowledgement(BaseModel):
         return value
 
 
+
+def _calibration_restriction_notice_audit_details(item) -> dict:
+    return {
+        "restriction_id": item.restriction_id,
+        "report_id": item.report_id,
+        "original_delivery_id": item.original_delivery_id,
+        "channel": item.channel,
+        "recipient_name": item.recipient_name,
+        "recipient_email": item.recipient_email,
+        "sent_at": item.sent_at.isoformat() if item.sent_at else None,
+        "evidence_reference": item.evidence_reference,
+        "notes": item.notes,
+    }
+
+
+def _calibration_restriction_acknowledgement_audit_details(item, *, report_id: int) -> dict:
+    return {
+        "restriction_id": item.restriction_id,
+        "report_id": report_id,
+        "acknowledged_by_name": item.acknowledged_by_name,
+        "acknowledged_at": item.acknowledged_at.isoformat() if item.acknowledged_at else None,
+        "acknowledgement_reference": item.acknowledgement_reference,
+        "acknowledgement_recorded_by": item.acknowledgement_recorded_by,
+    }
+
+
+
 def _validate_calibration_report_restriction_approval(
     *, action_type: str, action_status: str, action_report_id: int,
     restriction_report_id: int, report_status: str,
@@ -1736,9 +1763,7 @@ async def record_calibration_report_restriction_notice(
     await write_audit(
         db, actor_user_id=actor.id, action="equipment.calibration_impact.report_restriction.notice",
         entity_type="equipment_calibration_report_restriction_notice", entity_id=str(item.id),
-        details={"restriction_id": restriction.id, "report_id": restriction.report_id,
-                 "original_delivery_id": delivery.id, "channel": item.channel,
-                 "recipient_name": item.recipient_name},
+        details=_calibration_restriction_notice_audit_details(item),
     )
     await db.commit()
     await db.refresh(item)
@@ -1766,9 +1791,12 @@ async def acknowledge_calibration_report_restriction_notice(
     await write_audit(
         db, actor_user_id=actor.id, action="equipment.calibration_impact.report_restriction.acknowledge",
         entity_type="equipment_calibration_report_restriction_notice", entity_id=str(item.id),
-        details={"restriction_id": item.restriction_id, "report_id": (
-            await db.get(EquipmentCalibrationReportRestriction, item.restriction_id)
-        ).report_id, "acknowledged_by_name": item.acknowledged_by_name},
+        details=_calibration_restriction_acknowledgement_audit_details(
+            item,
+            report_id=(await db.get(
+                EquipmentCalibrationReportRestriction, item.restriction_id
+            )).report_id,
+        ),
     )
     await db.commit()
     await db.refresh(item)
