@@ -99,7 +99,7 @@ class ReportDeliveryCreate(BaseModel):
         value = value.strip()
         if not value:
             return None
-        if not re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+", value):
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", value):
             raise ValueError("Recipient email address is invalid")
         return value
 
