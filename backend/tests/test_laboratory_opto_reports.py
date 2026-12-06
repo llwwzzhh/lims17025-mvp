@@ -1899,15 +1899,17 @@ def test_recalled_report_notice_can_open_customer_follow_up():
         evidence_reference=None,
         notes="Recall receipt confirmation requested from customer QA",
     )
-    with patch(
-        "app.api.laboratory_opto_reports.write_audit", new=AsyncMock(),
-    ):
+    audit = AsyncMock()
+    with patch("app.api.laboratory_opto_reports.write_audit", new=audit):
         result = asyncio.run(record_report_notice_follow_up_event(
             notice_id=71, payload=payload, actor=SimpleNamespace(id=9), db=db,
         ))
     assert result is db.added
     assert result.notice_id == 71
     assert result.event_type == "opened"
+    details = audit.await_args.kwargs["details"]
+    assert details["notes"] == payload.notes
+    assert details["recorded_at"] == result.recorded_at.isoformat()
 
 
 def test_customer_notice_follow_up_summary_flags_overdue_and_unopened():
