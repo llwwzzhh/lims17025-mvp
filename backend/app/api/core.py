@@ -47,6 +47,14 @@ def _locked_sample_aliquot_query(aliquot_id: int):
     return select(SampleAliquot).where(SampleAliquot.id == aliquot_id).with_for_update()
 
 
+def _locked_retention_aliquot_query(*, sample_id: int, aliquot_id: int):
+    """Lock the exact aliquot before changing its retention reservation state."""
+    return select(SampleAliquot).where(
+        SampleAliquot.id == aliquot_id,
+        SampleAliquot.sample_id == sample_id,
+    ).with_for_update()
+
+
 def _locked_sample_custody_transfer_query(transfer_id: int):
     return select(SampleCustodyTransfer).where(SampleCustodyTransfer.id == transfer_id).with_for_update()
 
@@ -1061,8 +1069,8 @@ async def request_sample_retention_release(
     )
     await _ensure_no_pending_custody_transfer(db, sample.id)
     if item.aliquot_id is not None:
-        aliquot = await db.get(SampleAliquot, item.aliquot_id)
-        if aliquot is None or aliquot.sample_id != sample.id or aliquot.status != "available":
+        aliquot = await db.scalar(_locked_retention_aliquot_query(sample_id=sample.id, aliquot_id=item.aliquot_id))
+        if aliquot is None or aliquot.status != "available":
             raise HTTPException(409, "Retention target aliquot is no longer in laboratory custody")
     item.status = "release_requested"
     item.release_requested_by = actor.id
