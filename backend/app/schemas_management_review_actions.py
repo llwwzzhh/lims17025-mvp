@@ -21,10 +21,18 @@ class ManagementReviewActionCreate(BaseModel):
 class ManagementReviewActionUpdate(BaseModel):
     status: str = Field(pattern="^(in_progress|completed|cancelled)$")
     completion_evidence: str | None = Field(default=None, max_length=4000)
+    cancellation_reason: str | None = Field(default=None, max_length=4000)
 
     @field_validator("completion_evidence", mode="before")
     @classmethod
     def trim_completion_evidence(cls, value):
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
+
+    @field_validator("cancellation_reason", mode="before")
+    @classmethod
+    def trim_cancellation_reason(cls, value):
         if isinstance(value, str):
             return value.strip() or None
         return value
@@ -35,6 +43,10 @@ class ManagementReviewActionUpdate(BaseModel):
             self.completion_evidence is None or len(self.completion_evidence) < 10
         ):
             raise ValueError("Completion evidence must contain at least 10 characters")
+        if self.status == "cancelled" and (self.cancellation_reason is None or len(self.cancellation_reason) < 10):
+            raise ValueError("Cancellation reason must contain at least 10 characters")
+        if self.status != "cancelled" and self.cancellation_reason is not None:
+            raise ValueError("Cancellation reason is only valid when cancelling an action")
         return self
 class ManagementReviewActionView(BaseModel):
     model_config = ConfigDict(from_attributes=True)
