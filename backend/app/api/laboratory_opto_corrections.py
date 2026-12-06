@@ -71,6 +71,28 @@ class CorrectionReview(BaseModel):
 
 
 
+
+def correction_audit_details(*, report_id: int, complaint_id: int, test_record_id: int,
+                             previous_values: dict, corrected_values: dict,
+                             reason: str, evidence_reference: str,
+                             decision: str | None = None, review_notes: str | None = None) -> dict:
+    """Keep the complete before/after values and decision rationale in the audit trail."""
+    details = {
+        "report_id": report_id,
+        "complaint_id": complaint_id,
+        "test_record_id": test_record_id,
+        "previous_values": previous_values,
+        "corrected_values": corrected_values,
+        "reason": reason,
+        "evidence_reference": evidence_reference,
+    }
+    if decision is not None:
+        details["decision"] = decision
+    if review_notes is not None:
+        details["review_notes"] = review_notes
+    return details
+
+
 def check_correction_complaint_status(status: str) -> None:
     if status not in {"response_approved", "response_sent", "closed"}:
         raise HTTPException(409, "Complaint investigation and independent response review must remain completed")
@@ -213,7 +235,7 @@ async def request_result_correction(
     await db.flush()
     await write_audit(db, actor_user_id=actor.id, action="laboratory.optocoupler_result_correction.request",
         entity_type="laboratory_optocoupler_data_correction", entity_id=str(item.id),
-        details={"report_id": report.id, "complaint_id": complaint.id, "test_record_id": record.id, "reason": payload.reason, "evidence_reference": payload.evidence_reference})
+        details=correction_audit_details(report_id=report.id, complaint_id=complaint.id, test_record_id=record.id, previous_values=item.previous_values, corrected_values=item.corrected_values, reason=payload.reason, evidence_reference=payload.evidence_reference))
     await db.commit()
     await db.refresh(item)
     return item
@@ -294,7 +316,7 @@ async def review_result_correction(
     item.review_notes = payload.notes
     await write_audit(db, actor_user_id=actor.id, action=f"laboratory.optocoupler_result_correction.{payload.decision}",
         entity_type="laboratory_optocoupler_data_correction", entity_id=str(item.id),
-        details={"report_id": item.report_id, "test_record_id": item.test_record_id, "evidence_reference": item.evidence_reference, "notes": payload.notes})
+        details=correction_audit_details(report_id=item.report_id, complaint_id=item.complaint_id, test_record_id=item.test_record_id, previous_values=item.previous_values, corrected_values=item.corrected_values, reason=item.reason, evidence_reference=item.evidence_reference, decision=payload.decision, review_notes=payload.notes))
     await db.commit()
     await db.refresh(item)
     return item
