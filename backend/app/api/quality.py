@@ -1277,6 +1277,25 @@ async def update_nonconformity(nc_id: int, payload: NonconformityUpdate, actor: 
 
 
 
+def _capa_verification_audit_details(item: CAPAAction, nonconformity_id: int) -> dict[str, Any]:
+    """Capture the implementation and independent verification evidence in one audit record."""
+    return {
+        "action_id": item.id,
+        "nonconformity_id": nonconformity_id,
+        "action_type": item.action_type,
+        "proposed_by": item.proposed_by,
+        "owner_id": item.owner_id,
+        "implemented_by": item.implemented_by,
+        "implemented_at": item.implemented_at.isoformat() if item.implemented_at else None,
+        "implementation_evidence": item.implementation_evidence,
+        "status": item.status,
+        "verification_outcome": item.verification_outcome,
+        "verification_evidence": item.verification_evidence,
+        "verification_notes": item.verification_notes,
+        "verified_by": item.verified_by,
+        "verified_at": item.verified_at.isoformat() if item.verified_at else None,
+    }
+
 def _check_capa_closure(actions: list[tuple[int, str, int | None]]) -> None:
     # A replacement may itself prove ineffective and be replaced again. Resolve
     # the whole supersession chain back to an independently verified action.
@@ -1422,7 +1441,7 @@ async def verify_capa_action(action_id: int, payload: CAPAActionVerification, ac
     item.verified_by = actor.id
     item.verified_at = datetime.now(timezone.utc)
     _append_nonconformity_event(db, nonconformity_id=item.nonconformity_id, event_type="capa_action_verified", actor_id=actor.id, details={"action_id": item.id, "outcome": payload.outcome, "evidence_reference": payload.evidence_reference, "notes": payload.notes})
-    await write_audit(db, actor_user_id=actor.id, action="capa_action.verify", entity_type="capa_action", entity_id=str(item.id), details={"outcome": payload.outcome, "evidence_reference": payload.evidence_reference, "notes": payload.notes})
+    await write_audit(db, actor_user_id=actor.id, action="capa_action.verify", entity_type="capa_action", entity_id=str(item.id), details=_capa_verification_audit_details(item, nc.id))
     await db.commit()
     await db.refresh(item)
     return item
