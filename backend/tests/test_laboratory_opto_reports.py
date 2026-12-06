@@ -1920,7 +1920,13 @@ def test_customer_notice_follow_up_summary_flags_overdue_and_unopened():
 
     now = datetime(2026, 12, 5, 12, tzinfo=timezone.utc)
     notices = [
-        SimpleNamespace(id=1, notice_type="recalled", recipient_name="Customer A"),
+        SimpleNamespace(
+            id=1, notice_type="recalled", recipient_name="Customer A",
+            original_report_id=22, replacement_report_id=None,
+            original_delivery_id=31, replacement_delivery_id=None,
+            channel="email", notified_at=datetime(2026, 12, 3, 8, tzinfo=timezone.utc),
+            evidence_reference="RECALL-DELIVERY-31",
+        ),
         SimpleNamespace(id=2, notice_type="superseded", recipient_name="Customer B"),
         SimpleNamespace(id=3, notice_type="recalled", recipient_name="Customer C"),
     ]
@@ -1945,6 +1951,11 @@ def test_customer_notice_follow_up_summary_flags_overdue_and_unopened():
         notices=notices, events=events, now=now,
     )
     assert [item["status"] for item in summaries] == ["overdue", "not_opened", "acknowledged"]
+    assert summaries[0]["original_report_id"] == 22
+    assert summaries[0]["original_delivery_id"] == 31
+    assert summaries[0]["channel"] == "email"
+    assert summaries[0]["notice_evidence_reference"] == "RECALL-DELIVERY-31"
+    assert summaries[0]["notified_at"] == notices[0].notified_at
     assert {item["code"] for item in warnings} == {
         "customer_notice_response_overdue",
         "customer_notice_follow_up_not_opened",
