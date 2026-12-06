@@ -4,6 +4,31 @@ from pydantic import ValidationError
 from app.schemas_measurement_uncertainty import UncertaintyCreate, UncertaintyReview
 
 
+
+def test_uncertainty_audit_details_capture_budget_calculation_and_decision():
+    from types import SimpleNamespace
+    from app.api.measurement_uncertainty import _uncertainty_audit_details
+
+    item = SimpleNamespace(
+        assessment_code="MU-OPTO-010", method_validation_id=4,
+        measurand="Isolation voltage", measurement_range="0-5000",
+        unit="V", budget_components=[{"source": "calibration", "standard_uncertainty": 2.0}],
+        combined_standard_uncertainty=2.0, coverage_factor=2.0,
+        expanded_uncertainty=4.0, effective_degrees_of_freedom=50.0,
+        confidence_level="approximately 95%", decision_rule="Apply approved guard band.",
+    )
+    details = _uncertainty_audit_details(
+        item, status="approved", conclusion="Budget independently checked."
+    )
+    assert details["budget_components"][0]["source"] == "calibration"
+    assert details["combined_standard_uncertainty"] == 2.0
+    assert details["expanded_uncertainty"] == 4.0
+    assert details["decision_rule"] == "Apply approved guard band."
+    assert details["status"] == "approved"
+    assert details["conclusion"] == "Budget independently checked."
+
+
+
 def valid_payload():
     return dict(
         assessment_code="MU-OPTO-001",
