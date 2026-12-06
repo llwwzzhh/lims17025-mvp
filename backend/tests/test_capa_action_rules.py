@@ -16,10 +16,35 @@ from app.api.quality import (
     _check_capa_extension_reviewer,
     _validate_capa_evidence_scope,
     _classify_capa_reminder,
+    _capa_verification_audit_details,
 )
 
 
 class CAPAActionWorkflowTests(unittest.TestCase):
+    def test_capa_verification_audit_captures_implementation_and_independent_review(self):
+        from types import SimpleNamespace
+
+        implemented_at = datetime(2026, 12, 4, 10, 0, tzinfo=timezone.utc)
+        verified_at = datetime(2026, 12, 5, 11, 30, tzinfo=timezone.utc)
+        item = SimpleNamespace(
+            id=91, action_type="corrective", proposed_by=2, owner_id=3,
+            implemented_by=3, implemented_at=implemented_at,
+            implementation_evidence="IMPL-91", status="verified",
+            verification_outcome="effective", verification_evidence="VERIFY-91",
+            verification_notes="Independent review confirmed no recurrence",
+            verified_by=4, verified_at=verified_at,
+        )
+        details = _capa_verification_audit_details(item, 42)
+        self.assertEqual(details["nonconformity_id"], 42)
+        self.assertEqual(details["implementation_evidence"], "IMPL-91")
+        self.assertEqual(details["verification_evidence"], "VERIFY-91")
+        self.assertEqual(details["proposed_by"], 2)
+        self.assertEqual(details["owner_id"], 3)
+        self.assertEqual(details["implemented_by"], 3)
+        self.assertEqual(details["verified_by"], 4)
+        self.assertEqual(details["implemented_at"], implemented_at.isoformat())
+        self.assertEqual(details["verified_at"], verified_at.isoformat())
+
     def test_capa_reminder_timing_windows(self):
         now = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
         self.assertEqual(_classify_capa_reminder(due_at=datetime(2026, 11, 30, tzinfo=timezone.utc), now=now), "overdue")
