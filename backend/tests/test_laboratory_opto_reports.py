@@ -2111,3 +2111,31 @@ def test_customer_notice_follow_up_history_route_is_registered():
         if getattr(item, "path", None) == "/api/laboratory/optocoupler-tests/reports/notices/{notice_id}/follow-up-events"
     )
     assert "GET" in route.methods
+
+def test_notice_follow_up_audit_details_capture_customer_source_and_actor():
+    from app.api.laboratory_opto_reports import _notice_follow_up_event_audit_details
+
+    recorded_at = datetime(2026, 12, 6, 8, 30, tzinfo=timezone.utc)
+    due_at = datetime(2026, 12, 8, 8, 30, tzinfo=timezone.utc)
+    notice = SimpleNamespace(
+        id=71, notice_type="recalled", original_report_id=22,
+        replacement_report_id=None, original_delivery_id=31,
+        replacement_delivery_id=None, recipient_name="Customer QA",
+        recipient_email="qa@example.com",
+    )
+    event = SimpleNamespace(
+        id=72, event_type="acknowledged", recorded_by=9,
+        recorded_at=recorded_at, response_due_at=due_at,
+        evidence_reference="CUSTOMER-EMAIL-72",
+        notes="Customer confirmed receipt of the report recall notice",
+    )
+    details = _notice_follow_up_event_audit_details(notice, event)
+    assert details["notice_id"] == 71
+    assert details["original_report_id"] == 22
+    assert details["original_delivery_id"] == 31
+    assert details["recipient_email"] == "qa@example.com"
+    assert details["event_id"] == 72
+    assert details["recorded_by"] == 9
+    assert details["recorded_at"] == recorded_at.isoformat()
+    assert details["response_due_at"] == due_at.isoformat()
+    assert details["evidence_reference"] == "CUSTOMER-EMAIL-72"
