@@ -2,10 +2,25 @@ import unittest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from app.api.laboratory_opto_corrections import CorrectionCreate, CorrectionReview, check_correction_review, check_correction_source_consistency, check_correction_snapshot_values, check_report_snapshot_integrity, check_correction_snapshot_observation, check_correction_complaint_status
+from app.api.laboratory_opto_corrections import CorrectionCreate, CorrectionReview, check_correction_review, check_correction_source_consistency, check_correction_snapshot_values, check_report_snapshot_integrity, check_correction_snapshot_observation, check_correction_complaint_status, correction_audit_details
 
 
 class OptocouplerDataCorrectionTests(unittest.TestCase):
+
+    def test_correction_audit_details_capture_before_after_values_and_review(self):
+        details = correction_audit_details(
+            report_id=1, complaint_id=2, test_record_id=3,
+            previous_values={"measured_value": 12.5, "verdict": "pass"},
+            corrected_values={"measured_value": 13.5},
+            reason="Verified transcription error", evidence_reference="RAW-LOG-77",
+            decision="approved", review_notes="Compared with signed instrument record",
+        )
+        self.assertEqual(details["previous_values"]["measured_value"], 12.5)
+        self.assertEqual(details["corrected_values"]["measured_value"], 13.5)
+        self.assertEqual(details["decision"], "approved")
+        self.assertEqual(details["review_notes"], "Compared with signed instrument record")
+        self.assertEqual(details["evidence_reference"], "RAW-LOG-77")
+
     def test_correction_requires_source_ids_finite_value_and_reason(self):
         item = CorrectionCreate(
             report_id=1, complaint_id=2, test_record_id=3,
