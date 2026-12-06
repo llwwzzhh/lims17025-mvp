@@ -3623,7 +3623,14 @@ def _customer_notice_follow_up_summary(
         summary = {
             "notice_id": notice.id,
             "notice_type": notice.notice_type,
+            "original_report_id": getattr(notice, "original_report_id", None),
+            "replacement_report_id": getattr(notice, "replacement_report_id", None),
+            "original_delivery_id": getattr(notice, "original_delivery_id", None),
+            "replacement_delivery_id": getattr(notice, "replacement_delivery_id", None),
             "recipient_name": notice.recipient_name,
+            "channel": getattr(notice, "channel", None),
+            "notified_at": getattr(notice, "notified_at", None),
+            "notice_evidence_reference": getattr(notice, "evidence_reference", None),
             "status": status,
             "response_due_at": opened.response_due_at if opened is not None else None,
             "response_event_id": (
