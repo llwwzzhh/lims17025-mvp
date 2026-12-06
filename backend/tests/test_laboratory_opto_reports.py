@@ -2142,3 +2142,34 @@ def test_notice_follow_up_audit_details_capture_customer_source_and_actor():
     assert details["recorded_at"] == recorded_at.isoformat()
     assert details["response_due_at"] == due_at.isoformat()
     assert details["evidence_reference"] == "CUSTOMER-EMAIL-72"
+
+
+def test_report_notice_follow_up_query_includes_recalls_and_supersessions():
+    from app.api.laboratory_opto_reports import _report_notice_follow_up_statement
+
+    statement = _report_notice_follow_up_statement([11, 12])
+    sql = str(statement.compile(compile_kwargs={"literal_binds": True}))
+    assert "laboratory_optocoupler_report_notices.original_report_id IN (11, 12)" in sql
+    assert "laboratory_optocoupler_report_notices.notice_type IN ('superseded', 'recalled')" in sql
+
+
+def test_recall_notice_follow_up_audit_details_include_notice_identity():
+    from app.api.laboratory_opto_reports import _notice_follow_up_event_audit_details
+
+    notice = SimpleNamespace(
+        id=91, notice_type="recalled", original_report_id=22,
+        replacement_report_id=None, original_delivery_id=31,
+        replacement_delivery_id=None, recipient_name="Customer QA",
+        recipient_email="qa@example.com",
+    )
+    event = SimpleNamespace(
+        id=92, event_type="acknowledged", recorded_by=9,
+        recorded_at=datetime(2026, 12, 6, 8, 30, tzinfo=timezone.utc),
+        response_due_at=None, evidence_reference="CUSTOMER-ACK-92",
+        notes="Customer confirmed receipt of the recall notice",
+    )
+    details = _notice_follow_up_event_audit_details(notice, event)
+    assert details["notice_type"] == "recalled"
+    assert details["original_report_id"] == 22
+    assert details["original_delivery_id"] == 31
+    assert details["event_id"] == 92
