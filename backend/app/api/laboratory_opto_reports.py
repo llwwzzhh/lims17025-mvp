@@ -3915,7 +3915,7 @@ async def list_report_notice_follow_up(
     notices = list((await db.scalars(
         select(LaboratoryOptocouplerReportNotice).where(
             LaboratoryOptocouplerReportNotice.original_report_id.in_(series_report_ids),
-            LaboratoryOptocouplerReportNotice.notice_type == "superseded",
+            LaboratoryOptocouplerReportNotice.notice_type.in_(("superseded", "recalled")),
         ).order_by(LaboratoryOptocouplerReportNotice.id)
     )).all())
     notice_ids = [notice.id for notice in notices]
@@ -3990,6 +3990,9 @@ async def list_report_notice_follow_up(
             ))
         rows.append({
             "notice_id": notice.id,
+            "notice_type": notice.notice_type,
+            "original_report_id": notice.original_report_id,
+            "replacement_report_id": notice.replacement_report_id,
             "original_delivery_id": notice.original_delivery_id,
             "replacement_delivery_id": notice.replacement_delivery_id,
             "recipient_name": notice.recipient_name,
