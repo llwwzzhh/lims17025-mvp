@@ -3741,6 +3741,8 @@ async def record_report_notice_follow_up_event(
         details={"notice_id": notice.id, "event_id": item.id, "event_type": item.event_type,
                  "recipient_name": notice.recipient_name,
                  "evidence_reference": item.evidence_reference,
+                 "notes": item.notes,
+                 "recorded_at": item.recorded_at.isoformat(),
                  "response_due_at": item.response_due_at.isoformat() if item.response_due_at else None},
     )
     await db.commit()
