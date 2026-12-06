@@ -13,7 +13,8 @@ from app.api.laboratory_complaints import (
     _check_linked_nonconformity_effectiveness, _check_customer_dispute_quality_closure,
     _disputed_report_series_events_statement,
     _locked_active_complaint_assignee_query, _locked_complaint_nonconformities_query, _locked_dispute_quality_links_query,
-    _locked_dispute_nonconformities_query, _locked_dispute_capa_actions_query,\n    _locked_report_deliveries_for_closure_query, _locked_report_notices_for_closure_query,
+    _locked_dispute_nonconformities_query, _locked_dispute_capa_actions_query,
+    _locked_report_deliveries_for_closure_query, _locked_report_notices_for_closure_query,
 )
 
 
