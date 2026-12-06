@@ -26,6 +26,29 @@ def _locked_method_document_query(document_id: int):
     return select(ControlledDocument).where(
         ControlledDocument.id == document_id
     ).with_for_update()
+
+def _method_validation_audit_details(item: MethodValidation, *, status: str | None = None,
+                                     conclusion: str | None = None) -> dict:
+    details = {
+        "validation_code": item.validation_code,
+        "method_document_id": item.method_document_id,
+        "method_version": item.method_version,
+        "activity_type": item.activity_type,
+        "intended_use": item.intended_use,
+        "product_family": item.product_family,
+        "test_stage": item.test_stage,
+        "characteristics": item.characteristics,
+        "acceptance_criteria": item.acceptance_criteria,
+        "protocol_reference": item.protocol_reference,
+        "evidence_references": item.evidence_references,
+    }
+    if status is not None:
+        details["status"] = status
+    if conclusion is not None:
+        details["conclusion"] = conclusion
+    return details
+
+
 @router.post("",response_model=MethodValidationView,status_code=201)
 async def create_validation(payload:MethodValidationCreate,actor:Annotated[User,Depends(require_permission("laboratory.methods.manage"))],db:Annotated[AsyncSession,Depends(get_db)]):
     doc=await db.scalar(_locked_method_document_query(payload.method_document_id))
@@ -38,7 +61,7 @@ async def create_validation(payload:MethodValidationCreate,actor:Annotated[User,
     except IntegrityError as exc:
         await db.rollback()
         raise HTTPException(409, "Validation code already exists") from exc
-    await write_audit(db,actor_user_id=actor.id,action="laboratory.method_validation.create",entity_type="method_validation",entity_id=str(item.id),details={"code":item.validation_code,"activity_type":item.activity_type,"method_version":item.method_version})
+    await write_audit(db,actor_user_id=actor.id,action="laboratory.method_validation.create",entity_type="method_validation",entity_id=str(item.id),details=_method_validation_audit_details(item, status=item.status))
     await db.commit();await db.refresh(item);return item
 @router.get("",response_model=list[MethodValidationView])
 async def list_validations(_:Annotated[User,Depends(require_permission("laboratory.methods.read"))],db:Annotated[AsyncSession,Depends(get_db)],status_filter:str|None=None,product_family:str|None=None):
@@ -58,5 +81,5 @@ async def review_validation(validation_id:int,payload:MethodValidationReview,act
     if doc is None or doc.status!="active" or doc.current_version!=item.method_version:raise HTTPException(409,"Method version changed; create a new validation record for the current controlled version")
     if payload.status=="approved" and not item.evidence_references:raise HTTPException(422,"Approval requires evidence references")
     item.status=payload.status;item.conclusion=payload.conclusion;item.reviewed_by=actor.id;item.reviewed_at=datetime.now(timezone.utc)
-    await write_audit(db,actor_user_id=actor.id,action="laboratory.method_validation.review",entity_type="method_validation",entity_id=str(item.id),details={"status":item.status,"method_version":item.method_version})
+    await write_audit(db,actor_user_id=actor.id,action="laboratory.method_validation.review",entity_type="method_validation",entity_id=str(item.id),details=_method_validation_audit_details(item, status=item.status, conclusion=item.conclusion))
     await db.commit();await db.refresh(item);return item
