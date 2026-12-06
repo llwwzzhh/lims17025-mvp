@@ -850,6 +850,20 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
         )
         self.assertEqual(payload.channel, "portal")
 
+    def test_delivery_email_must_have_valid_address_syntax(self):
+        payload = ReportDeliveryCreate(
+            channel="email", recipient_name="客户质量部",
+            recipient_email=" qa@example.com ", evidence_reference="MAIL-ACK-001",
+        )
+        self.assertEqual(payload.recipient_email, "qa@example.com")
+        for invalid in ("not-an-email", "qa@", "@example.com", "qa @example.com"):
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(Exception):
+                    ReportDeliveryCreate(
+                        channel="email", recipient_name="客户质量部",
+                        recipient_email=invalid, evidence_reference="MAIL-ACK-001",
+                    )
+
     def test_corrected_verdict_requires_valid_snapshot_acceptance_limits(self):
         self.assertEqual(calculate_corrected_verdict(measured_value=5, lower_limit=5, upper_limit=10), "pass")
         self.assertEqual(calculate_corrected_verdict(measured_value=10, lower_limit=5, upper_limit=10), "pass")
