@@ -776,7 +776,7 @@ async def complete_sample_disposition(
     )
     _validate_sample_disposition_parent_eligibility(receipt_status=sample.receipt_status, sample_status=sample.status)
     if item.witness_user_id is not None:
-        witness = await db.get(User, item.witness_user_id)
+        witness = await db.scalar(_locked_disposition_witness_query(item.witness_user_id))
         if witness is None or not witness.is_active:
             raise HTTPException(409, "Destruction witness must remain active at completion")
     outcome = "returned" if item.action == "return_to_customer" else "destroyed"
@@ -1118,8 +1118,8 @@ async def approve_sample_retention_release(
     )
     await _ensure_no_pending_custody_transfer(db, sample.id)
     if item.aliquot_id is not None:
-        aliquot = await db.get(SampleAliquot, item.aliquot_id)
-        if aliquot is None or aliquot.sample_id != sample.id or aliquot.status != "available":
+        aliquot = await db.scalar(_locked_retention_aliquot_query(sample_id=sample.id, aliquot_id=item.aliquot_id))
+        if aliquot is None or aliquot.status != "available":
             raise HTTPException(409, "Retention target aliquot is no longer in laboratory custody")
     now = datetime.now(timezone.utc)
     item.status = "released"
