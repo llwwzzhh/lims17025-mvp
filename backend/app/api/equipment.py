@@ -248,6 +248,29 @@ class CalibrationImpactAssessmentReview(BaseModel):
         return value
 
 
+
+def _calibration_impact_assessment_audit_details(item) -> dict:
+    return {
+        "equipment_id": item.equipment_id,
+        "calibration_id": item.calibration_id,
+        "candidate_test_record_ids": list(item.candidate_test_record_ids or []),
+        "candidate_usage_record_ids": list(item.candidate_usage_record_ids or []),
+        "candidate_task_ids": list(item.candidate_task_ids or []),
+        "candidate_reliability_study_ids": list(item.candidate_reliability_study_ids or []),
+        "affected_report_ids": list(item.affected_report_ids or []),
+        "affected_reliability_report_ids": list(item.affected_reliability_report_ids or []),
+        "assessment_rationale": item.assessment_rationale,
+        "evidence_reference": item.evidence_reference,
+        "status": item.status,
+        "disposition": item.disposition,
+        "review_notes": item.review_notes,
+        "created_by": item.created_by,
+        "reviewed_by": item.reviewed_by,
+        "reviewed_at": item.reviewed_at.isoformat() if item.reviewed_at else None,
+    }
+
+
+
 def _validate_calibration_impact_snapshot(*, recorded_test_ids: list[int], current_test_ids: set[int], recorded_usage_ids: list[int], current_usage_ids: set[int], recorded_task_ids: list[int], current_task_ids: set[int], recorded_report_ids: list[int], current_report_ids: set[int], recorded_reliability_study_ids: list[int] | None = None, current_reliability_study_ids: set[int] | None = None, recorded_reliability_report_ids: list[int] | None = None, current_reliability_report_ids: set[int] | None = None) -> None:
     """Require the independently reviewed scope to match the live locked evidence."""
     snapshots = (
@@ -1223,9 +1246,7 @@ async def create_calibration_impact_assessment(
     await write_audit(
         db, actor_user_id=actor.id, action="equipment.calibration_impact.assessment.create",
         entity_type="equipment_calibration_impact_assessment", entity_id=str(item.id),
-        details={"equipment_id": equipment_id, "calibration_id": calibration_id,
-                 "candidate_test_record_count": len(test_record_ids), "candidate_reliability_study_count": len(reliability_study_ids),
-                 "affected_report_count": len(report_ids), "affected_reliability_report_count": len(reliability_reports)},
+        details=_calibration_impact_assessment_audit_details(item),
     )
     await db.commit()
     await db.refresh(item)
@@ -1306,8 +1327,7 @@ async def review_calibration_impact_assessment(
     await write_audit(
         db, actor_user_id=actor.id, action="equipment.calibration_impact.assessment.review",
         entity_type="equipment_calibration_impact_assessment", entity_id=str(item.id),
-        details={"disposition": item.disposition, "candidate_test_record_count": len(item.candidate_test_record_ids),
-                 "affected_report_count": len(item.affected_report_ids)},
+        details=_calibration_impact_assessment_audit_details(item),
     )
     await db.commit()
     await db.refresh(item)
