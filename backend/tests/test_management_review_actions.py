@@ -20,8 +20,14 @@ def test_action_update_requires_evidence_only_when_completed():
 
     in_progress = ManagementReviewActionUpdate(status="in_progress")
     assert in_progress.completion_evidence is None
-    cancelled = ManagementReviewActionUpdate(status="cancelled",completion_evidence="   ")
-    assert cancelled.completion_evidence is None
+    cancelled = ManagementReviewActionUpdate(status="cancelled",cancellation_reason="Management review action is no longer applicable after the approved scope change.")
+    assert cancelled.cancellation_reason.startswith("Management review action")
+    with pytest.raises(ValidationError):
+        ManagementReviewActionUpdate(status="cancelled")
+    with pytest.raises(ValidationError):
+        ManagementReviewActionUpdate(status="cancelled",cancellation_reason="short")
+    with pytest.raises(ValidationError):
+        ManagementReviewActionUpdate(status="in_progress",cancellation_reason="Not applicable after scope change")
 
 
 def test_management_review_action_and_parent_review_queries_are_locked():
