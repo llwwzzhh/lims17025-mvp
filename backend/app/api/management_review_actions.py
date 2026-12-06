@@ -87,7 +87,7 @@ async def update_action(action_id:int,payload:ManagementReviewActionUpdate,actor
     previous=item.status
     item.status=payload.status; item.completion_evidence=(payload.completion_evidence or "").strip() or None; item.updated_at=datetime.now(timezone.utc)
     db.add(ManagementReviewActionEvent(action_id=item.id,event_type="status_changed",details={"from":previous,"to":item.status,"evidence":item.completion_evidence,"cancellation_reason":payload.cancellation_reason},actor_id=actor.id))
-    await write_audit(db,actor_user_id=actor.id,action="quality.management_review.action.update",entity_type="management_review_action",entity_id=str(item.id),details={"from":previous,"to":item.status,"cancellation_reason":payload.cancellation_reason})
+    await write_audit(db,actor_user_id=actor.id,action="quality.management_review.action.update",entity_type="management_review_action",entity_id=str(item.id),details={"from":previous,"to":item.status,"completion_evidence":item.completion_evidence,"cancellation_reason":payload.cancellation_reason})
     await db.commit(); await db.refresh(item); return item
 
 @router.get("/{action_id}/events")
