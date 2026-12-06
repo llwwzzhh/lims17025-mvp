@@ -617,6 +617,17 @@ def _as_utc(value: datetime | None) -> datetime | None:
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
 
 
+def _maintenance_audit_details(*, equipment: Equipment, item: EquipmentMaintenance) -> dict[str, Any]:
+    return {
+        "equipment_code": equipment.equipment_code,
+        "maintenance_id": item.id,
+        "maintenance_type": item.maintenance_type,
+        "description": item.description,
+        "performed_at": item.performed_at.isoformat(),
+        "next_due_at": item.next_due_at.isoformat() if item.next_due_at else None,
+    }
+
+
 def _should_apply_maintenance_to_equipment_state(
     *, performed_at: datetime, latest_performed_at: datetime | None,
 ) -> bool:
@@ -1088,7 +1099,7 @@ async def add_maintenance(
     if updates_current_schedule:
         equipment.maintenance_due_at = payload.next_due_at
     await db.flush()
-    await write_audit(db, actor_user_id=actor.id, action="equipment.maintenance.record", entity_type="equipment", entity_id=str(equipment.id), details={"maintenance_id": item.id, "maintenance_type": payload.maintenance_type})
+    await write_audit(db, actor_user_id=actor.id, action="equipment.maintenance.record", entity_type="equipment", entity_id=str(equipment.id), details=_maintenance_audit_details(equipment=equipment, item=item))
     await db.commit()
     await db.refresh(item)
     return item
