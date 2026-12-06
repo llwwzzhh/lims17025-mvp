@@ -1281,18 +1281,18 @@ def _check_capa_closure(actions: list[tuple[int, str, int | None]]) -> None:
     # A replacement may itself prove ineffective and be replaced again. Resolve
     # the whole supersession chain back to an independently verified action.
     resolved_ids = {action_id for action_id, state, _ in actions if state == "verified"}
-    unresolved = {
-        action_id: supersedes_id
-        for action_id, state, supersedes_id in actions
-        if state == "ineffective"
-    }
+    successors: dict[int, set[int]] = {}
+    for action_id, _, supersedes_id in actions:
+        if supersedes_id is not None:
+            successors.setdefault(supersedes_id, set()).add(action_id)
+    unresolved = {action_id for action_id, state, _ in actions if state == "ineffective"}
     changed = True
     while changed:
         changed = False
-        for action_id, supersedes_id in tuple(unresolved.items()):
-            if supersedes_id in resolved_ids:
+        for action_id in tuple(unresolved):
+            if successors.get(action_id, set()) & resolved_ids:
                 resolved_ids.add(action_id)
-                del unresolved[action_id]
+                unresolved.remove(action_id)
                 changed = True
     if unresolved or any(state not in {"verified", "ineffective"} for _, state, _ in actions):
         raise HTTPException(409, "All CAPA actions must be independently verified; ineffective actions require a verified follow-up chain")
