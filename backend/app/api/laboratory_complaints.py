@@ -510,6 +510,23 @@ def _complaint_event_audit_details(
     }
 
 
+def _complaint_closure_audit_details(
+    item: LaboratoryComplaint, linked_ncs: list[Any],
+    linked_report: LaboratoryOptocouplerReport | None,
+) -> dict[str, Any]:
+    """Capture the quality records and report state relied on for complaint closure."""
+    return {
+        "complaint_code": item.complaint_code,
+        "laboratory_report_id": linked_report.id if linked_report is not None else None,
+        "laboratory_report_code": linked_report.report_code if linked_report is not None else None,
+        "laboratory_report_status": linked_report.status if linked_report is not None else None,
+        "linked_nonconformity_ids": [nc.id for nc in linked_ncs],
+        "linked_nonconformity_codes": [nc.nc_code for nc in linked_ncs],
+        "closed_by": item.closed_by,
+        "closed_at": item.closed_at.isoformat() if item.closed_at else None,
+        "closure_notes": item.closure_notes,
+    }
+
 async def _event(db: AsyncSession, item: LaboratoryComplaint, actor_id: int, action: str, from_status: str, notes: str, audit_details: dict[str, Any] | None = None) -> None:
     db.add(LaboratoryComplaintEvent(
         complaint_id=item.id, action=action, from_status=from_status,
@@ -719,6 +736,7 @@ async def close_complaint(
     )).all())
     _check_linked_nonconformities_closed([nc.status for nc in linked_ncs])
     _check_linked_nonconformity_effectiveness(linked_ncs)
+    linked_report = None
     if item.laboratory_report_id is not None:
         linked_report = await db.scalar(select(LaboratoryOptocouplerReport).where(
             LaboratoryOptocouplerReport.id == item.laboratory_report_id
@@ -773,7 +791,10 @@ async def close_complaint(
     item.closure_notes = payload.closure_notes
     item.closed_by = actor.id
     item.closed_at = datetime.now(timezone.utc)
-    await _event(db, item, actor.id, "closed", old, payload.closure_notes)
+    await _event(
+        db, item, actor.id, "closed", old, payload.closure_notes,
+        audit_details=_complaint_closure_audit_details(item, linked_ncs, linked_report),
+    )
     await db.commit()
     await db.refresh(item)
     return item
