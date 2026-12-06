@@ -474,7 +474,7 @@ def _check_superseded_report_closure(*, report_status: str, deliveries: list, no
             raise HTTPException(409, "Supersession notice must reference the exact replacement delivery for every original recipient")
 
 
-async def _event(db: AsyncSession, item: LaboratoryComplaint, actor_id: int, action: str, from_status: str, notes: str) -> None:
+async def _event(db: AsyncSession, item: LaboratoryComplaint, actor_id: int, action: str, from_status: str, notes: str, audit_details: dict[str, Any] | None = None) -> None:
     db.add(LaboratoryComplaintEvent(
         complaint_id=item.id, action=action, from_status=from_status,
         to_status=item.status, notes=notes, actor_user_id=actor_id,
@@ -482,7 +482,7 @@ async def _event(db: AsyncSession, item: LaboratoryComplaint, actor_id: int, act
     await write_audit(
         db, actor_user_id=actor_id, action=f"laboratory.complaint.{action}",
         entity_type="laboratory_complaint", entity_id=str(item.id),
-        details={"complaint_code": item.complaint_code, "from_status": from_status, "to_status": item.status, "notes": notes},
+        details={"complaint_code": item.complaint_code, "from_status": from_status, "to_status": item.status, "notes": notes, **(audit_details or {})},
     )
 
 
@@ -653,7 +653,13 @@ async def send_complaint_response(
     item.response_delivery_method = payload.delivery_method
     item.response_evidence_reference = payload.evidence_reference
     item.status = "response_sent"
-    await _event(db, item, actor.id, "response_sent", old, payload.dispatch_notes)
+    await _event(
+        db, item, actor.id, "response_sent", old, payload.dispatch_notes,
+        audit_details={
+            "delivery_method": payload.delivery_method,
+            "evidence_reference": payload.evidence_reference,
+        },
+    )
     await db.commit()
     await db.refresh(item)
     return item
