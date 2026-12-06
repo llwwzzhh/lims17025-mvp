@@ -11,7 +11,7 @@ from app.api.equipment import (
     CalibrationCreate,
     CheckCreate,
     MaintenanceCreate,
-    _validate_equipment_return_to_service,
+    _validate_equipment_return_to_service, _maintenance_audit_details,
     _should_apply_calibration_to_equipment_state,
     _should_apply_maintenance_to_equipment_state,
     _latest_equipment_calibration_query,
@@ -81,6 +81,25 @@ class EquipmentReturnToServiceTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as ctx:
             _validate_equipment_return_to_service(**args)
         self.assertEqual(ctx.exception.status_code, 409)
+
+    def test_maintenance_audit_captures_work_and_schedule_details(self):
+        from datetime import datetime, timezone
+        from types import SimpleNamespace
+
+        performed_at = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        next_due_at = datetime(2027, 1, 1, tzinfo=timezone.utc)
+        equipment = SimpleNamespace(equipment_code="EQ-OPTO-001")
+        item = SimpleNamespace(
+            id=31, maintenance_type="preventive",
+            description="Clean and inspect optical measurement fixture",
+            performed_at=performed_at, next_due_at=next_due_at,
+        )
+        details = _maintenance_audit_details(equipment=equipment, item=item)
+        self.assertEqual(details["equipment_code"], "EQ-OPTO-001")
+        self.assertEqual(details["maintenance_id"], 31)
+        self.assertEqual(details["description"], "Clean and inspect optical measurement fixture")
+        self.assertEqual(details["performed_at"], performed_at.isoformat())
+        self.assertEqual(details["next_due_at"], next_due_at.isoformat())
 
     def test_cannot_return_with_expired_calibration(self):
         args = {**self.valid, "calibration_valid_until": self.now - timedelta(seconds=1)}
