@@ -38,6 +38,11 @@ def _locked_sample_query(sample_id: int):
     return select(Sample).where(Sample.id == sample_id).with_for_update()
 
 
+def _locked_disposition_witness_query(witness_user_id: int):
+    """Lock the witness identity while checking active status for a disposition transition."""
+    return select(User).where(User.id == witness_user_id).with_for_update()
+
+
 def _locked_sample_aliquot_query(aliquot_id: int):
     return select(SampleAliquot).where(SampleAliquot.id == aliquot_id).with_for_update()
 
@@ -637,7 +642,7 @@ async def create_sample_disposition(
             raise HTTPException(409, "The sample has an open test task and cannot be disposed")
     await _ensure_no_active_retention_for_disposition(db, sample.id, payload.aliquot_id)
     if payload.witness_user_id is not None:
-        witness = await db.get(User, payload.witness_user_id)
+        witness = await db.scalar(_locked_disposition_witness_query(payload.witness_user_id))
         if witness is None or not witness.is_active or witness.id == actor.id:
             raise HTTPException(422, "Disposition witness must be another active laboratory user")
     await _ensure_no_overlapping_open_disposition(db, sample.id, payload.aliquot_id)
@@ -723,7 +728,7 @@ async def approve_sample_disposition(
         if aliquot is None or aliquot.status != "available":
             raise HTTPException(409, "Aliquot is no longer available for disposition")
     if item.witness_user_id is not None:
-        witness = await db.get(User, item.witness_user_id)
+        witness = await db.scalar(_locked_disposition_witness_query(item.witness_user_id))
         if witness is None or not witness.is_active or witness.id in {item.requested_by, actor.id}:
             raise HTTPException(409, "A distinct active witness is required")
     item.status = "approved"
