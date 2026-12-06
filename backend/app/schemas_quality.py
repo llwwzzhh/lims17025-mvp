@@ -230,6 +230,11 @@ class CAPAActionVerification(BaseModel):
     evidence_reference: str = Field(min_length=3, max_length=1000)
     notes: str = Field(min_length=10, max_length=4000)
 
+    @field_validator("evidence_reference", "notes", mode="before")
+    @classmethod
+    def trim_required_verification_text(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
 
 class CAPAActionView(ORMModel):
     id: int
