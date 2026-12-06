@@ -5,6 +5,7 @@ import hmac
 from io import BytesIO
 import json
 import math
+import re
 from typing import Annotated, Any
 from types import SimpleNamespace
 from xml.sax.saxutils import escape
@@ -96,7 +97,11 @@ class ReportDeliveryCreate(BaseModel):
         if value is None:
             return None
         value = value.strip()
-        return value or None
+        if not value:
+            return None
+        if not re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+", value):
+            raise ValueError("Recipient email address is invalid")
+        return value
 
     @field_validator("notes")
     @classmethod
