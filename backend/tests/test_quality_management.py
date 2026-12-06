@@ -102,3 +102,28 @@ def test_approved_management_review_is_immutable():
     review.outputs = {"resources": "changed"}
     with pytest.raises(ValueError, match="immutable"):
         _protect_approved_management_review(None, None, review)
+
+
+
+def test_internal_audit_approval_requires_nc_findings_to_be_converted_and_linked():
+    from fastapi import HTTPException
+    from app.api.quality_management import _validate_audit_findings_have_nc_links
+
+    findings = [
+        {"finding_code": "IA-01", "classification": "minor_nc"},
+        {"finding_code": "IA-02", "classification": "major_nc"},
+        {"finding_code": "IA-03", "classification": "observation"},
+    ]
+    with pytest.raises(HTTPException) as exc:
+        _validate_audit_findings_have_nc_links(findings, {"IA-01"})
+    assert exc.value.status_code == 409
+    assert "IA-02" in str(exc.value.detail)
+    _validate_audit_findings_have_nc_links(findings, {"IA-01", "IA-02"})
+
+
+def test_internal_audit_without_nc_findings_needs_no_nc_conversion():
+    from app.api.quality_management import _validate_audit_findings_have_nc_links
+
+    _validate_audit_findings_have_nc_links(
+        [{"finding_code": "IA-01", "classification": "observation"}], set()
+    )
