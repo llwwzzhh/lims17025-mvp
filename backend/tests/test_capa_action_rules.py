@@ -44,6 +44,19 @@ class CAPAActionWorkflowTests(unittest.TestCase):
             _check_capa_closure([(10, "ineffective", None)])
         self.assertEqual(ctx.exception.status_code, 409)
 
+    def test_capa_follow_up_link_must_reference_action_in_same_nonconformity(self):
+        with self.assertRaises(HTTPException) as ctx:
+            _check_capa_closure([(11, "verified", 999)])
+        self.assertEqual(ctx.exception.status_code, 409)
+
+    def test_capa_follow_up_link_must_reference_ineffective_predecessor(self):
+        with self.assertRaises(HTTPException) as ctx:
+            _check_capa_closure([
+                (10, "verified", None),
+                (11, "verified", 10),
+            ])
+        self.assertEqual(ctx.exception.status_code, 409)
+
     def test_ineffective_follow_up_chain_can_close_when_final_replacement_is_verified(self):
         _check_capa_closure([
             (10, "ineffective", None),
