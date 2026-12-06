@@ -3878,7 +3878,7 @@ async def link_report_dispute_to_quality_workflow(
             "complaint_id": complaint.id,
             "complaint_code": complaint.complaint_code,
             "nonconformity_id": nc.id if nc else None,
-            "nonconformity_code": nc.code if nc else None,
+            "nonconformity_code": nc.nc_code if nc else None,
             "capa_action_id": capa.id if capa else None,
             "linkage_reason": link.linkage_reason,
             "linked_by": actor.id,
