@@ -33,6 +33,31 @@ def _locked_method_validation_query(validation_id: int):
     return select(MethodValidation).where(
         MethodValidation.id == validation_id
     ).with_for_update()
+
+def _uncertainty_audit_details(item: MeasurementUncertaintyAssessment, *,
+                               status: str | None = None,
+                               conclusion: str | None = None) -> dict:
+    details = {
+        "assessment_code": item.assessment_code,
+        "method_validation_id": item.method_validation_id,
+        "measurand": item.measurand,
+        "measurement_range": item.measurement_range,
+        "unit": item.unit,
+        "budget_components": item.budget_components,
+        "combined_standard_uncertainty": item.combined_standard_uncertainty,
+        "coverage_factor": item.coverage_factor,
+        "expanded_uncertainty": item.expanded_uncertainty,
+        "effective_degrees_of_freedom": item.effective_degrees_of_freedom,
+        "confidence_level": item.confidence_level,
+        "decision_rule": item.decision_rule,
+    }
+    if status is not None:
+        details["status"] = status
+    if conclusion is not None:
+        details["conclusion"] = conclusion
+    return details
+
+
 @router.post("",response_model=UncertaintyView,status_code=201)
 async def create_assessment(payload:UncertaintyCreate,actor:Annotated[User,Depends(require_permission("laboratory.uncertainty.manage"))],db:Annotated[AsyncSession,Depends(get_db)]):
  method=await db.scalar(_locked_method_validation_query(payload.method_validation_id))
@@ -47,7 +72,7 @@ async def create_assessment(payload:UncertaintyCreate,actor:Annotated[User,Depen
  except IntegrityError as exc:
   await db.rollback()
   raise HTTPException(409,"Assessment code already exists") from exc
- await write_audit(db,actor_user_id=actor.id,action="laboratory.uncertainty.create",entity_type="measurement_uncertainty",entity_id=str(item.id),details={"code":item.assessment_code,"method_validation_id":method.id,"expanded_uncertainty":item.expanded_uncertainty})
+ await write_audit(db,actor_user_id=actor.id,action="laboratory.uncertainty.create",entity_type="measurement_uncertainty",entity_id=str(item.id),details=_uncertainty_audit_details(item, status=item.status))
  await db.commit();await db.refresh(item);return item
 @router.get("",response_model=list[UncertaintyView])
 async def list_assessments(_:Annotated[User,Depends(require_permission("laboratory.uncertainty.read"))],db:Annotated[AsyncSession,Depends(get_db)]):
@@ -63,5 +88,5 @@ async def review_assessment(assessment_id:int,payload:UncertaintyReview,actor:An
  method_document=await db.scalar(_locked_method_document_query(method.method_document_id))
  _validate_current_method_version(method=method,document=method_document)
  item.status=payload.status;item.conclusion=payload.conclusion;item.reviewed_by=actor.id;item.reviewed_at=datetime.now(timezone.utc)
- await write_audit(db,actor_user_id=actor.id,action="laboratory.uncertainty.review",entity_type="measurement_uncertainty",entity_id=str(item.id),details={"status":item.status})
+ await write_audit(db,actor_user_id=actor.id,action="laboratory.uncertainty.review",entity_type="measurement_uncertainty",entity_id=str(item.id),details=_uncertainty_audit_details(item, status=item.status, conclusion=item.conclusion))
  await db.commit();await db.refresh(item);return item
