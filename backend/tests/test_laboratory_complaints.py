@@ -12,7 +12,7 @@ from app.api.laboratory_complaints import (
     _complaint_nonconformity_link_event_notes, _is_duplicate_complaint_nonconformity_link_error,
     _check_linked_nonconformity_effectiveness, _check_customer_dispute_quality_closure,
     _disputed_report_series_events_statement,
-    _locked_complaint_nonconformities_query, _locked_dispute_quality_links_query,
+    _locked_active_complaint_assignee_query, _locked_complaint_nonconformities_query, _locked_dispute_quality_links_query,
     _locked_dispute_nonconformities_query, _locked_dispute_capa_actions_query,
 )
 
@@ -358,6 +358,13 @@ class IndependentLaboratoryComplaintTests(unittest.TestCase):
             nonconformities_by_id={}, capas_by_id={},
         )
 
+
+    def test_complaint_assignment_locks_investigator_account(self):
+        statement = _locked_active_complaint_assignee_query(23)
+        sql = str(statement.compile(dialect=postgresql.dialect())).lower()
+        self.assertIn("users.id", sql)
+        self.assertIn("for update", sql)
+        self.assertIn(23, statement.compile().params.values())
 
     def test_complaint_closure_locks_shared_quality_records_in_stable_id_order(self):
         statements = [
