@@ -105,3 +105,43 @@ def test_nonconformity_effectiveness_evidence_returns_immutable_audit_snapshot()
         "uploaded_by": 19,
         "uploaded_at": None,
     }]
+
+
+def test_nonconformity_source_links_reject_report_without_matching_task():
+    from types import SimpleNamespace
+    from app.api.quality import _validate_nonconformity_source_relationships
+
+    report = SimpleNamespace(id=8, task_id=22)
+    with pytest.raises(HTTPException) as exc:
+        _validate_nonconformity_source_relationships(task=None, report=report, sample_id=None)
+    assert exc.value.status_code == 422
+
+
+def test_nonconformity_source_links_reject_cross_task_report():
+    from types import SimpleNamespace
+    from app.api.quality import _validate_nonconformity_source_relationships
+
+    task = SimpleNamespace(id=22, sample_id=5)
+    report = SimpleNamespace(id=8, task_id=23)
+    with pytest.raises(HTTPException) as exc:
+        _validate_nonconformity_source_relationships(task=task, report=report, sample_id=5)
+    assert exc.value.status_code == 422
+
+
+def test_nonconformity_source_links_reject_sample_mismatch():
+    from types import SimpleNamespace
+    from app.api.quality import _validate_nonconformity_source_relationships
+
+    task = SimpleNamespace(id=22, sample_id=5)
+    with pytest.raises(HTTPException) as exc:
+        _validate_nonconformity_source_relationships(task=task, report=None, sample_id=6)
+    assert exc.value.status_code == 422
+
+
+def test_nonconformity_source_links_accept_consistent_task_report_sample():
+    from types import SimpleNamespace
+    from app.api.quality import _validate_nonconformity_source_relationships
+
+    task = SimpleNamespace(id=22, sample_id=5)
+    report = SimpleNamespace(id=8, task_id=22)
+    _validate_nonconformity_source_relationships(task=task, report=report, sample_id=5)
