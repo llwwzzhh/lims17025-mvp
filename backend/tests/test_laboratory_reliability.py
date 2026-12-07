@@ -1666,13 +1666,18 @@ class ReliabilityCorrectionOrmGuardTests(unittest.TestCase):
     def _correction(self, status="pending_review", impact="awaiting_approval"):
         from app.models.laboratory_reliability import LaboratoryReliabilityObservationCorrection
 
-        return LaboratoryReliabilityObservationCorrection(
+        from sqlalchemy.orm.attributes import set_committed_value
+
+        correction = LaboratoryReliabilityObservationCorrection(
             report_id=1, observation_id=2, field_name="result",
             original_value="pass", proposed_value="fail",
             reason="原始记录录入错误", evidence_reference="EVID-001",
             requested_by=10, status=status,
             impact_assessment_status=impact,
         )
+        set_committed_value(correction, "status", status)
+        set_committed_value(correction, "impact_assessment_status", impact)
+        return correction
 
     def test_correction_proposal_and_request_identity_are_immutable(self):
         from app.models.laboratory_reliability import _guard_reliability_correction_update
@@ -1771,7 +1776,9 @@ class ReliabilityImportBatchOrmGuardTests(unittest.TestCase):
     def _batch(self):
         from app.models.laboratory_reliability import LaboratoryReliabilityImportBatch
 
-        return LaboratoryReliabilityImportBatch(
+        from sqlalchemy.orm.attributes import set_committed_value
+
+        batch = LaboratoryReliabilityImportBatch(
             study_id=1, original_filename="stress.csv", file_format="csv",
             file_size=4, sha256="a" * 64, raw_file_data=b"data",
             source_headers=["unit", "result"], column_mapping={"unit": "unit_identifier"},
@@ -1779,6 +1786,8 @@ class ReliabilityImportBatchOrmGuardTests(unittest.TestCase):
             row_count=1, valid_count=1, invalid_count=0,
             status="previewed", imported_by=10,
         )
+        set_committed_value(batch, "status", "previewed")
+        return batch
 
     def test_import_source_and_preview_cannot_be_rewritten(self):
         from app.models.laboratory_reliability import _guard_reliability_import_batch_update
