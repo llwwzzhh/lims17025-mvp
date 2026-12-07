@@ -1184,6 +1184,30 @@ def test_report_code_and_version_are_protected_by_database_unique_constraint():
                 self.assertEqual(error.exception.status_code, 409)
 
 
+    def test_method_change_application_event_must_match_assessment_snapshot(self):
+        from types import SimpleNamespace
+        from app.api.laboratory_opto_reports import _method_change_application_event_matches
+
+        assessment = SimpleNamespace(
+            id=21, method_document_id=7, from_version="A", to_version="B",
+            proposed_disposition="no_impact",
+        )
+        event = SimpleNamespace(
+            assessment_id=21, event_type="impact_assessment_applied", actor_id=4,
+            details={
+                "method_document_id": 7, "from_version": "A", "to_version": "B",
+                "disposition": "no_impact", "applied_by": 4,
+                "applied_at": datetime.now(timezone.utc).isoformat(),
+            },
+        )
+        self.assertTrue(_method_change_application_event_matches(
+            assessment=assessment, event=event,
+        ))
+        event.details["to_version"] = "C"
+        self.assertFalse(_method_change_application_event_matches(
+            assessment=assessment, event=event,
+        ))
+
     def test_report_method_locks_are_deduplicated_and_sorted_independent_of_observation_order(self):
         import asyncio
         from types import SimpleNamespace
