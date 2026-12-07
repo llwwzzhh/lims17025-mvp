@@ -75,7 +75,64 @@ from app.api.laboratory_reliability import (
     _normalize_and_validate_reliability_import_rows,
     _validate_reliability_failure_nc_coverage,
     _validate_reliability_nonconformity_sample_link,
+    _validate_reliability_calibration_impact_scope,
 )
+
+
+class ReliabilityCalibrationImpactScopeTests(unittest.TestCase):
+    def test_pending_assessment_blocks_linked_study(self):
+        assessment = SimpleNamespace(
+            id=41, calibration_id=9, candidate_reliability_study_ids=[7],
+            affected_reliability_report_ids=[], status="pending", disposition=None,
+            reviewed_by=None, reviewed_at=None, evidence_reference="calibration certificate review",
+        )
+        with self.assertRaises(HTTPException) as raised:
+            _validate_reliability_calibration_impact_scope(
+                study_id=7, report_id=None, assessments=[assessment],
+            )
+        self.assertEqual(raised.exception.status_code, 409)
+        self.assertIn("41", raised.exception.detail)
+
+    def test_reviewed_no_impact_assessment_allows_linked_study_and_snapshots_evidence(self):
+        assessment = SimpleNamespace(
+            id=42, calibration_id=10, candidate_reliability_study_ids=[8],
+            affected_reliability_report_ids=[], status="reviewed", disposition="no_impact",
+            reviewed_by=5, reviewed_at=datetime(2026, 12, 7, tzinfo=timezone.utc),
+            evidence_reference="independent review record",
+        )
+        evidence = _validate_reliability_calibration_impact_scope(
+            study_id=8, report_id=None, assessments=[assessment],
+        )
+        self.assertEqual(evidence[0]["assessment_id"], 42)
+        self.assertEqual(evidence[0]["disposition"], "no_impact")
+        self.assertEqual(evidence[0]["reviewed_by"], 5)
+
+    def test_retest_or_report_restriction_disposition_blocks_until_released(self):
+        for disposition in ("retest_required", "report_restriction", "report_revision", "report_withdrawal"):
+            assessment = SimpleNamespace(
+                id=43, calibration_id=11, candidate_reliability_study_ids=[],
+                affected_reliability_report_ids=[99], status="reviewed", disposition=disposition,
+                reviewed_by=6, reviewed_at=datetime.now(timezone.utc), evidence_reference="reviewed",
+            )
+            with self.subTest(disposition=disposition):
+                with self.assertRaises(HTTPException) as raised:
+                    _validate_reliability_calibration_impact_scope(
+                        study_id=8, report_id=99, assessments=[assessment],
+                    )
+                self.assertEqual(raised.exception.status_code, 409)
+
+    def test_unrelated_study_and_report_are_not_blocked(self):
+        assessment = SimpleNamespace(
+            id=44, calibration_id=12, candidate_reliability_study_ids=[70],
+            affected_reliability_report_ids=[700], status="pending", disposition=None,
+            reviewed_by=None, reviewed_at=None, evidence_reference="pending review",
+        )
+        self.assertEqual(
+            _validate_reliability_calibration_impact_scope(
+                study_id=8, report_id=99, assessments=[assessment],
+            ),
+            [],
+        )
 
 
 class ReliabilityEquipmentReadinessBoundaryTests(unittest.TestCase):
