@@ -562,9 +562,39 @@ def _complaint_reopen_audit_details(reason: str, previous_cycle: dict[str, Any])
         "previous_closed_cycle": previous_cycle,
     }
 
+def _customer_dispute_closure_audit_snapshot(events: list[Any], links_by_event: dict[int, Any], nonconformities_by_id: dict[int, Any], capas_by_id: dict[int, Any]) -> dict[str, Any]:
+    """Freeze the disputed notice and verified quality chain relied on at closure."""
+    rows = []
+    for event in sorted(events, key=lambda item: item.id):
+        link = links_by_event.get(event.id)
+        nc = nonconformities_by_id.get(link.nonconformity_id) if link and link.nonconformity_id else None
+        capa = capas_by_id.get(link.capa_action_id) if link and link.capa_action_id else None
+        rows.append({
+            "follow_up_event_id": event.id,
+            "notice_id": event.notice_id,
+            "event_type": event.event_type,
+            "event_notes": getattr(event, "notes", None),
+            "event_at": event.created_at.isoformat() if getattr(event, "created_at", None) else None,
+            "quality_link_id": getattr(link, "id", None),
+            "complaint_id": getattr(link, "complaint_id", None),
+            "nonconformity_id": getattr(nc, "id", None),
+            "nonconformity_code": getattr(nc, "nc_code", None),
+            "nonconformity_status": getattr(nc, "status", None),
+            "nonconformity_effectiveness_outcome": getattr(nc, "effectiveness_outcome", None),
+            "capa_action_id": getattr(capa, "id", None),
+            "capa_status": getattr(capa, "status", None),
+            "capa_verification_outcome": getattr(capa, "verification_outcome", None),
+            "capa_verification_evidence": getattr(capa, "verification_evidence", None),
+            "capa_verified_by": getattr(capa, "verified_by", None),
+            "capa_verified_at": capa.verified_at.isoformat() if capa and getattr(capa, "verified_at", None) else None,
+        })
+    return {"disputed_event_count": len(rows), "disputed_quality_chain": rows}
+
+
 def _complaint_closure_audit_details(
     item: LaboratoryComplaint, linked_ncs: list[Any],
     linked_report: LaboratoryOptocouplerReport | None,
+    dispute_snapshot: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Capture the quality records and report state relied on for complaint closure."""
     return {
@@ -577,6 +607,7 @@ def _complaint_closure_audit_details(
         "closed_by": item.closed_by,
         "closed_at": item.closed_at.isoformat() if item.closed_at else None,
         "closure_notes": item.closure_notes,
+        "customer_dispute_closure": dispute_snapshot or {"disputed_event_count": 0, "disputed_quality_chain": []},
     }
 
 async def _event(db: AsyncSession, item: LaboratoryComplaint, actor_id: int, action: str, from_status: str, notes: str, audit_details: dict[str, Any] | None = None) -> None:
@@ -837,12 +868,17 @@ async def close_complaint(
             dispute_capas = list((await db.scalars(
                 _locked_dispute_capa_actions_query(dispute_capas_ids)
             )).all())
+        dispute_ncs_by_id = {nc.id: nc for nc in dispute_ncs}
+        dispute_capas_by_id = {capa.id: capa for capa in dispute_capas}
         _check_customer_dispute_quality_closure(
             complaint_id=item.id,
             disputed_event_ids=disputed_event_ids,
             links_by_event=links_by_event,
-            nonconformities_by_id={nc.id: nc for nc in dispute_ncs},
-            capas_by_id={capa.id: capa for capa in dispute_capas},
+            nonconformities_by_id=dispute_ncs_by_id,
+            capas_by_id=dispute_capas_by_id,
+        )
+        dispute_closure_snapshot = _customer_dispute_closure_audit_snapshot(
+            disputed_events, links_by_event, dispute_ncs_by_id, dispute_capas_by_id,
         )
         if linked_report.status in {"superseded", "recalled"}:
             deliveries = list((await db.scalars(
@@ -858,6 +894,8 @@ async def close_complaint(
                 _check_superseded_report_closure(report_status=linked_report.status, deliveries=deliveries, notices=notices)
             else:
                 _check_recalled_report_closure(report_status=linked_report.status, deliveries=deliveries, notices=notices)
+    else:
+        dispute_closure_snapshot = {"disputed_event_count": 0, "disputed_quality_chain": []}
     old = item.status
     item.status = "closed"
     item.closure_notes = payload.closure_notes
@@ -865,7 +903,7 @@ async def close_complaint(
     item.closed_at = datetime.now(timezone.utc)
     await _event(
         db, item, actor.id, "closed", old, payload.closure_notes,
-        audit_details=_complaint_closure_audit_details(item, linked_ncs, linked_report),
+        audit_details=_complaint_closure_audit_details(item, linked_ncs, linked_report, dispute_closure_snapshot),
     )
     await db.commit()
     await db.refresh(item)
