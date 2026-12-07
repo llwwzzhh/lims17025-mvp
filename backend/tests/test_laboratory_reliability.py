@@ -1127,8 +1127,6 @@ class ReliabilityImportPreviewIntegrityTests(unittest.TestCase):
     def test_preview_row_error_state_must_match_batch_counters(self):
         batch = self._batch()
         batch.parsed_rows[0]["errors"] = ["人为添加的预览错误"]
-        batch.valid_count = 0
-        batch.invalid_count = 1
         with self.assertRaises(HTTPException) as context:
             _validate_reliability_import_preview_integrity(batch, [0.0, 24.0])
         self.assertEqual(context.exception.status_code, 409)
