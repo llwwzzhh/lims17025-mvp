@@ -2558,7 +2558,14 @@ async def record_reliability_report_supersession_notice(
     notice.notification_evidence_reference = payload.evidence_reference
     notice.notification_notes = payload.notes
     notice.notified_by = actor.id
-    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.report.supersession_notice.notify", entity_type="laboratory_reliability_report_notice", entity_id=str(notice.id), details={"original_report_id": original.id, "replacement_report_id": replacement.id, "recipient_name": notice.recipient_name, "channel": notice.channel, "evidence_reference": payload.evidence_reference})
+    await write_audit(
+        db, actor_user_id=actor.id,
+        action="laboratory.reliability.report.supersession_notice.notify",
+        entity_type="laboratory_reliability_report_notice", entity_id=str(notice.id),
+        details=_reliability_notice_audit_details(
+            notice, original, replacement, original_delivery,
+        ),
+    )
     await db.commit()
     await db.refresh(notice)
     return _reliability_report_notice_view(notice)
@@ -2673,10 +2680,73 @@ async def record_reliability_report_notice_acknowledgement(
     notice.acknowledgement_reference = payload.acknowledgement_reference
     notice.acknowledgement_notes = payload.notes
     notice.acknowledged_by = actor.id
-    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.report.supersession_notice.acknowledge", entity_type="laboratory_reliability_report_notice", entity_id=str(notice.id), details={"original_report_id": notice.original_report_id, "replacement_report_id": notice.replacement_report_id, "recipient_name": notice.recipient_name, "acknowledgement_reference": payload.acknowledgement_reference})
+    await write_audit(
+        db, actor_user_id=actor.id,
+        action="laboratory.reliability.report.supersession_notice.acknowledge",
+        entity_type="laboratory_reliability_report_notice", entity_id=str(notice.id),
+        details=_reliability_notice_audit_details(
+            notice, original, replacement, original_delivery, replacement_delivery,
+        ),
+    )
     await db.commit()
     await db.refresh(notice)
     return _reliability_report_notice_view(notice)
+
+
+def _reliability_notice_audit_details(
+    notice: LaboratoryReliabilityReportNotice,
+    original: LaboratoryReliabilityReport,
+    replacement: LaboratoryReliabilityReport,
+    original_delivery: LaboratoryReliabilityReportDelivery,
+    replacement_delivery: LaboratoryReliabilityReportDelivery | None = None,
+) -> dict[str, Any]:
+    """Preserve the complete report-version, recipient, delivery and acknowledgement chain."""
+    def timestamp(value):
+        return value.isoformat() if value is not None else None
+
+    def report_snapshot(report):
+        return {
+            "id": report.id,
+            "report_code": report.report_code,
+            "version": report.version,
+            "status": report.status,
+            "snapshot_sha256": report.snapshot_sha256,
+        }
+
+    def delivery_snapshot(delivery):
+        if delivery is None:
+            return None
+        return {
+            "id": delivery.id,
+            "report_id": delivery.report_id,
+            "channel": delivery.channel,
+            "recipient_name": delivery.recipient_name,
+            "recipient_email": delivery.recipient_email,
+            "evidence_reference": delivery.evidence_reference,
+            "delivered_by": delivery.delivered_by,
+            "delivered_at": timestamp(delivery.delivered_at),
+        }
+
+    return {
+        "notice_id": notice.id,
+        "status": notice.status,
+        "original_report": report_snapshot(original),
+        "replacement_report": report_snapshot(replacement),
+        "original_delivery": delivery_snapshot(original_delivery),
+        "replacement_delivery": delivery_snapshot(replacement_delivery),
+        "recipient_name": notice.recipient_name,
+        "recipient_email": notice.recipient_email,
+        "channel": notice.channel,
+        "notified_at": timestamp(notice.notified_at),
+        "notification_evidence_reference": notice.notification_evidence_reference,
+        "notification_notes": notice.notification_notes,
+        "notified_by": notice.notified_by,
+        "acknowledged_at": timestamp(notice.acknowledged_at),
+        "acknowledgement_reference": notice.acknowledgement_reference,
+        "acknowledgement_notes": notice.acknowledgement_notes,
+        "acknowledged_by": notice.acknowledged_by,
+        "created_at": timestamp(notice.created_at),
+    }
 
 
 def _reliability_report_notice_view(row: LaboratoryReliabilityReportNotice) -> dict[str, Any]:
