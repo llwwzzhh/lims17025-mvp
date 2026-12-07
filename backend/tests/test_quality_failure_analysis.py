@@ -175,3 +175,27 @@ def test_capa_implementation_evidence_returns_linked_snapshot():
         "sha256": "A" * 64, "filename": "corrective-action.pdf",
     }
     assert _validate_capa_implementation_evidence_links([link]) == [link]
+
+
+def test_data_correction_audit_snapshot_preserves_before_after_values_and_digests():
+    from types import SimpleNamespace
+    from app.api.quality import _data_correction_snapshot
+
+    correction = SimpleNamespace(
+        id=31, raw_data_id=12,
+        previous_values={"ctr": 82.1}, corrected_values={"ctr": 81.7},
+        previous_values_sha256="a" * 64, corrected_values_sha256="b" * 64,
+        reason="原始录入小数位复核后更正", corrected_by=7, status="approved",
+        reviewed_by=9, reviewed_at=None, review_notes="复核原始仪器记录后批准",
+        corrected_at=None,
+    )
+    snapshot = _data_correction_snapshot(correction)
+    assert snapshot["id"] == 31
+    assert snapshot["raw_data_id"] == 12
+    assert snapshot["previous_values"] == {"ctr": 82.1}
+    assert snapshot["corrected_values"] == {"ctr": 81.7}
+    assert snapshot["previous_values_sha256"] == "a" * 64
+    assert snapshot["corrected_values_sha256"] == "b" * 64
+    assert snapshot["corrected_by"] == 7
+    assert snapshot["reviewed_by"] == 9
+    assert snapshot["status"] == "approved"
