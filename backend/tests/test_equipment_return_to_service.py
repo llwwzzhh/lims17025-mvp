@@ -7,11 +7,13 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy.dialects import postgresql
 
+from app.api.core import _validate_no_pending_equipment_calibration_impact
+
 from app.api.equipment import (
     CalibrationCreate,
     CheckCreate,
     MaintenanceCreate,
-    _validate_equipment_return_to_service, _validate_no_pending_calibration_impact_assessments, _validate_no_pending_equipment_calibration_impact, _maintenance_audit_details,
+    _validate_equipment_return_to_service, _validate_no_pending_calibration_impact_assessments, _maintenance_audit_details,
     _should_apply_calibration_to_equipment_state,
     _should_apply_maintenance_to_equipment_state,
     _latest_equipment_calibration_query,
