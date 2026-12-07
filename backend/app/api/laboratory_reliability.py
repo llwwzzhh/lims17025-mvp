@@ -2273,6 +2273,8 @@ async def approve_reliability_observation_correction(
         correction.nonconformity_id = nc.id
     elif correction.field_name != "notes":
         linked_nc = await _find_reliability_observation_nonconformity(db, source_observation, actor.id)
+        if linked_nc is not None:
+            _validate_reliability_nonconformity_for_observation(linked_nc, study, source_observation)
         correction.nonconformity_id = linked_nc.id if linked_nc else None
     correction.impact_assessment_status = _initial_correction_impact_status(correction.field_name)
     correction.status = "approved"
@@ -2326,6 +2328,8 @@ async def assess_reliability_correction_impact(
     if observation.study_id != study.id or study.id != report.study_id:
         raise HTTPException(409, "观察记录与报告不属于同一可靠性试验")
     linked_nc = await _find_reliability_observation_nonconformity(db, observation, actor.id)
+    if linked_nc is not None:
+        _validate_reliability_nonconformity_for_observation(linked_nc, study, observation)
     _validate_correction_impact_decision(
         decision=payload.decision,
         has_nonconformity=linked_nc is not None,
