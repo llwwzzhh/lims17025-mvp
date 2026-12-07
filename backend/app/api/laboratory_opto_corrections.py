@@ -180,6 +180,16 @@ def check_correction_source_consistency(*, complaint_report_id: int | None, comp
         raise HTTPException(422, "The original test record is not part of this report snapshot")
 
 
+def _locked_report_delivery_query(report_id: int):
+    """Select a deterministic delivery row while serializing correction checks."""
+    return (
+        select(LaboratoryOptocouplerReportDelivery.id)
+        .where(LaboratoryOptocouplerReportDelivery.report_id == report_id)
+        .order_by(LaboratoryOptocouplerReportDelivery.id)
+        .with_for_update()
+        .limit(1)
+    )
+
 @router.post("", status_code=201)
 async def request_result_correction(
     payload: CorrectionCreate,
@@ -209,9 +219,7 @@ async def request_result_correction(
         record_in_snapshot=snapshot is not None,
     )
     check_correction_complaint_status(complaint.status)
-    delivered = await db.scalar(select(LaboratoryOptocouplerReportDelivery.id).where(
-        LaboratoryOptocouplerReportDelivery.report_id == report.id
-    ).limit(1))
+    delivered = await db.scalar(_locked_report_delivery_query(report.id))
     if delivered is None:
         raise HTTPException(409, "The report must have documented customer delivery")
     existing = await db.scalar(select(LaboratoryOptocouplerDataCorrection.id).where(
@@ -290,9 +298,7 @@ async def review_result_correction(
         report_technical_reviewer_id=report.technical_reviewed_by,
         report_approver_id=report.approved_by, actor_id=actor.id,
     )
-    delivery_id = await db.scalar(select(LaboratoryOptocouplerReportDelivery.id).where(
-        LaboratoryOptocouplerReportDelivery.report_id == report.id
-    ).with_for_update().limit(1))
+    delivery_id = await db.scalar(_locked_report_delivery_query(report.id))
     if delivery_id is None:
         raise HTTPException(409, "The approved report must retain documented customer delivery during correction review")
     check_report_snapshot_integrity(report.content or {})
