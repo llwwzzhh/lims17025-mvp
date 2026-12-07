@@ -407,7 +407,7 @@ def test_welch_satterthwaite_rejects_overflowing_fourth_power():
     payload = valid_payload()
     payload["budget_components"] = [
         {"source": "extreme", "distribution": "normal",
-         "sensitivity_coefficient": 1e100, "standard_uncertainty": 1e100,
+         "sensitivity_coefficient": 1e40, "standard_uncertainty": 1e40,
          "degrees_of_freedom": 10},
     ]
     with pytest.raises(ValidationError, match="Welch-Satterthwaite contribution"):
