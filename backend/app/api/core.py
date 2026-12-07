@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
 from app.core.security import current_user, require_permission
 from app.db import get_db
-from app.models.core import Contract, ControlledDocument, Customer, DocumentVersion, Equipment, Sample, SampleEvent, SampleReceiptInspection, SampleCustodyTransfer, SampleAliquot, SampleRetentionPlan, SampleDisposition, TestTask, TestTemplate, EquipmentUsageRecord, EquipmentCalibration, EquipmentCalibrationCertificateFile
+from app.models.core import Contract, ControlledDocument, Customer, DocumentVersion, Equipment, Sample, SampleEvent, SampleReceiptInspection, SampleCustodyTransfer, SampleAliquot, SampleRetentionPlan, SampleDisposition, TestTask, TestTemplate, EquipmentUsageRecord, EquipmentCalibration, EquipmentCalibrationCertificateFile, EquipmentCalibrationImpactAssessment
 from app.models.laboratory_reliability import LaboratoryReliabilityStudy
 from app.models.method_change_impact import MethodChangeImpactAssessment
 from app.models.method_validation import MethodValidation
@@ -175,6 +175,25 @@ def _validate_task_completion_requirements(*, external_provider_id: int | None, 
         return
     if internal_result_count < 1:
         raise HTTPException(409, "At least one task-linked laboratory result is required before internal task completion")
+
+
+async def _ensure_no_pending_equipment_calibration_impact(db: AsyncSession, equipment_id: int) -> list[int]:
+    """Do not start new work on equipment while its calibration impact review is pending."""
+    assessment_ids = list((await db.scalars(
+        select(EquipmentCalibrationImpactAssessment.id)
+        .where(
+            EquipmentCalibrationImpactAssessment.equipment_id == equipment_id,
+            EquipmentCalibrationImpactAssessment.status == "pending",
+        )
+        .order_by(EquipmentCalibrationImpactAssessment.id)
+    )).all())
+    if assessment_ids:
+        raise HTTPException(
+            409,
+            "Equipment is blocked by pending calibration impact assessment(s): "
+            + ", ".join(str(item_id) for item_id in assessment_ids),
+        )
+    return assessment_ids
 
 
 def _validate_equipment_available_for_testing(*, status: str, calibration_due_at: datetime | None, maintenance_due_at: datetime | None, now: datetime) -> None:
@@ -1812,6 +1831,7 @@ async def create_task(payload: TaskCreate, actor: Annotated[User, Depends(requir
             status=equipment.status, calibration_due_at=equipment.calibration_due_at,
             maintenance_due_at=equipment.maintenance_due_at, now=now,
         )
+        await _ensure_no_pending_equipment_calibration_impact(db, equipment.id)
     item = TestTask(**payload.model_dump(), created_by=actor.id)
     db.add(item)
     await db.flush()
@@ -1891,6 +1911,7 @@ async def start_task(task_id: int, actor: Annotated[User, Depends(require_permis
             status=equipment.status, calibration_due_at=equipment.calibration_due_at,
             maintenance_due_at=equipment.maintenance_due_at, now=now,
         )
+        await _ensure_no_pending_equipment_calibration_impact(db, equipment.id)
         latest_calibration = await db.scalar(
             select(EquipmentCalibration)
             .where(EquipmentCalibration.equipment_id == equipment.id)
