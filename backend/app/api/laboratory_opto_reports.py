@@ -931,26 +931,22 @@ def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
     return buffer.getvalue()
 
 
-async def _assert_report_not_restricted(db: AsyncSession, report_id: int) -> None:
-    report_content = await db.scalar(
-        select(LaboratoryOptocouplerReport.content).where(
-            LaboratoryOptocouplerReport.id == report_id
-        )
-    )
-    assessments = list((await db.scalars(
-        select(EquipmentCalibrationImpactAssessment)
-        .where(EquipmentCalibrationImpactAssessment.status.in_(["pending", "reviewed"]))
-        .order_by(EquipmentCalibrationImpactAssessment.id)
-    )).all())
+async def _assert_report_not_restricted(db: AsyncSession, report_id: int, report_content: dict | None = None) -> None:
     observation_ids = {
         item.get("record_id")
         for item in (report_content or {}).get("observations", [])
         if isinstance(item, dict) and isinstance(item.get("record_id"), int)
     }
-    _validate_report_calibration_candidate_scope(
-        observation_record_ids=observation_ids,
-        assessments=assessments,
-    )
+    if observation_ids:
+        assessments = list((await db.scalars(
+            select(EquipmentCalibrationImpactAssessment)
+            .where(EquipmentCalibrationImpactAssessment.status.in_(["pending", "reviewed"]))
+            .order_by(EquipmentCalibrationImpactAssessment.id)
+        )).all())
+        _validate_report_calibration_candidate_scope(
+            observation_record_ids=observation_ids,
+            assessments=assessments,
+        )
     now = datetime.now(timezone.utc)
     active = await db.scalar(select(EquipmentCalibrationReportRestriction.id).where(
         EquipmentCalibrationReportRestriction.report_id == report_id,
@@ -980,7 +976,7 @@ async def export_approved_report_pdf(
     check_report_pdf_export(status=item.status)
     await _assert_no_pending_report_revision(db, item.id)
     snapshot_digest = _verify_report_snapshot(item)
-    await _assert_report_not_restricted(db, item.id)
+    await _assert_report_not_restricted(db, item.id, item.content or {})
     latest_delivery = await db.scalar(select(LaboratoryOptocouplerReportDelivery).where(
         LaboratoryOptocouplerReportDelivery.report_id == item.id
     ).order_by(LaboratoryOptocouplerReportDelivery.delivered_at.desc(),
@@ -3024,7 +3020,7 @@ async def record_report_delivery(
     series = list((await db.scalars(_locked_report_series_query(candidate.report_code))).all())
     report = _require_latest_approved_report(series, report_id)
     await _assert_no_pending_report_revision(db, report.id)
-    await _assert_report_not_restricted(db, report.id)
+    await _assert_report_not_restricted(db, report.id, report.content or {})
     snapshot_digest = _verify_report_snapshot(report)
     pdf_content = build_report_pdf(report)
     pdf_digest = hashlib.sha256(pdf_content).hexdigest()
