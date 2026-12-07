@@ -2372,6 +2372,9 @@ async def review_reliability_observation_correction(
     candidate = await db.get(LaboratoryReliabilityObservationCorrection, correction_id)
     if candidate is None:
         raise HTTPException(404, "数据更正申请不存在")
+    # Lock source study/observation first, matching approval and impact-assessment
+    # lock ordering so review cannot approve a stale or cross-study source snapshot.
+    study, source_observation = await _lock_reliability_correction_source(db, candidate)
     report_candidate = await db.get(LaboratoryReliabilityReport, candidate.report_id)
     if report_candidate is None:
         raise HTTPException(409, "更正申请关联报告不存在")
@@ -2388,6 +2391,22 @@ async def review_reliability_observation_correction(
         raise HTTPException(409, "更正申请关联关系在审核期间发生变化")
     if correction.status != "pending_review":
         raise HTTPException(409, "只有待审核的更正申请可以审核")
+    canonical = json.dumps(report.content, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    if hashlib.sha256(canonical).hexdigest() != report.snapshot_sha256:
+        raise HTTPException(409, "原报告快照完整性校验失败，不能审核更正")
+    observation_snapshot = next((row for row in report.content.get("observations", []) if row.get("id") == correction.observation_id), None)
+    if observation_snapshot is None:
+        raise HTTPException(409, "更正所引用的观察记录不在原报告快照中")
+    _validate_reliability_correction_source_snapshot(report, study, source_observation, observation_snapshot)
+    if _correction_field_value(observation_snapshot, correction.field_name) != correction.original_value:
+        raise HTTPException(409, "更正原值已与报告快照不一致，不能审核")
+    source_values = {
+        "result": source_observation.result,
+        "notes": source_observation.notes,
+        "measurements": source_observation.measurements or {},
+    }
+    if _correction_field_value(source_values, correction.field_name) != correction.original_value:
+        raise HTTPException(409, "更正原值与不可变原始观察记录不一致，不能审核")
     if correction.requested_by == actor.id:
         raise HTTPException(403, "更正申请人不得审核自己的申请")
     if payload.decision not in {"accepted", "rejected"}:
@@ -2396,7 +2415,7 @@ async def review_reliability_observation_correction(
     correction.reviewed_at = datetime.now(timezone.utc)
     correction.review_notes = payload.notes
     correction.status = "reviewed" if payload.decision == "accepted" else "rejected"
-    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.observation_correction.review", entity_type="laboratory_reliability_observation_correction", entity_id=str(correction.id), details=_reliability_correction_review_audit_details(correction, payload.decision, report=report, observation_snapshot=next((row for row in report.content.get("observations", []) if row.get("id") == correction.observation_id), None)))
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.observation_correction.review", entity_type="laboratory_reliability_observation_correction", entity_id=str(correction.id), details=_reliability_correction_review_audit_details(correction, payload.decision, report=report, observation_snapshot=observation_snapshot))
     await db.commit()
     await db.refresh(correction)
     return _reliability_observation_correction_view(correction)
