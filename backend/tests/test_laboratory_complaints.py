@@ -13,6 +13,7 @@ from app.api.laboratory_complaints import (
     _check_linked_nonconformity_effectiveness, _check_customer_dispute_quality_closure,
     _disputed_report_series_events_statement,
     _complaint_report_delivery_snapshot,
+    _complaint_report_delivery_snapshots,
     _locked_active_complaint_assignee_query, _locked_complaint_nonconformities_query, _locked_dispute_quality_links_query,
     _locked_dispute_nonconformities_query, _locked_dispute_capa_actions_query,
     _locked_report_deliveries_for_closure_query, _locked_report_notices_for_closure_query,
@@ -434,6 +435,35 @@ class IndependentLaboratoryComplaintTests(unittest.TestCase):
         self.assertEqual(legacy_snapshot["delivery_id"], 51)
         self.assertIsNone(legacy_snapshot["artifact_id"])
         self.assertIsNone(legacy_snapshot["artifact_pdf_sha256"])
+
+    def test_complaint_intake_snapshots_all_resends_in_delivery_order(self):
+        from datetime import datetime, timezone
+        from types import SimpleNamespace
+
+        first = SimpleNamespace(
+            id=51, report_id=17, channel="email", recipient_name="QA",
+            recipient_email="qa@example.test",
+            delivered_at=datetime(2026, 12, 5, 9, tzinfo=timezone.utc),
+            evidence_reference="DEL-51", delivered_by=8,
+        )
+        resend = SimpleNamespace(
+            id=52, report_id=17, channel="portal", recipient_name="QA",
+            recipient_email="qa@example.test",
+            delivered_at=datetime(2026, 12, 6, 9, tzinfo=timezone.utc),
+            evidence_reference="DEL-52", delivered_by=9,
+        )
+        artifact = SimpleNamespace(
+            id=62, delivery_id=52, snapshot_sha256="c" * 64,
+            pdf_sha256="d" * 64,
+        )
+        snapshots = _complaint_report_delivery_snapshots(
+            [resend, first], [artifact],
+        )
+        self.assertEqual([item["delivery_id"] for item in snapshots], [51, 52])
+        self.assertIsNone(snapshots[0]["artifact_id"])
+        self.assertEqual(snapshots[1]["artifact_id"], 62)
+        self.assertEqual(snapshots[1]["artifact_pdf_sha256"], "d" * 64)
+        self.assertEqual(snapshots[1]["evidence_reference"], "DEL-52")
 
     def test_complaint_closure_audit_captures_linked_quality_scope(self):
         from datetime import datetime, timezone
