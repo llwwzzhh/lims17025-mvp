@@ -1169,6 +1169,20 @@ def _validate_reliability_nonconformity_sample_link(
         raise HTTPException(409, "不符合项已关联其他可靠性观察记录，不能重复绑定")
 
 
+def _validate_reliability_nonconformity_for_observation(
+    nc: Nonconformity,
+    study: LaboratoryReliabilityStudy,
+    observation: LaboratoryReliabilityObservation,
+) -> None:
+    """Validate both sample ownership and the exact observation FK for every reuse path."""
+    _validate_reliability_nonconformity_sample_link(
+        nc_sample_id=nc.sample_id,
+        study_sample_id=study.sample_id,
+        observation_id=observation.id,
+        linked_observation_id=nc.laboratory_reliability_observation_id,
+    )
+
+
 async def _get_or_create_reliability_observation_nonconformity(
     db: AsyncSession,
     study: LaboratoryReliabilityStudy,
@@ -1180,11 +1194,7 @@ async def _get_or_create_reliability_observation_nonconformity(
 ) -> Nonconformity:
     existing = await _find_reliability_observation_nonconformity(db, observation, actor.id)
     if existing is not None:
-        _validate_reliability_nonconformity_sample_link(
-            nc_sample_id=existing.sample_id, study_sample_id=study.sample_id,
-            observation_id=observation.id,
-            linked_observation_id=existing.laboratory_reliability_observation_id,
-        )
+        _validate_reliability_nonconformity_for_observation(existing, study, observation)
         return existing
     description = (
         f"独立实验室可靠性试验观察记录 #{observation.id}，单颗样品 {observation.unit_identifier}，"
@@ -1436,6 +1446,9 @@ async def _ensure_reliability_failure_nonconformities(
         nc = await _find_reliability_observation_nonconformity(db, observation, actor.id)
         if nc is None:
             nc = await _record_failure_nonconformity(db, study, observation, actor)
+        # Completion also validates pre-existing direct-FK and legacy-code links;
+        # never count a failed observation as covered by an NC for another sample.
+        _validate_reliability_nonconformity_for_observation(nc, study, observation)
         linked_ids.add(observation.id)
         nonconformity_ids.append(nc.id)
     _validate_reliability_failure_nc_coverage(observations, linked_ids)
