@@ -88,11 +88,14 @@ class EquipmentReturnToServiceTests(unittest.TestCase):
 
         performed_at = datetime(2026, 12, 1, tzinfo=timezone.utc)
         next_due_at = datetime(2027, 1, 1, tzinfo=timezone.utc)
-        equipment = SimpleNamespace(equipment_code="EQ-OPTO-001")
+        equipment = SimpleNamespace(
+            id=7, equipment_code="EQ-OPTO-001", name="Optical power meter",
+            status="available", maintenance_due_at=next_due_at,
+        )
         item = SimpleNamespace(
             id=31, maintenance_type="preventive",
             description="Clean and inspect optical measurement fixture",
-            performed_at=performed_at, next_due_at=next_due_at,
+            performed_at=performed_at, next_due_at=next_due_at, performed_by=12,
         )
         details = _maintenance_audit_details(equipment=equipment, item=item)
         self.assertEqual(details["equipment_code"], "EQ-OPTO-001")
