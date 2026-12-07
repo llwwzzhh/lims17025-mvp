@@ -55,6 +55,7 @@ from app.api.laboratory_reliability import (
     _reliability_correction_review_audit_details,
     _reliability_correction_impact_audit_details,
     _reliability_correction_request_audit_details,
+    _validate_reliability_correction_source_snapshot,
     _reliability_report_revision_audit_details,
     ReliabilityObservationCorrectionCreate,
     ReliabilityReportDeliveryCreate,
@@ -2147,4 +2148,36 @@ def test_reliability_correction_request_audit_preserves_source_and_sample_proven
     assert details["evidence_reference"] == correction.evidence_reference
     assert details["requested_by"] == 7
     assert details["requested_at"] == requested_at.isoformat()
+
+def test_reliability_correction_source_requires_exact_report_study_sample_and_observation():
+    report = SimpleNamespace(
+        study_id=11,
+        content={"study": {"id": 11, "sample_id": 901}},
+    )
+    study = SimpleNamespace(id=11, sample_id=901)
+    observation = SimpleNamespace(
+        id=44, study_id=11, unit_identifier="U-044",
+        observation_time_hours=168, result="pass",
+        measurements={"CTR": 82.5}, notes="稳定",
+    )
+    snapshot = {
+        "id": 44, "unit_identifier": "U-044", "observation_time_hours": 168,
+        "result": "pass", "measurements": {"CTR": 82.5}, "notes": "稳定",
+    }
+    _validate_reliability_correction_source_snapshot(report, study, observation, snapshot)
+
+    mismatched_sample = SimpleNamespace(id=11, sample_id=902)
+    with pytest.raises(HTTPException) as exc:
+        _validate_reliability_correction_source_snapshot(report, mismatched_sample, observation, snapshot)
+    assert exc.value.status_code == 409
+
+    mismatched_observation = dict(snapshot, result="fail")
+    with pytest.raises(HTTPException) as exc:
+        _validate_reliability_correction_source_snapshot(report, study, observation, mismatched_observation)
+    assert exc.value.status_code == 409
+
+    foreign_observation = SimpleNamespace(**{**observation.__dict__, "study_id": 12})
+    with pytest.raises(HTTPException) as exc:
+        _validate_reliability_correction_source_snapshot(report, study, foreign_observation, snapshot)
+    assert exc.value.status_code == 409
 
