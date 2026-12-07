@@ -742,6 +742,50 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
             _validate_reliability_report_snapshot(report)
         self.assertEqual(invalid_hash.exception.status_code, 409)
 
+    def test_reliability_report_snapshot_rejects_duplicate_or_mixed_import_provenance(self):
+        import hashlib
+        import json
+
+        base_row = {
+            "id": 11, "unit_identifier": "U001",
+            "observation_time_hours": 168, "result": "pass",
+            "measurements": {"CTR": 82.5},
+            "import_batch_id": 4, "source_file_row": 2,
+            "source_filename": "reliability.csv",
+            "source_file_sha256": "a" * 64,
+        }
+        content = {
+            "study": {"id": 7}, "pass_count": 2, "fail_count": 0,
+            "observations": [
+                dict(base_row),
+                {**base_row, "id": 12, "unit_identifier": "U002"},
+            ],
+            "events": [{"id": 21, "event_type": "started"}],
+        }
+
+        def report_for(snapshot):
+            digest = hashlib.sha256(json.dumps(
+                snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+            ).encode("utf-8")).hexdigest()
+            return SimpleNamespace(study_id=7, content=snapshot, snapshot_sha256=digest)
+
+        with self.assertRaises(HTTPException) as duplicate_source:
+            _validate_reliability_report_snapshot(report_for(content))
+        self.assertEqual(duplicate_source.exception.status_code, 409)
+
+        content["observations"][1]["source_file_row"] = 3
+        content["observations"][1]["source_file_sha256"] = "b" * 64
+        with self.assertRaises(HTTPException) as mixed_source:
+            _validate_reliability_report_snapshot(report_for(content))
+        self.assertEqual(mixed_source.exception.status_code, 409)
+
+        content["observations"][1]["source_file_sha256"] = "a" * 64
+        self.assertEqual(
+            _validate_reliability_report_snapshot(report_for(content)),
+            report_for(content).snapshot_sha256,
+        )
+
+
     def test_reliability_revision_must_bind_exact_predecessor_snapshot(self):
         predecessor = SimpleNamespace(
             id=10, report_code="REL-001-RPT", study_id=7,
