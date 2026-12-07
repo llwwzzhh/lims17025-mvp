@@ -56,6 +56,23 @@ class EquipmentStatusTransitionTests(unittest.TestCase):
             old_status="available", new_status="out_of_service", active_usage_id=None,
         )
 
+    def test_equipment_in_use_state_is_task_managed_and_cannot_be_manually_released(self):
+        from app.api.core import _validate_equipment_status_transition
+
+        with self.assertRaises(HTTPException) as manual_start:
+            _validate_equipment_status_transition(old_status="available", new_status="in_use")
+        self.assertEqual(manual_start.exception.status_code, 409)
+
+        with self.assertRaises(HTTPException) as manual_release:
+            _validate_equipment_status_transition(
+                old_status="in_use", new_status="available", active_usage_id=73,
+            )
+        self.assertEqual(manual_release.exception.status_code, 409)
+
+        _validate_equipment_status_transition(
+            old_status="in_use", new_status="available", active_usage_id=None,
+        )
+
     def test_active_usage_lookup_is_locked_during_equipment_status_change(self):
         from app.api.core import _active_equipment_usage_query
 
