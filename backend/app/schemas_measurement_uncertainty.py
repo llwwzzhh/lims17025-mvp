@@ -115,8 +115,13 @@ class UncertaintyCreate(BaseModel):
                 if rho != 0:
                     correlated_components = True
             contribution = coefficient * standard_uncertainty
+            contribution_variance = contribution * contribution
+            if not isfinite(contribution) or not isfinite(contribution_variance):
+                raise ValueError("Budget component contribution and variance must remain finite")
             components_by_source[source] = {"contribution": contribution, "correlations": correlations}
-            variance_sum += contribution ** 2
+            variance_sum += contribution_variance
+            if not isfinite(variance_sum):
+                raise ValueError("Combined uncertainty variance must remain finite")
             degrees_of_freedom = item.get("degrees_of_freedom")
             if degrees_of_freedom is not None:
                 try:
@@ -125,7 +130,12 @@ class UncertaintyCreate(BaseModel):
                     raise ValueError("Degrees of freedom must be a positive finite number")
                 if not isfinite(degrees_of_freedom) or degrees_of_freedom <= 0:
                     raise ValueError("Degrees of freedom must be a positive finite number")
-                welch_satterthwaite_denominator += contribution ** 4 / degrees_of_freedom
+                contribution_fourth_power = contribution_variance * contribution_variance
+                if not isfinite(contribution_fourth_power):
+                    raise ValueError("Welch-Satterthwaite contribution must remain finite")
+                welch_satterthwaite_denominator += contribution_fourth_power / degrees_of_freedom
+                if not isfinite(welch_satterthwaite_denominator):
+                    raise ValueError("Welch-Satterthwaite denominator must remain finite")
 
         source_names = set(components_by_source)
         ordered_sources = sorted(source_names)
@@ -144,7 +154,12 @@ class UncertaintyCreate(BaseModel):
                 correlation_matrix[i][j] = float(rho)
                 correlation_matrix[j][i] = float(rho)
                 if source < other_source:
-                    variance_sum += 2 * float(rho) * component["contribution"] * components_by_source[other_source]["contribution"]
+                    covariance = 2 * float(rho) * component["contribution"] * components_by_source[other_source]["contribution"]
+                    if not isfinite(covariance):
+                        raise ValueError("Correlated uncertainty contribution must remain finite")
+                    variance_sum += covariance
+                    if not isfinite(variance_sum):
+                        raise ValueError("Combined uncertainty variance must remain finite")
         if correlated_components and not _correlation_matrix_is_positive_semidefinite(correlation_matrix):
             raise ValueError("Correlation matrix must be positive semidefinite")
         if variance_sum < -1e-12:
@@ -160,16 +175,23 @@ class UncertaintyCreate(BaseModel):
                 "sensitivity coefficient × standard uncertainty for all budget components"
             )
         expected_expanded = self.combined_standard_uncertainty * self.coverage_factor
+        if not isfinite(expected_expanded):
+            raise ValueError("Expanded uncertainty calculation must remain finite")
         expanded_tolerance = max(1e-12, expected_expanded * 1e-6)
         if abs(self.expanded_uncertainty - expected_expanded) > expanded_tolerance:
             raise ValueError(
                 "Expanded uncertainty must equal combined standard uncertainty × coverage factor "
                 "within the documented numerical tolerance"
             )
+        combined_variance_squared = variance_sum * variance_sum
+        if welch_satterthwaite_denominator > 0 and not isfinite(combined_variance_squared):
+            raise ValueError("Effective degrees of freedom calculation must remain finite")
         self.effective_degrees_of_freedom = (
-            calculated ** 4 / welch_satterthwaite_denominator
+            combined_variance_squared / welch_satterthwaite_denominator
             if welch_satterthwaite_denominator > 0 else None
         )
+        if self.effective_degrees_of_freedom is not None and not isfinite(self.effective_degrees_of_freedom):
+            raise ValueError("Effective degrees of freedom must remain finite")
         return self
 
 
