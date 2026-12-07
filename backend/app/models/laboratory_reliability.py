@@ -301,6 +301,21 @@ def _guard_reliability_report_snapshot_update(mapper, connection, target):
             + ", ".join(sorted(forbidden))
         )
 
+    status_history = inspect(target).attrs.status.history
+    if status_history.has_changes():
+        old_status = status_history.deleted[0] if status_history.deleted else None
+        new_status = status_history.added[0] if status_history.added else target.status
+        allowed_transitions = {
+            "draft": {"technical_review"},
+            "technical_review": {"draft", "technically_reviewed"},
+            "technically_reviewed": {"approved"},
+            "approved": {"superseded"},
+        }
+        if old_status is None or new_status not in allowed_transitions.get(old_status, set()):
+            raise ValueError(
+                f"Invalid reliability report lifecycle transition: {old_status} -> {new_status}"
+            )
+
 
 def _block_reliability_report_delete(mapper, connection, target):
     raise ValueError("Reliability report history cannot be deleted; create a controlled revision instead")
