@@ -128,12 +128,57 @@ class ReliabilityEvidenceImmutabilityTests(unittest.TestCase):
             created_by=4,
         )
         self._mark_report_persisted(report)
-        report.status = "approved"
+        report.status = "technical_review"
         _guard_reliability_report_snapshot_update(None, None, report)
 
         report.content = {"observations": [{"id": 1}]}
         with self.assertRaisesRegex(ValueError, "snapshot are immutable"):
             _guard_reliability_report_snapshot_update(None, None, report)
+
+    def test_report_lifecycle_rejects_skipped_and_terminal_state_reversals(self):
+        cases = (
+            ("draft", "approved"),
+            ("draft", "superseded"),
+            ("technically_reviewed", "draft"),
+            ("approved", "draft"),
+            ("superseded", "approved"),
+        )
+        for old_status, new_status in cases:
+            report = LaboratoryReliabilityReport(
+                report_code="REL-TEST-TRANSITION",
+                version=1,
+                study_id=9,
+                status=old_status,
+                content={"observations": []},
+                snapshot_sha256="a" * 64,
+                created_by=4,
+            )
+            self._mark_report_persisted(report)
+            report.status = new_status
+            with self.subTest(old_status=old_status, new_status=new_status):
+                with self.assertRaisesRegex(ValueError, "Invalid reliability report lifecycle transition"):
+                    _guard_reliability_report_snapshot_update(None, None, report)
+
+    def test_report_lifecycle_allows_review_rejection_and_supersession_paths(self):
+        for old_status, new_status in (
+            ("technical_review", "draft"),
+            ("technical_review", "technically_reviewed"),
+            ("technically_reviewed", "approved"),
+            ("approved", "superseded"),
+        ):
+            report = LaboratoryReliabilityReport(
+                report_code="REL-TEST-VALID-TRANSITION",
+                version=1,
+                study_id=9,
+                status=old_status,
+                content={"observations": []},
+                snapshot_sha256="a" * 64,
+                created_by=4,
+            )
+            self._mark_report_persisted(report)
+            report.status = new_status
+            with self.subTest(old_status=old_status, new_status=new_status):
+                _guard_reliability_report_snapshot_update(None, None, report)
 
     def test_nested_report_snapshot_mutations_are_detected_and_rejected(self):
         report = LaboratoryReliabilityReport(
