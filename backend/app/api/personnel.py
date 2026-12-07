@@ -140,6 +140,39 @@ def _authorization_and_assessment_are_current(
     return assessed_at <= now and assessed_at <= valid_from and (review_due is None or review_due > now)
 
 
+def _personnel_authorization_audit_snapshot(item: PersonnelAuthorization) -> dict:
+    return {
+        "authorization_id": item.id,
+        "user_id": item.user_id,
+        "test_type": item.test_type,
+        "method_code": item.method_code,
+        "scope_description": item.scope_description,
+        "status": item.status,
+        "valid_from": item.valid_from.isoformat() if item.valid_from else None,
+        "valid_until": item.valid_until.isoformat() if item.valid_until else None,
+        "authorized_by": item.authorized_by,
+        "evidence_reference": item.evidence_reference,
+        "created_at": item.created_at.isoformat() if item.created_at else None,
+    }
+
+
+def _personnel_competence_audit_snapshot(item: PersonnelCompetenceAssessment) -> dict:
+    return {
+        "assessment_id": item.id,
+        "user_id": item.user_id,
+        "test_type": item.test_type,
+        "method_code": item.method_code,
+        "assessment_type": item.assessment_type,
+        "outcome": item.outcome,
+        "assessment_notes": item.assessment_notes,
+        "evidence_reference": item.evidence_reference,
+        "assessed_at": item.assessed_at.isoformat() if item.assessed_at else None,
+        "review_due_at": item.review_due_at.isoformat() if item.review_due_at else None,
+        "assessor_id": item.assessor_id,
+        "created_at": item.created_at.isoformat() if item.created_at else None,
+    }
+
+
 async def require_current_authorization(db: AsyncSession, *, user_id: int, test_type: str, method_code: str, at: datetime | None = None) -> PersonnelAuthorization:
     """Return a matching, currently effective authorization or raise 403."""
     person = await db.get(User, user_id, with_for_update=True)
@@ -207,7 +240,7 @@ async def create_authorization(
     await db.flush()
     await write_audit(db, actor_user_id=actor.id, action="personnel.authorization.create",
                       entity_type="personnel_authorization", entity_id=str(item.id),
-                      details={"user_id": item.user_id, "test_type": item.test_type, "method_code": item.method_code})
+                      details=_personnel_authorization_audit_snapshot(item))
     await db.commit()
     await db.refresh(item)
     return item
@@ -253,8 +286,11 @@ async def revoke_authorization(
     if item.status != "active":
         raise HTTPException(409, "Only active authorizations can be revoked")
     item.status = "revoked"
-    await write_audit(db, actor_user_id=actor.id, action="personnel.authorization.revoke",
-                      entity_type="personnel_authorization", entity_id=str(item.id))
+    await write_audit(
+        db, actor_user_id=actor.id, action="personnel.authorization.revoke",
+        entity_type="personnel_authorization", entity_id=str(item.id),
+        details={"revoked_authorization": _personnel_authorization_audit_snapshot(item)},
+    )
     await db.commit()
     await db.refresh(item)
     return item
@@ -278,9 +314,7 @@ async def create_competence_assessment(
     await db.flush()
     await write_audit(db, actor_user_id=actor.id, action="personnel.competence_assessment.create",
         entity_type="personnel_competence_assessment", entity_id=str(item.id),
-        details={"user_id": item.user_id, "test_type": item.test_type, "method_code": item.method_code,
-                 "assessment_type": item.assessment_type, "outcome": item.outcome,
-                 "evidence_reference": item.evidence_reference})
+        details=_personnel_competence_audit_snapshot(item))
     await db.commit()
     await db.refresh(item)
     return item
