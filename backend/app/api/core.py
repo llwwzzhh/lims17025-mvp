@@ -177,6 +177,15 @@ def _validate_task_completion_requirements(*, external_provider_id: int | None, 
         raise HTTPException(409, "At least one task-linked laboratory result is required before internal task completion")
 
 
+def _validate_no_pending_equipment_calibration_impact(*, assessment_ids: list[int]) -> None:
+    if assessment_ids:
+        raise HTTPException(
+            409,
+            "Equipment is blocked by pending calibration impact assessment(s): "
+            + ", ".join(str(item_id) for item_id in sorted(set(assessment_ids))),
+        )
+
+
 async def _ensure_no_pending_equipment_calibration_impact(db: AsyncSession, equipment_id: int) -> list[int]:
     """Do not start new work on equipment while its calibration impact review is pending."""
     assessment_ids = list((await db.scalars(
@@ -187,12 +196,7 @@ async def _ensure_no_pending_equipment_calibration_impact(db: AsyncSession, equi
         )
         .order_by(EquipmentCalibrationImpactAssessment.id)
     )).all())
-    if assessment_ids:
-        raise HTTPException(
-            409,
-            "Equipment is blocked by pending calibration impact assessment(s): "
-            + ", ".join(str(item_id) for item_id in assessment_ids),
-        )
+    _validate_no_pending_equipment_calibration_impact(assessment_ids=assessment_ids)
     return assessment_ids
 
 
