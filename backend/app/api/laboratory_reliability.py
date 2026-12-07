@@ -706,6 +706,40 @@ def _validate_reliability_import_preview_integrity(batch: LaboratoryReliabilityI
             raise HTTPException(409, "可靠性导入解析数据已偏离原始文件，请重新预览")
 
 
+def _reliability_import_commit_audit_details(
+    batch: LaboratoryReliabilityImportBatch,
+    study: LaboratoryReliabilityStudy,
+    observations: list[LaboratoryReliabilityObservation],
+    *,
+    actor_id: int,
+    committed_at: datetime,
+) -> dict[str, Any]:
+    """Record the exact imported observation set and its source-file provenance."""
+    return {
+        "study_id": study.id,
+        "study_number": study.study_number,
+        "original_filename": batch.original_filename,
+        "file_format": batch.file_format,
+        "file_size": batch.file_size,
+        "sha256": batch.sha256,
+        "row_count": batch.row_count,
+        "valid_count": batch.valid_count,
+        "invalid_count": batch.invalid_count,
+        "observation_ids": [item.id for item in observations],
+        "source_file_rows": [item.source_file_row for item in observations],
+        "unit_count": len({item.unit_identifier for item in observations}),
+        "failed_observation_ids": [item.id for item in observations if item.result == "fail"],
+        "source_export_timestamp_count": sum(
+            1 for item in observations if item.measurement_time_basis == "source_export"
+        ),
+        "import_time_fallback_count": sum(
+            1 for item in observations if item.measurement_time_basis == "import_time_fallback"
+        ),
+        "committed_by": actor_id,
+        "committed_at": committed_at.isoformat(),
+    }
+
+
 def _study_view(study: LaboratoryReliabilityStudy) -> dict[str, Any]:
     return {
         "id": study.id, "study_number": study.study_number, "sample_id": study.sample_id,
@@ -1283,6 +1317,7 @@ async def commit_laboratory_reliability_import(
         batch.parsed_rows, study.planned_observation_hours, existing_keys
     )
     now = datetime.now(timezone.utc)
+    imported_observations = []
     for row in batch.parsed_rows:
         observed_at = datetime.fromisoformat(row["observed_at"]) if row.get("observed_at") else now
         observation = LaboratoryReliabilityObservation(
@@ -1294,10 +1329,17 @@ async def commit_laboratory_reliability_import(
         )
         db.add(observation)
         await db.flush()
+        imported_observations.append(observation)
         if observation.result == "fail":
             await _record_failure_nonconformity(db, study, observation, actor)
     batch.status, batch.committed_by, batch.committed_at = "committed", actor.id, now
-    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.import.commit", entity_type="laboratory_reliability_import_batch", entity_id=str(batch.id), details={"study_id": study.id, "rows": batch.row_count, "sha256": batch.sha256})
+    await write_audit(
+        db, actor_user_id=actor.id, action="laboratory.reliability.import.commit",
+        entity_type="laboratory_reliability_import_batch", entity_id=str(batch.id),
+        details=_reliability_import_commit_audit_details(
+            batch, study, imported_observations, actor_id=actor.id, committed_at=now,
+        ),
+    )
     await db.commit()
     return {"id": batch.id, "study_id": study.id, "status": batch.status, "imported_count": batch.row_count, "sha256": batch.sha256}
 
