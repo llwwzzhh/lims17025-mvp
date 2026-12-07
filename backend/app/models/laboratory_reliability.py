@@ -380,6 +380,76 @@ def _guard_reliability_notice_update(mapper, connection, target):
 def _block_reliability_notice_delete(mapper, connection, target):
     raise ValueError("Reliability report notice history cannot be deleted")
 
+def _guard_reliability_correction_update(mapper, connection, target):
+    """Freeze the correction proposal and permit only auditable one-way decisions."""
+    review_fields = {"status", "reviewed_by", "reviewed_at", "review_notes"}
+    approval_fields = {
+        "status", "approved_by", "approved_at", "approval_notes",
+        "impact_assessment_status", "nonconformity_id",
+    }
+    impact_fields = {
+        "impact_assessment_status", "impact_assessment_decision",
+        "impact_assessment_notes", "impact_assessment_evidence_reference",
+        "impact_assessed_by", "impact_assessed_at", "nonconformity_id",
+    }
+    changed = {
+        attribute.key
+        for attribute in inspect(target).attrs
+        if attribute.history.has_changes()
+    }
+    status_history = inspect(target).attrs.status.history
+    old_status = status_history.deleted[0] if status_history.deleted else target.status
+    new_status = status_history.added[0] if status_history.added else target.status
+
+    if status_history.has_changes():
+        allowed_status = {
+            "pending_review": {"reviewed", "rejected"},
+            "reviewed": {"approved"},
+        }
+        if new_status not in allowed_status.get(old_status, set()):
+            raise ValueError("Reliability correction has an invalid lifecycle transition")
+        allowed_fields = review_fields if old_status == "pending_review" else approval_fields
+        if changed - allowed_fields:
+            raise ValueError("Reliability correction proposal and decision evidence are immutable")
+        if old_status == "pending_review" and new_status == "reviewed":
+            required = {"reviewed_by", "reviewed_at"}
+            if not required.issubset(changed):
+                raise ValueError("Accepted correction review requires reviewer and timestamp")
+        if old_status == "reviewed" and new_status == "approved":
+            required = {"approved_by", "approved_at", "impact_assessment_status"}
+            if not required.issubset(changed):
+                raise ValueError("Correction approval requires approver, timestamp and impact state")
+        return
+
+    if changed & impact_fields:
+        impact_history = inspect(target).attrs.impact_assessment_status.history
+        old_impact = impact_history.deleted[0] if impact_history.deleted else target.impact_assessment_status
+        new_impact = impact_history.added[0] if impact_history.added else target.impact_assessment_status
+        allowed_impact = {
+            "pending_assessment": {
+                "assessed_no_additional_nc", "assessed_existing_nc",
+                "follow_up_required", "nc_created",
+            },
+        }
+        if old_status != "approved" or new_impact not in allowed_impact.get(old_impact, set()):
+            raise ValueError("Reliability correction impact assessment is not a valid one-way transition")
+        if changed - impact_fields:
+            raise ValueError("Correction impact assessment cannot rewrite proposal or approval evidence")
+        required = {
+            "impact_assessment_status", "impact_assessment_decision",
+            "impact_assessment_notes", "impact_assessment_evidence_reference",
+            "impact_assessed_by", "impact_assessed_at",
+        }
+        if not required.issubset(changed):
+            raise ValueError("Correction impact assessment requires complete decision evidence")
+        return
+
+    raise ValueError("Reliability correction records are immutable outside controlled decisions")
+
+
+def _block_reliability_correction_delete(mapper, connection, target):
+    raise ValueError("Reliability correction history cannot be deleted")
+
 
 event.listen(LaboratoryReliabilityObservation, "before_update", _block_reliability_observation_mutation)
 event.listen(LaboratoryReliabilityObservation, "before_delete", _block_reliability_observation_delete)
@@ -393,3 +463,5 @@ event.listen(LaboratoryReliabilityReport, "before_update", _guard_reliability_re
 event.listen(LaboratoryReliabilityReport, "before_delete", _block_reliability_report_delete)
 event.listen(LaboratoryReliabilityReportNotice, "before_update", _guard_reliability_notice_update)
 event.listen(LaboratoryReliabilityReportNotice, "before_delete", _block_reliability_notice_delete)
+event.listen(LaboratoryReliabilityObservationCorrection, "before_update", _guard_reliability_correction_update)
+event.listen(LaboratoryReliabilityObservationCorrection, "before_delete", _block_reliability_correction_delete)
