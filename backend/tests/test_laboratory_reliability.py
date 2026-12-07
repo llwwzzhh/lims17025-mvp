@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 
 from fastapi import HTTPException
-from sqlalchemy import event
+from sqlalchemy import event, inspect
 from sqlalchemy.orm.attributes import set_committed_value
 
 from app.models.laboratory_reliability import (
