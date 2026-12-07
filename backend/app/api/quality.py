@@ -580,7 +580,7 @@ async def record_raw_data(payload: RawDataCreate, actor: Annotated[User, Depends
         raise HTTPException(403, "Only the assigned technician may record raw data for this task")
     if task.status not in {"in_progress", "completed"}:
         raise HTTPException(409, "Raw data can only be recorded for an active or completed task")
-    await _ensure_external_task_calibration_impact_clear(db, task.id)
+    calibration_impact_evidence = await _ensure_external_task_calibration_impact_clear(db, task.id)
     template = await db.scalar(select(TestTemplate).where(TestTemplate.id == task.template_id).with_for_update())
     if template is None or not template.is_active or template.method_document_id is None:
         raise HTTPException(409, "An active test template linked to a controlled method is required")
@@ -598,7 +598,7 @@ async def record_raw_data(payload: RawDataCreate, actor: Annotated[User, Depends
     item = RawDataRecord(task_id=task.id, sample_id=task.sample_id, recorded_by=actor.id, values_sha256=values_digest, **payload.model_dump())
     db.add(item)
     await db.flush()
-    await write_audit(db, actor_user_id=actor.id, action="raw_data.create", entity_type="raw_data", entity_id=str(item.id), details={"task_id": task.id, "source_filename": item.source_filename, "source_sha256": item.source_sha256})
+    await write_audit(db, actor_user_id=actor.id, action="raw_data.create", entity_type="raw_data", entity_id=str(item.id), details={"task_id": task.id, "source_filename": item.source_filename, "source_sha256": item.source_sha256, "calibration_impact_assessments": calibration_impact_evidence})
     await db.commit()
     await db.refresh(item)
     return item
