@@ -107,4 +107,39 @@ def test_environmental_reading_audit_details_capture_observation_and_approved_li
   "measured_at": "2026-12-07T01:00:00+00:00", "unit": "C",
   "minimum_value": 18, "maximum_value": 28, "instrument_reference": "ENV-METER-05",
   "notes": "Door opened during monitoring", "within_limits": False, "nonconformity_id": 77,
+  "environmental_excursion_quality_snapshot": None,
  }
+
+
+def test_environmental_excursion_quality_snapshot_freezes_nc_and_detection_event():
+ from types import SimpleNamespace
+ from app.api.environmental_conditions import _environmental_excursion_quality_snapshot
+
+ nc = SimpleNamespace(
+  id=77, nc_code="ENV-ENV-TEMP-05-20261207010000",
+  title="环境条件超限：Reliability lab temperature",
+  description="监测值 31.2 C 超出批准范围 [18,28]",
+  source="environmental_condition", risk_level="medium",
+  risk_assessment="评估同期样品、设备和原始数据影响",
+  immediate_action="暂停受影响区域检测并隔离样品",
+  owner_id=8, status="open",
+ )
+ event = SimpleNamespace(
+  id=91, event_type="environmental_excursion_detected",
+  details={"limit_id": 5, "measured_value": 31.2, "instrument_reference": "ENV-METER-05"},
+  actor_id=8,
+ )
+ snapshot = _environmental_excursion_quality_snapshot(nonconformity=nc, event=event)
+ assert snapshot["nonconformity_id"] == 77
+ assert snapshot["nc_code"] == nc.nc_code
+ assert snapshot["source"] == "environmental_condition"
+ assert snapshot["risk_assessment"] == nc.risk_assessment
+ assert snapshot["immediate_action"] == nc.immediate_action
+ assert snapshot["status"] == "open"
+ assert snapshot["detection_event"] == {
+  "event_id": 91, "event_type": "environmental_excursion_detected",
+  "details": {"limit_id": 5, "measured_value": 31.2, "instrument_reference": "ENV-METER-05"},
+  "actor_id": 8,
+ }
+ assert _environmental_excursion_quality_snapshot(nonconformity=None, event=None) is None
+
