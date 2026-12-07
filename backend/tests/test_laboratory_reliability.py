@@ -29,6 +29,7 @@ from app.api.laboratory_reliability import (
     _validate_reliability_specimen_quantity,
     _validate_reliability_completion_observations,
     _validate_reliability_sample_allocation,
+    _validate_reliability_equipment_readiness,
     _validate_reliability_aliquot_allocation,
     _validate_reliability_unaliquoted_allocation,
     _validate_reliability_retention_conflict,
@@ -69,6 +70,41 @@ from app.api.laboratory_reliability import (
     _validate_reliability_failure_nc_coverage,
     _validate_reliability_nonconformity_sample_link,
 )
+
+
+class ReliabilityEquipmentReadinessBoundaryTests(unittest.TestCase):
+    def test_calibration_expiry_at_current_instant_is_rejected(self):
+        now = datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc)
+        with self.assertRaises(HTTPException) as context:
+            _validate_reliability_equipment_readiness(
+                status="available", calibration_due_at=now,
+                maintenance_due_at=None, now=now,
+            )
+        self.assertEqual(context.exception.status_code, 409)
+
+    def test_maintenance_expiry_at_current_instant_is_rejected(self):
+        now = datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc)
+        with self.assertRaises(HTTPException) as context:
+            _validate_reliability_equipment_readiness(
+                status="available", calibration_due_at=now.replace(day=8),
+                maintenance_due_at=now, now=now,
+            )
+        self.assertEqual(context.exception.status_code, 409)
+
+    def test_future_calibration_and_maintenance_dates_are_accepted(self):
+        now = datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc)
+        _validate_reliability_equipment_readiness(
+            status="available", calibration_due_at=now.replace(day=8),
+            maintenance_due_at=now.replace(day=9), now=now,
+        )
+
+    def test_naive_legacy_expiry_timestamps_are_interpreted_as_utc(self):
+        now = datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc)
+        with self.assertRaises(HTTPException):
+            _validate_reliability_equipment_readiness(
+                status="available", calibration_due_at=now.replace(tzinfo=None),
+                maintenance_due_at=None, now=now,
+            )
 
 
 class ReliabilityEvidenceImmutabilityTests(unittest.TestCase):
