@@ -1622,8 +1622,41 @@ def _validate_equipment_status_transition(*, old_status: str, new_status: str, a
         raise HTTPException(409, "Retired equipment cannot be reactivated")
     if old_status == "out_of_service" and new_status not in {"out_of_service", "retired"}:
         raise HTTPException(409, "Out-of-service equipment must pass the controlled return-to-service workflow before use")
+    if new_status == "in_use" and old_status != "in_use":
+        raise HTTPException(409, "Equipment in-use status is managed automatically by test task execution")
+    if old_status == "in_use" and new_status != "in_use" and active_usage_id is not None:
+        raise HTTPException(409, "Equipment with an active task usage record cannot be manually released")
     if active_usage_id is not None and new_status in {"out_of_service", "retired"}:
         raise HTTPException(409, "Equipment cannot be taken out of service or retired while an active test task is using it; complete or cancel the task first")
+
+
+async def _close_equipment_task_usage(db: AsyncSession, *, task: TestTask, actor: User, ended_at: datetime, end_status: str) -> dict | None:
+    if task.equipment_id is None:
+        return None
+    equipment = await db.scalar(_locked_equipment_query(task.equipment_id))
+    if equipment is None:
+        raise HTTPException(409, "Assigned equipment no longer exists")
+    usage = await db.scalar(select(EquipmentUsageRecord).where(
+        EquipmentUsageRecord.task_id == task.id,
+        EquipmentUsageRecord.equipment_id == task.equipment_id,
+    ).with_for_update())
+    if usage is None or usage.ended_at is not None:
+        raise HTTPException(409, "An open equipment usage record is required to close this equipment task")
+    if usage.operator_user_id != actor.id:
+        raise HTTPException(409, "Equipment usage operator does not match the task executor")
+    if equipment.status not in {"in_use", "available"}:
+        raise HTTPException(409, "Equipment status is inconsistent with the active task usage record")
+    previous_status = equipment.status
+    usage.ended_at = ended_at
+    usage.end_status = end_status
+    equipment.status = "available"
+    return {
+        "equipment_id": equipment.id,
+        "equipment_status_before": previous_status,
+        "equipment_status_after": equipment.status,
+        "usage_record_id": usage.id,
+        "usage_end_status": end_status,
+    }
 
 
 @router.patch("/equipment/{equipment_id}/status", response_model=EquipmentView)
@@ -1801,8 +1834,12 @@ async def start_task(task_id: int, actor: Annotated[User, Depends(require_permis
             operator_user_id=actor.id, started_at=now,
             purpose=f"Laboratory test task {item.task_code}",
         ))
+        equipment.status = "in_use"
     await write_audit(db, actor_user_id=actor.id, action="task.start", entity_type="test_task", entity_id=str(item.id),
-        details={"equipment_id": item.equipment_id, "started_at": now.isoformat()})
+        details={
+            "equipment_id": item.equipment_id, "started_at": now.isoformat(),
+            "equipment_status_after_start": "in_use" if item.equipment_id is not None else None,
+        })
     await db.commit()
     await db.refresh(item)
     return item
@@ -1875,17 +1912,9 @@ async def complete_task(
                 record=record, task=item, template=template, now=now,
             )
         evidence_ids = [record.id for record in records]
-    if item.equipment_id is not None:
-        usage = await db.scalar(select(EquipmentUsageRecord).where(
-            EquipmentUsageRecord.task_id == item.id,
-            EquipmentUsageRecord.equipment_id == item.equipment_id,
-        ).with_for_update())
-        if usage is None or usage.ended_at is not None:
-            raise HTTPException(409, "An open equipment usage record is required to complete this equipment task")
-        if usage.operator_user_id != actor.id:
-            raise HTTPException(409, "Equipment usage operator does not match the task executor")
-        usage.ended_at = now
-        usage.end_status = "completed"
+    equipment_usage_closure = await _close_equipment_task_usage(
+        db, task=item, actor=actor, ended_at=now, end_status="completed",
+    )
     item.status = "completed"
     item.completed_at = now
     item.completion_evidence = payload.completion_evidence
@@ -1897,6 +1926,7 @@ async def complete_task(
             "external_provider_id": item.external_provider_id,
             "evidence_type": "external_report_submission" if item.external_provider_id is not None else "laboratory_test_records",
             "evidence_ids": evidence_ids, "completion_evidence": item.completion_evidence,
+            "equipment_usage_closure": equipment_usage_closure,
         },
     )
     await db.commit()
@@ -1921,17 +1951,11 @@ async def cancel_task(
     _validate_task_cancellation_state(item.status)
     _validate_task_assignee(item.assigned_to, actor.id)
     now = datetime.now(timezone.utc)
-    if item.started_at is not None and item.equipment_id is not None:
-        usage = await db.scalar(select(EquipmentUsageRecord).where(
-            EquipmentUsageRecord.task_id == item.id,
-            EquipmentUsageRecord.equipment_id == item.equipment_id,
-        ).with_for_update())
-        if usage is None or usage.ended_at is not None:
-            raise HTTPException(409, "An open equipment usage record is required to cancel this active equipment task")
-        if usage.operator_user_id != actor.id:
-            raise HTTPException(409, "Equipment usage operator does not match the task executor")
-        usage.ended_at = now
-        usage.end_status = "cancelled"
+    equipment_usage_closure = None
+    if item.started_at is not None:
+        equipment_usage_closure = await _close_equipment_task_usage(
+            db, task=item, actor=actor, ended_at=now, end_status="cancelled",
+        )
     item.status = "cancelled"
     item.cancelled_at = now
     item.cancellation_reason = payload.cancellation_reason
@@ -1944,6 +1968,7 @@ async def cancel_task(
             "sample_id": item.sample_id,
             "started_at": item.started_at.isoformat() if item.started_at else None,
             "cancellation_reason": item.cancellation_reason,
+            "equipment_usage_closure": equipment_usage_closure,
         },
     )
     await db.commit()
