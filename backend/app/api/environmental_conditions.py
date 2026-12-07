@@ -48,9 +48,33 @@ def _is_within_effective_period(measured_at: datetime, effective_from: datetime,
  start = as_utc(effective_from)
  end = as_utc(effective_until) if effective_until is not None else None
  return measured >= start and (end is None or measured < end)
+def _environmental_excursion_quality_snapshot(*, nonconformity, event) -> dict | None:
+ if nonconformity is None:
+  return None
+ return {
+  "nonconformity_id": nonconformity.id,
+  "nc_code": nonconformity.nc_code,
+  "title": nonconformity.title,
+  "description": nonconformity.description,
+  "source": nonconformity.source,
+  "risk_level": nonconformity.risk_level,
+  "risk_assessment": nonconformity.risk_assessment,
+  "immediate_action": nonconformity.immediate_action,
+  "owner_id": nonconformity.owner_id,
+  "status": nonconformity.status,
+  "detection_event": {
+   "event_id": event.id,
+   "event_type": event.event_type,
+   "details": dict(event.details or {}),
+   "actor_id": event.actor_id,
+  } if event is not None else None,
+ }
+
+
 def _environmental_reading_audit_details(*, limit, measured_value: float, measured_at: datetime,
                                           instrument_reference: str, notes: str | None,
-                                          within_limits: bool, nonconformity_id: int | None) -> dict:
+                                          within_limits: bool, nonconformity_id: int | None,
+                                          quality_snapshot: dict | None = None) -> dict:
  """Capture the actual observation and approved criteria in the audit record."""
  return {
   "limit_id": limit.id,
@@ -66,6 +90,7 @@ def _environmental_reading_audit_details(*, limit, measured_value: float, measur
   "notes": notes,
   "within_limits": within_limits,
   "nonconformity_id": nonconformity_id,
+  "environmental_excursion_quality_snapshot": quality_snapshot,
  }
 
 @router.post("/limits",response_model=EnvironmentalLimitView,status_code=201)
@@ -106,14 +131,18 @@ async def record_reading(payload:EnvironmentalReadingCreate,actor:Annotated[User
  within=(limit.minimum_value is None or payload.measured_value>=limit.minimum_value) and (limit.maximum_value is None or payload.measured_value<=limit.maximum_value)
  measured_at=as_utc(payload.measured_at)
  nc=None
+ nc_event=None
  if not within:
   code=f"ENV-{limit.limit_code}-{measured_at.strftime('%Y%m%d%H%M%S')}"[:80]
   nc=Nonconformity(nc_code=code,title=f"环境条件超限：{limit.location} {limit.parameter}",description=f"监测值 {payload.measured_value} {limit.unit} 超出批准范围 [{limit.minimum_value},{limit.maximum_value}]。仪器/记录引用：{payload.instrument_reference}。说明：{payload.notes or '无'}",source="environmental_condition",risk_level="medium",risk_assessment="环境条件偏离受控范围，需评估其对同期光电耦合器样品、检测设备、原始数据和结果有效性的影响。",immediate_action="暂停受影响区域内可能受环境条件影响的检测活动，标识并隔离相关样品和记录，完成影响评估后再恢复。",owner_id=actor.id,created_by=actor.id,status="open")
   db.add(nc);await db.flush()
-  db.add(NonconformityEvent(nonconformity_id=nc.id,event_type="environmental_excursion_detected",details={"limit_id":limit.id,"limit_code":limit.limit_code,"location":limit.location,"parameter":limit.parameter,"measured_value":payload.measured_value,"unit":limit.unit,"minimum_value":limit.minimum_value,"maximum_value":limit.maximum_value,"measured_at":measured_at.isoformat(),"instrument_reference":payload.instrument_reference},actor_id=actor.id))
+  nc_event=NonconformityEvent(nonconformity_id=nc.id,event_type="environmental_excursion_detected",details={"limit_id":limit.id,"limit_code":limit.limit_code,"location":limit.location,"parameter":limit.parameter,"measured_value":payload.measured_value,"unit":limit.unit,"minimum_value":limit.minimum_value,"maximum_value":limit.maximum_value,"measured_at":measured_at.isoformat(),"instrument_reference":payload.instrument_reference},actor_id=actor.id)
+  db.add(nc_event)
+  await db.flush()
  reading=EnvironmentalConditionReading(limit_id=limit.id,measured_value=payload.measured_value,measured_at=payload.measured_at,instrument_reference=payload.instrument_reference,notes=payload.notes,within_limits=within,nonconformity_id=nc.id if nc else None,recorded_by=actor.id)
  db.add(reading);await db.flush()
- await write_audit(db,actor_user_id=actor.id,action="laboratory.environment.reading.record",entity_type="environmental_reading",entity_id=str(reading.id),details=_environmental_reading_audit_details(limit=limit, measured_value=payload.measured_value, measured_at=measured_at, instrument_reference=payload.instrument_reference, notes=payload.notes, within_limits=within, nonconformity_id=nc.id if nc else None))
+ await write_audit(db,actor_user_id=actor.id,action="laboratory.environment.reading.record",entity_type="environmental_reading",entity_id=str(reading.id),details=_environmental_reading_audit_details(limit=limit, measured_value=payload.measured_value, measured_at=measured_at, instrument_reference=payload.instrument_reference, notes=payload.notes, within_limits=within, nonconformity_id=nc.id if nc else None,
+  quality_snapshot=_environmental_excursion_quality_snapshot(nonconformity=nc, event=nc_event)))
  await db.commit();await db.refresh(reading);return reading
 @router.get("/readings",response_model=list[EnvironmentalReadingView])
 async def list_readings(_:Annotated[User,Depends(require_permission("laboratory.environment.read"))],db:Annotated[AsyncSession,Depends(get_db)],limit_id:int|None=None,excursions_only:bool=False):
