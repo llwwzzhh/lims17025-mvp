@@ -249,6 +249,26 @@ class CalibrationImpactAssessmentReview(BaseModel):
 
 
 
+def _calibration_record_audit_details(*, equipment, item) -> dict:
+    """Preserve the calibration certificate facts and resulting equipment state."""
+    return {
+        "equipment_id": equipment.id,
+        "equipment_code": equipment.equipment_code,
+        "equipment_name": equipment.name,
+        "calibration_id": item.id,
+        "certificate_number": item.certificate_number,
+        "calibrated_at": item.calibrated_at.isoformat() if item.calibrated_at else None,
+        "valid_until": item.valid_until.isoformat() if item.valid_until else None,
+        "result": item.result,
+        "certificate_reference": item.certificate_reference,
+        "recorded_by": item.recorded_by,
+        "equipment_status_after_recording": equipment.status,
+        "equipment_calibration_due_at_after_recording": (
+            equipment.calibration_due_at.isoformat() if equipment.calibration_due_at else None
+        ),
+    }
+
+
 def _calibration_impact_assessment_audit_details(item) -> dict:
     return {
         "equipment_id": item.equipment_id,
@@ -787,7 +807,7 @@ async def add_calibration(
             if payload.result == "pass":
                 equipment.calibration_due_at = payload.valid_until
     await db.flush()
-    await write_audit(db, actor_user_id=actor.id, action="equipment.calibration.record", entity_type="equipment", entity_id=str(equipment.id), details={"calibration_id": item.id, "result": payload.result, "valid_until": payload.valid_until.isoformat()})
+    await write_audit(db, actor_user_id=actor.id, action="equipment.calibration.record", entity_type="equipment", entity_id=str(equipment.id), details=_calibration_record_audit_details(equipment=equipment, item=item))
     await db.commit()
     await db.refresh(item)
     return item
