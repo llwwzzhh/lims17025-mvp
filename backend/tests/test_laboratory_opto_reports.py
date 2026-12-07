@@ -1523,6 +1523,35 @@ def test_report_notice_integrity_validates_report_and_delivery_edges():
     ) == []
 
 
+def test_report_notice_integrity_detects_duplicate_notices_for_same_delivery():
+    from app.api.laboratory_opto_reports import _report_notice_integrity
+
+    notices = [
+        SimpleNamespace(
+            id=101, notice_type="recalled", original_report_id=1,
+            original_delivery_id=10, replacement_report_id=None,
+            replacement_delivery_id=None,
+        ),
+        SimpleNamespace(
+            id=102, notice_type="recalled", original_report_id=1,
+            original_delivery_id=10, replacement_report_id=None,
+            replacement_delivery_id=None,
+        ),
+    ]
+    warnings = _report_notice_integrity(
+        notices=notices,
+        reports=[SimpleNamespace(id=1, status="recalled")],
+        deliveries=[SimpleNamespace(id=10, report_id=1)],
+    )
+    duplicates = [item for item in warnings if item["code"] == "duplicate_customer_report_notice"]
+    assert duplicates == [{
+        "code": "duplicate_customer_report_notice",
+        "delivery_id": 10,
+        "notice_type": "recalled",
+        "notice_ids": [101, 102],
+    }]
+
+
 def test_report_notice_integrity_detects_unnotified_recalled_delivery():
     from app.api.laboratory_opto_reports import _report_notice_integrity
 
