@@ -681,16 +681,15 @@ async def correct_raw_data(record_id: int, payload: DataCorrectionCreate, actor:
     )
     # Keep the original raw record immutable. The correction is a separate, attributable event.
     db.add(correction)
+    await db.flush()
+    correction_snapshot = _data_correction_snapshot(correction)
     await write_audit(
         db, actor_user_id=actor.id, action="raw_data.correct",
         entity_type="raw_data", entity_id=str(record.id),
         details={
-            "correction_reason": payload.reason,
             "task_id": task.id,
+            "correction": correction_snapshot,
             "calibration_impact_assessments": calibration_impact_evidence,
-            "correction_id": correction.id,
-            "previous_values_sha256": correction.previous_values_sha256,
-            "corrected_values_sha256": correction.corrected_values_sha256,
         },
     )
     await db.commit()
@@ -736,6 +735,7 @@ async def review_data_correction(correction_id: int, payload: DataCorrectionRevi
         details={
             "raw_data_id": record.id, "task_id": task.id,
             "decision": payload.decision, "notes": payload.notes,
+            "correction": _data_correction_snapshot(correction),
             "calibration_impact_assessments": calibration_impact_evidence,
         },
     )
