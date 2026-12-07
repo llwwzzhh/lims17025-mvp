@@ -376,7 +376,9 @@ def test_external_result_evidence_records_are_append_only_at_orm_level(model_nam
     from app.models import external_test_results as models
 
     model = getattr(models, model_name)
-    assert models._immutable_external_result in model.__mapper__.dispatch.before_update
-    assert models._immutable_external_result in model.__mapper__.dispatch.before_delete
+    from sqlalchemy import event
+
+    assert event.contains(model, "before_update", models._immutable_external_result)
+    assert event.contains(model, "before_delete", models._immutable_external_result)
     with pytest.raises(ValueError, match="append-only"):
         models._immutable_external_result(None, None, object())
