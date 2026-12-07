@@ -11,13 +11,24 @@ from app.api.equipment import (
     CalibrationCreate,
     CheckCreate,
     MaintenanceCreate,
-    _validate_equipment_return_to_service, _validate_no_pending_calibration_impact_assessments, _maintenance_audit_details,
+    _validate_equipment_return_to_service, _validate_no_pending_calibration_impact_assessments, _validate_no_pending_equipment_calibration_impact, _maintenance_audit_details,
     _should_apply_calibration_to_equipment_state,
     _should_apply_maintenance_to_equipment_state,
     _latest_equipment_calibration_query,
     _latest_equipment_check_query,
     _latest_equipment_maintenance_query,
 )
+
+
+class PendingEquipmentCalibrationTaskStartTests(unittest.TestCase):
+    def test_new_equipment_tasks_are_blocked_while_assessment_is_pending(self):
+        with self.assertRaises(HTTPException) as raised:
+            _validate_no_pending_equipment_calibration_impact(assessment_ids=[18, 4, 18])
+        self.assertEqual(raised.exception.status_code, 409)
+        self.assertIn("4, 18", raised.exception.detail)
+
+    def test_new_equipment_tasks_are_allowed_after_pending_reviews_are_cleared(self):
+        _validate_no_pending_equipment_calibration_impact(assessment_ids=[])
 
 
 class EquipmentUsageQuarantineClosureTests(unittest.TestCase):
