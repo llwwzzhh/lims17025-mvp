@@ -1159,6 +1159,7 @@ def test_report_code_and_version_are_protected_by_database_unique_constraint():
             assessment_created_by=1, assessment_reviewed_by=2,
             assessment_reviewed_at=datetime.now(timezone.utc),
             assessment_review_conclusion="Independent review confirms no impact.",
+            assessment_application_recorded=True,
         )
         _validate_report_method_change(
             record_method_version="A", current_method_version="B",
@@ -1266,8 +1267,12 @@ def test_report_code_and_version_are_protected_by_database_unique_constraint():
                 return self.rows
 
         class FakeDB:
-            def __init__(self, method, assessment):
-                self.results = [[method], [] if assessment is None else [assessment]]
+            def __init__(self, method, assessment, events=None):
+                self.results = [
+                    [method],
+                    [] if assessment is None else [assessment],
+                    list(events or []),
+                ]
 
             async def scalars(self, query):
                 return FakeResult(self.results.pop(0))
@@ -1279,11 +1284,28 @@ def test_report_code_and_version_are_protected_by_database_unique_constraint():
         asyncio.run(_validate_report_current_method_impacts(FakeDB(current, None), content))
         superseded = SimpleNamespace(id=7, current_version="B", status="active")
         no_impact = SimpleNamespace(
+            id=21, method_document_id=7, from_version="A", to_version="B",
             status="approved", proposed_disposition="no_impact",
             created_by=1, reviewed_by=2, reviewed_at=datetime.now(timezone.utc),
             review_conclusion="Independent review confirms no impact.",
         )
-        asyncio.run(_validate_report_current_method_impacts(FakeDB(superseded, no_impact), content))
+        applied_event = SimpleNamespace(
+            assessment_id=21, event_type="impact_assessment_applied", actor_id=4,
+            details={
+                "method_document_id": 7, "from_version": "A", "to_version": "B",
+                "disposition": "no_impact", "applied_by": 4,
+                "applied_at": datetime.now(timezone.utc).isoformat(),
+            },
+        )
+        asyncio.run(_validate_report_current_method_impacts(
+            FakeDB(superseded, no_impact, [applied_event]), content,
+        ))
+        with self.assertRaises(HTTPException) as unapplied_error:
+            asyncio.run(_validate_report_current_method_impacts(
+                FakeDB(superseded, no_impact, []), content,
+            ))
+        self.assertEqual(unapplied_error.exception.status_code, 409)
+
         invalid_assessments = (
             None,
             SimpleNamespace(status="pending", proposed_disposition=None),
