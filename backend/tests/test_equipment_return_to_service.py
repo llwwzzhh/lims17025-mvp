@@ -41,6 +41,31 @@ class EquipmentStatusTransitionTests(unittest.TestCase):
         _validate_equipment_status_transition(old_status="retired", new_status="retired")
 
 
+    def test_active_equipment_usage_blocks_out_of_service_and_retirement(self):
+        from app.api.core import _validate_equipment_status_transition
+
+        for new_status in ("out_of_service", "retired"):
+            with self.subTest(new_status=new_status):
+                with self.assertRaises(HTTPException) as ctx:
+                    _validate_equipment_status_transition(
+                        old_status="available", new_status=new_status, active_usage_id=73,
+                    )
+                self.assertEqual(ctx.exception.status_code, 409)
+
+        _validate_equipment_status_transition(
+            old_status="available", new_status="out_of_service", active_usage_id=None,
+        )
+
+    def test_active_usage_lookup_is_locked_during_equipment_status_change(self):
+        from app.api.core import _active_equipment_usage_query
+
+        sql = str(_active_equipment_usage_query(7).compile(dialect=postgresql.dialect())).lower()
+        self.assertIn("equipment_usage_records", sql)
+        self.assertIn("equipment_id = 7", sql)
+        self.assertIn("ended_at is null", sql)
+        self.assertIn("for update", sql)
+
+
 class EquipmentReturnEvidenceLockTests(unittest.TestCase):
     def test_return_to_service_locks_latest_evidence_with_deterministic_tiebreakers(self):
         statements = [
