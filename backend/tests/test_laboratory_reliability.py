@@ -2044,6 +2044,31 @@ def test_reliability_correction_review_audit_preserves_rejected_proposal_snapsho
 
 
 
+
+def test_reliability_correction_review_audit_includes_report_sample_and_observation_source():
+    correction = SimpleNamespace(
+        id=82, status="reviewed", report_id=18, observation_id=44,
+        field_name="result", original_value="pass", proposed_value="fail",
+        reason="复核后提出更正", evidence_reference="RAW-82",
+        requested_by=2, requested_at=datetime(2026, 12, 7, 8, tzinfo=timezone.utc),
+        reviewed_by=3, reviewed_at=datetime(2026, 12, 7, 9, tzinfo=timezone.utc),
+        review_notes="已核验原始记录",
+    )
+    report = SimpleNamespace(
+        id=18, report_code="REL-018-RPT", version=3, study_id=11,
+        snapshot_sha256="d" * 64,
+        content={"study": {"sample_id": 901, "sample_code": "SMP-901"}},
+    )
+    source = {"id": 44, "unit_identifier": "U-044", "result": "pass"}
+    details = _reliability_correction_review_audit_details(
+        correction, "accepted", report=report, observation_snapshot=source,
+    )
+    assert details["report"]["version"] == 3
+    assert details["report"]["snapshot_sha256"] == "d" * 64
+    assert details["sample"] == {"sample_id": 901, "sample_code": "SMP-901"}
+    assert details["source_observation"] == source
+
+
 def test_reliability_correction_impact_audit_preserves_full_provenance_snapshot():
     assessed_at = datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc)
     correction = SimpleNamespace(
