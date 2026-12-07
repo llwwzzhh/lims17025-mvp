@@ -195,6 +195,16 @@ def _validate_equipment_available_for_testing(*, status: str, calibration_due_at
         raise HTTPException(409, "Equipment maintenance is overdue")
 
 
+def _validate_template_method_revision_for_creation(*, document_status: str, current_version: str, requested_version: str | None, document_version_status: str | None) -> None:
+    """Only create executable templates against the approved current controlled method revision."""
+    if document_status != "active":
+        raise HTTPException(409, "Referenced controlled method must be active")
+    if not requested_version or requested_version != current_version:
+        raise HTTPException(409, "New templates must pin the current controlled method revision")
+    if document_version_status != "approved":
+        raise HTTPException(409, "The current controlled method document version must be approved before template creation")
+
+
 def _validate_task_method_revision(task_version: str | None, template_version: str | None, current_version: str) -> str:
     """Resolve and validate the controlled method revision to snapshot on task start."""
     pinned = template_version or task_version
@@ -1691,14 +1701,34 @@ async def set_equipment_status(equipment_id: int, payload: EquipmentStatusUpdate
 
 @router.post("/test-templates", response_model=TemplateView, status_code=201)
 async def create_template(payload: TemplateCreate, actor: Annotated[User, Depends(require_permission("templates.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    if payload.method_document_id is not None:
-        doc = await db.get(ControlledDocument, payload.method_document_id)
-        if doc is None or doc.status != "active":
-            raise HTTPException(422, "Referenced method must exist and be active")
+    method_document_id = payload.method_document_id
+    if method_document_id is not None:
+        doc = await db.scalar(select(ControlledDocument).where(
+            ControlledDocument.id == method_document_id,
+        ).with_for_update())
+        if doc is None:
+            raise HTTPException(422, "Referenced controlled method does not exist")
+        document_version = await db.scalar(select(DocumentVersion).where(
+            DocumentVersion.document_id == doc.id,
+            DocumentVersion.version == doc.current_version,
+        ).with_for_update())
+        _validate_template_method_revision_for_creation(
+            document_status=doc.status, current_version=doc.current_version,
+            requested_version=payload.method_version,
+            document_version_status=document_version.status if document_version else None,
+        )
     item = TestTemplate(**payload.model_dump(), created_by=actor.id)
     db.add(item)
     await db.flush()
-    await write_audit(db, actor_user_id=actor.id, action="template.create", entity_type="test_template", entity_id=str(item.id))
+    await write_audit(
+        db, actor_user_id=actor.id, action="template.create",
+        entity_type="test_template", entity_id=str(item.id),
+        details={
+            "method_document_id": method_document_id,
+            "method_version": item.method_version,
+            "test_type": item.test_type,
+        },
+    )
     await db.commit()
     await db.refresh(item)
     return item
