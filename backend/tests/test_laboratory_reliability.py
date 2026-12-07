@@ -1810,7 +1810,9 @@ class ReliabilityImportBatchOrmGuardTests(unittest.TestCase):
         repeated.status = "committed"
         repeated.committed_by = 20
         repeated.committed_at = datetime(2026, 12, 7, tzinfo=timezone.utc)
-        _guard_reliability_import_batch_update(None, None, repeated)
+        repeated.status = "previewed"
+        repeated.committed_by = None
+        repeated.committed_at = None
         with self.assertRaises(ValueError):
             _guard_reliability_import_batch_update(None, None, repeated)
 
