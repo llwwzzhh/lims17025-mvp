@@ -1278,17 +1278,25 @@ async def update_nonconformity(nc_id: int, payload: NonconformityUpdate, actor: 
 
 
 def _capa_verification_audit_details(item: CAPAAction, nonconformity_id: int) -> dict[str, Any]:
-    """Capture the implementation and independent verification evidence in one audit record."""
+    """Capture the complete CAPA decision, ownership, implementation and verification snapshot."""
     return {
         "action_id": item.id,
         "nonconformity_id": nonconformity_id,
+        "supersedes_action_id": item.supersedes_action_id,
         "action_type": item.action_type,
-        "proposed_by": item.proposed_by,
+        "description": item.description,
         "owner_id": item.owner_id,
+        "due_at": item.due_at.isoformat() if item.due_at else None,
+        "status": item.status,
+        "proposed_by": item.proposed_by,
+        "proposed_at": item.proposed_at.isoformat() if item.proposed_at else None,
+        "approved_by": item.approved_by,
+        "approved_at": item.approved_at.isoformat() if item.approved_at else None,
+        "approval_notes": item.approval_notes,
+        "implementation_summary": item.implementation_summary,
+        "implementation_evidence": item.implementation_evidence,
         "implemented_by": item.implemented_by,
         "implemented_at": item.implemented_at.isoformat() if item.implemented_at else None,
-        "implementation_evidence": item.implementation_evidence,
-        "status": item.status,
         "verification_outcome": item.verification_outcome,
         "verification_evidence": item.verification_evidence,
         "verification_notes": item.verification_notes,
