@@ -2086,6 +2086,24 @@ def _validate_reliability_revision_link(
         raise HTTPException(409, "修订报告与前一版本的报告编号、试验、版本或快照哈希关联不一致")
 
 
+async def _validate_reliability_report_predecessor_snapshot(
+    db: AsyncSession,
+    report: LaboratoryReliabilityReport,
+) -> None:
+    """Re-check the immutable predecessor link whenever a revision is exported or delivered."""
+    if report.supersedes_report_id is None:
+        if (report.content or {}).get("revision") is not None:
+            raise HTTPException(409, "报告快照包含修订来源，但数据库未登记前序报告")
+        return
+    predecessor = await db.get(LaboratoryReliabilityReport, report.supersedes_report_id)
+    if predecessor is None:
+        raise HTTPException(409, "修订报告的前序报告不存在")
+    if predecessor.status != "superseded":
+        raise HTTPException(409, "修订报告的前序报告未处于已替代状态")
+    _validate_reliability_report_snapshot(predecessor)
+    _validate_reliability_revision_link(report, predecessor)
+
+
 def _build_reliability_report_pdf(report: LaboratoryReliabilityReport) -> bytes:
     if report.status not in {"approved", "superseded"}:
         raise HTTPException(409, "只有已批准的可靠性报告可以导出正式 PDF")
@@ -2740,6 +2758,8 @@ async def export_reliability_report_pdf(
     if export_study is None:
         raise HTTPException(409, "可靠性报告关联的试验不存在")
     await _ensure_reliability_calibration_impact_clear(db, export_study, report_id=report.id)
+    _validate_reliability_report_snapshot(report)
+    await _validate_reliability_report_predecessor_snapshot(db, report)
     pdf = _build_reliability_report_pdf(report)
     await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.report.pdf.export", entity_type="laboratory_reliability_report", entity_id=str(report.id), details={"report_code": report.report_code, "version": report.version, "snapshot_sha256": report.snapshot_sha256})
     await db.commit()
@@ -2763,6 +2783,7 @@ async def record_reliability_report_delivery(
         raise HTTPException(409, "可靠性报告关联的试验不存在")
     await _ensure_reliability_calibration_impact_clear(db, delivery_study, report_id=report.id)
     snapshot_digest = _validate_reliability_report_snapshot(report)
+    await _validate_reliability_report_predecessor_snapshot(db, report)
     pdf_content = _build_reliability_report_pdf(report)
     pdf_digest = hashlib.sha256(pdf_content).hexdigest()
     delivery = LaboratoryReliabilityReportDelivery(
@@ -2815,6 +2836,7 @@ async def download_issued_reliability_report_pdf(
     if artifact is None:
         raise HTTPException(409, "该历史交付尚无系统留存的原始 PDF 文件")
     current_snapshot = _validate_reliability_report_snapshot(report)
+    await _validate_reliability_report_predecessor_snapshot(db, report)
     actual_pdf_digest = _verify_reliability_delivery_artifact(
         artifact, report, delivery, current_snapshot
     )
