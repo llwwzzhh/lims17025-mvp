@@ -1007,6 +1007,17 @@ async def download_calibration_certificate(
     return FileResponse(archived, media_type="application/pdf", filename=item.file_name)
 
 
+def _validate_no_pending_calibration_impact_assessments(*, assessment_ids: list[int]) -> None:
+    """Do not release equipment while an adverse calibration assessment is unresolved."""
+    if assessment_ids:
+        identifiers = ", ".join(str(item) for item in sorted(set(assessment_ids)))
+        raise HTTPException(
+            409,
+            "Equipment return-to-service is blocked by pending calibration impact assessment(s): "
+            + identifiers,
+        )
+
+
 @router.post("/{equipment_id}/return-to-service")
 async def return_equipment_to_service(
     equipment_id: int,
@@ -1020,6 +1031,18 @@ async def return_equipment_to_service(
     calibration = await db.scalar(_latest_equipment_calibration_query(equipment_id))
     check = await db.scalar(_latest_equipment_check_query(equipment_id))
     maintenance = await db.scalar(_latest_equipment_maintenance_query(equipment_id))
+    pending_impact_ids = list((await db.scalars(
+        select(EquipmentCalibrationImpactAssessment.id)
+        .where(
+            EquipmentCalibrationImpactAssessment.equipment_id == equipment_id,
+            EquipmentCalibrationImpactAssessment.status == "pending",
+        )
+        .order_by(EquipmentCalibrationImpactAssessment.id)
+        .with_for_update()
+    )).all())
+    _validate_no_pending_calibration_impact_assessments(
+        assessment_ids=pending_impact_ids,
+    )
     now = datetime.now(timezone.utc)
     _validate_equipment_return_to_service(
         status=equipment.status,
@@ -1047,6 +1070,7 @@ async def return_equipment_to_service(
             "check_id": check.id if check else None,
             "maintenance_id": maintenance.id if maintenance else None,
             "calibration_valid_until": calibration.valid_until.isoformat() if calibration else None,
+            "pending_calibration_impact_assessment_ids": pending_impact_ids,
         },
     )
     await db.commit()
