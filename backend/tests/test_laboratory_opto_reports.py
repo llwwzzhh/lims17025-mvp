@@ -2107,6 +2107,28 @@ def test_notice_follow_up_history_flags_escalation_before_deadline_and_duplicate
     assert "follow_up_multiple_escalations" in codes
 
 
+def test_notice_follow_up_integrity_handles_missing_deadline_on_malformed_open_event():
+    from app.api.laboratory_opto_reports import _notice_follow_up_history_integrity
+
+    notice = SimpleNamespace(id=904)
+    events = [
+        SimpleNamespace(
+            id=1, notice_id=904, event_type="opened",
+            response_due_at=None, evidence_reference=None,
+            recorded_at=datetime(2026, 12, 5, 9, tzinfo=timezone.utc),
+        ),
+        SimpleNamespace(
+            id=2, notice_id=904, event_type="escalated",
+            response_due_at=None, evidence_reference="QUALITY-TICKET-904",
+            recorded_at=datetime(2026, 12, 6, 9, tzinfo=timezone.utc),
+        ),
+    ]
+    warnings = _notice_follow_up_history_integrity(notices=[notice], events=events)
+    codes = {item["code"] for item in warnings}
+    assert "follow_up_event_payload_invalid" in codes
+    assert "follow_up_escalation_before_deadline" not in codes
+
+
 def test_notice_follow_up_payload_accepts_escalation_reference():
     from app.api.laboratory_opto_reports import ReportNoticeFollowUpEventCreate
 
