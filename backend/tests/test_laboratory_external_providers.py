@@ -220,3 +220,81 @@ def test_external_provider_evaluation_optional_evidence_normalizes_blank_to_none
         evidence_reference="   ",
     )
     assert payload.evidence_reference is None
+
+
+
+class ExternalProviderOrmLifecycleGuardTests(unittest.TestCase):
+    def _provider(self, status="pending"):
+        from sqlalchemy.orm.attributes import set_committed_value
+        from app.models.laboratory_external_providers import LaboratoryExternalProvider
+        provider = LaboratoryExternalProvider(
+            id=1, provider_code="CAL-001", provider_name="Calibration Lab",
+            service_category="calibration", supplied_scope="Temperature calibration",
+            risk_level="high", evaluation_criteria="Accreditation and traceability",
+            status=status, created_by=10, approved_by=None, approved_at=None,
+            suspended_by=None, suspended_at=None, suspension_reason=None,
+        )
+        for attribute in provider.__mapper__.column_attrs:
+            set_committed_value(provider, attribute.key, getattr(provider, attribute.key))
+        return provider
+
+    def test_provider_identity_and_qualification_scope_are_immutable(self):
+        from app.models.laboratory_external_providers import _guard_external_provider_update
+        for field, value in (
+            ("provider_code", "CAL-002"), ("provider_name", "Other Lab"),
+            ("service_category", "testing"), ("supplied_scope", "Different scope"),
+            ("risk_level", "low"), ("evaluation_criteria", "Other criteria"),
+            ("created_by", 11),
+        ):
+            provider = self._provider()
+            setattr(provider, field, value)
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "immutable"):
+                _guard_external_provider_update(None, None, provider)
+
+    def test_approval_requires_actor_and_timestamp_and_clears_suspension(self):
+        from app.models.laboratory_external_providers import _guard_external_provider_update
+        provider = self._provider("pending")
+        provider.status = "approved"
+        provider.approved_by = 20
+        provider.approved_at = datetime(2026, 12, 7, tzinfo=timezone.utc)
+        _guard_external_provider_update(None, None, provider)
+
+        incomplete = self._provider("pending")
+        incomplete.status = "approved"
+        with self.assertRaisesRegex(ValueError, "approval requires"):
+            _guard_external_provider_update(None, None, incomplete)
+
+        stale_suspension = self._provider("suspended")
+        stale_suspension.status = "approved"
+        stale_suspension.approved_by = 20
+        stale_suspension.approved_at = datetime(2026, 12, 7, tzinfo=timezone.utc)
+        stale_suspension.suspended_by = 30
+        stale_suspension.suspended_at = datetime(2026, 12, 6, tzinfo=timezone.utc)
+        stale_suspension.suspension_reason = "old issue"
+        with self.assertRaisesRegex(ValueError, "suspension provenance"):
+            _guard_external_provider_update(None, None, stale_suspension)
+
+    def test_suspension_requires_reason_actor_and_timestamp(self):
+        from app.models.laboratory_external_providers import _guard_external_provider_update
+        provider = self._provider("approved")
+        provider.status = "suspended"
+        provider.suspended_by = 21
+        provider.suspended_at = datetime(2026, 12, 7, tzinfo=timezone.utc)
+        provider.suspension_reason = "Unacceptable monitoring result"
+        _guard_external_provider_update(None, None, provider)
+
+        incomplete = self._provider("approved")
+        incomplete.status = "suspended"
+        with self.assertRaisesRegex(ValueError, "suspension requires"):
+            _guard_external_provider_update(None, None, incomplete)
+
+    def test_provider_status_cannot_be_reopened_or_deleted(self):
+        from app.models.laboratory_external_providers import (
+            _guard_external_provider_update, _block_external_provider_delete,
+        )
+        provider = self._provider("approved")
+        provider.status = "pending"
+        with self.assertRaisesRegex(ValueError, "Invalid external provider status"):
+            _guard_external_provider_update(None, None, provider)
+        with self.assertRaisesRegex(ValueError, "cannot be deleted"):
+            _block_external_provider_delete(None, None, provider)
