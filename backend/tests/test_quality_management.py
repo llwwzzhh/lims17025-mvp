@@ -127,3 +127,54 @@ def test_internal_audit_without_nc_findings_needs_no_nc_conversion():
     _validate_audit_findings_have_nc_links(
         [{"finding_code": "IA-01", "classification": "observation"}], set()
     )
+
+
+
+def test_internal_audit_approval_snapshot_preserves_findings_and_team():
+    from types import SimpleNamespace
+    from app.api.quality_management import _internal_audit_approval_audit_details
+
+    started = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    approved = datetime(2026, 12, 7, tzinfo=timezone.utc)
+    item = SimpleNamespace(
+        audit_code="IA-OPTO-2026-01", title="Technical records audit",
+        scope="Independent optocoupler testing laboratory",
+        criteria="ISO/IEC 17025:2017", audit_type="technical",
+        planned_start=started, planned_end=started + timedelta(days=1),
+        lead_auditor_id=12, auditor_ids=[13, 14], created_by=15,
+        completed_at=approved, findings=[{"finding_code": "IA-01", "classification": "minor_nc"}],
+        conclusion="NC finding transferred to CAPA workflow",
+        approved_by=16, approved_at=approved,
+    )
+    details = _internal_audit_approval_audit_details(item)
+    assert details["audit_code"] == "IA-OPTO-2026-01"
+    assert details["auditor_ids"] == [13, 14]
+    assert details["findings"] == item.findings
+    assert details["conclusion"] == item.conclusion
+    assert details["approved_by"] == 16
+    assert details["approved_at"] == approved.isoformat()
+
+
+def test_management_review_approval_snapshot_preserves_inputs_outputs_and_actions():
+    from types import SimpleNamespace
+    from app.api.quality_management import _management_review_approval_audit_details
+
+    reviewed = datetime(2026, 12, 7, tzinfo=timezone.utc)
+    item = SimpleNamespace(
+        review_code="MR-2026-02", review_date=reviewed,
+        period_start=reviewed - timedelta(days=180), period_end=reviewed,
+        participants=[21, 22], prepared_by=20,
+        inputs={"audit": "IA-2026-01", "proficiency_testing": "acceptable"},
+        outputs={"resources": "approve chamber maintenance"},
+        action_items=[{"action": "revalidate temperature method", "owner_id": 22}],
+        conclusion="Maintain method validity and equipment fitness",
+        approved_by=23, approved_at=reviewed,
+    )
+    details = _management_review_approval_audit_details(item)
+    assert details["review_code"] == "MR-2026-02"
+    assert details["inputs"] == item.inputs
+    assert details["outputs"] == item.outputs
+    assert details["action_items"] == item.action_items
+    assert details["prepared_by"] == 20
+    assert details["approved_by"] == 23
+    assert details["approved_at"] == reviewed.isoformat()
