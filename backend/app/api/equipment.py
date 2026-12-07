@@ -7,7 +7,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, File, UploadFile
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field, ValidationInfo, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -860,6 +860,7 @@ def _verify_calibration_certificate_file(*, item, storage_root: Path) -> bool:
 
 
 class CalibrationCertificateFileView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
     id: int
     calibration_id: int
     file_name: str
