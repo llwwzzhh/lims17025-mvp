@@ -15,6 +15,43 @@ from app.schemas_quality_management import AuditCreate, AuditComplete, AuditView
 router = APIRouter(prefix="/api/quality-management", tags=["ISO/IEC 17025 quality management"])
 
 
+def _internal_audit_approval_audit_details(item: InternalAudit) -> dict:
+    return {
+        "audit_code": item.audit_code,
+        "title": item.title,
+        "scope": item.scope,
+        "criteria": item.criteria,
+        "audit_type": item.audit_type,
+        "planned_start": item.planned_start.isoformat() if item.planned_start else None,
+        "planned_end": item.planned_end.isoformat() if item.planned_end else None,
+        "lead_auditor_id": item.lead_auditor_id,
+        "auditor_ids": list(item.auditor_ids or []),
+        "created_by": item.created_by,
+        "completed_at": item.completed_at.isoformat() if item.completed_at else None,
+        "findings": list(item.findings or []),
+        "conclusion": item.conclusion,
+        "approved_by": item.approved_by,
+        "approved_at": item.approved_at.isoformat() if item.approved_at else None,
+    }
+
+
+def _management_review_approval_audit_details(item: ManagementReview) -> dict:
+    return {
+        "review_code": item.review_code,
+        "review_date": item.review_date.isoformat() if item.review_date else None,
+        "period_start": item.period_start.isoformat() if item.period_start else None,
+        "period_end": item.period_end.isoformat() if item.period_end else None,
+        "participants": list(item.participants or []),
+        "prepared_by": item.prepared_by,
+        "inputs": dict(item.inputs or {}),
+        "outputs": dict(item.outputs or {}),
+        "action_items": list(item.action_items or []),
+        "conclusion": item.conclusion,
+        "approved_by": item.approved_by,
+        "approved_at": item.approved_at.isoformat() if item.approved_at else None,
+    }
+
+
 def _validate_audit_findings_have_nc_links(findings: list[dict], linked_finding_codes: set[str]) -> None:
     """Require every classified audit NC to enter the controlled NC/CAPA workflow before approval."""
     required_codes = {
@@ -93,7 +130,7 @@ async def approve_internal_audit(audit_id: int, actor: Annotated[User, Depends(r
     item.status = "approved"
     item.approved_by = actor.id
     item.approved_at = datetime.now(timezone.utc)
-    await write_audit(db, actor_user_id=actor.id, action="quality.internal_audit.approve", entity_type="internal_audit", entity_id=str(item.id))
+    await write_audit(db, actor_user_id=actor.id, action="quality.internal_audit.approve", entity_type="internal_audit", entity_id=str(item.id), details=_internal_audit_approval_audit_details(item))
     await db.commit()
     await db.refresh(item)
     return item
@@ -133,7 +170,7 @@ async def approve_management_review(review_id: int, actor: Annotated[User, Depen
     item.status = "approved"
     item.approved_by = actor.id
     item.approved_at = datetime.now(timezone.utc)
-    await write_audit(db, actor_user_id=actor.id, action="quality.management_review.approve", entity_type="management_review", entity_id=str(item.id))
+    await write_audit(db, actor_user_id=actor.id, action="quality.management_review.approve", entity_type="management_review", entity_id=str(item.id), details=_management_review_approval_audit_details(item))
     await db.commit()
     await db.refresh(item)
     return item
