@@ -54,7 +54,7 @@ def _locked_scope_method_version_query(document_id: int, version: str):
 
 def _technical_scope_covers_observation(*, scope, product_family: str, test_stage: str, parameter_code: str, method_document_id: int, method_version: str, unit: str, measured_value: float) -> bool:
     """Exact approved-scope match; limits are inclusive and absent bounds are open-ended."""
-    if scope.status != "active":
+    if scope.status != "active" or not math.isfinite(measured_value):
         return False
     if scope.product_family.strip().casefold() != product_family.strip().casefold():
         return False
