@@ -135,3 +135,29 @@ def test_in_progress_task_cannot_complete_after_method_change_without_no_impact_
                 assessment_status=status, disposition=disposition,
             )
         assert exc.value.status_code == 409
+
+
+
+def test_method_change_audit_snapshot_preserves_exact_affected_records_and_evidence():
+    from types import SimpleNamespace
+    from app.api.method_change_impacts import _method_change_impact_audit_snapshot
+
+    item = SimpleNamespace(
+        id=19, change_code="MCH-OPTO-019", method_document_id=7,
+        from_version="1.0", to_version="2.0",
+        affected_template_ids=[2, 4], affected_task_ids=[11, 12],
+        affected_report_ids=[21], impact_evaluation="Assess measurement impact",
+        evidence_references=["revision-diff.pdf", "validation-plan.xlsx"],
+    )
+    assert _method_change_impact_audit_snapshot(item) == {
+        "assessment_id": 19,
+        "change_code": "MCH-OPTO-019",
+        "method_document_id": 7,
+        "from_version": "1.0",
+        "to_version": "2.0",
+        "affected_template_ids": [2, 4],
+        "affected_task_ids": [11, 12],
+        "affected_report_ids": [21],
+        "impact_evaluation": "Assess measurement impact",
+        "evidence_references": ["revision-diff.pdf", "validation-plan.xlsx"],
+    }
