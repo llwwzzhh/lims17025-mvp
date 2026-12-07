@@ -6,7 +6,42 @@ from app.api.laboratory_opto_tests import (
     _validate_specimen_quantity, _normalize_trend_window, _repeated_failure_query, _validate_active_method_version,
     _locked_opto_equipment_query, _locked_opto_method_query, _locked_opto_specification_query,
     _retest_record_flags, _validate_laboratory_test_task_link, _validate_opto_equipment_for_test,
+    _opto_test_record_audit_details,
 )
+
+
+class OptocouplerMeasurementAuditTests(unittest.TestCase):
+    def test_audit_details_preserve_measurement_and_controlled_context(self):
+        from datetime import datetime, timezone
+        from types import SimpleNamespace
+
+        measured_at = datetime(2026, 12, 7, 9, 30, tzinfo=timezone.utc)
+        item = SimpleNamespace(
+            sample_id=11, product_id=22, task_id=33, unit_identifier="U-007",
+            parameter_code="CTR", measured_value=125.5,
+            raw_readings={"replicates": [124.8, 125.5, 126.2]},
+            unit="%", lower_limit=100.0, upper_limit=300.0,
+            verdict="pass", failure_category="none",
+            test_conditions={"led_forward_current_ma": 10, "ambient_temperature_c": 25},
+            equipment_id=44, method_document_id=55, method_version="B",
+            specification_revision="R3", recorded_by=66, measured_at=measured_at,
+        )
+
+        details = _opto_test_record_audit_details(
+            item, sample_code="SAMPLE-001", test_type="final",
+        )
+
+        self.assertEqual(details["sample_code"], "SAMPLE-001")
+        self.assertEqual(details["measured_value"], 125.5)
+        self.assertEqual(details["raw_readings"], item.raw_readings)
+        self.assertEqual(details["lower_limit"], 100.0)
+        self.assertEqual(details["upper_limit"], 300.0)
+        self.assertEqual(details["test_conditions"], item.test_conditions)
+        self.assertEqual(details["equipment_id"], 44)
+        self.assertEqual(details["method_document_id"], 55)
+        self.assertEqual(details["method_version"], "B")
+        self.assertEqual(details["specification_revision"], "R3")
+        self.assertEqual(details["measured_at"], measured_at.isoformat())
 
 
 class IndependentLaboratoryOptocouplerTests(unittest.TestCase):
