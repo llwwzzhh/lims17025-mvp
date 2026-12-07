@@ -2166,6 +2166,16 @@ def test_report_notice_follow_up_query_includes_recalls_and_supersessions():
     assert "laboratory_optocoupler_report_notices.notice_type IN ('superseded', 'recalled')" in sql
 
 
+def test_notice_dispute_summary_requires_every_dispute_to_be_resolved():
+    from app.api.laboratory_opto_reports import _aggregate_dispute_resolution_status
+
+    assert _aggregate_dispute_resolution_status([]) is None
+    assert _aggregate_dispute_resolution_status([None, "resolved"]) == "resolved"
+    assert _aggregate_dispute_resolution_status(["resolved", "quality_workflow_open"]) == "quality_workflow_open"
+    assert _aggregate_dispute_resolution_status(["resolved", "quality_verification_incomplete"]) == "quality_verification_incomplete"
+    assert _aggregate_dispute_resolution_status(["resolved", "resolved"]) == "resolved"
+
+
 def test_recall_notice_follow_up_audit_details_include_notice_identity():
     from app.api.laboratory_opto_reports import _notice_follow_up_event_audit_details
 
