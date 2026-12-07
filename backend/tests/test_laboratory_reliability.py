@@ -1815,10 +1815,12 @@ class ReliabilityImportBatchOrmGuardTests(unittest.TestCase):
         batch.committed_at = datetime(2026, 12, 7, tzinfo=timezone.utc)
         _guard_reliability_import_batch_update(None, None, batch)
 
+        from sqlalchemy.orm.attributes import set_committed_value
+
         repeated = self._batch()
-        repeated.status = "committed"
-        repeated.committed_by = 20
-        repeated.committed_at = datetime(2026, 12, 7, tzinfo=timezone.utc)
+        set_committed_value(repeated, "status", "committed")
+        set_committed_value(repeated, "committed_by", 20)
+        set_committed_value(repeated, "committed_at", datetime(2026, 12, 7, tzinfo=timezone.utc))
         repeated.status = "previewed"
         repeated.committed_by = None
         repeated.committed_at = None
