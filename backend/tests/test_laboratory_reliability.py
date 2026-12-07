@@ -2254,3 +2254,42 @@ def test_reliability_revision_link_requires_exact_approved_predecessor_snapshot(
     with pytest.raises(HTTPException) as exc:
         _validate_reliability_revision_link(revised, predecessor)
     assert exc.value.status_code == 409
+
+
+def test_reliability_report_export_revalidates_predecessor_snapshot_and_status():
+    import asyncio
+    import hashlib
+    from types import SimpleNamespace
+    from app.api.laboratory_reliability import _validate_reliability_report_predecessor_snapshot
+
+    predecessor_content = {}
+    predecessor = SimpleNamespace(
+        id=18, report_code="REL-018-RPT", study_id=11, version=2,
+        snapshot_sha256=hashlib.sha256(b"{}").hexdigest(),
+        content=predecessor_content, status="superseded",
+    )
+    revised = SimpleNamespace(
+        id=19, report_code="REL-018-RPT", study_id=11, version=3,
+        supersedes_report_id=18,
+        content={"revision": {
+            "report_id": 18, "report_code": "REL-018-RPT", "version": 2,
+            "previous_snapshot_sha256": predecessor.snapshot_sha256,
+        }},
+    )
+
+    class FakeDB:
+        async def get(self, model, object_id):
+            return predecessor if object_id == 18 else None
+
+    asyncio.run(_validate_reliability_report_predecessor_snapshot(FakeDB(), revised))
+
+    predecessor.status = "approved"
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(_validate_reliability_report_predecessor_snapshot(FakeDB(), revised))
+    assert exc.value.status_code == 409
+
+    predecessor.status = "superseded"
+    predecessor.snapshot_sha256 = "f" * 64
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(_validate_reliability_report_predecessor_snapshot(FakeDB(), revised))
+    assert exc.value.status_code == 409
