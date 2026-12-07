@@ -1626,6 +1626,8 @@ def _validate_reliability_report_snapshot(report: LaboratoryReliabilityReport) -
     if not observations:
         raise HTTPException(409, "可靠性报告快照至少需要一条有效观察记录")
     observation_ids: set[int] = set()
+    imported_source_rows: set[tuple[int, int]] = set()
+    import_batch_sources: dict[int, tuple[str, str]] = {}
     pass_count = fail_count = 0
     for row in observations:
         if not isinstance(row, dict):
@@ -1658,6 +1660,15 @@ def _validate_reliability_report_snapshot(report: LaboratoryReliabilityReport) -
             or any(char not in "0123456789abcdefABCDEF" for char in row["source_file_sha256"])
         ):
             raise HTTPException(409, "报告快照原始文件追溯字段无效")
+        if batch_id is not None:
+            source_key = (batch_id, source_row)
+            if source_key in imported_source_rows:
+                raise HTTPException(409, "报告快照重复引用同一导入批次的原始文件行")
+            imported_source_rows.add(source_key)
+            batch_source = (row["source_filename"], row["source_file_sha256"].lower())
+            previous_source = import_batch_sources.setdefault(batch_id, batch_source)
+            if previous_source != batch_source:
+                raise HTTPException(409, "同一导入批次的报告快照原始文件名称或哈希不一致")
         pass_count += row["result"] == "pass"
         fail_count += row["result"] == "fail"
     if content.get("pass_count") != pass_count or content.get("fail_count") != fail_count:
