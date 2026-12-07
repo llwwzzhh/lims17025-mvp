@@ -1758,6 +1758,24 @@ class EquipmentCalibrationAtMeasurementTests(unittest.TestCase):
         self.assertEqual(result["status"], "pass")
         self.assertEqual(result["calibration_id"], 2)
 
+    def test_report_calibration_assessment_preserves_certificate_archive_digest(self):
+        result = self.assess(
+            calibrations=[{
+                "id": 12, "certificate_number": "CAL-ARCHIVE-12",
+                "calibrated_at": "2026-11-01T00:00:00+00:00",
+                "valid_until": "2027-11-01T00:00:00+00:00", "result": "pass",
+                "certificate_archive": {
+                    "file_id": 33, "file_name": "CAL-ARCHIVE-12.pdf",
+                    "content_type": "application/pdf", "size_bytes": 4096,
+                    "sha256": "b" * 64, "uploaded_at": "2026-11-02T00:00:00+00:00",
+                },
+            }],
+            measured_at="2026-12-01T00:00:00+00:00",
+        )
+        self.assertEqual(result["status"], "pass")
+        self.assertEqual(result["certificate_archive"]["file_id"], 33)
+        self.assertEqual(result["certificate_archive"]["sha256"], "b" * 64)
+
     def test_does_not_fall_back_to_older_pass_when_latest_calibration_failed(self):
         result = self.assess(
             calibrations=[
