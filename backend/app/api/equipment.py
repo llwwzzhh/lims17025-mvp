@@ -12,6 +12,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import write_audit
+from app.core.config import settings
 from app.core.security import require_permission
 from app.db import get_db
 from app.models.core import Equipment, EquipmentUsageRecord, EquipmentCalibration, EquipmentCalibrationCertificateFile, EquipmentCalibrationImpactAssessment, EquipmentCalibrationImpactNonconformity, EquipmentCalibrationImpactReportAction, EquipmentCalibrationReportRestriction, EquipmentCalibrationReportRestrictionNotice, EquipmentCheck, EquipmentMaintenance, Sample
@@ -273,8 +274,9 @@ def _calibration_record_audit_details(*, equipment, item) -> dict:
     }
 
 
-def _calibration_impact_assessment_audit_details(item) -> dict:
+def _calibration_impact_assessment_audit_details(item, *, certificate_evidence: dict | None = None) -> dict:
     return {
+        "calibration_certificate_evidence": certificate_evidence or {"archive_status": "not_checked"},
         "equipment_id": item.equipment_id,
         "calibration_id": item.calibration_id,
         "candidate_test_record_ids": list(item.candidate_test_record_ids or []),
@@ -859,6 +861,28 @@ def _verify_calibration_certificate_file(*, item, storage_root: Path) -> bool:
         return False
 
 
+async def _calibration_certificate_evidence_snapshot(db: AsyncSession, *, calibration_id: int) -> dict:
+    """Return verified certificate archive metadata without confusing it with a text reference."""
+    archived = await db.scalar(select(EquipmentCalibrationCertificateFile).where(
+        EquipmentCalibrationCertificateFile.calibration_id == calibration_id
+    ))
+    if archived is None:
+        return {"archive_status": "not_archived", "file_id": None, "sha256": None}
+    storage_root = Path(settings.attachment_storage_root).expanduser().resolve() / "equipment-calibration"
+    if not _verify_calibration_certificate_file(item=archived, storage_root=storage_root):
+        raise HTTPException(409, "The archived calibration certificate failed its integrity check; resolve the archive issue before impact assessment")
+    return {
+        "archive_status": "verified",
+        "file_id": archived.id,
+        "file_name": archived.file_name,
+        "content_type": archived.content_type,
+        "size_bytes": archived.size_bytes,
+        "sha256": archived.sha256,
+        "uploaded_by": archived.uploaded_by,
+        "uploaded_at": archived.uploaded_at.isoformat() if archived.uploaded_at else None,
+    }
+
+
 class CalibrationCertificateFileView(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
@@ -1372,6 +1396,7 @@ async def create_calibration_impact_assessment(
         raise HTTPException(404, "Calibration record not found for this equipment")
     if calibration.result == "pass":
         raise HTTPException(409, "A passing calibration does not require an adverse calibration impact assessment")
+    certificate_evidence = await _calibration_certificate_evidence_snapshot(db, calibration_id=calibration.id)
     existing = await db.scalar(select(EquipmentCalibrationImpactAssessment.id).where(
         EquipmentCalibrationImpactAssessment.calibration_id == calibration_id
     ).with_for_update())
@@ -1435,7 +1460,7 @@ async def create_calibration_impact_assessment(
     await write_audit(
         db, actor_user_id=actor.id, action="equipment.calibration_impact.assessment.create",
         entity_type="equipment_calibration_impact_assessment", entity_id=str(item.id),
-        details=_calibration_impact_assessment_audit_details(item),
+        details=_calibration_impact_assessment_audit_details(item, certificate_evidence=certificate_evidence),
     )
     await db.commit()
     await db.refresh(item)
@@ -1460,6 +1485,7 @@ async def review_calibration_impact_assessment(
     if item is None or item.calibration_id != calibration.id:
         raise HTTPException(409, "Calibration impact assessment relationship changed during review")
     _validate_impact_assessment_review(status=item.status, created_by=item.created_by, actor_id=actor.id)
+    certificate_evidence = await _calibration_certificate_evidence_snapshot(db, calibration_id=calibration.id)
     previous_pass = await db.scalar(
         select(EquipmentCalibration)
         .where(
@@ -1516,7 +1542,7 @@ async def review_calibration_impact_assessment(
     await write_audit(
         db, actor_user_id=actor.id, action="equipment.calibration_impact.assessment.review",
         entity_type="equipment_calibration_impact_assessment", entity_id=str(item.id),
-        details=_calibration_impact_assessment_audit_details(item),
+        details=_calibration_impact_assessment_audit_details(item, certificate_evidence=certificate_evidence),
     )
     await db.commit()
     await db.refresh(item)
