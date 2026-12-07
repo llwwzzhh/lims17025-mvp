@@ -251,6 +251,14 @@ class LaboratoryReliabilityReportNotice(Base):
 from sqlalchemy import event
 
 
+def _block_reliability_observation_mutation(mapper, connection, target):
+    raise ValueError("Original reliability observations are immutable; use the controlled correction workflow")
+
+
+def _block_reliability_observation_delete(mapper, connection, target):
+    raise ValueError("Original reliability observations are retained as permanent laboratory evidence")
+
+
 def _block_reliability_event_mutation(mapper, connection, target):
     raise ValueError("Laboratory reliability events are append-only and cannot be modified")
 
@@ -358,6 +366,8 @@ def _block_reliability_notice_delete(mapper, connection, target):
     raise ValueError("Reliability report notice history cannot be deleted")
 
 
+event.listen(LaboratoryReliabilityObservation, "before_update", _block_reliability_observation_mutation)
+event.listen(LaboratoryReliabilityObservation, "before_delete", _block_reliability_observation_delete)
 event.listen(LaboratoryReliabilityEvent, "before_update", _block_reliability_event_mutation)
 event.listen(LaboratoryReliabilityEvent, "before_delete", _block_reliability_event_delete)
 event.listen(LaboratoryReliabilityReportArtifact, "before_update", _block_reliability_artifact_mutation)
