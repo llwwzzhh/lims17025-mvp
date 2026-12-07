@@ -497,6 +497,15 @@ def _check_superseded_report_closure(*, report_status: str, deliveries: list, no
             raise HTTPException(409, "Supersession notice must reference the exact replacement delivery for every original recipient")
 
 
+def _check_complaint_report_dispute_eligibility(status: str) -> None:
+    """Allow disputes against issued reports, including those later superseded or recalled."""
+    if status not in {"approved", "superseded", "recalled"}:
+        raise HTTPException(
+            409,
+            "Only issued, superseded, or recalled optocoupler laboratory reports can be disputed",
+        )
+
+
 def _complaint_report_delivery_snapshot(
     delivery: LaboratoryOptocouplerReportDelivery,
     artifact: LaboratoryOptocouplerReportArtifact | None,
@@ -614,8 +623,7 @@ async def create_complaint(
         if report is None:
             raise HTTPException(404, "Related optocoupler laboratory report not found")
         _check_optocoupler_report_customer(content=report.content, customer_id=payload.customer_id)
-        if report.status != "approved":
-            raise HTTPException(409, "Only approved optocoupler laboratory reports can be disputed")
+        _check_complaint_report_dispute_eligibility(report.status)
         deliveries = list((await db.scalars(
             select(LaboratoryOptocouplerReportDelivery).where(
                 LaboratoryOptocouplerReportDelivery.report_id == report.id
