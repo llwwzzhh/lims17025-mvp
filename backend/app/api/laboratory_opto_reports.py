@@ -2361,11 +2361,34 @@ async def _assert_no_pending_report_revision(db: AsyncSession, report_id: int) -
         )
 
 
-async def _validate_report_calibration_quality_gate(db: AsyncSession, report_id: int) -> None:
+def _validate_report_calibration_candidate_scope(*, observation_record_ids: set[int], assessments: list[Any]) -> None:
+    """A report cannot reuse observations under unresolved/adverse calibration review."""
+    for assessment in assessments:
+        overlap = observation_record_ids.intersection(
+            item_id for item_id in (assessment.candidate_test_record_ids or [])
+            if isinstance(item_id, int)
+        )
+        if not overlap:
+            continue
+        if assessment.status == "pending":
+            state = "pending independent review"
+        elif assessment.disposition != "no_impact":
+            state = f"reviewed disposition {assessment.disposition or 'missing'}"
+        else:
+            continue
+        identifiers = ", ".join(str(item_id) for item_id in sorted(overlap))
+        raise HTTPException(
+            409,
+            f"Report observations {identifiers} are covered by calibration impact assessment "
+            f"{assessment.id} ({state}); use unaffected/retested evidence or complete the required disposition",
+        )
+
+
+async def _validate_report_calibration_quality_gate(db: AsyncSession, report_id: int, report_content: dict | None = None) -> None:
     """Prevent approval while calibration impact or report-use restrictions remain unresolved."""
     assessments = list((await db.scalars(
         select(EquipmentCalibrationImpactAssessment)
-        .where(EquipmentCalibrationImpactAssessment.status == "pending")
+        .where(EquipmentCalibrationImpactAssessment.status.in_(["pending", "reviewed"]))
         .order_by(EquipmentCalibrationImpactAssessment.id)
         .with_for_update()
     )).all())
@@ -2378,6 +2401,16 @@ async def _validate_report_calibration_quality_gate(db: AsyncSession, report_id:
             409,
             "Calibration impact assessment(s) remain pending for this report: "
             + ", ".join(str(item_id) for item_id in pending_assessment_ids),
+        )
+    if report_content is not None:
+        observation_ids = {
+            item.get("record_id")
+            for item in (report_content or {}).get("observations", [])
+            if isinstance(item, dict) and isinstance(item.get("record_id"), int)
+        }
+        _validate_report_calibration_candidate_scope(
+            observation_record_ids=observation_ids,
+            assessments=assessments,
         )
 
     restrictions = list((await db.scalars(
@@ -2410,7 +2443,7 @@ async def approve_report(
     # Acquire method and impact-assessment locks before report-series locks.
     # Method-change review follows the same method -> assessment -> report order.
     await _validate_report_current_method_impacts(db, candidate.content or {})
-    await _validate_report_calibration_quality_gate(db, report_id)
+    await _validate_report_calibration_quality_gate(db, report_id, candidate.content or {})
     series = list((await db.scalars(_locked_report_series_query(candidate.report_code))).all())
     item = next((row for row in series if row.id == report_id), None)
     if item is None:
