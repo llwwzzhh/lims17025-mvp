@@ -894,7 +894,7 @@ async def upload_calibration_certificate(
     if (
         not file_name or len(file_name) > 255
         or Path(file_name).name != file_name
-        or "/" in file_name or "\\\\" in file_name
+        or "/" in file_name or chr(92) in file_name
         or not file_name.lower().endswith(".pdf")
     ):
         raise HTTPException(422, "Calibration certificate must be uploaded as a PDF with a plain filename")
