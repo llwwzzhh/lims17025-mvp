@@ -59,7 +59,7 @@ class EquipmentStatusTransitionTests(unittest.TestCase):
     def test_active_usage_lookup_is_locked_during_equipment_status_change(self):
         from app.api.core import _active_equipment_usage_query
 
-        sql = str(_active_equipment_usage_query(7).compile(dialect=postgresql.dialect())).lower()
+        sql = str(_active_equipment_usage_query(7).compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})).lower()
         self.assertIn("equipment_usage_records", sql)
         self.assertIn("equipment_id = 7", sql)
         self.assertIn("ended_at is null", sql)
