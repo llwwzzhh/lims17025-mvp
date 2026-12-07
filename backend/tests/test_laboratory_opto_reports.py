@@ -1306,6 +1306,20 @@ def test_report_code_and_version_are_protected_by_database_unique_constraint():
             ))
         self.assertEqual(unapplied_error.exception.status_code, 409)
 
+        tampered_event = SimpleNamespace(
+            assessment_id=21, event_type="impact_assessment_applied", actor_id=4,
+            details={
+                "method_document_id": 7, "from_version": "A", "to_version": "C",
+                "disposition": "no_impact", "applied_by": 4,
+                "applied_at": datetime.now(timezone.utc).isoformat(),
+            },
+        )
+        with self.assertRaises(HTTPException) as tampered_error:
+            asyncio.run(_validate_report_current_method_impacts(
+                FakeDB(superseded, no_impact, [tampered_event]), content,
+            ))
+        self.assertEqual(tampered_error.exception.status_code, 409)
+
         invalid_assessments = (
             None,
             SimpleNamespace(status="pending", proposed_disposition=None),
