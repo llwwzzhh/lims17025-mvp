@@ -1063,6 +1063,7 @@ class ReliabilityImportPreviewIntegrityTests(unittest.TestCase):
             raw_file_data=raw, file_size=len(raw), sha256=hashlib.sha256(raw).hexdigest(),
             original_filename="reliability.csv", source_headers=headers,
             column_mapping={}, parsed_rows=parsed, row_count=1,
+            valid_count=1, invalid_count=0,
         )
         return batch
 
@@ -1083,6 +1084,33 @@ class ReliabilityImportPreviewIntegrityTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as context:
             _validate_reliability_import_preview_integrity(batch, [0.0, 24.0])
         self.assertEqual(context.exception.status_code, 409)
+
+
+    def test_preview_row_error_state_must_match_batch_counters(self):
+        batch = self._batch()
+        batch.parsed_rows[0]["errors"] = ["人为添加的预览错误"]
+        batch.valid_count = 0
+        batch.invalid_count = 1
+        with self.assertRaises(HTTPException) as context:
+            _validate_reliability_import_preview_integrity(batch, [0.0, 24.0])
+        self.assertEqual(context.exception.status_code, 409)
+
+    def test_tampered_batch_counters_are_rejected(self):
+        batch = self._batch()
+        batch.valid_count = 0
+        batch.invalid_count = 1
+        with self.assertRaises(HTTPException) as context:
+            _validate_reliability_import_preview_integrity(batch, [0.0, 24.0])
+        self.assertEqual(context.exception.status_code, 409)
+
+    def test_missing_or_malformed_row_errors_are_rejected(self):
+        for errors in (None, "not-a-list", [None], [""]):
+            batch = self._batch()
+            batch.parsed_rows[0]["errors"] = errors
+            with self.subTest(errors=errors):
+                with self.assertRaises(HTTPException) as context:
+                    _validate_reliability_import_preview_integrity(batch, [0.0, 24.0])
+                self.assertEqual(context.exception.status_code, 409)
 
 
 
