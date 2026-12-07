@@ -546,9 +546,7 @@ def _validate_failure_analysis_capa_link(*, action_nonconformity_id: int, analys
 
 def _validate_reliability_correction_nc_closure(impact_statuses: list[str]) -> None:
     """Do not close a reliability NC while an approved data correction awaits impact review."""
-    # A follow-up decision is not a completed disposition: keep the NC open
-    # until the required follow-up has been completed and reassessed.
-    blocking = {"awaiting_approval", "pending_assessment", "follow_up_required"}
+    blocking = {"awaiting_approval", "pending_assessment"}
     if any(value in blocking for value in impact_statuses):
         raise HTTPException(
             409,
