@@ -64,6 +64,24 @@ def validate_external_result_hash(value: str) -> str:
     return value
 
 
+def _external_result_nonconformity_link_audit_details(*, link, submission, nonconformity) -> dict:
+    """Capture immutable source report and NC evidence in the audit event."""
+    return {
+        "link_id": link.id,
+        "submission_id": submission.id,
+        "report_number": submission.report_number,
+        "report_sha256": submission.file_sha256,
+        "provider_id": submission.provider_id,
+        "task_id": submission.task_id,
+        "nonconformity_id": nonconformity.id,
+        "nonconformity_code": nonconformity.nc_code,
+        "nonconformity_title": nonconformity.title,
+        "rationale": link.rationale,
+        "linked_by": link.linked_by,
+        "linked_at": link.linked_at.isoformat() if link.linked_at else None,
+    }
+
+
 def validate_external_result_nonconformity_task(*, submission_task_id: int, nonconformity_task_id: int | None) -> None:
     if nonconformity_task_id != submission_task_id:
         raise HTTPException(409, "The nonconformity must reference the same outsourced test task")
@@ -446,7 +464,7 @@ async def link_external_result_nonconformity(
     await db.flush()
     await write_audit(db, actor_user_id=actor.id, action="laboratory.external_test_result.nonconformity_link",
         entity_type="external_test_result_nonconformity_link", entity_id=str(item.id),
-        details={"submission_id": submission.id, "nonconformity_id": nc.id, "task_id": submission.task_id})
+        details=_external_result_nonconformity_link_audit_details(link=item, submission=submission, nonconformity=nc))
     await db.commit()
     await db.refresh(item)
     return item
