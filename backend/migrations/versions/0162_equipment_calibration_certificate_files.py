@@ -34,11 +34,9 @@ def upgrade() -> None:
         CREATE FUNCTION reject_equipment_calibration_certificate_file_mutation()
         RETURNS trigger
         LANGUAGE plpgsql
-        AS $
-        BEGIN
-            RAISE EXCEPTION 'Equipment calibration certificate files are append-only and cannot be updated or deleted';
-        END;
-        $
+        AS 'BEGIN
+            RAISE EXCEPTION ''Equipment calibration certificate files are append-only and cannot be updated or deleted'';
+        END;'
     """)
     op.execute("""
         CREATE TRIGGER trg_equipment_calibration_certificate_files_immutable
