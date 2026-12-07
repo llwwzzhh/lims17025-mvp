@@ -26,8 +26,15 @@ class CAPAActionWorkflowTests(unittest.TestCase):
 
         implemented_at = datetime(2026, 12, 4, 10, 0, tzinfo=timezone.utc)
         verified_at = datetime(2026, 12, 5, 11, 30, tzinfo=timezone.utc)
+        proposed_at = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
+        approved_at = datetime(2026, 12, 2, 9, 0, tzinfo=timezone.utc)
+        due_at = datetime(2026, 12, 3, 9, 0, tzinfo=timezone.utc)
         item = SimpleNamespace(
-            id=91, action_type="corrective", proposed_by=2, owner_id=3,
+            id=91, nonconformity_id=42, supersedes_action_id=80,
+            action_type="corrective", description="Revalidate chamber temperature uniformity",
+            proposed_by=2, proposed_at=proposed_at, owner_id=3, due_at=due_at,
+            approved_by=5, approved_at=approved_at, approval_notes="Independently approved",
+            implementation_summary="Completed chamber mapping and updated work instruction",
             implemented_by=3, implemented_at=implemented_at,
             implementation_evidence="IMPL-91", status="verified",
             verification_outcome="effective", verification_evidence="VERIFY-91",
@@ -44,6 +51,14 @@ class CAPAActionWorkflowTests(unittest.TestCase):
         self.assertEqual(details["verified_by"], 4)
         self.assertEqual(details["implemented_at"], implemented_at.isoformat())
         self.assertEqual(details["verified_at"], verified_at.isoformat())
+        self.assertEqual(details["supersedes_action_id"], 80)
+        self.assertEqual(details["description"], "Revalidate chamber temperature uniformity")
+        self.assertEqual(details["due_at"], due_at.isoformat())
+        self.assertEqual(details["proposed_at"], proposed_at.isoformat())
+        self.assertEqual(details["approved_by"], 5)
+        self.assertEqual(details["approved_at"], approved_at.isoformat())
+        self.assertEqual(details["approval_notes"], "Independently approved")
+        self.assertEqual(details["implementation_summary"], "Completed chamber mapping and updated work instruction")
 
     def test_capa_reminder_timing_windows(self):
         now = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
