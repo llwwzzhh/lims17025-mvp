@@ -56,6 +56,7 @@ from app.api.laboratory_reliability import (
     _reliability_correction_impact_audit_details,
     _reliability_correction_request_audit_details,
     _validate_reliability_correction_source_snapshot,
+    _validate_reliability_correction_nonconformity_link,
     _reliability_report_revision_audit_details,
     ReliabilityObservationCorrectionCreate,
     ReliabilityReportDeliveryCreate,
@@ -2205,4 +2206,21 @@ def test_reliability_correction_source_requires_exact_report_study_sample_and_ob
     with pytest.raises(HTTPException) as exc:
         _validate_reliability_correction_source_snapshot(report, study, foreign_observation, snapshot)
     assert exc.value.status_code == 409
+
+def test_reliability_correction_rejects_stale_or_cross_linked_nonconformity():
+    correction = SimpleNamespace(nonconformity_id=91)
+    with pytest.raises(HTTPException) as exc:
+        _validate_reliability_correction_nonconformity_link(correction, None)
+    assert exc.value.status_code == 409
+
+    wrong_nc = SimpleNamespace(id=92)
+    with pytest.raises(HTTPException) as exc:
+        _validate_reliability_correction_nonconformity_link(correction, wrong_nc)
+    assert exc.value.status_code == 409
+
+    matching_nc = SimpleNamespace(id=91)
+    _validate_reliability_correction_nonconformity_link(correction, matching_nc)
+
+    unlinked_correction = SimpleNamespace(nonconformity_id=None)
+    _validate_reliability_correction_nonconformity_link(unlinked_correction, None)
 
