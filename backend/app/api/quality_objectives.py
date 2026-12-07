@@ -36,6 +36,32 @@ def _validate_quality_objective_measurement_time(measured_at: datetime, now: dat
         raise HTTPException(422, "A quality objective measurement cannot be recorded before it occurs")
 
 
+def _quality_objective_measurement_audit_details(*, objective: QualityObjective, item: QualityObjectiveMeasurement, target_met: bool) -> dict:
+    return {
+        "objective_id": objective.id,
+        "objective_code": objective.objective_code,
+        "objective_title": objective.title,
+        "metric_name": objective.metric_name,
+        "unit": objective.unit,
+        "target_operator": objective.target_operator,
+        "target_value": objective.target_value,
+        "measurement_frequency": objective.measurement_frequency,
+        "objective_period_start": _as_utc(objective.period_start).isoformat(),
+        "objective_period_end": _as_utc(objective.period_end).isoformat(),
+        "measurement_id": item.id,
+        "period_label": item.period_label,
+        "measured_value": item.measured_value,
+        "measured_at": _as_utc(item.measured_at).isoformat(),
+        "data_reference": item.data_reference,
+        "analysis": item.analysis,
+        "target_met": target_met,
+        "corrective_action_required": item.corrective_action_required,
+        "recorded_by": item.recorded_by,
+        "recorded_at": _as_utc(item.recorded_at).isoformat() if item.recorded_at else None,
+        "objective_snapshot": dict(item.snapshot or {}),
+    }
+
+
 @router.post("", response_model=QualityObjectiveView, status_code=201)
 async def create_objective(payload: QualityObjectiveCreate, actor: Annotated[User, Depends(require_permission("laboratory.quality_objectives.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
     owner = await db.get(User, payload.owner_id, with_for_update=True)
@@ -80,7 +106,7 @@ async def record_measurement(objective_id: int, payload: QualityObjectiveMeasure
     item = QualityObjectiveMeasurement(objective_id=objective.id, recorded_by=actor.id, snapshot=snapshot, **payload.model_dump())
     db.add(item)
     await db.flush()
-    await write_audit(db, actor_user_id=actor.id, action="quality.objective.measurement.create", entity_type="quality_objective_measurement", entity_id=str(item.id), details={"objective_id": objective.id, "period_label": item.period_label, "target_met": met, "corrective_action_required": item.corrective_action_required})
+    await write_audit(db, actor_user_id=actor.id, action="quality.objective.measurement.create", entity_type="quality_objective_measurement", entity_id=str(item.id), details=_quality_objective_measurement_audit_details(objective=objective, item=item, target_met=met))
     await db.commit()
     await db.refresh(item)
     return item
