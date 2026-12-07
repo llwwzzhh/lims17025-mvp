@@ -517,6 +517,22 @@ def _complaint_report_delivery_snapshot(
     }
 
 
+
+def _complaint_report_delivery_snapshots(
+    deliveries: list[LaboratoryOptocouplerReportDelivery],
+    artifacts: list[LaboratoryOptocouplerReportArtifact],
+) -> list[dict[str, Any]]:
+    """Capture every customer delivery so repeat/resend recipients cannot be hidden."""
+    artifacts_by_delivery = {item.delivery_id: item for item in artifacts}
+    return [
+        _complaint_report_delivery_snapshot(delivery, artifacts_by_delivery.get(delivery.id))
+        for delivery in sorted(
+            deliveries,
+            key=lambda item: (item.delivered_at or datetime.min.replace(tzinfo=timezone.utc), item.id),
+        )
+    ]
+
+
 def _complaint_event_audit_details(
     item: LaboratoryComplaint, from_status: str, notes: str,
     extra: dict[str, Any] | None = None,
@@ -600,17 +616,23 @@ async def create_complaint(
         _check_optocoupler_report_customer(content=report.content, customer_id=payload.customer_id)
         if report.status != "approved":
             raise HTTPException(409, "Only approved optocoupler laboratory reports can be disputed")
-        delivery = await db.scalar(select(LaboratoryOptocouplerReportDelivery).where(
-            LaboratoryOptocouplerReportDelivery.report_id == report.id
-        ).order_by(LaboratoryOptocouplerReportDelivery.delivered_at, LaboratoryOptocouplerReportDelivery.id)
-        .limit(1).with_for_update())
-        if delivery is None:
+        deliveries = list((await db.scalars(
+            select(LaboratoryOptocouplerReportDelivery).where(
+                LaboratoryOptocouplerReportDelivery.report_id == report.id
+            ).order_by(
+                LaboratoryOptocouplerReportDelivery.delivered_at,
+                LaboratoryOptocouplerReportDelivery.id,
+            ).with_for_update()
+        )).all())
+        if not deliveries:
             raise HTTPException(409, "The optocoupler report must have a recorded customer delivery before a dispute can be registered")
-        delivery_artifact = await db.scalar(select(LaboratoryOptocouplerReportArtifact).where(
-            LaboratoryOptocouplerReportArtifact.delivery_id == delivery.id,
-            LaboratoryOptocouplerReportArtifact.report_id == report.id,
-        ).with_for_update())
-        delivery_snapshot = _complaint_report_delivery_snapshot(delivery, delivery_artifact)
+        delivery_artifacts = list((await db.scalars(
+            select(LaboratoryOptocouplerReportArtifact).where(
+                LaboratoryOptocouplerReportArtifact.report_id == report.id,
+                LaboratoryOptocouplerReportArtifact.delivery_id.in_([item.id for item in deliveries]),
+            ).order_by(LaboratoryOptocouplerReportArtifact.id).with_for_update()
+        )).all())
+        delivery_snapshots = _complaint_report_delivery_snapshots(deliveries, delivery_artifacts)
         if related_sample_id is not None and related_sample_id != report.sample_id:
             raise HTTPException(422, "Selected sample does not match the optocoupler report")
         related_sample_id = report.sample_id
@@ -626,7 +648,7 @@ async def create_complaint(
             "sample_id": related_sample_id,
             "general_report_id": payload.report_id,
             "laboratory_report_id": payload.laboratory_report_id,
-            "report_delivery_snapshot": delivery_snapshot if payload.laboratory_report_id is not None else None,
+            "report_delivery_snapshots": delivery_snapshots if payload.laboratory_report_id is not None else None,
         },
     )
     try:
