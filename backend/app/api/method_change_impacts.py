@@ -34,6 +34,20 @@ def _locked_method_change_reports_query(task_ids: list[int]):
   Report.task_id.in_(task_ids)
  ).order_by(Report.id).with_for_update()
 
+def _method_change_impact_audit_snapshot(item: MethodChangeImpactAssessment) -> dict:
+ return {
+  "assessment_id":item.id,
+  "change_code":item.change_code,
+  "method_document_id":item.method_document_id,
+  "from_version":item.from_version,
+  "to_version":item.to_version,
+  "affected_template_ids":list(item.affected_template_ids or []),
+  "affected_task_ids":list(item.affected_task_ids or []),
+  "affected_report_ids":list(item.affected_report_ids or []),
+  "impact_evaluation":item.impact_evaluation,
+  "evidence_references":list(item.evidence_references or []),
+ }
+
 def _validate_method_change_impact_snapshot(
  *, recorded_template_ids: list[int], current_template_ids: list[int],
  recorded_task_ids: list[int], current_task_ids: list[int],
@@ -75,7 +89,7 @@ async def create_change_impact(payload:MethodChangeImpactCreate,actor:Annotated[
   await db.rollback()
   raise HTTPException(409,"Change code or method version transition already exists") from exc
  db.add(MethodChangeImpactEvent(assessment_id=item.id,event_type="impact_assessment_created",details={"document_code":doc.document_code,"from_version":payload.from_version,"to_version":payload.to_version,"affected_template_ids":template_ids,"affected_task_ids":task_ids,"affected_report_ids":sorted(r.id for r in reports)},actor_id=actor.id))
- await write_audit(db,actor_user_id=actor.id,action="laboratory.method_change_impact.create",entity_type="method_change_impact",entity_id=str(item.id),details={"change_code":item.change_code,"from_version":item.from_version,"to_version":item.to_version,"affected_task_count":len(task_ids),"affected_report_count":len(reports)})
+ await write_audit(db,actor_user_id=actor.id,action="laboratory.method_change_impact.create",entity_type="method_change_impact",entity_id=str(item.id),details={**_method_change_impact_audit_snapshot(item),"affected_task_count":len(task_ids),"affected_report_count":len(reports)})
  await db.commit();await db.refresh(item);return item
 @router.get("",response_model=list[MethodChangeImpactView])
 async def list_change_impacts(_:Annotated[User,Depends(require_permission("laboratory.methods.read"))],db:Annotated[AsyncSession,Depends(get_db)],status_filter:str|None=None):
@@ -125,7 +139,7 @@ async def review_change_impact(assessment_id:int,payload:MethodChangeImpactRevie
   if validation is None:raise HTTPException(409,"An independently approved method validation/verification for the new version is required before this disposition can be approved")
  item.proposed_disposition=payload.disposition;item.review_conclusion=payload.review_conclusion.strip();item.status="approved";item.reviewed_by=actor.id;item.reviewed_at=datetime.now(timezone.utc)
  db.add(MethodChangeImpactEvent(assessment_id=item.id,event_type="impact_assessment_reviewed",details={"disposition":item.proposed_disposition,"review_conclusion":item.review_conclusion,"affected_template_ids":item.affected_template_ids,"affected_task_ids":item.affected_task_ids,"affected_report_ids":item.affected_report_ids},actor_id=actor.id))
- await write_audit(db,actor_user_id=actor.id,action="laboratory.method_change_impact.review",entity_type="method_change_impact",entity_id=str(item.id),details={"disposition":item.proposed_disposition,"status":item.status})
+ await write_audit(db,actor_user_id=actor.id,action="laboratory.method_change_impact.review",entity_type="method_change_impact",entity_id=str(item.id),details={**_method_change_impact_audit_snapshot(item),"disposition":item.proposed_disposition,"review_conclusion":item.review_conclusion,"status":item.status,"reviewed_by":item.reviewed_by,"reviewed_at":item.reviewed_at.isoformat() if item.reviewed_at else None})
  await db.commit();await db.refresh(item);return item
 @router.get("/{assessment_id}/events")
 async def list_change_impact_events(assessment_id:int,_:Annotated[User,Depends(require_permission("laboratory.methods.read"))],db:Annotated[AsyncSession,Depends(get_db)]):
