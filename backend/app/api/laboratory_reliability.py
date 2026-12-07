@@ -680,6 +680,20 @@ def _validate_reliability_import_preview_integrity(batch: LaboratoryReliabilityI
         raise HTTPException(409, "可靠性导入原始文件无法按预览配置重新解析，请重新预览") from exc
     if headers != batch.source_headers or len(reparsed) != batch.row_count or len(batch.parsed_rows) != batch.row_count:
         raise HTTPException(409, "可靠性导入预览结构与原始文件不一致，请重新预览")
+    invalid_rows = 0
+    for stored in batch.parsed_rows:
+        if not isinstance(stored, dict) or not isinstance(stored.get("errors"), list):
+            raise HTTPException(409, "可靠性导入逐行校验状态缺失或格式异常，请重新预览")
+        if any(not isinstance(error, str) or not error.strip() for error in stored["errors"]):
+            raise HTTPException(409, "可靠性导入逐行错误信息格式异常，请重新预览")
+        if stored["errors"]:
+            invalid_rows += 1
+    if (
+        batch.valid_count != batch.row_count - invalid_rows
+        or batch.invalid_count != invalid_rows
+        or batch.valid_count + batch.invalid_count != batch.row_count
+    ):
+        raise HTTPException(409, "可靠性导入批次统计与逐行校验结果不一致，请重新预览")
     for expected, stored in zip(reparsed, batch.parsed_rows):
         matched_timepoint = _match_planned_reliability_timepoint(
             planned_observation_hours, expected["observation_time_hours"]
