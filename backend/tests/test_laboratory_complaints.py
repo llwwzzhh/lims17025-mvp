@@ -12,6 +12,7 @@ from app.api.laboratory_complaints import (
     _complaint_nonconformity_link_event_notes, _is_duplicate_complaint_nonconformity_link_error,
     _check_linked_nonconformity_effectiveness, _check_customer_dispute_quality_closure,
     _disputed_report_series_events_statement,
+    _complaint_report_delivery_snapshot,
     _locked_active_complaint_assignee_query, _locked_complaint_nonconformities_query, _locked_dispute_quality_links_query,
     _locked_dispute_nonconformities_query, _locked_dispute_capa_actions_query,
     _locked_report_deliveries_for_closure_query, _locked_report_notices_for_closure_query,
@@ -400,6 +401,39 @@ class IndependentLaboratoryComplaintTests(unittest.TestCase):
                 sql = str(statement.compile(dialect=postgresql.dialect())).lower()
                 self.assertIn(expected, sql)
                 self.assertIn("for update", sql)
+
+    def test_complaint_intake_audit_snapshots_exact_delivery_and_issued_artifact(self):
+        from datetime import datetime, timezone
+        from types import SimpleNamespace
+
+        delivered_at = datetime(2026, 12, 7, 9, 0, tzinfo=timezone.utc)
+        delivery = SimpleNamespace(
+            id=51, report_id=17, channel="customer_portal",
+            recipient_name="Quality Contact", recipient_email="qa@example.test",
+            delivered_at=delivered_at, evidence_reference="DEL-51",
+            delivered_by=8,
+        )
+        artifact = SimpleNamespace(
+            id=61, snapshot_sha256="a" * 64, pdf_sha256="b" * 64,
+        )
+        snapshot = _complaint_report_delivery_snapshot(delivery, artifact)
+
+        self.assertEqual(snapshot["delivery_id"], 51)
+        self.assertEqual(snapshot["report_id"], 17)
+        self.assertEqual(snapshot["channel"], "customer_portal")
+        self.assertEqual(snapshot["recipient_name"], "Quality Contact")
+        self.assertEqual(snapshot["recipient_email"], "qa@example.test")
+        self.assertEqual(snapshot["delivered_at"], delivered_at.isoformat())
+        self.assertEqual(snapshot["evidence_reference"], "DEL-51")
+        self.assertEqual(snapshot["delivered_by"], 8)
+        self.assertEqual(snapshot["artifact_id"], 61)
+        self.assertEqual(snapshot["artifact_snapshot_sha256"], "a" * 64)
+        self.assertEqual(snapshot["artifact_pdf_sha256"], "b" * 64)
+
+        legacy_snapshot = _complaint_report_delivery_snapshot(delivery, None)
+        self.assertEqual(legacy_snapshot["delivery_id"], 51)
+        self.assertIsNone(legacy_snapshot["artifact_id"])
+        self.assertIsNone(legacy_snapshot["artifact_pdf_sha256"])
 
     def test_complaint_closure_audit_captures_linked_quality_scope(self):
         from datetime import datetime, timezone
