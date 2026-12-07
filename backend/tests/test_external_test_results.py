@@ -362,3 +362,21 @@ def test_external_result_nc_link_audit_captures_report_and_nc_provenance():
         "linked_by": 44,
         "linked_at": linked_at.isoformat(),
     }
+
+
+
+@pytest.mark.parametrize("model_name", [
+    "ExternalTestResultSubmission",
+    "ExternalTestResultReview",
+    "ExternalTaskDeliveryDeadlineEvent",
+    "ExternalTestResultNonconformityLink",
+    "ExternalTestResultFile",
+])
+def test_external_result_evidence_records_are_append_only_at_orm_level(model_name):
+    from app.models import external_test_results as models
+
+    model = getattr(models, model_name)
+    assert models._immutable_external_result in model.__mapper__.dispatch.before_update
+    assert models._immutable_external_result in model.__mapper__.dispatch.before_delete
+    with pytest.raises(ValueError, match="append-only"):
+        models._immutable_external_result(None, None, object())
