@@ -1082,14 +1082,82 @@ async def revise_report(report_id: int, payload: ReportRevisionCreate, actor: An
     return item
 
 
+def _validate_nonconformity_source_relationships(*, task: Any | None, report: Any | None, sample_id: int | None) -> None:
+    """Reject dangling or cross-linked task, report and sample references."""
+    if report is not None:
+        if task is None or report.task_id != task.id:
+            raise HTTPException(422, "The referenced report must belong to the referenced test task")
+    if task is not None and sample_id is not None and task.sample_id != sample_id:
+        raise HTTPException(422, "The referenced sample must match the test task sample")
+
+
+async def _build_nonconformity_source_snapshot(db: AsyncSession, payload: NonconformityCreate) -> dict[str, Any]:
+    task = await db.get(TestTask, payload.task_id) if payload.task_id is not None else None
+    if payload.task_id is not None and task is None:
+        raise HTTPException(404, "Nonconformity source task not found")
+    report = await db.get(Report, payload.report_id) if payload.report_id is not None else None
+    if payload.report_id is not None and report is None:
+        raise HTTPException(404, "Nonconformity source report not found")
+    if report is not None and task is None:
+        task = await db.get(TestTask, report.task_id)
+        if task is None:
+            raise HTTPException(409, "The report's source task is no longer available")
+    sample_id = payload.sample_id if payload.sample_id is not None else (task.sample_id if task is not None else None)
+    sample = await db.get(Sample, sample_id) if sample_id is not None else None
+    if sample_id is not None and sample is None:
+        raise HTTPException(404, "Nonconformity source sample not found")
+    _validate_nonconformity_source_relationships(task=task, report=report, sample_id=sample_id)
+    raw_records = []
+    report_versions = []
+    if task is not None:
+        records = list((await db.scalars(
+            select(RawDataRecord).where(RawDataRecord.task_id == task.id).order_by(RawDataRecord.id)
+        )).all())
+        raw_records = [{
+            "raw_data_id": row.id, "record_type": row.record_type,
+            "values_sha256": row.values_sha256, "source_sha256": row.source_sha256,
+            "recorded_by": row.recorded_by, "recorded_at": _snapshot_time(row.recorded_at),
+        } for row in records]
+    if report is not None:
+        versions = list((await db.scalars(
+            _locked_report_series_query(report.report_code)
+        )).all())
+        report_versions = [{
+            "report_id": row.id, "report_code": row.report_code, "version": row.version,
+            "status": row.status, "revision_reason": row.revision_reason,
+            "source_snapshot_sha256": (row.content or {}).get("source_snapshot_sha256"),
+            "superseded_by_report_id": row.superseded_by_report_id,
+        } for row in versions]
+    return {
+        "task_id": task.id if task is not None else None,
+        "sample_id": sample_id,
+        "report_id": report.id if report is not None else None,
+        "report_code": report.report_code if report is not None else None,
+        "report_version": report.version if report is not None else None,
+        "raw_data": raw_records,
+        "report_versions": report_versions,
+        "captured_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
 @router.post("/nonconformities", response_model=NonconformityView, status_code=201)
 async def create_nonconformity(payload: NonconformityCreate, actor: Annotated[User, Depends(require_permission("nonconformities.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
     _validate_nonconformity_risk(risk_level=payload.risk_level, risk_assessment=payload.risk_assessment, due_at=payload.due_at)
+    source_snapshot = await _build_nonconformity_source_snapshot(db, payload)
     item = Nonconformity(**payload.model_dump(), created_by=actor.id)
     db.add(item)
     await db.flush()
-    _append_nonconformity_event(db, nonconformity_id=item.id, event_type="created", actor_id=actor.id, details={"nc_code": item.nc_code, "source": item.source, "risk_level": item.risk_level, "owner_id": item.owner_id, "due_at": item.due_at.isoformat() if item.due_at else None})
-    await write_audit(db, actor_user_id=actor.id, action="nonconformity.create", entity_type="nonconformity", entity_id=str(item.id))
+    event_details = {
+        "nc_code": item.nc_code, "source": item.source, "risk_level": item.risk_level,
+        "owner_id": item.owner_id, "due_at": item.due_at.isoformat() if item.due_at else None,
+        "source_snapshot": source_snapshot,
+    }
+    _append_nonconformity_event(db, nonconformity_id=item.id, event_type="created", actor_id=actor.id, details=event_details)
+    await write_audit(
+        db, actor_user_id=actor.id, action="nonconformity.create",
+        entity_type="nonconformity", entity_id=str(item.id),
+        details={"source_snapshot": source_snapshot},
+    )
     await db.commit()
     await db.refresh(item)
     return item
