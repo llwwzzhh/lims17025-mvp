@@ -14,6 +14,7 @@ from app.api.laboratory_complaints import (
     _disputed_report_series_events_statement,
     _complaint_report_delivery_snapshot,
     _complaint_report_delivery_snapshots,
+    _check_complaint_report_dispute_eligibility,
     _locked_active_complaint_assignee_query, _locked_complaint_nonconformities_query, _locked_dispute_quality_links_query,
     _locked_dispute_nonconformities_query, _locked_dispute_capa_actions_query,
     _locked_report_deliveries_for_closure_query, _locked_report_notices_for_closure_query,
@@ -23,6 +24,16 @@ from app.api.laboratory_complaints import (
 
 
 class IndependentLaboratoryComplaintTests(unittest.TestCase):
+    def test_complaints_accept_issued_superseded_and_recalled_reports_only(self):
+        for status in ("approved", "superseded", "recalled"):
+            with self.subTest(status=status):
+                _check_complaint_report_dispute_eligibility(status)
+        for status in ("draft", "review", "rejected", "void"):
+            with self.subTest(status=status):
+                with self.assertRaises(HTTPException) as raised:
+                    _check_complaint_report_dispute_eligibility(status)
+                self.assertEqual(raised.exception.status_code, 409)
+
     def test_complaint_text_is_trimmed_and_description_is_required(self):
         item = ComplaintCreate(
             complaint_code=" CMP-001 ", customer_id=2, source="customer",
