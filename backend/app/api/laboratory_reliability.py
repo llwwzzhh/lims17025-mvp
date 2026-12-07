@@ -418,6 +418,23 @@ def _as_utc(value: datetime | None) -> datetime | None:
     return value
 
 
+def _validate_reliability_equipment_readiness(
+    *, status: str | None, calibration_due_at: datetime | None,
+    maintenance_due_at: datetime | None, now: datetime,
+) -> None:
+    """Reject equipment at the exact expiry instant, matching all lab interlocks."""
+    calibration_due = _as_utc(calibration_due_at)
+    maintenance_due = _as_utc(maintenance_due_at)
+    current = _as_utc(now)
+    if (
+        status != "available"
+        or calibration_due is None
+        or calibration_due <= current
+        or (maintenance_due is not None and maintenance_due <= current)
+    ):
+        raise HTTPException(409, "可靠性试验设备必须可用、校准有效且处于维护周期内")
+
+
 def _locked_reliability_study_query(study_id: int):
     """Serialize study state changes with observation and import operations."""
     return select(LaboratoryReliabilityStudy).where(
@@ -555,10 +572,12 @@ async def _validate_study_context(db: AsyncSession, study: LaboratoryReliability
         raise HTTPException(409, "可靠性试验方法必须是版本完全匹配的有效受控文件")
     equipment = await db.scalar(_locked_reliability_equipment_query(study.equipment_id))
     now = datetime.now(timezone.utc)
-    due = _as_utc(equipment.calibration_due_at) if equipment else None
-    maintenance = _as_utc(equipment.maintenance_due_at) if equipment else None
-    if equipment is None or equipment.status != "available" or due is None or due < now or (maintenance and maintenance < now):
-        raise HTTPException(409, "可靠性试验设备必须可用、校准有效且处于维护周期内")
+    _validate_reliability_equipment_readiness(
+        status=equipment.status if equipment else None,
+        calibration_due_at=equipment.calibration_due_at if equipment else None,
+        maintenance_due_at=equipment.maintenance_due_at if equipment else None,
+        now=now,
+    )
     if authorize:
         await require_current_authorization(db, user_id=actor.id, test_type="reliability", method_code=method.document_code)
     return sample, product, method, equipment, spec
@@ -787,10 +806,12 @@ async def create_laboratory_reliability_study(
     await require_current_authorization(db, user_id=actor.id, test_type="reliability", method_code=method.document_code)
     equipment = await db.scalar(select(Equipment).where(Equipment.id == payload.equipment_id).with_for_update())
     now = datetime.now(timezone.utc)
-    due = _as_utc(equipment.calibration_due_at) if equipment else None
-    maintenance = _as_utc(equipment.maintenance_due_at) if equipment else None
-    if equipment is None or equipment.status != "available" or due is None or due < now or (maintenance and maintenance < now):
-        raise HTTPException(409, "试验设备必须可用、校准有效且处于维护周期内")
+    _validate_reliability_equipment_readiness(
+        status=equipment.status if equipment else None,
+        calibration_due_at=equipment.calibration_due_at if equipment else None,
+        maintenance_due_at=equipment.maintenance_due_at if equipment else None,
+        now=now,
+    )
     item = LaboratoryReliabilityStudy(**payload.model_dump(), status="planned", created_by=actor.id)
     db.add(item)
     try:
