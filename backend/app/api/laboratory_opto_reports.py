@@ -3020,7 +3020,7 @@ async def record_report_delivery(
     series = list((await db.scalars(_locked_report_series_query(candidate.report_code))).all())
     report = _require_latest_approved_report(series, report_id)
     await _assert_no_pending_report_revision(db, report.id)
-    await _assert_report_not_restricted(db, report.id, report.content or {})
+    await _assert_report_not_restricted(db, report.id, getattr(report, "content", None) or {})
     snapshot_digest = _verify_report_snapshot(report)
     pdf_content = build_report_pdf(report)
     pdf_digest = hashlib.sha256(pdf_content).hexdigest()
