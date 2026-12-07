@@ -1624,6 +1624,52 @@ def _apply_approved_reliability_corrections(
     return content
 
 
+def _reliability_correction_impact_audit_details(
+    correction: LaboratoryReliabilityObservationCorrection,
+    *,
+    study: LaboratoryReliabilityStudy,
+    report: LaboratoryReliabilityReport,
+    observation: LaboratoryReliabilityObservation,
+    previous_status: str,
+    decision: str,
+) -> dict[str, Any]:
+    """Capture the correction, source, report version and NC decision as one audit snapshot."""
+    return {
+        "correction_id": correction.id,
+        "previous_impact_assessment_status": previous_status,
+        "impact_assessment_status": correction.impact_assessment_status,
+        "decision": decision,
+        "report": {
+            "id": report.id, "report_code": report.report_code,
+            "version": report.version, "snapshot_sha256": report.snapshot_sha256,
+        },
+        "study_id": study.id,
+        "observation": {
+            "id": observation.id, "study_id": observation.study_id,
+            "unit_identifier": observation.unit_identifier,
+            "observation_time_hours": observation.observation_time_hours,
+            "result": observation.result,
+        },
+        "field_name": correction.field_name,
+        "original_value": correction.original_value,
+        "proposed_value": correction.proposed_value,
+        "reason": correction.reason,
+        "evidence_reference": correction.evidence_reference,
+        "requested_by": correction.requested_by,
+        "requested_at": correction.requested_at.isoformat() if correction.requested_at else None,
+        "reviewed_by": correction.reviewed_by,
+        "reviewed_at": correction.reviewed_at.isoformat() if correction.reviewed_at else None,
+        "approved_by": correction.approved_by,
+        "approved_at": correction.approved_at.isoformat() if correction.approved_at else None,
+        "nonconformity_id": correction.nonconformity_id,
+        "notes": correction.impact_assessment_notes,
+        "impact_assessment_evidence_reference": correction.impact_assessment_evidence_reference,
+        "impact_assessed_by": correction.impact_assessed_by,
+        "impact_assessed_at": correction.impact_assessed_at.isoformat() if correction.impact_assessed_at else None,
+        "source_observation_unchanged": True,
+    }
+
+
 def _reliability_correction_review_audit_details(
     correction: LaboratoryReliabilityObservationCorrection,
     decision: str,
@@ -2374,6 +2420,7 @@ async def assess_reliability_correction_impact(
         "follow_up_required": "follow_up_required",
         "new_nc_required": "nc_created",
     }
+    previous_impact_status = correction.impact_assessment_status
     correction.impact_assessment_status = status_by_decision[payload.decision]
     correction.impact_assessment_decision = payload.decision
     correction.impact_assessment_notes = payload.notes
@@ -2383,11 +2430,10 @@ async def assess_reliability_correction_impact(
     await write_audit(
         db, actor_user_id=actor.id, action="laboratory.reliability.observation_correction.impact_assess",
         entity_type="laboratory_reliability_observation_correction", entity_id=str(correction.id),
-        details={
-            "decision": payload.decision, "nonconformity_id": correction.nonconformity_id,
-            "notes": payload.notes, "evidence_reference": payload.evidence_reference,
-            "source_observation_unchanged": True,
-        },
+        details=_reliability_correction_impact_audit_details(
+            correction, study=study, report=report, observation=observation,
+            previous_status=previous_impact_status, decision=payload.decision,
+        ),
     )
     await db.commit()
     await db.refresh(correction)
