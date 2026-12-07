@@ -141,6 +141,88 @@ async def review_change_impact(assessment_id:int,payload:MethodChangeImpactRevie
  db.add(MethodChangeImpactEvent(assessment_id=item.id,event_type="impact_assessment_reviewed",details={"disposition":item.proposed_disposition,"review_conclusion":item.review_conclusion,"affected_template_ids":item.affected_template_ids,"affected_task_ids":item.affected_task_ids,"affected_report_ids":item.affected_report_ids},actor_id=actor.id))
  await write_audit(db,actor_user_id=actor.id,action="laboratory.method_change_impact.review",entity_type="method_change_impact",entity_id=str(item.id),details={**_method_change_impact_audit_snapshot(item),"disposition":item.proposed_disposition,"review_conclusion":item.review_conclusion,"status":item.status,"reviewed_by":item.reviewed_by,"reviewed_at":item.reviewed_at.isoformat() if item.reviewed_at else None})
  await db.commit();await db.refresh(item);return item
+def _validate_method_change_application(*, assessment_status: str, disposition: str | None) -> None:
+ if assessment_status!="approved" or disposition not in {"no_impact","revalidation_required","retest_required","withdraw_method"}:
+  raise HTTPException(409,"Only an independently approved method change impact assessment can be applied")
+
+
+@router.post("/{assessment_id}/apply",response_model=MethodChangeImpactView)
+async def apply_change_impact(assessment_id:int,actor:Annotated[User,Depends(require_permission("laboratory.methods.manage"))],db:Annotated[AsyncSession,Depends(get_db)]):
+ candidate=await db.get(MethodChangeImpactAssessment,assessment_id)
+ if candidate is None:raise HTTPException(404,"Method change impact assessment not found")
+ doc=await db.get(ControlledDocument,candidate.method_document_id,with_for_update=True)
+ if doc is None or doc.status!="active" or doc.current_version!=candidate.to_version:raise HTTPException(409,"The approved new method version is no longer the current active document version")
+ item=await db.scalar(select(MethodChangeImpactAssessment).where(MethodChangeImpactAssessment.id==assessment_id).with_for_update())
+ if item is None:raise HTTPException(404,"Method change impact assessment not found")
+ if item.method_document_id!=doc.id:raise HTTPException(409,"The method linked to this assessment changed; reload and reassess")
+ _validate_method_change_application(assessment_status=item.status,disposition=item.proposed_disposition)
+ applied_event=await db.scalar(select(MethodChangeImpactEvent.id).where(
+  MethodChangeImpactEvent.assessment_id==item.id,
+  MethodChangeImpactEvent.event_type=="impact_assessment_applied",
+ ).limit(1).with_for_update())
+ if applied_event is not None:raise HTTPException(409,"This approved method change assessment has already been applied")
+ if item.proposed_disposition=="revalidation_required":
+  validation=await db.scalar(select(MethodValidation.id).where(
+   MethodValidation.method_document_id==doc.id,
+   MethodValidation.method_version==item.to_version,
+   MethodValidation.status=="approved",
+  ).with_for_update())
+  if validation is None:raise HTTPException(409,"An approved method validation/verification for the new version is required before applying this disposition")
+ templates=list((await db.scalars(_locked_method_change_templates_query(doc.id,item.from_version))).all())
+ template_ids=sorted(t.id for t in templates)
+ tasks=[]
+ if template_ids:tasks=list((await db.scalars(_locked_method_change_tasks_query(template_ids))).all())
+ task_ids=sorted(t.id for t in tasks)
+ reports=[]
+ if task_ids:reports=list((await db.scalars(_locked_method_change_reports_query(task_ids))).all())
+ report_ids=sorted(r.id for r in reports)
+ _validate_method_change_impact_snapshot(
+  recorded_template_ids=item.affected_template_ids,current_template_ids=template_ids,
+  recorded_task_ids=item.affected_task_ids,current_task_ids=task_ids,
+  recorded_report_ids=item.affected_report_ids,current_report_ids=report_ids,
+ )
+ if any(t.method_version!=item.from_version for t in templates):
+  raise HTTPException(409,"An affected template no longer uses the assessed previous method version")
+ updated_planned_task_ids=[]
+ cancelled_planned_task_ids=[]
+ retained_in_progress_task_ids=[]
+ for template in templates:
+  if item.proposed_disposition=="withdraw_method":
+   template.is_active=False
+  else:
+   template.method_version=item.to_version
+ for task in tasks:
+  if task.status=="planned":
+   if item.proposed_disposition=="withdraw_method":
+    task.status="cancelled"
+    task.cancelled_at=datetime.now(timezone.utc)
+    task.cancellation_reason=f"Controlled method withdrawn by approved change assessment {item.change_code}; create a replacement task if required."
+    cancelled_planned_task_ids.append(task.id)
+   else:
+    if task.method_version not in {None,item.from_version}:
+     raise HTTPException(409,"An affected planned task no longer uses the assessed previous method version")
+    task.method_version=item.to_version
+    updated_planned_task_ids.append(task.id)
+  elif task.status=="in_progress":
+   retained_in_progress_task_ids.append(task.id)
+ now=datetime.now(timezone.utc)
+ event_details={
+  "change_code":item.change_code,"method_document_id":doc.id,
+  "from_version":item.from_version,"to_version":item.to_version,
+  "disposition":item.proposed_disposition,
+  "updated_template_ids":template_ids if item.proposed_disposition!="withdraw_method" else [],
+  "withdrawn_template_ids":template_ids if item.proposed_disposition=="withdraw_method" else [],
+  "updated_planned_task_ids":updated_planned_task_ids,
+  "cancelled_planned_task_ids":cancelled_planned_task_ids,
+  "retained_in_progress_task_ids":retained_in_progress_task_ids,
+  "historical_report_ids":report_ids,
+  "applied_by":actor.id,"applied_at":now.isoformat(),
+ }
+ db.add(MethodChangeImpactEvent(assessment_id=item.id,event_type="impact_assessment_applied",details=event_details,actor_id=actor.id))
+ await write_audit(db,actor_user_id=actor.id,action="laboratory.method_change_impact.apply",entity_type="method_change_impact",entity_id=str(item.id),details={**_method_change_impact_audit_snapshot(item),**event_details})
+ await db.commit();await db.refresh(item);return item
+
+
 @router.get("/{assessment_id}/events")
 async def list_change_impact_events(assessment_id:int,_:Annotated[User,Depends(require_permission("laboratory.methods.read"))],db:Annotated[AsyncSession,Depends(get_db)]):
  if await db.get(MethodChangeImpactAssessment,assessment_id) is None:raise HTTPException(404,"Method change impact assessment not found")
