@@ -33,6 +33,7 @@ from app.api.equipment import (
     _locked_report_restriction_report_query,
     _validate_calibration_impact_snapshot,
     _calibration_impact_assessment_audit_details,
+    _calibration_record_audit_details,
     _validate_calibration_impact_nc_link,
     _validate_calibration_report_action,
     _validate_replacement_report,
@@ -42,6 +43,36 @@ from app.api.equipment import (
 
 
 class EquipmentCalibrationImpactQueryTests(unittest.TestCase):
+
+    def test_calibration_record_audit_snapshot_preserves_certificate_and_equipment_state(self):
+        equipment = SimpleNamespace(
+            id=7, equipment_code="EQ-007", name="Temperature chamber",
+            status="out_of_service",
+            calibration_due_at=datetime(2027, 1, 15, tzinfo=timezone.utc),
+        )
+        item = SimpleNamespace(
+            id=18, certificate_number="CAL-2026-018",
+            calibrated_at=datetime(2026, 12, 1, tzinfo=timezone.utc),
+            valid_until=datetime(2027, 1, 15, tzinfo=timezone.utc),
+            result="limited", certificate_reference="archive/cert-018.pdf",
+            recorded_by=4,
+        )
+        snapshot = _calibration_record_audit_details(equipment=equipment, item=item)
+        self.assertEqual(snapshot["equipment_id"], 7)
+        self.assertEqual(snapshot["equipment_code"], "EQ-007")
+        self.assertEqual(snapshot["calibration_id"], 18)
+        self.assertEqual(snapshot["certificate_number"], "CAL-2026-018")
+        self.assertEqual(snapshot["calibrated_at"], "2026-12-01T00:00:00+00:00")
+        self.assertEqual(snapshot["valid_until"], "2027-01-15T00:00:00+00:00")
+        self.assertEqual(snapshot["result"], "limited")
+        self.assertEqual(snapshot["certificate_reference"], "archive/cert-018.pdf")
+        self.assertEqual(snapshot["recorded_by"], 4)
+        self.assertEqual(snapshot["equipment_status_after_recording"], "out_of_service")
+        self.assertEqual(
+            snapshot["equipment_calibration_due_at_after_recording"],
+            "2027-01-15T00:00:00+00:00",
+        )
+
 
     def test_calibration_impact_assessment_audit_details_capture_scope_and_review(self):
         item = SimpleNamespace(
