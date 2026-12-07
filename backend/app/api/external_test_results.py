@@ -19,7 +19,7 @@ from app.core.config import settings
 from app.core.security import require_permission
 from app.db import get_db
 from app.models.identity import User
-from app.models.core import TestTask
+from app.models.core import TestTask, EquipmentCalibrationImpactAssessment
 from app.models.laboratory_external_providers import LaboratoryExternalProvider, LaboratoryExternalProviderEvaluation
 from app.models.external_test_results import ExternalTestResultSubmission, ExternalTestResultReview, ExternalTaskDeliveryDeadlineEvent, ExternalTestResultNonconformityLink, ExternalTestResultFile
 from app.models.quality import Nonconformity, NonconformityEvent, CAPAAction
@@ -35,6 +35,44 @@ def _locked_external_result_submission_query(submission_id: int):
     return select(ExternalTestResultSubmission).where(
         ExternalTestResultSubmission.id == submission_id
     ).with_for_update()
+
+
+def _validate_external_result_calibration_impact_scope(*, task_id: int, assessments: list) -> list[dict]:
+    """Prevent an outsourced result from bypassing a calibration impact review on its task."""
+    evidence = []
+    blocked = []
+    for assessment in assessments:
+        if task_id not in set(assessment.candidate_task_ids or []):
+            continue
+        evidence.append({
+            "assessment_id": assessment.id,
+            "calibration_id": assessment.calibration_id,
+            "status": assessment.status,
+            "disposition": assessment.disposition,
+            "reviewed_by": assessment.reviewed_by,
+            "reviewed_at": assessment.reviewed_at.isoformat() if assessment.reviewed_at else None,
+            "evidence_reference": assessment.evidence_reference,
+        })
+        if assessment.status != "reviewed" or assessment.disposition != "no_impact":
+            blocked.append(assessment.id)
+    if blocked:
+        raise HTTPException(
+            409,
+            "External test task is covered by unresolved/adverse calibration impact assessment(s): "
+            + ", ".join(str(item_id) for item_id in sorted(set(blocked))),
+        )
+    return evidence
+
+
+async def _ensure_external_task_calibration_impact_clear(db: AsyncSession, task_id: int) -> list[dict]:
+    assessments = list((await db.scalars(
+        select(EquipmentCalibrationImpactAssessment)
+        .where(EquipmentCalibrationImpactAssessment.status.in_(["pending", "reviewed"]))
+        .order_by(EquipmentCalibrationImpactAssessment.id)
+    )).all())
+    return _validate_external_result_calibration_impact_scope(
+        task_id=task_id, assessments=assessments,
+    )
 
 
 def is_external_report_number_conflict(error: Exception) -> bool:
@@ -199,6 +237,7 @@ async def receive_external_test_result(
         raise HTTPException(409, "This task is not assigned to an external provider")
     if task.status != "in_progress":
         raise HTTPException(409, "External result can only be received for a task in progress")
+    calibration_impact_evidence = await _ensure_external_task_calibration_impact_clear(db, task.id)
     await _current_approved_provider(db, task.external_provider_id)
     report_date = payload.report_date
     if report_date.tzinfo is None:
@@ -218,7 +257,7 @@ async def receive_external_test_result(
         raise
     await write_audit(db, actor_user_id=actor.id, action="laboratory.external_test_result.receive",
         entity_type="external_test_result_submission", entity_id=str(item.id),
-        details={"task_id": task.id, "provider_id": task.external_provider_id, "report_number": item.report_number, "file_sha256": item.file_sha256})
+        details={"task_id": task.id, "provider_id": task.external_provider_id, "report_number": item.report_number, "file_sha256": item.file_sha256, "calibration_impact_assessments": calibration_impact_evidence})
     await db.commit()
     await db.refresh(item)
     return item
@@ -262,6 +301,7 @@ async def review_external_test_result(
     ).with_for_update())
     if submission is None:
         raise HTTPException(404, "External test result not found")
+    calibration_impact_evidence = await _ensure_external_task_calibration_impact_clear(db, submission.task_id)
     validate_external_result_review(received_by=submission.received_by, reviewer_id=actor.id,
         decision=payload.decision, review_notes=payload.review_notes)
     file_item = await db.scalar(select(ExternalTestResultFile).where(
@@ -287,7 +327,7 @@ async def review_external_test_result(
     await db.flush()
     await write_audit(db, actor_user_id=actor.id, action="laboratory.external_test_result.review",
         entity_type="external_test_result_review", entity_id=str(item.id),
-        details={"submission_id": submission.id, "decision": item.decision, "task_id": submission.task_id})
+        details={"submission_id": submission.id, "decision": item.decision, "task_id": submission.task_id, "calibration_impact_assessments": calibration_impact_evidence})
     await db.commit()
     await db.refresh(item)
     return item
