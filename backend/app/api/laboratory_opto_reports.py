@@ -3628,6 +3628,7 @@ def _customer_notice_follow_up_summary(
             "original_delivery_id": getattr(notice, "original_delivery_id", None),
             "replacement_delivery_id": getattr(notice, "replacement_delivery_id", None),
             "recipient_name": notice.recipient_name,
+            "recipient_email": getattr(notice, "recipient_email", None),
             "channel": getattr(notice, "channel", None),
             "notified_at": getattr(notice, "notified_at", None),
             "notice_evidence_reference": getattr(notice, "evidence_reference", None),
