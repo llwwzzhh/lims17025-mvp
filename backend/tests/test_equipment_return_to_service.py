@@ -20,6 +20,57 @@ from app.api.equipment import (
 )
 
 
+class EquipmentCalibrationTaskSnapshotTests(unittest.TestCase):
+    def test_task_start_snapshot_preserves_calibration_and_certificate_archive_identity(self):
+        from types import SimpleNamespace
+        from app.api.core import _equipment_calibration_start_snapshot
+
+        equipment = SimpleNamespace(
+            id=7, equipment_code="EQ-OPTO-001",
+            calibration_due_at=datetime(2027, 1, 1, tzinfo=timezone.utc),
+            maintenance_due_at=None,
+        )
+        calibration = SimpleNamespace(
+            id=41, certificate_number="CAL-2026-041", result="pass",
+            calibrated_at=datetime(2026, 12, 1, tzinfo=timezone.utc),
+            valid_until=datetime(2027, 1, 1, tzinfo=timezone.utc),
+            certificate_reference="CERT-REF-041",
+        )
+        certificate = SimpleNamespace(
+            id=52, file_name="CAL-2026-041.pdf", content_type="application/pdf",
+            size_bytes=2048, sha256="a" * 64,
+            uploaded_at=datetime(2026, 12, 2, tzinfo=timezone.utc),
+        )
+
+        snapshot = _equipment_calibration_start_snapshot(
+            equipment=equipment, calibration=calibration,
+            certificate_file=certificate,
+        )
+
+        self.assertEqual(snapshot["equipment_code"], "EQ-OPTO-001")
+        self.assertEqual(snapshot["calibration_record_id"], 41)
+        self.assertEqual(snapshot["calibration_certificate_number"], "CAL-2026-041")
+        self.assertEqual(snapshot["calibration_result"], "pass")
+        self.assertEqual(snapshot["calibration_valid_until"], "2027-01-01T00:00:00+00:00")
+        self.assertEqual(snapshot["certificate_archive"]["file_id"], 52)
+        self.assertEqual(snapshot["certificate_archive"]["sha256"], "a" * 64)
+
+    def test_task_start_snapshot_explicitly_records_missing_certificate_archive(self):
+        from types import SimpleNamespace
+        from app.api.core import _equipment_calibration_start_snapshot
+
+        equipment = SimpleNamespace(
+            id=8, equipment_code="EQ-OPTO-002",
+            calibration_due_at=None, maintenance_due_at=None,
+        )
+        snapshot = _equipment_calibration_start_snapshot(
+            equipment=equipment, calibration=None, certificate_file=None,
+        )
+
+        self.assertIsNone(snapshot["calibration_record_id"])
+        self.assertIsNone(snapshot["certificate_archive"])
+
+
 class EquipmentStatusTransitionTests(unittest.TestCase):
     def test_out_of_service_equipment_cannot_bypass_return_workflow(self):
         from app.api.core import _validate_equipment_status_transition
