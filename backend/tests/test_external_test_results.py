@@ -328,3 +328,37 @@ def test_submission_archive_verification_binds_file_to_immutable_metadata(tmp_pa
     assert not verify_external_result_submission_file(
         submission=submission, file_item=file_item, storage_root=root
     )
+
+
+
+def test_external_result_nc_link_audit_captures_report_and_nc_provenance():
+    from types import SimpleNamespace
+    from app.api.external_test_results import _external_result_nonconformity_link_audit_details
+
+    linked_at = datetime(2026, 12, 7, 9, 30, tzinfo=timezone.utc)
+    link = SimpleNamespace(
+        id=91, rationale="Supplier report confirms out-of-limit leakage current",
+        linked_by=44, linked_at=linked_at,
+    )
+    submission = SimpleNamespace(
+        id=31, report_number="SUP-2026-081", file_sha256="a" * 64,
+        provider_id=8, task_id=21,
+    )
+    nc = SimpleNamespace(id=72, nc_code="NC-2026-009", title="Leakage current above limit")
+    details = _external_result_nonconformity_link_audit_details(
+        link=link, submission=submission, nonconformity=nc,
+    )
+    assert details == {
+        "link_id": 91,
+        "submission_id": 31,
+        "report_number": "SUP-2026-081",
+        "report_sha256": "a" * 64,
+        "provider_id": 8,
+        "task_id": 21,
+        "nonconformity_id": 72,
+        "nonconformity_code": "NC-2026-009",
+        "nonconformity_title": "Leakage current above limit",
+        "rationale": "Supplier report confirms out-of-limit leakage current",
+        "linked_by": 44,
+        "linked_at": linked_at.isoformat(),
+    }
