@@ -1,4 +1,8 @@
 import unittest
+import asyncio
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
 from types import SimpleNamespace
 from datetime import datetime, timezone
 
@@ -33,6 +37,7 @@ from app.api.equipment import (
     _locked_report_restriction_report_query,
     _validate_calibration_impact_snapshot,
     _calibration_impact_assessment_audit_details,
+    _calibration_certificate_evidence_snapshot,
     _calibration_record_audit_details,
     _validate_calibration_impact_nc_link,
     _validate_calibration_report_action,
@@ -73,6 +78,66 @@ class EquipmentCalibrationImpactQueryTests(unittest.TestCase):
             "2027-01-15T00:00:00+00:00",
         )
 
+
+    def test_impact_assessment_audit_captures_verified_certificate_metadata_separately_from_reference(self):
+        item = SimpleNamespace(
+            equipment_id=7, calibration_id=8,
+            candidate_test_record_ids=[], candidate_usage_record_ids=[],
+            candidate_task_ids=[], candidate_reliability_study_ids=[],
+            affected_report_ids=[], affected_reliability_report_ids=[],
+            assessment_rationale="Out of tolerance", evidence_reference="External register",
+            status="pending", disposition=None, review_notes=None,
+            created_by=3, reviewed_by=None, reviewed_at=None,
+        )
+        evidence = {
+            "archive_status": "verified", "file_id": 99,
+            "file_name": "calibration.pdf", "size_bytes": 1024,
+            "sha256": "a" * 64,
+        }
+        details = _calibration_impact_assessment_audit_details(item, certificate_evidence=evidence)
+        self.assertEqual(details["calibration_certificate_evidence"], evidence)
+        self.assertEqual(details["evidence_reference"], "External register")
+
+    def test_certificate_evidence_snapshot_verifies_file_integrity_and_reports_legacy_absence(self):
+        class FakeDB:
+            def __init__(self, archived):
+                self.archived = archived
+
+            async def scalar(self, statement):
+                return self.archived
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "equipment-calibration"
+            root.mkdir()
+            content = b"%PDF-1.7\ncalibration certificate"
+            (root / "certificate-key").write_bytes(content)
+            archived = SimpleNamespace(
+                id=99, calibration_id=8, storage_key="certificate-key",
+                file_name="calibration.pdf", content_type="application/pdf",
+                size_bytes=len(content),
+                sha256=__import__("hashlib").sha256(content).hexdigest(),
+                uploaded_by=4, uploaded_at=datetime(2026, 12, 7, tzinfo=timezone.utc),
+            )
+            with patch("app.api.equipment.settings.attachment_storage_root", directory):
+                snapshot = asyncio.run(_calibration_certificate_evidence_snapshot(
+                    FakeDB(archived), calibration_id=8,
+                ))
+                self.assertEqual(snapshot["archive_status"], "verified")
+                self.assertEqual(snapshot["file_id"], 99)
+                self.assertEqual(snapshot["sha256"], archived.sha256)
+
+                (root / "certificate-key").write_bytes(b"%PDF-tampered")
+                with self.assertRaises(HTTPException) as tampered:
+                    asyncio.run(_calibration_certificate_evidence_snapshot(
+                        FakeDB(archived), calibration_id=8,
+                    ))
+                self.assertEqual(tampered.exception.status_code, 409)
+
+                absent = asyncio.run(_calibration_certificate_evidence_snapshot(
+                    FakeDB(None), calibration_id=8,
+                ))
+                self.assertEqual(absent["archive_status"], "not_archived")
+                self.assertIsNone(absent["file_id"])
 
     def test_calibration_impact_assessment_audit_details_capture_scope_and_review(self):
         item = SimpleNamespace(
