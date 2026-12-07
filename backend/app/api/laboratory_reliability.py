@@ -1624,6 +1624,29 @@ def _apply_approved_reliability_corrections(
     return content
 
 
+def _reliability_correction_review_audit_details(
+    correction: LaboratoryReliabilityObservationCorrection,
+    decision: str,
+) -> dict[str, Any]:
+    """Capture the exact proposal and evidence reviewed, including rejected requests."""
+    return {
+        "decision": decision,
+        "status": correction.status,
+        "report_id": correction.report_id,
+        "observation_id": correction.observation_id,
+        "field_name": correction.field_name,
+        "original_value": correction.original_value,
+        "proposed_value": correction.proposed_value,
+        "reason": correction.reason,
+        "evidence_reference": correction.evidence_reference,
+        "requested_by": correction.requested_by,
+        "requested_at": correction.requested_at.isoformat() if correction.requested_at else None,
+        "reviewed_by": correction.reviewed_by,
+        "reviewed_at": correction.reviewed_at.isoformat() if correction.reviewed_at else None,
+        "review_notes": correction.review_notes,
+    }
+
+
 def _reliability_correction_approval_audit_details(correction: LaboratoryReliabilityObservationCorrection) -> dict[str, Any]:
     """Preserve the complete approved correction provenance in the immutable audit event."""
     return {
@@ -2208,7 +2231,7 @@ async def review_reliability_observation_correction(
     correction.reviewed_at = datetime.now(timezone.utc)
     correction.review_notes = payload.notes
     correction.status = "reviewed" if payload.decision == "accepted" else "rejected"
-    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.observation_correction.review", entity_type="laboratory_reliability_observation_correction", entity_id=str(correction.id), details={"decision": payload.decision, "notes": payload.notes})
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.observation_correction.review", entity_type="laboratory_reliability_observation_correction", entity_id=str(correction.id), details=_reliability_correction_review_audit_details(correction, payload.decision))
     await db.commit()
     await db.refresh(correction)
     return _reliability_observation_correction_view(correction)
