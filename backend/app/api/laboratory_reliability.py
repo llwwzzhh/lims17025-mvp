@@ -545,6 +545,7 @@ async def _ensure_reliability_calibration_impact_clear(
     study: LaboratoryReliabilityStudy,
     *,
     report_id: int | None = None,
+    block_pending_equipment_wide: bool = False,
 ) -> list[dict[str, Any]]:
     assessments = list((await db.scalars(
         select(EquipmentCalibrationImpactAssessment)
@@ -554,6 +555,14 @@ async def _ensure_reliability_calibration_impact_clear(
         )
         .order_by(EquipmentCalibrationImpactAssessment.id)
     )).all())
+    if block_pending_equipment_wide:
+        pending_ids = [item.id for item in assessments if item.status == "pending"]
+        if pending_ids:
+            raise HTTPException(
+                409,
+                "可靠性试验设备存在待审核的校准影响评估，暂不能启动、恢复或继续记录："
+                + ", ".join(str(item_id) for item_id in pending_ids),
+            )
     return _validate_reliability_calibration_impact_scope(
         study_id=study.id, report_id=report_id, assessments=assessments,
     )
@@ -619,7 +628,7 @@ async def _validate_study_context(db: AsyncSession, study: LaboratoryReliability
     if method is None or method.status != "active" or method.current_version != study.method_version:
         raise HTTPException(409, "可靠性试验方法必须是版本完全匹配的有效受控文件")
     equipment = await db.scalar(_locked_reliability_equipment_query(study.equipment_id))
-    await _ensure_reliability_calibration_impact_clear(db, study)
+    await _ensure_reliability_calibration_impact_clear(db, study, block_pending_equipment_wide=True)
     now = datetime.now(timezone.utc)
     _validate_reliability_equipment_readiness(
         status=equipment.status if equipment else None,
