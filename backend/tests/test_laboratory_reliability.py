@@ -54,6 +54,7 @@ from app.api.laboratory_reliability import (
     _reliability_correction_approval_audit_details,
     _reliability_correction_review_audit_details,
     _reliability_correction_impact_audit_details,
+    _reliability_report_revision_audit_details,
     ReliabilityObservationCorrectionCreate,
     ReliabilityReportDeliveryCreate,
     ReliabilityReportNoticeNotification,
@@ -2079,3 +2080,39 @@ def test_reliability_correction_impact_audit_preserves_full_provenance_snapshot(
     assert details["impact_assessment_evidence_reference"] == "IMPACT-72"
     assert details["impact_assessed_by"] == 5
     assert details["source_observation_unchanged"] is True
+
+
+def test_reliability_report_revision_audit_preserves_version_and_correction_chain():
+    predecessor = SimpleNamespace(
+        id=18, report_code="REL-018-RPT", version=2, snapshot_sha256="a" * 64,
+    )
+    correction = {
+        "correction_id": 72, "observation_id": 44, "field_name": "result",
+        "original_value": "pass", "approved_value": "fail",
+        "reason": "原始记录复核确认判定录入错误",
+        "evidence_reference": "RAW-72",
+        "impact_assessment_decision": "follow_up_required",
+        "nonconformity_id": 91,
+    }
+    revised = SimpleNamespace(
+        id=19, report_code="REL-018-RPT", version=3, study_id=11,
+        snapshot_sha256="b" * 64,
+        content={"revision": {
+            "revision_scope": "controlled_data_correction",
+            "observation_data_changed": True,
+            "applied_correction_ids": [72],
+        }, "applied_data_corrections": [correction]},
+    )
+    details = _reliability_report_revision_audit_details(
+        predecessor, revised, "经批准的数据更正形成新版本",
+    )
+    assert details["predecessor_report_id"] == 18
+    assert details["predecessor_version"] == 2
+    assert details["predecessor_snapshot_sha256"] == "a" * 64
+    assert details["revised_report_id"] == 19
+    assert details["revised_version"] == 3
+    assert details["revised_snapshot_sha256"] == "b" * 64
+    assert details["revision_scope"] == "controlled_data_correction"
+    assert details["observation_data_changed"] is True
+    assert details["applied_correction_ids"] == [72]
+    assert details["applied_data_corrections"][0]["nonconformity_id"] == 91
