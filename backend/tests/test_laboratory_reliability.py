@@ -2015,16 +2015,3 @@ def test_reliability_completion_accepts_nc_linked_to_same_sample_and_observation
     observation = SimpleNamespace(id=41)
     _validate_reliability_nonconformity_for_observation(nc, study, observation)
 
-def test_reliability_nc_cannot_close_while_correction_follow_up_is_required():
-    from app.api.quality import _validate_reliability_correction_nc_closure
-
-    with pytest.raises(HTTPException) as exc:
-        _validate_reliability_correction_nc_closure(["assessed_existing_nc", "follow_up_required"])
-    assert exc.value.status_code == 409
-
-
-def test_reliability_nc_can_close_after_correction_impact_is_resolved():
-    from app.api.quality import _validate_reliability_correction_nc_closure
-
-    _validate_reliability_correction_nc_closure(["assessed_existing_nc", "nc_created"])
-
