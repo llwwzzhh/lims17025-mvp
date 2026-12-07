@@ -1,4 +1,4 @@
-import unittest
+import unittest\nimport pytest
 
 from fastapi import HTTPException
 
@@ -52,3 +52,55 @@ class OptocouplerFailureAnalysisReadinessTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+def test_nonconformity_closure_requires_uploaded_immutable_effectiveness_evidence():
+    from types import SimpleNamespace
+    from app.api.quality import _validate_nonconformity_effectiveness_evidence
+
+    with pytest.raises(HTTPException) as exc:
+        _validate_nonconformity_effectiveness_evidence([])
+    assert exc.value.status_code == 409
+
+
+def test_nonconformity_effectiveness_evidence_requires_valid_sha256_and_effectiveness_type():
+    from types import SimpleNamespace
+    from app.api.quality import _validate_nonconformity_effectiveness_evidence
+
+    invalid = SimpleNamespace(
+        id=1, evidence_type="effectiveness", sha256="not-a-digest",
+        original_filename="verification.pdf", size_bytes=100,
+        uploaded_by=7, uploaded_at=None,
+    )
+    with pytest.raises(HTTPException) as exc:
+        _validate_nonconformity_effectiveness_evidence([invalid])
+    assert exc.value.status_code == 409
+
+    wrong_type = SimpleNamespace(
+        id=2, evidence_type="investigation", sha256="a" * 64,
+        original_filename="investigation.pdf", size_bytes=100,
+        uploaded_by=7, uploaded_at=None,
+    )
+    with pytest.raises(HTTPException):
+        _validate_nonconformity_effectiveness_evidence([wrong_type])
+
+
+def test_nonconformity_effectiveness_evidence_returns_immutable_audit_snapshot():
+    from types import SimpleNamespace
+    from app.api.quality import _validate_nonconformity_effectiveness_evidence
+
+    row = SimpleNamespace(
+        id=12, evidence_type="effectiveness", sha256="A" * 64,
+        original_filename="retest-result.pdf", size_bytes=2048,
+        uploaded_by=19, uploaded_at=None,
+    )
+    result = _validate_nonconformity_effectiveness_evidence([row])
+    assert result == [{
+        "evidence_id": 12,
+        "filename": "retest-result.pdf",
+        "sha256": "a" * 64,
+        "size_bytes": 2048,
+        "uploaded_by": 19,
+        "uploaded_at": None,
+    }]
