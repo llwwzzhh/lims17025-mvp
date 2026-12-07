@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from fastapi import HTTPException
 from types import SimpleNamespace
 
-from app.api.laboratory_opto_reports import (_retest_report_time_label, check_report_revision_predecessor, build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance, _report_content_digest, _verify_report_snapshot, _verify_delivery_artifact_integrity, _locked_report_query, _locked_report_snapshot_source_query, check_legacy_snapshot_verification, check_legacy_delivery_artifact_verification, check_replacement_delivery, check_supersession_notice, check_notice_recipient, check_report_business_identity, calculate_corrected_verdict, _has_pending_scope_reassessment, check_report_recall, check_report_pdf_export, ReportRecallNoticeCreate, ReportSupersessionNoticeCreate, _validate_report_calibration_quality_gate, _assert_no_pending_report_revision)
+from app.api.laboratory_opto_reports import (_retest_report_time_label, check_report_revision_predecessor, build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance, _report_content_digest, _verify_report_snapshot, _verify_delivery_artifact_integrity, _locked_report_query, _locked_report_snapshot_source_query, check_legacy_snapshot_verification, check_legacy_delivery_artifact_verification, check_replacement_delivery, check_supersession_notice, check_notice_recipient, check_report_business_identity, calculate_corrected_verdict, _has_pending_scope_reassessment, check_report_recall, check_report_pdf_export, ReportRecallNoticeCreate, ReportSupersessionNoticeCreate, _validate_report_calibration_quality_gate, _validate_report_calibration_candidate_scope, _assert_no_pending_report_revision)
 
 
 class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
@@ -1913,6 +1913,48 @@ class CalibrationReportApprovalGateTests(unittest.IsolatedAsyncioTestCase):
         db = self.FakeDB([[], []])
         await _validate_report_calibration_quality_gate(db, 42)
 
+
+
+class CalibrationCandidateReportApprovalTests(unittest.TestCase):
+    def test_pending_assessment_blocks_report_using_candidate_measurements(self):
+        assessment = SimpleNamespace(
+            id=31, status="pending", disposition=None,
+            candidate_test_record_ids=[101, 102],
+        )
+        with self.assertRaises(HTTPException) as raised:
+            _validate_report_calibration_candidate_scope(
+                observation_record_ids={102, 999},
+                assessments=[assessment],
+            )
+        self.assertEqual(raised.exception.status_code, 409)
+        self.assertIn("102", raised.exception.detail)
+        self.assertIn("31", raised.exception.detail)
+
+    def test_reviewed_adverse_disposition_blocks_original_candidate_measurements(self):
+        assessment = SimpleNamespace(
+            id=32, status="reviewed", disposition="retest_required",
+            candidate_test_record_ids=[201],
+        )
+        with self.assertRaises(HTTPException) as raised:
+            _validate_report_calibration_candidate_scope(
+                observation_record_ids={201},
+                assessments=[assessment],
+            )
+        self.assertEqual(raised.exception.status_code, 409)
+
+    def test_reviewed_no_impact_allows_report_and_unrelated_observations(self):
+        no_impact = SimpleNamespace(
+            id=33, status="reviewed", disposition="no_impact",
+            candidate_test_record_ids=[301],
+        )
+        other = SimpleNamespace(
+            id=34, status="pending", disposition=None,
+            candidate_test_record_ids=[401],
+        )
+        _validate_report_calibration_candidate_scope(
+            observation_record_ids={301, 999},
+            assessments=[no_impact, other],
+        )
 
 
 class PendingRevisionUseBlockTests(unittest.IsolatedAsyncioTestCase):
