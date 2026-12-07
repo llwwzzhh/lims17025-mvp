@@ -1667,6 +1667,15 @@ def _validate_equipment_status_transition(*, old_status: str, new_status: str, a
         raise HTTPException(409, "Equipment cannot be taken out of service or retired while an active test task is using it; complete or cancel the task first")
 
 
+def _equipment_status_after_task_usage_close(*, current_status: str, end_status: str) -> str:
+    """Keep an equipment quarantine in force when an adverse event interrupts a task."""
+    if current_status in {"in_use", "available"}:
+        return "available"
+    if current_status == "out_of_service" and end_status == "cancelled":
+        return "out_of_service"
+    raise HTTPException(409, "Equipment status is inconsistent with the active task usage record")
+
+
 async def _close_equipment_task_usage(db: AsyncSession, *, task: TestTask, actor: User, ended_at: datetime, end_status: str) -> dict | None:
     if task.equipment_id is None:
         return None
@@ -1681,12 +1690,13 @@ async def _close_equipment_task_usage(db: AsyncSession, *, task: TestTask, actor
         raise HTTPException(409, "An open equipment usage record is required to close this equipment task")
     if usage.operator_user_id != actor.id:
         raise HTTPException(409, "Equipment usage operator does not match the task executor")
-    if equipment.status not in {"in_use", "available"}:
-        raise HTTPException(409, "Equipment status is inconsistent with the active task usage record")
     previous_status = equipment.status
+    next_status = _equipment_status_after_task_usage_close(
+        current_status=previous_status, end_status=end_status,
+    )
     usage.ended_at = ended_at
     usage.end_status = end_status
-    equipment.status = "available"
+    equipment.status = next_status
     return {
         "equipment_id": equipment.id,
         "equipment_status_before": previous_status,
