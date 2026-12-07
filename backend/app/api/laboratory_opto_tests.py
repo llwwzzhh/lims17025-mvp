@@ -21,6 +21,33 @@ from app.models.semiconductor import ICProduct
 router = APIRouter(prefix="/api/laboratory/optocoupler-tests", tags=["independent laboratory optocoupler testing"])
 
 
+def _opto_test_record_audit_details(item, *, sample_code: str, test_type: str) -> dict:
+    """Capture the controlled measurement context in the immutable audit event."""
+    return {
+        "sample_id": item.sample_id,
+        "sample_code": sample_code,
+        "product_id": item.product_id,
+        "task_id": item.task_id,
+        "unit_identifier": item.unit_identifier,
+        "parameter_code": item.parameter_code,
+        "test_type": test_type,
+        "measured_value": item.measured_value,
+        "raw_readings": item.raw_readings,
+        "unit": item.unit,
+        "lower_limit": item.lower_limit,
+        "upper_limit": item.upper_limit,
+        "verdict": item.verdict,
+        "failure_category": item.failure_category,
+        "test_conditions": item.test_conditions,
+        "equipment_id": item.equipment_id,
+        "method_document_id": item.method_document_id,
+        "method_version": item.method_version,
+        "specification_revision": item.specification_revision,
+        "recorded_by": item.recorded_by,
+        "measured_at": item.measured_at.isoformat() if item.measured_at else None,
+    }
+
+
 def _normalize_trend_window(since: datetime | None, until: datetime | None) -> tuple[datetime | None, datetime | None]:
     """Normalize API date filters to UTC and reject reversed windows without naive/aware comparison errors."""
     normalized = []
@@ -369,7 +396,7 @@ async def create_laboratory_optocoupler_test(
     )
     db.add(item)
     await db.flush()
-    await write_audit(db, actor_user_id=actor.id, action="laboratory.optocoupler_test.record", entity_type="laboratory_optocoupler_test_record", entity_id=str(item.id), details={"sample_id": sample.id, "sample_code": sample.sample_code, "unit": item.unit_identifier, "parameter": item.parameter_code, "test_type": authorization_test_type, "verdict": verdict, "failure_category": item.failure_category})
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.optocoupler_test.record", entity_type="laboratory_optocoupler_test_record", entity_id=str(item.id), details=_opto_test_record_audit_details(item, sample_code=sample.sample_code, test_type=authorization_test_type))
     if verdict == "fail":
         nc = Nonconformity(
             nc_code=f"LAB-OPTO-NC-{item.id:08d}",
