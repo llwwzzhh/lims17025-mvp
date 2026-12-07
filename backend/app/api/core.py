@@ -1666,7 +1666,9 @@ async def set_equipment_status(equipment_id: int, payload: EquipmentStatusUpdate
         raise HTTPException(404, "Equipment not found")
     old_status = item.status
     active_usage_id = None
-    if payload.status in {"out_of_service", "retired"} and payload.status != old_status:
+    if payload.status != old_status and (
+        payload.status in {"out_of_service", "retired"} or old_status == "in_use"
+    ):
         active_usage_id = await db.scalar(_active_equipment_usage_query(item.id))
     _validate_equipment_status_transition(
         old_status=old_status, new_status=payload.status, active_usage_id=active_usage_id,
