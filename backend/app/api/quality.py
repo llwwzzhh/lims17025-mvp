@@ -654,6 +654,12 @@ async def correct_raw_data(record_id: int, payload: DataCorrectionCreate, actor:
         test_type=template.test_type,
         method_code=method_document.document_code,
     )
+    # Measurement-result corrections must not be used to bypass an unresolved
+    # calibration-impact assessment. Non-measurement metadata annotations belong
+    # in the separate audit/NC timeline rather than this numeric raw-data workflow.
+    calibration_impact_evidence = await _ensure_external_task_calibration_impact_clear(
+        db, task.id
+    )
     previous_values = dict(record.values or {})
     corrected_values = dict(payload.corrected_values)
     if previous_values == corrected_values:
@@ -674,7 +680,18 @@ async def correct_raw_data(record_id: int, payload: DataCorrectionCreate, actor:
     )
     # Keep the original raw record immutable. The correction is a separate, attributable event.
     db.add(correction)
-    await write_audit(db, actor_user_id=actor.id, action="raw_data.correct", entity_type="raw_data", entity_id=str(record.id), details={"correction_reason": payload.reason})
+    await write_audit(
+        db, actor_user_id=actor.id, action="raw_data.correct",
+        entity_type="raw_data", entity_id=str(record.id),
+        details={
+            "correction_reason": payload.reason,
+            "task_id": task.id,
+            "calibration_impact_assessments": calibration_impact_evidence,
+            "correction_id": correction.id,
+            "previous_values_sha256": correction.previous_values_sha256,
+            "corrected_values_sha256": correction.corrected_values_sha256,
+        },
+    )
     await db.commit()
     await db.refresh(correction)
     return correction
@@ -700,11 +717,27 @@ async def review_data_correction(correction_id: int, payload: DataCorrectionRevi
     if correction is None or correction.raw_data_id != record.id:
         raise HTTPException(409, "Data correction relationship changed during review")
     _check_data_correction_review(status_value=correction.status, corrected_by=correction.corrected_by, actor_id=actor.id)
+    task = await db.get(TestTask, record.task_id)
+    if task is None:
+        raise HTTPException(409, "The correction's parent task no longer exists")
+    calibration_impact_evidence = []
+    if payload.decision == "approved":
+        calibration_impact_evidence = await _ensure_external_task_calibration_impact_clear(
+            db, task.id
+        )
     correction.status = payload.decision
     correction.reviewed_by = actor.id
     correction.reviewed_at = datetime.now(timezone.utc)
     correction.review_notes = payload.notes
-    await write_audit(db, actor_user_id=actor.id, action="raw_data.correction_review", entity_type="data_correction", entity_id=str(correction.id), details={"raw_data_id": record.id, "decision": payload.decision, "notes": payload.notes})
+    await write_audit(
+        db, actor_user_id=actor.id, action="raw_data.correction_review",
+        entity_type="data_correction", entity_id=str(correction.id),
+        details={
+            "raw_data_id": record.id, "task_id": task.id,
+            "decision": payload.decision, "notes": payload.notes,
+            "calibration_impact_assessments": calibration_impact_evidence,
+        },
+    )
     await db.commit()
     await db.refresh(correction)
     return correction
@@ -1451,14 +1484,42 @@ async def verify_capa_action(action_id: int, payload: CAPAActionVerification, ac
     if item is None or item.nonconformity_id != nc.id:
         raise HTTPException(409, "CAPA action relationship changed during verification")
     _check_capa_verification(status_value=item.status, proposed_by=item.proposed_by, owner_id=item.owner_id, implemented_by=item.implemented_by or -1, actor_id=actor.id)
+    # A CAPA linked to a task/report affected by calibration cannot be verified
+    # while the calibration-impact disposition remains pending or adverse.
+    calibration_task_id = nc.task_id
+    if calibration_task_id is None and nc.report_id is not None:
+        linked_report = await db.get(Report, nc.report_id)
+        if linked_report is not None:
+            calibration_task_id = linked_report.task_id
+    calibration_impact_evidence = []
+    if calibration_task_id is not None:
+        calibration_impact_evidence = await _ensure_external_task_calibration_impact_clear(
+            db, calibration_task_id
+        )
     item.status = "verified" if payload.outcome == "effective" else "ineffective"
     item.verification_outcome = payload.outcome
     item.verification_evidence = payload.evidence_reference
     item.verification_notes = payload.notes
     item.verified_by = actor.id
     item.verified_at = datetime.now(timezone.utc)
-    _append_nonconformity_event(db, nonconformity_id=item.nonconformity_id, event_type="capa_action_verified", actor_id=actor.id, details={"action_id": item.id, "outcome": payload.outcome, "evidence_reference": payload.evidence_reference, "notes": payload.notes})
-    await write_audit(db, actor_user_id=actor.id, action="capa_action.verify", entity_type="capa_action", entity_id=str(item.id), details=_capa_verification_audit_details(item, nc.id))
+    _append_nonconformity_event(
+        db, nonconformity_id=item.nonconformity_id,
+        event_type="capa_action_verified", actor_id=actor.id,
+        details={
+            "action_id": item.id, "outcome": payload.outcome,
+            "evidence_reference": payload.evidence_reference, "notes": payload.notes,
+            "calibration_task_id": calibration_task_id,
+            "calibration_impact_assessments": calibration_impact_evidence,
+        },
+    )
+    verification_audit = _capa_verification_audit_details(item, nc.id)
+    verification_audit["calibration_task_id"] = calibration_task_id
+    verification_audit["calibration_impact_assessments"] = calibration_impact_evidence
+    await write_audit(
+        db, actor_user_id=actor.id, action="capa_action.verify",
+        entity_type="capa_action", entity_id=str(item.id),
+        details=verification_audit,
+    )
     await db.commit()
     await db.refresh(item)
     return item
