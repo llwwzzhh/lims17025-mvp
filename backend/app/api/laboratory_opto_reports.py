@@ -1912,6 +1912,7 @@ def _report_notice_integrity(*, notices: list[Any], reports: list[Any], deliveri
         if len(matching_notices) > 1:
             warnings.append({
                 "code": "duplicate_customer_report_notice",
+                "notice_id": min(item.id for item in matching_notices),
                 "delivery_id": delivery_id,
                 "notice_type": notice_type,
                 "notice_ids": sorted(item.id for item in matching_notices),
