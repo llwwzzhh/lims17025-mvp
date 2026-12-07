@@ -380,6 +380,36 @@ def _guard_reliability_notice_update(mapper, connection, target):
 def _block_reliability_notice_delete(mapper, connection, target):
     raise ValueError("Reliability report notice history cannot be deleted")
 
+
+def _guard_reliability_import_batch_update(mapper, connection, target):
+    """Keep the uploaded source and parsed preview fixed through one commit transition."""
+    allowed = {"status", "committed_by", "committed_at"}
+    changed = {
+        attribute.key
+        for attribute in inspect(target).attrs
+        if attribute.history.has_changes()
+    }
+    if changed - allowed:
+        raise ValueError(
+            "Reliability import source and preview are immutable: "
+            + ", ".join(sorted(changed - allowed))
+        )
+    if not changed:
+        return
+    status_history = inspect(target).attrs.status.history
+    old_status = status_history.deleted[0] if status_history.deleted else target.status
+    new_status = status_history.added[0] if status_history.added else target.status
+    if old_status != "previewed" or new_status != "committed":
+        raise ValueError("Reliability import batch only permits previewed -> committed")
+    required = {"status", "committed_by", "committed_at"}
+    if not required.issubset(changed) or target.committed_by is None or target.committed_at is None:
+        raise ValueError("Committed reliability import requires actor and timestamp")
+
+
+def _block_reliability_import_batch_delete(mapper, connection, target):
+    raise ValueError("Reliability import source evidence cannot be deleted")
+
+
 def _guard_reliability_correction_update(mapper, connection, target):
     """Freeze the correction proposal and permit only auditable one-way decisions."""
     review_fields = {"status", "reviewed_by", "reviewed_at", "review_notes"}
@@ -465,3 +495,5 @@ event.listen(LaboratoryReliabilityReportNotice, "before_update", _guard_reliabil
 event.listen(LaboratoryReliabilityReportNotice, "before_delete", _block_reliability_notice_delete)
 event.listen(LaboratoryReliabilityObservationCorrection, "before_update", _guard_reliability_correction_update)
 event.listen(LaboratoryReliabilityObservationCorrection, "before_delete", _block_reliability_correction_delete)
+event.listen(LaboratoryReliabilityImportBatch, "before_update", _guard_reliability_import_batch_update)
+event.listen(LaboratoryReliabilityImportBatch, "before_delete", _block_reliability_import_batch_delete)
