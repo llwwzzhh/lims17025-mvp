@@ -687,14 +687,37 @@ def _as_utc(value: datetime | None) -> datetime | None:
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
 
 
+def _equipment_check_audit_details(*, equipment: Equipment, item: EquipmentCheck) -> dict[str, Any]:
+    return {
+        "equipment_id": equipment.id,
+        "equipment_code": equipment.equipment_code,
+        "equipment_name": equipment.name,
+        "check_id": item.id,
+        "check_type": item.check_type,
+        "checked_at": item.checked_at.isoformat() if item.checked_at else None,
+        "result": item.result,
+        "observations": item.observations,
+        "performed_by": item.performed_by,
+        "reviewed_by": item.reviewed_by,
+        "equipment_status_after_check": equipment.status,
+    }
+
+
 def _maintenance_audit_details(*, equipment: Equipment, item: EquipmentMaintenance) -> dict[str, Any]:
     return {
+        "equipment_id": equipment.id,
         "equipment_code": equipment.equipment_code,
+        "equipment_name": equipment.name,
         "maintenance_id": item.id,
         "maintenance_type": item.maintenance_type,
         "description": item.description,
         "performed_at": item.performed_at.isoformat(),
         "next_due_at": item.next_due_at.isoformat() if item.next_due_at else None,
+        "performed_by": item.performed_by,
+        "equipment_status_after_maintenance": equipment.status,
+        "equipment_maintenance_due_at_after_maintenance": (
+            equipment.maintenance_due_at.isoformat() if equipment.maintenance_due_at else None
+        ),
     }
 
 
@@ -1125,7 +1148,7 @@ async def add_check(
     if payload.result != "pass":
         equipment.status = "out_of_service"
     await db.flush()
-    await write_audit(db, actor_user_id=actor.id, action="equipment.check.record", entity_type="equipment", entity_id=str(equipment.id), details={"check_id": item.id, "result": payload.result, "check_type": payload.check_type})
+    await write_audit(db, actor_user_id=actor.id, action="equipment.check.record", entity_type="equipment", entity_id=str(equipment.id), details=_equipment_check_audit_details(equipment=equipment, item=item))
     await db.commit()
     await db.refresh(item)
     return item
