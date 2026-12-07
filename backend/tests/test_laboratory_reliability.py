@@ -1765,3 +1765,65 @@ class ReliabilityCorrectionOrmGuardTests(unittest.TestCase):
             _guard_reliability_correction_update(None, None, correction)
         with self.assertRaises(ValueError):
             _block_reliability_correction_delete(None, None, correction)
+
+
+class ReliabilityImportBatchOrmGuardTests(unittest.TestCase):
+    def _batch(self):
+        from app.models.laboratory_reliability import LaboratoryReliabilityImportBatch
+
+        return LaboratoryReliabilityImportBatch(
+            study_id=1, original_filename="stress.csv", file_format="csv",
+            file_size=4, sha256="a" * 64, raw_file_data=b"data",
+            source_headers=["unit", "result"], column_mapping={"unit": "unit_identifier"},
+            parsed_rows=[{"unit_identifier": "U001", "result": "pass", "errors": []}],
+            row_count=1, valid_count=1, invalid_count=0,
+            status="previewed", imported_by=10,
+        )
+
+    def test_import_source_and_preview_cannot_be_rewritten(self):
+        from app.models.laboratory_reliability import _guard_reliability_import_batch_update
+
+        for field, value in (
+            ("raw_file_data", b"evil"),
+            ("sha256", "b" * 64),
+            ("original_filename", "renamed.csv"),
+            ("parsed_rows", [{"unit_identifier": "U999"}]),
+            ("column_mapping", {"result": "unit_identifier"}),
+            ("valid_count", 0),
+        ):
+            batch = self._batch()
+            setattr(batch, field, value)
+            with self.subTest(field=field):
+                with self.assertRaises(ValueError):
+                    _guard_reliability_import_batch_update(None, None, batch)
+
+    def test_preview_batch_can_be_committed_once_with_actor_and_timestamp(self):
+        from app.models.laboratory_reliability import _guard_reliability_import_batch_update
+
+        batch = self._batch()
+        batch.status = "committed"
+        batch.committed_by = 20
+        batch.committed_at = datetime(2026, 12, 7, tzinfo=timezone.utc)
+        _guard_reliability_import_batch_update(None, None, batch)
+
+        repeated = self._batch()
+        repeated.status = "committed"
+        repeated.committed_by = 20
+        repeated.committed_at = datetime(2026, 12, 7, tzinfo=timezone.utc)
+        _guard_reliability_import_batch_update(None, None, repeated)
+        with self.assertRaises(ValueError):
+            _guard_reliability_import_batch_update(None, None, repeated)
+
+    def test_commit_requires_complete_provenance_and_delete_is_blocked(self):
+        from app.models.laboratory_reliability import (
+            _block_reliability_import_batch_delete,
+            _guard_reliability_import_batch_update,
+        )
+
+        incomplete = self._batch()
+        incomplete.status = "committed"
+        incomplete.committed_by = 20
+        with self.assertRaises(ValueError):
+            _guard_reliability_import_batch_update(None, None, incomplete)
+        with self.assertRaises(ValueError):
+            _block_reliability_import_batch_delete(None, None, self._batch())
