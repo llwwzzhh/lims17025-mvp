@@ -54,6 +54,7 @@ from app.api.laboratory_reliability import (
     _reliability_correction_approval_audit_details,
     _reliability_correction_review_audit_details,
     _reliability_correction_impact_audit_details,
+    _reliability_correction_request_audit_details,
     _reliability_report_revision_audit_details,
     ReliabilityObservationCorrectionCreate,
     ReliabilityReportDeliveryCreate,
@@ -2116,3 +2117,34 @@ def test_reliability_report_revision_audit_preserves_version_and_correction_chai
     assert details["observation_data_changed"] is True
     assert details["applied_correction_ids"] == [72]
     assert details["applied_data_corrections"][0]["nonconformity_id"] == 91
+
+def test_reliability_correction_request_audit_preserves_source_and_sample_provenance():
+    requested_at = datetime(2026, 12, 7, 11, 0, tzinfo=timezone.utc)
+    correction = SimpleNamespace(
+        id=81, status="pending_review", observation_id=44,
+        field_name="result", original_value="pass", proposed_value="fail",
+        reason="复核原始测试记录后提出更正", evidence_reference="RAW-81-SHA256",
+        requested_by=7, requested_at=requested_at,
+    )
+    report = SimpleNamespace(
+        id=18, report_code="REL-018-RPT", version=3, study_id=11,
+        snapshot_sha256="c" * 64,
+        content={"study": {"sample_id": 901, "sample_code": "SMP-901"}},
+    )
+    source = {"id": 44, "unit_identifier": "U-044", "observation_time_hours": 168, "result": "pass"}
+    details = _reliability_correction_request_audit_details(
+        correction, report=report, observation_snapshot=source,
+    )
+    assert details["report"] == {
+        "id": 18, "report_code": "REL-018-RPT", "version": 3,
+        "study_id": 11, "snapshot_sha256": "c" * 64,
+    }
+    assert details["study"] == {"id": 11, "sample_id": 901, "sample_code": "SMP-901"}
+    assert details["source_observation"] == source
+    assert details["original_value"] == "pass"
+    assert details["proposed_value"] == "fail"
+    assert details["reason"] == correction.reason
+    assert details["evidence_reference"] == correction.evidence_reference
+    assert details["requested_by"] == 7
+    assert details["requested_at"] == requested_at.isoformat()
+
