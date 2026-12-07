@@ -30,7 +30,7 @@ from app.api.personnel import require_current_authorization
 from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
-from app.models.core import Contract, ControlledDocument, Equipment, Sample, SampleAliquot, SampleRetentionPlan, SampleCustodyTransfer, SampleDisposition, TestTask
+from app.models.core import Contract, ControlledDocument, Equipment, Sample, SampleAliquot, SampleRetentionPlan, SampleCustodyTransfer, SampleDisposition, TestTask, EquipmentCalibrationImpactAssessment
 from app.models.identity import User
 from app.models.optocoupler import ICOptocouplerSpecification
 from app.models.quality import Nonconformity
@@ -511,6 +511,54 @@ def _locked_reliability_equipment_query(equipment_id: int):
     ).with_for_update()
 
 
+def _validate_reliability_calibration_impact_scope(*, study_id: int, report_id: int | None, assessments: list[Any]) -> list[dict[str, Any]]:
+    """Block reliability evidence while a linked calibration impact remains unresolved."""
+    evidence: list[dict[str, Any]] = []
+    blocked: list[int] = []
+    for assessment in assessments:
+        study_scope = set(assessment.candidate_reliability_study_ids or [])
+        report_scope = set(assessment.affected_reliability_report_ids or [])
+        if study_id not in study_scope and (report_id is None or report_id not in report_scope):
+            continue
+        evidence.append({
+            "assessment_id": assessment.id,
+            "calibration_id": assessment.calibration_id,
+            "status": assessment.status,
+            "disposition": assessment.disposition,
+            "reviewed_by": assessment.reviewed_by,
+            "reviewed_at": assessment.reviewed_at.isoformat() if assessment.reviewed_at else None,
+            "evidence_reference": assessment.evidence_reference,
+        })
+        if assessment.status != "reviewed" or assessment.disposition != "no_impact":
+            blocked.append(assessment.id)
+    if blocked:
+        raise HTTPException(
+            409,
+            "可靠性试验/报告关联的校准影响评估尚未形成可放行的无影响结论："
+            + ", ".join(str(item_id) for item_id in sorted(set(blocked))),
+        )
+    return evidence
+
+
+async def _ensure_reliability_calibration_impact_clear(
+    db: AsyncSession,
+    study: LaboratoryReliabilityStudy,
+    *,
+    report_id: int | None = None,
+) -> list[dict[str, Any]]:
+    assessments = list((await db.scalars(
+        select(EquipmentCalibrationImpactAssessment)
+        .where(
+            EquipmentCalibrationImpactAssessment.equipment_id == study.equipment_id,
+            EquipmentCalibrationImpactAssessment.status.in_(["pending", "reviewed"]),
+        )
+        .order_by(EquipmentCalibrationImpactAssessment.id)
+    )).all())
+    return _validate_reliability_calibration_impact_scope(
+        study_id=study.id, report_id=report_id, assessments=assessments,
+    )
+
+
 async def _validate_study_context(db: AsyncSession, study: LaboratoryReliabilityStudy, actor: User, *, authorize: bool = True):
     sample = await db.scalar(select(Sample).where(Sample.id == study.sample_id).with_for_update())
     product = await db.get(ICProduct, study.product_id)
@@ -571,6 +619,7 @@ async def _validate_study_context(db: AsyncSession, study: LaboratoryReliability
     if method is None or method.status != "active" or method.current_version != study.method_version:
         raise HTTPException(409, "可靠性试验方法必须是版本完全匹配的有效受控文件")
     equipment = await db.scalar(_locked_reliability_equipment_query(study.equipment_id))
+    await _ensure_reliability_calibration_impact_clear(db, study)
     now = datetime.now(timezone.utc)
     _validate_reliability_equipment_readiness(
         status=equipment.status if equipment else None,
@@ -1913,10 +1962,12 @@ async def create_reliability_report(
     existing = await db.scalar(select(LaboratoryReliabilityReport.id).where(LaboratoryReliabilityReport.study_id == study.id))
     if existing is not None:
         raise HTTPException(409, "该试验已生成报告；请通过受控修订流程处理，不得覆盖原快照")
+    calibration_impact_evidence = await _ensure_reliability_calibration_impact_clear(db, study)
     observations = list((await db.scalars(select(LaboratoryReliabilityObservation).where(LaboratoryReliabilityObservation.study_id == study.id).order_by(LaboratoryReliabilityObservation.observation_time_hours, LaboratoryReliabilityObservation.unit_identifier).with_for_update())).all())
     events = list((await db.scalars(select(LaboratoryReliabilityEvent).where(LaboratoryReliabilityEvent.study_id == study.id).order_by(LaboratoryReliabilityEvent.created_at, LaboratoryReliabilityEvent.id).with_for_update())).all())
     batches = {row.id: row for row in (await db.scalars(select(LaboratoryReliabilityImportBatch).where(LaboratoryReliabilityImportBatch.study_id == study.id).with_for_update())).all()}
     content = {
+        "calibration_impact_assessments": calibration_impact_evidence,
         "study": {**_study_view(study), "started_at": study.started_at.isoformat() if study.started_at else None, "completed_at": study.completed_at.isoformat() if study.completed_at else None, "created_at": study.created_at.isoformat() if study.created_at else None},
         "pass_count": sum(row.result == "pass" for row in observations),
         "fail_count": sum(row.result == "fail" for row in observations),
@@ -1974,6 +2025,10 @@ async def create_reliability_report_revision(
         raise HTTPException(404, "原可靠性报告不存在")
     if original.status != "approved":
         raise HTTPException(409, "只有当前有效且已批准的报告可以发起修订")
+    revision_study = await db.get(LaboratoryReliabilityStudy, original.study_id)
+    if revision_study is None:
+        raise HTTPException(409, "可靠性报告关联的试验不存在")
+    await _ensure_reliability_calibration_impact_clear(db, revision_study, report_id=original.id)
     if latest is None or latest.id != original.id:
         raise HTTPException(409, "该报告已有更新版本，不得从旧版本再次发起修订")
     canonical = json.dumps(original.content, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -2378,6 +2433,10 @@ async def approve_reliability_report(
     if not series or series[-1].id != report.id:
         raise HTTPException(409, "该报告已有更新版本，不得批准过期草稿")
     _validate_reliability_report_snapshot(report)
+    approval_study = await db.get(LaboratoryReliabilityStudy, report.study_id)
+    if approval_study is None:
+        raise HTTPException(409, "可靠性报告关联的试验不存在")
+    await _ensure_reliability_calibration_impact_clear(db, approval_study, report_id=report.id)
     if report.status != "technically_reviewed":
         raise HTTPException(409, "只有完成技术审核的报告才能批准")
     if actor.id in {report.created_by, report.technical_reviewed_by}:
@@ -2422,6 +2481,10 @@ async def export_reliability_report_pdf(
     report = await db.get(LaboratoryReliabilityReport, report_id)
     if report is None:
         raise HTTPException(404, "可靠性报告不存在")
+    export_study = await db.get(LaboratoryReliabilityStudy, report.study_id)
+    if export_study is None:
+        raise HTTPException(409, "可靠性报告关联的试验不存在")
+    await _ensure_reliability_calibration_impact_clear(db, export_study, report_id=report.id)
     pdf = _build_reliability_report_pdf(report)
     await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.report.pdf.export", entity_type="laboratory_reliability_report", entity_id=str(report.id), details={"report_code": report.report_code, "version": report.version, "snapshot_sha256": report.snapshot_sha256})
     await db.commit()
@@ -2440,6 +2503,10 @@ async def record_reliability_report_delivery(
         raise HTTPException(404, "可靠性报告不存在")
     if report.status != "approved":
         raise HTTPException(409, "只有已批准且当前有效的可靠性报告可以登记交付")
+    delivery_study = await db.get(LaboratoryReliabilityStudy, report.study_id)
+    if delivery_study is None:
+        raise HTTPException(409, "可靠性报告关联的试验不存在")
+    await _ensure_reliability_calibration_impact_clear(db, delivery_study, report_id=report.id)
     snapshot_digest = _validate_reliability_report_snapshot(report)
     pdf_content = _build_reliability_report_pdf(report)
     pdf_digest = hashlib.sha256(pdf_content).hexdigest()
@@ -2477,6 +2544,10 @@ async def download_issued_reliability_report_pdf(
     ).with_for_update())
     if report is None:
         raise HTTPException(404, "可靠性报告不存在")
+    download_study = await db.get(LaboratoryReliabilityStudy, report.study_id)
+    if download_study is None:
+        raise HTTPException(409, "可靠性报告关联的试验不存在")
+    await _ensure_reliability_calibration_impact_clear(db, download_study, report_id=report.id)
     delivery = await db.scalar(select(LaboratoryReliabilityReportDelivery).where(
         LaboratoryReliabilityReportDelivery.id == delivery_id,
         LaboratoryReliabilityReportDelivery.report_id == report.id,
