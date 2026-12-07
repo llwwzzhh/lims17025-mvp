@@ -76,3 +76,14 @@ def test_environmental_reading_effective_period_normalizes_timezone_offsets():
  end = datetime(2027, 1, 1, tzinfo=timezone.utc)
  same_as_end = datetime(2027, 1, 1, 9, tzinfo=timezone(timedelta(hours=9)))
  assert not _is_within_effective_period(same_as_end, start, end)
+
+
+def test_environmental_excursion_timestamp_is_normalized_for_nc_identity_and_audit():
+ from datetime import datetime, timezone, timedelta
+ from app.api.environmental_conditions import as_utc
+
+ measured = datetime(2026, 12, 7, 9, tzinfo=timezone(timedelta(hours=9)))
+ normalized = as_utc(measured)
+ assert normalized == datetime(2026, 12, 7, 0, tzinfo=timezone.utc)
+ assert normalized.strftime('%Y%m%d%H%M%S') == '20261207000000'
+ assert normalized.isoformat() == '2026-12-07T00:00:00+00:00'
