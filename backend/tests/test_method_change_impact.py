@@ -161,3 +161,40 @@ def test_method_change_audit_snapshot_preserves_exact_affected_records_and_evide
         "impact_evaluation": "Assess measurement impact",
         "evidence_references": ["revision-diff.pdf", "validation-plan.xlsx"],
     }
+
+
+def test_method_change_application_requires_approved_supported_disposition():
+    from fastapi import HTTPException
+    from app.api.method_change_impacts import _validate_method_change_application
+
+    for status, disposition in (
+        ("pending", "no_impact"),
+        ("rejected", "no_impact"),
+        ("approved", None),
+        ("approved", "unknown"),
+    ):
+        with pytest.raises(HTTPException) as exc:
+            _validate_method_change_application(
+                assessment_status=status, disposition=disposition,
+            )
+        assert exc.value.status_code == 409
+
+    for disposition in (
+        "no_impact", "revalidation_required", "retest_required", "withdraw_method",
+    ):
+        _validate_method_change_application(
+            assessment_status="approved", disposition=disposition,
+        )
+
+
+def test_method_change_application_event_is_append_only():
+    from app.models.method_change_impact import MethodChangeImpactEvent
+
+    event = MethodChangeImpactEvent(
+        assessment_id=1, event_type="impact_assessment_applied",
+        details={"disposition": "no_impact"}, actor_id=2,
+    )
+    with pytest.raises(ValueError, match="append-only"):
+        _block_method_change_event_update(None, None, event)
+    with pytest.raises(ValueError, match="cannot be deleted"):
+        _block_method_change_event_delete(None, None, event)
