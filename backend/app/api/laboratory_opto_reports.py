@@ -932,6 +932,25 @@ def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
 
 
 async def _assert_report_not_restricted(db: AsyncSession, report_id: int) -> None:
+    report_content = await db.scalar(
+        select(LaboratoryOptocouplerReport.content).where(
+            LaboratoryOptocouplerReport.id == report_id
+        )
+    )
+    assessments = list((await db.scalars(
+        select(EquipmentCalibrationImpactAssessment)
+        .where(EquipmentCalibrationImpactAssessment.status.in_(["pending", "reviewed"]))
+        .order_by(EquipmentCalibrationImpactAssessment.id)
+    )).all())
+    observation_ids = {
+        item.get("record_id")
+        for item in (report_content or {}).get("observations", [])
+        if isinstance(item, dict) and isinstance(item.get("record_id"), int)
+    }
+    _validate_report_calibration_candidate_scope(
+        observation_record_ids=observation_ids,
+        assessments=assessments,
+    )
     now = datetime.now(timezone.utc)
     active = await db.scalar(select(EquipmentCalibrationReportRestriction.id).where(
         EquipmentCalibrationReportRestriction.report_id == report_id,
