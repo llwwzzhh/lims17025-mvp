@@ -53,6 +53,7 @@ from app.api.laboratory_reliability import (
     _apply_approved_reliability_corrections,
     _reliability_correction_approval_audit_details,
     _reliability_correction_review_audit_details,
+    _reliability_correction_impact_audit_details,
     ReliabilityObservationCorrectionCreate,
     ReliabilityReportDeliveryCreate,
     ReliabilityReportNoticeNotification,
@@ -2038,3 +2039,43 @@ def test_reliability_correction_review_audit_preserves_rejected_proposal_snapsho
     assert details["reviewed_at"] == reviewed_at.isoformat()
     assert details["review_notes"] == "证据不足，不接受本次更正"
 
+
+
+def test_reliability_correction_impact_audit_preserves_full_provenance_snapshot():
+    assessed_at = datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc)
+    correction = SimpleNamespace(
+        id=72, impact_assessment_status="follow_up_required",
+        field_name="result", original_value="pass", proposed_value="fail",
+        reason="原始数据复核发现判定录入偏差", evidence_reference="RAW-72",
+        requested_by=2, requested_at=assessed_at, reviewed_by=3,
+        reviewed_at=assessed_at, approved_by=4, approved_at=assessed_at,
+        nonconformity_id=91, impact_assessment_notes="需要后续跟进并验证纠正措施",
+        impact_assessment_evidence_reference="IMPACT-72",
+        impact_assessed_by=5, impact_assessed_at=assessed_at,
+    )
+    study = SimpleNamespace(id=11)
+    report = SimpleNamespace(
+        id=18, report_code="REL-018", version=3, snapshot_sha256="a" * 64,
+    )
+    observation = SimpleNamespace(
+        id=44, study_id=11, unit_identifier="U-044",
+        observation_time_hours=168, result="pass",
+    )
+    details = _reliability_correction_impact_audit_details(
+        correction, study=study, report=report, observation=observation,
+        previous_status="pending_assessment", decision="follow_up_required",
+    )
+    assert details["correction_id"] == 72
+    assert details["previous_impact_assessment_status"] == "pending_assessment"
+    assert details["impact_assessment_status"] == "follow_up_required"
+    assert details["report"] == {
+        "id": 18, "report_code": "REL-018", "version": 3, "snapshot_sha256": "a" * 64,
+    }
+    assert details["observation"]["id"] == 44
+    assert details["observation"]["unit_identifier"] == "U-044"
+    assert details["original_value"] == "pass"
+    assert details["proposed_value"] == "fail"
+    assert details["nonconformity_id"] == 91
+    assert details["impact_assessment_evidence_reference"] == "IMPACT-72"
+    assert details["impact_assessed_by"] == 5
+    assert details["source_observation_unchanged"] is True
