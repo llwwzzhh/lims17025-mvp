@@ -1557,6 +1557,26 @@ async def _ensure_nonconformity_calibration_impact_clear(db: AsyncSession, item:
     return task_id, study_id, evidence
 
 
+def _validate_capa_implementation_evidence_links(links: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Require uploaded, immutable implementation evidence before independent CAPA verification."""
+    implementation = [link for link in links if link.get("link_type") == "implementation"]
+    if not implementation:
+        raise HTTPException(
+            409,
+            "At least one immutable nonconformity evidence attachment must be linked as implementation evidence before CAPA verification",
+        )
+    invalid = [
+        link for link in implementation
+        if not link.get("evidence_id")
+        or not isinstance(link.get("sha256"), str)
+        or len(link["sha256"]) != 64
+        or any(character not in "0123456789abcdef" for character in link["sha256"].lower())
+    ]
+    if invalid:
+        raise HTTPException(409, "CAPA implementation evidence is missing a valid immutable evidence identifier or SHA-256 digest")
+    return implementation
+
+
 def _validate_capa_effectiveness_evidence_links(links: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Require a real, immutable NC evidence attachment linked for effectiveness."""
     effectiveness = [link for link in links if link.get("link_type") == "effectiveness"]
@@ -1682,6 +1702,7 @@ async def verify_capa_action(action_id: int, payload: CAPAActionVerification, ac
         }
         for link, evidence in evidence_rows
     ]
+    implementation_evidence = _validate_capa_implementation_evidence_links(linked_evidence)
     effectiveness_evidence = _validate_capa_effectiveness_evidence_links(linked_evidence)
     # A CAPA linked to a task/report affected by calibration cannot be verified
     # while the calibration-impact disposition remains pending or adverse.
@@ -1703,6 +1724,7 @@ async def verify_capa_action(action_id: int, payload: CAPAActionVerification, ac
             "calibration_task_id": calibration_task_id,
             "calibration_study_id": calibration_study_id,
             "calibration_impact_assessments": calibration_impact_evidence,
+            "implementation_evidence": implementation_evidence,
             "effectiveness_evidence": effectiveness_evidence,
         },
     )
@@ -1710,6 +1732,7 @@ async def verify_capa_action(action_id: int, payload: CAPAActionVerification, ac
     verification_audit["calibration_task_id"] = calibration_task_id
     verification_audit["calibration_study_id"] = calibration_study_id
     verification_audit["calibration_impact_assessments"] = calibration_impact_evidence
+    verification_audit["implementation_evidence"] = implementation_evidence
     verification_audit["effectiveness_evidence"] = effectiveness_evidence
     await write_audit(
         db, actor_user_id=actor.id, action="capa_action.verify",
