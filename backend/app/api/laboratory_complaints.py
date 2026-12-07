@@ -16,7 +16,7 @@ from app.models.core import Customer, Sample, TestTask
 from app.models.identity import User
 from app.models.quality import CAPAAction, Nonconformity, Report
 from app.models.laboratory_complaints import LaboratoryComplaint, LaboratoryComplaintEvent, LaboratoryComplaintNonconformity
-from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerReportNoticeFollowUpEvent, LaboratoryOptocouplerReportDisputeQualityLink
+from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportArtifact, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerReportNoticeFollowUpEvent, LaboratoryOptocouplerReportDisputeQualityLink
 
 router = APIRouter(prefix="/api/laboratory", tags=["independent laboratory complaints"])
 
@@ -497,6 +497,26 @@ def _check_superseded_report_closure(*, report_status: str, deliveries: list, no
             raise HTTPException(409, "Supersession notice must reference the exact replacement delivery for every original recipient")
 
 
+def _complaint_report_delivery_snapshot(
+    delivery: LaboratoryOptocouplerReportDelivery,
+    artifact: LaboratoryOptocouplerReportArtifact | None,
+) -> dict[str, Any]:
+    """Preserve the exact customer-delivery and issued-PDF provenance at complaint intake."""
+    return {
+        "delivery_id": delivery.id,
+        "report_id": delivery.report_id,
+        "channel": delivery.channel,
+        "recipient_name": delivery.recipient_name,
+        "recipient_email": delivery.recipient_email,
+        "delivered_at": delivery.delivered_at.isoformat() if delivery.delivered_at else None,
+        "evidence_reference": delivery.evidence_reference,
+        "delivered_by": delivery.delivered_by,
+        "artifact_id": artifact.id if artifact is not None else None,
+        "artifact_snapshot_sha256": artifact.snapshot_sha256 if artifact is not None else None,
+        "artifact_pdf_sha256": artifact.pdf_sha256 if artifact is not None else None,
+    }
+
+
 def _complaint_event_audit_details(
     item: LaboratoryComplaint, from_status: str, notes: str,
     extra: dict[str, Any] | None = None,
@@ -580,11 +600,17 @@ async def create_complaint(
         _check_optocoupler_report_customer(content=report.content, customer_id=payload.customer_id)
         if report.status != "approved":
             raise HTTPException(409, "Only approved optocoupler laboratory reports can be disputed")
-        delivered = await db.scalar(select(LaboratoryOptocouplerReportDelivery.id).where(
+        delivery = await db.scalar(select(LaboratoryOptocouplerReportDelivery).where(
             LaboratoryOptocouplerReportDelivery.report_id == report.id
-        ).limit(1))
-        if delivered is None:
+        ).order_by(LaboratoryOptocouplerReportDelivery.delivered_at, LaboratoryOptocouplerReportDelivery.id)
+        .limit(1).with_for_update())
+        if delivery is None:
             raise HTTPException(409, "The optocoupler report must have a recorded customer delivery before a dispute can be registered")
+        delivery_artifact = await db.scalar(select(LaboratoryOptocouplerReportArtifact).where(
+            LaboratoryOptocouplerReportArtifact.delivery_id == delivery.id,
+            LaboratoryOptocouplerReportArtifact.report_id == report.id,
+        ).with_for_update())
+        delivery_snapshot = _complaint_report_delivery_snapshot(delivery, delivery_artifact)
         if related_sample_id is not None and related_sample_id != report.sample_id:
             raise HTTPException(422, "Selected sample does not match the optocoupler report")
         related_sample_id = report.sample_id
@@ -593,7 +619,16 @@ async def create_complaint(
     item = LaboratoryComplaint(**item_data, created_by=actor.id, status="received")
     db.add(item)
     await db.flush()
-    await _event(db, item, actor.id, "received", "", "Complaint registered")
+    await _event(
+        db, item, actor.id, "received", "", "Complaint registered",
+        audit_details={
+            "customer_id": payload.customer_id,
+            "sample_id": related_sample_id,
+            "general_report_id": payload.report_id,
+            "laboratory_report_id": payload.laboratory_report_id,
+            "report_delivery_snapshot": delivery_snapshot if payload.laboratory_report_id is not None else None,
+        },
+    )
     try:
         await db.commit()
     except IntegrityError as exc:
