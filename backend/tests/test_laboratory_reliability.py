@@ -46,6 +46,7 @@ from app.api.laboratory_reliability import (
     _validate_reliability_notice_linkage,
     _build_reliability_revision_content,
     _apply_approved_reliability_corrections,
+    _reliability_correction_approval_audit_details,
     ReliabilityObservationCorrectionCreate,
     ReliabilityReportDeliveryCreate,
     ReliabilityReportNoticeNotification,
@@ -834,6 +835,34 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
             _validate_optocoupler_nc_transition(**{**common, "actor_id": 1}, effectiveness_verified_by=2)
         self.assertEqual(context.exception.status_code, 403)
         _validate_optocoupler_nc_transition(**common, effectiveness_verified_by=2)
+
+    def test_approved_correction_audit_preserves_full_before_after_and_review_chain(self):
+        correction = SimpleNamespace(
+            report_id=10, observation_id=20, field_name="measurements.CTR",
+            original_value=82.5, proposed_value=79.1,
+            reason="复核原始仪器导出数据后更正录入值",
+            evidence_reference="ATE-RAW-2026-009",
+            requested_by=1, reviewed_by=2,
+            reviewed_at=datetime(2026, 12, 6, 8, tzinfo=timezone.utc),
+            review_notes="已核对原始导出文件及样品编号",
+            approved_by=3,
+            approved_at=datetime(2026, 12, 6, 9, tzinfo=timezone.utc),
+            approval_notes="证据充分，批准更正",
+            nonconformity_id=44,
+            impact_assessment_status="pending_assessment",
+        )
+        details = _reliability_correction_approval_audit_details(correction)
+        self.assertEqual(details["original_value"], 82.5)
+        self.assertEqual(details["proposed_value"], 79.1)
+        self.assertEqual(details["reason"], correction.reason)
+        self.assertEqual(details["evidence_reference"], correction.evidence_reference)
+        self.assertEqual(details["requested_by"], 1)
+        self.assertEqual(details["reviewed_by"], 2)
+        self.assertEqual(details["review_notes"], correction.review_notes)
+        self.assertEqual(details["approved_by"], 3)
+        self.assertEqual(details["approval_notes"], correction.approval_notes)
+        self.assertEqual(details["nonconformity_id"], 44)
+        self.assertEqual(details["impact_assessment_status"], "pending_assessment")
 
     def test_correction_rejects_snapshot_original_value_mismatch(self):
         original = SimpleNamespace(id=20, report_code="REL-020-RPT", version=1)
