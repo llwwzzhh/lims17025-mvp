@@ -1103,14 +1103,36 @@ async def verify_nonconformity_effectiveness(nc_id: int, payload: NonconformityE
         raise HTTPException(409, "Corrective action must be pending effectiveness verification")
     if actor.id in {item.created_by, item.owner_id}:
         raise HTTPException(403, "The NC creator and corrective-action owner cannot verify effectiveness")
+    evidence_rows = list((await db.scalars(
+        select(NonconformityEvidence).where(
+            NonconformityEvidence.nonconformity_id == item.id,
+            NonconformityEvidence.evidence_type == "effectiveness",
+        ).order_by(NonconformityEvidence.id)
+    )).all())
+    effectiveness_evidence = _validate_nonconformity_effectiveness_evidence(evidence_rows)
+    calibration_task_id, calibration_impact_evidence = await _ensure_nonconformity_calibration_impact_clear(db, item)
     item.effectiveness_check = payload.notes
     item.effectiveness_verified_by = actor.id
     item.effectiveness_verified_at = datetime.now(timezone.utc)
     item.effectiveness_outcome = payload.outcome
     item.effectiveness_evidence_reference = payload.evidence_reference
     item.status = "effectiveness_check" if payload.outcome == "passed" else "action_pending"
-    _append_nonconformity_event(db, nonconformity_id=item.id, event_type="effectiveness_verified", actor_id=actor.id, details={"outcome": payload.outcome, "evidence_reference": payload.evidence_reference, "notes": payload.notes})
-    await write_audit(db, actor_user_id=actor.id, action="nonconformity.effectiveness_verify", entity_type="nonconformity", entity_id=str(item.id), details={"outcome": payload.outcome, "evidence_reference": payload.evidence_reference, "notes": payload.notes})
+    verification_details = {
+        "outcome": payload.outcome,
+        "evidence_reference": payload.evidence_reference,
+        "notes": payload.notes,
+        "effectiveness_evidence": effectiveness_evidence,
+        "calibration_task_id": calibration_task_id,
+        "calibration_impact_assessments": calibration_impact_evidence,
+    }
+    _append_nonconformity_event(
+        db, nonconformity_id=item.id, event_type="effectiveness_verified",
+        actor_id=actor.id, details=verification_details,
+    )
+    await write_audit(
+        db, actor_user_id=actor.id, action="nonconformity.effectiveness_verify",
+        entity_type="nonconformity", entity_id=str(item.id), details=verification_details,
+    )
     await db.commit()
     await db.refresh(item)
     return item
@@ -1291,7 +1313,18 @@ async def update_nonconformity(nc_id: int, payload: NonconformityUpdate, actor: 
         )
     for key, value in changes.items():
         setattr(item, key, value)
+    closure_effectiveness_evidence = []
+    closure_calibration_task_id = None
+    closure_calibration_impact_evidence = []
     if item.status == "closed":
+        evidence_rows = list((await db.scalars(
+            select(NonconformityEvidence).where(
+                NonconformityEvidence.nonconformity_id == item.id,
+                NonconformityEvidence.evidence_type == "effectiveness",
+            ).order_by(NonconformityEvidence.id)
+        )).all())
+        closure_effectiveness_evidence = _validate_nonconformity_effectiveness_evidence(evidence_rows)
+        closure_calibration_task_id, closure_calibration_impact_evidence = await _ensure_nonconformity_calibration_impact_clear(db, item)
         if item.laboratory_reliability_observation_id is not None:
             correction_impact_statuses = list((await db.scalars(
                 select(LaboratoryReliabilityObservationCorrection.impact_assessment_status).where(
@@ -1312,7 +1345,16 @@ async def update_nonconformity(nc_id: int, payload: NonconformityUpdate, actor: 
         item.closed_by = actor.id
         item.closed_at = datetime.now(timezone.utc)
     _append_nonconformity_event(db, nonconformity_id=item.id, event_type="updated", actor_id=actor.id, details={"changes": {key: value.isoformat() if isinstance(value, datetime) else value for key, value in changes.items()}})
-    await write_audit(db, actor_user_id=actor.id, action="nonconformity.update", entity_type="nonconformity", entity_id=str(item.id), details=payload.model_dump(exclude_unset=True))
+    update_audit_details = payload.model_dump(exclude_unset=True)
+    if item.status == "closed":
+        update_audit_details["effectiveness_evidence"] = closure_effectiveness_evidence
+        update_audit_details["calibration_task_id"] = closure_calibration_task_id
+        update_audit_details["calibration_impact_assessments"] = closure_calibration_impact_evidence
+    await write_audit(
+        db, actor_user_id=actor.id, action="nonconformity.update",
+        entity_type="nonconformity", entity_id=str(item.id),
+        details=update_audit_details,
+    )
     await db.commit()
     await db.refresh(item)
     return item
@@ -1390,6 +1432,45 @@ def _check_capa_verification(*, status_value: str, proposed_by: int, owner_id: i
         raise HTTPException(409, "CAPA action must be implemented before verification")
     if actor_id in {proposed_by, owner_id, implemented_by}:
         raise HTTPException(403, "CAPA verification must be independent of proposal, ownership, and implementation")
+
+
+def _validate_nonconformity_effectiveness_evidence(rows: list[NonconformityEvidence]) -> list[dict[str, Any]]:
+    """Require immutable, hash-identified effectiveness attachments for NC progression."""
+    evidence = [
+        row for row in rows
+        if row.evidence_type == "effectiveness"
+        and row.sha256
+        and len(row.sha256) == 64
+        and all(character in "0123456789abcdef" for character in row.sha256.lower())
+    ]
+    if not evidence:
+        raise HTTPException(
+            409,
+            "At least one uploaded immutable effectiveness evidence attachment with a valid SHA-256 digest is required",
+        )
+    return [
+        {
+            "evidence_id": row.id,
+            "filename": row.original_filename,
+            "sha256": row.sha256.lower(),
+            "size_bytes": row.size_bytes,
+            "uploaded_by": row.uploaded_by,
+            "uploaded_at": row.uploaded_at.isoformat() if row.uploaded_at else None,
+        }
+        for row in sorted(evidence, key=lambda value: value.id)
+    ]
+
+
+async def _ensure_nonconformity_calibration_impact_clear(db: AsyncSession, item: Nonconformity) -> tuple[int | None, list[dict[str, Any]]]:
+    task_id = item.task_id
+    if task_id is None and item.report_id is not None:
+        report = await db.get(Report, item.report_id)
+        if report is not None:
+            task_id = report.task_id
+    evidence = []
+    if task_id is not None:
+        evidence = await _ensure_external_task_calibration_impact_clear(db, task_id)
+    return task_id, evidence
 
 
 def _validate_capa_effectiveness_evidence_links(links: list[dict[str, Any]]) -> list[dict[str, Any]]:
