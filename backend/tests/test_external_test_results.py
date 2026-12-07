@@ -7,7 +7,52 @@ from sqlalchemy.dialects import postgresql
 
 from app.api.external_test_results import is_external_report_number_conflict, validate_current_provider_evaluation, validate_external_result_file_for_review, validate_external_result_hash, validate_external_result_review, classify_external_task_deadline, validate_external_result_nonconformity_task, validate_external_report_upload, validate_external_result_nc_creation, verify_external_report_file_integrity, normalize_external_report_filename
 from app.api.quality import _validate_external_report_ready, _validate_external_submission_task_provider, _build_external_provider_evaluation_snapshot
-from app.api.external_test_results import _locked_external_result_task_query, _locked_external_result_submission_query, is_nonconformity_code_conflict, verify_external_result_submission_file
+from app.api.external_test_results import _locked_external_result_task_query, _locked_external_result_submission_query, is_nonconformity_code_conflict, verify_external_result_submission_file, _validate_external_result_calibration_impact_scope
+
+
+def test_external_result_task_is_blocked_by_pending_calibration_impact():
+    assessment = type("Assessment", (), {
+        "id": 51, "calibration_id": 14, "candidate_task_ids": [22],
+        "status": "pending", "disposition": None, "reviewed_by": None,
+        "reviewed_at": None, "evidence_reference": "calibration issue review",
+    })()
+    with pytest.raises(HTTPException) as exc:
+        _validate_external_result_calibration_impact_scope(task_id=22, assessments=[assessment])
+    assert exc.value.status_code == 409
+    assert "51" in exc.value.detail
+
+
+def test_external_result_task_requires_no_impact_disposition_to_proceed():
+    assessment = type("Assessment", (), {
+        "id": 52, "calibration_id": 15, "candidate_task_ids": [23],
+        "status": "reviewed", "disposition": "retest_required", "reviewed_by": 8,
+        "reviewed_at": datetime.now(timezone.utc), "evidence_reference": "retest required",
+    })()
+    with pytest.raises(HTTPException) as exc:
+        _validate_external_result_calibration_impact_scope(task_id=23, assessments=[assessment])
+    assert exc.value.status_code == 409
+
+
+def test_external_result_task_accepts_reviewed_no_impact_and_returns_audit_evidence():
+    assessment = type("Assessment", (), {
+        "id": 53, "calibration_id": 16, "candidate_task_ids": [24],
+        "status": "reviewed", "disposition": "no_impact", "reviewed_by": 9,
+        "reviewed_at": datetime(2026, 12, 7, tzinfo=timezone.utc),
+        "evidence_reference": "independent review evidence",
+    })()
+    evidence = _validate_external_result_calibration_impact_scope(task_id=24, assessments=[assessment])
+    assert evidence[0]["assessment_id"] == 53
+    assert evidence[0]["disposition"] == "no_impact"
+    assert evidence[0]["reviewed_by"] == 9
+
+
+def test_unrelated_external_task_is_not_blocked_by_other_equipment_assessment():
+    assessment = type("Assessment", (), {
+        "id": 54, "calibration_id": 17, "candidate_task_ids": [25],
+        "status": "pending", "disposition": None, "reviewed_by": None,
+        "reviewed_at": None, "evidence_reference": "pending",
+    })()
+    assert _validate_external_result_calibration_impact_scope(task_id=26, assessments=[assessment]) == []
 
 
 def test_external_result_hash_requires_sha256_hex():
