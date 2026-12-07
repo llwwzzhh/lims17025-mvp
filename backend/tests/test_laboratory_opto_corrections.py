@@ -12,7 +12,7 @@ class OptocouplerDataCorrectionTests(unittest.TestCase):
 
         statement = _locked_report_delivery_query(42)
         sql = str(statement.compile(
-            dialect=__import__("sqlalchemy").dialects.postgresql.dialect(),
+            dialect=__import__("sqlalchemy.dialects.postgresql", fromlist=["dialect"]).dialect(),
             compile_kwargs={"literal_binds": True},
         ))
         self.assertIn("WHERE laboratory_optocoupler_report_deliveries.report_id = 42", sql)
