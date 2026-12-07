@@ -198,3 +198,27 @@ def test_method_change_application_event_is_append_only():
         _block_method_change_event_update(None, None, event)
     with pytest.raises(ValueError, match="cannot be deleted"):
         _block_method_change_event_delete(None, None, event)
+
+
+def test_new_template_must_pin_approved_current_controlled_method_revision():
+    from fastapi import HTTPException
+    from app.api.core import _validate_template_method_revision_for_creation
+
+    _validate_template_method_revision_for_creation(
+        document_status="active", current_version="2.0",
+        requested_version="2.0", document_version_status="approved",
+    )
+    cases = [
+        {"document_status": "draft", "current_version": "2.0",
+         "requested_version": "2.0", "document_version_status": "approved"},
+        {"document_status": "active", "current_version": "2.0",
+         "requested_version": "1.0", "document_version_status": "approved"},
+        {"document_status": "active", "current_version": "2.0",
+         "requested_version": None, "document_version_status": "approved"},
+        {"document_status": "active", "current_version": "2.0",
+         "requested_version": "2.0", "document_version_status": "pending"},
+    ]
+    for case in cases:
+        with pytest.raises(HTTPException) as exc:
+            _validate_template_method_revision_for_creation(**case)
+        assert exc.value.status_code == 409
