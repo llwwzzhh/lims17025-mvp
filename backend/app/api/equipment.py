@@ -1,8 +1,12 @@
 """Equipment calibration, intermediate verification and maintenance endpoints."""
 from datetime import datetime, timedelta, timezone
+import hashlib
+import uuid
+from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, File, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, ValidationInfo, field_validator
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -10,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
-from app.models.core import Equipment, EquipmentUsageRecord, EquipmentCalibration, EquipmentCalibrationImpactAssessment, EquipmentCalibrationImpactNonconformity, EquipmentCalibrationImpactReportAction, EquipmentCalibrationReportRestriction, EquipmentCalibrationReportRestrictionNotice, EquipmentCheck, EquipmentMaintenance, Sample
+from app.models.core import Equipment, EquipmentUsageRecord, EquipmentCalibration, EquipmentCalibrationCertificateFile, EquipmentCalibrationImpactAssessment, EquipmentCalibrationImpactNonconformity, EquipmentCalibrationImpactReportAction, EquipmentCalibrationReportRestriction, EquipmentCalibrationReportRestrictionNotice, EquipmentCheck, EquipmentMaintenance, Sample
 from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerRetest, LaboratoryOptocouplerImportBatch, EquipmentCalibrationRetestWorkItem
 from app.models.identity import User
 from app.models.quality import Nonconformity
@@ -835,6 +839,147 @@ async def add_calibration(
     await db.refresh(item)
     return item
 
+
+
+def _verify_calibration_certificate_file(*, item, storage_root: Path) -> bool:
+    """Verify path containment, archived size and SHA-256 before serving a certificate."""
+    try:
+        root = storage_root.expanduser().resolve()
+        archived = (root / item.storage_key).resolve()
+        if archived.parent != root or not archived.is_file() or item.size_bytes <= 0:
+            return False
+        if archived.stat().st_size != item.size_bytes:
+            return False
+        digest = hashlib.sha256()
+        with archived.open("rb") as source:
+            for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest() == item.sha256
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+class CalibrationCertificateFileView(BaseModel):
+    id: int
+    calibration_id: int
+    file_name: str
+    content_type: str
+    size_bytes: int
+    sha256: str
+    uploaded_by: int
+    uploaded_at: datetime
+
+
+@router.post("/{equipment_id}/calibrations/{calibration_id}/certificate", response_model=CalibrationCertificateFileView, status_code=201)
+async def upload_calibration_certificate(
+    equipment_id: int,
+    calibration_id: int,
+    file: Annotated[UploadFile, File(...)],
+    actor: Annotated[User, Depends(require_permission("equipment.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    calibration = await db.scalar(select(EquipmentCalibration).where(
+        EquipmentCalibration.id == calibration_id,
+        EquipmentCalibration.equipment_id == equipment_id,
+    ).with_for_update())
+    if calibration is None:
+        raise HTTPException(404, "Calibration record not found for this equipment")
+    existing = await db.scalar(select(EquipmentCalibrationCertificateFile.id).where(
+        EquipmentCalibrationCertificateFile.calibration_id == calibration.id
+    ).limit(1))
+    if existing is not None:
+        raise HTTPException(409, "A certificate file is already archived; create a new calibration record for a corrected certificate")
+
+    file_name = file.filename or ""
+    if (
+        not file_name or len(file_name) > 255
+        or Path(file_name).name != file_name
+        or "/" in file_name or "\\\\" in file_name
+        or not file_name.lower().endswith(".pdf")
+    ):
+        raise HTTPException(422, "Calibration certificate must be uploaded as a PDF with a plain filename")
+
+    root = Path(settings.attachment_storage_root).expanduser().resolve() / "equipment-calibration"
+    root.mkdir(parents=True, exist_ok=True)
+    storage_key = uuid.uuid4().hex
+    destination = root / storage_key
+    digest = hashlib.sha256()
+    size_bytes = 0
+    committed = False
+    try:
+        with destination.open("xb") as output:
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                size_bytes += len(chunk)
+                if size_bytes > settings.attachment_max_bytes:
+                    raise HTTPException(413, "Calibration certificate exceeds the configured attachment size limit")
+                digest.update(chunk)
+                output.write(chunk)
+        with destination.open("rb") as archived:
+            if archived.read(5) != b"%PDF-":
+                raise HTTPException(422, "Uploaded calibration certificate is not a valid PDF file")
+        if size_bytes <= 0:
+            raise HTTPException(422, "Calibration certificate file is empty")
+        item = EquipmentCalibrationCertificateFile(
+            calibration_id=calibration.id, storage_key=storage_key,
+            file_name=file_name, content_type="application/pdf",
+            size_bytes=size_bytes, sha256=digest.hexdigest(), uploaded_by=actor.id,
+        )
+        db.add(item)
+        await db.flush()
+        await write_audit(
+            db, actor_user_id=actor.id, action="equipment.calibration.certificate_upload",
+            entity_type="equipment_calibration_certificate_file", entity_id=str(item.id),
+            details={
+                "equipment_id": equipment_id, "calibration_id": calibration.id,
+                "certificate_number": calibration.certificate_number,
+                "file_name": file_name, "size_bytes": size_bytes, "sha256": item.sha256,
+            },
+        )
+        await db.commit()
+        committed = True
+        await db.refresh(item)
+        return item
+    except Exception:
+        if not committed:
+            await db.rollback()
+            destination.unlink(missing_ok=True)
+        raise
+    finally:
+        await file.close()
+
+
+@router.get("/{equipment_id}/calibrations/{calibration_id}/certificate", response_model=None)
+async def download_calibration_certificate(
+    equipment_id: int,
+    calibration_id: int,
+    actor: Annotated[User, Depends(require_permission("equipment.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    calibration = await db.scalar(select(EquipmentCalibration).where(
+        EquipmentCalibration.id == calibration_id,
+        EquipmentCalibration.equipment_id == equipment_id,
+    ))
+    if calibration is None:
+        raise HTTPException(404, "Calibration record not found for this equipment")
+    item = await db.scalar(select(EquipmentCalibrationCertificateFile).where(
+        EquipmentCalibrationCertificateFile.calibration_id == calibration.id
+    ))
+    if item is None:
+        raise HTTPException(404, "No certificate file is archived for this calibration record")
+    root = Path(settings.attachment_storage_root).expanduser().resolve() / "equipment-calibration"
+    archived = (root / item.storage_key).resolve()
+    if archived.parent != root.resolve() or not _verify_calibration_certificate_file(item=item, storage_root=root):
+        raise HTTPException(410, "The archived calibration certificate is unavailable or failed its integrity check")
+    await write_audit(
+        db, actor_user_id=actor.id, action="equipment.calibration.certificate_download",
+        entity_type="equipment_calibration_certificate_file", entity_id=str(item.id),
+        details={"equipment_id": equipment_id, "calibration_id": calibration.id, "sha256": item.sha256},
+    )
+    await db.commit()
+    return FileResponse(archived, media_type="application/pdf", filename=item.file_name)
 
 
 @router.post("/{equipment_id}/return-to-service")
