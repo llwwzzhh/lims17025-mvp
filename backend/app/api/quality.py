@@ -1392,6 +1392,24 @@ def _check_capa_verification(*, status_value: str, proposed_by: int, owner_id: i
         raise HTTPException(403, "CAPA verification must be independent of proposal, ownership, and implementation")
 
 
+def _validate_capa_effectiveness_evidence_links(links: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Require a real, immutable NC evidence attachment linked for effectiveness."""
+    effectiveness = [link for link in links if link.get("link_type") == "effectiveness"]
+    if not effectiveness:
+        raise HTTPException(
+            409,
+            "At least one immutable nonconformity evidence attachment must be linked as effectiveness evidence before CAPA verification",
+        )
+    invalid = [
+        link for link in effectiveness
+        if not link.get("evidence_id") or not link.get("sha256")
+        or len(str(link.get("sha256"))) != 64
+    ]
+    if invalid:
+        raise HTTPException(409, "CAPA effectiveness evidence is missing its immutable evidence identifier or SHA-256 digest")
+    return effectiveness
+
+
 @router.post("/nonconformities/{nc_id}/capa-actions", response_model=CAPAActionView, status_code=201)
 async def create_capa_action(nc_id: int, payload: CAPAActionCreate, actor: Annotated[User, Depends(require_permission("nonconformities.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
     nc = await db.scalar(_locked_nonconformity_query(nc_id))
@@ -1484,6 +1502,22 @@ async def verify_capa_action(action_id: int, payload: CAPAActionVerification, ac
     if item is None or item.nonconformity_id != nc.id:
         raise HTTPException(409, "CAPA action relationship changed during verification")
     _check_capa_verification(status_value=item.status, proposed_by=item.proposed_by, owner_id=item.owner_id, implemented_by=item.implemented_by or -1, actor_id=actor.id)
+    evidence_rows = (await db.execute(
+        select(CAPAEvidenceLink, NonconformityEvidence)
+        .join(NonconformityEvidence, NonconformityEvidence.id == CAPAEvidenceLink.evidence_id)
+        .where(CAPAEvidenceLink.action_id == item.id)
+        .order_by(CAPAEvidenceLink.linked_at, CAPAEvidenceLink.id)
+    )).all()
+    linked_evidence = [
+        {
+            "link_id": link.id, "evidence_id": evidence.id,
+            "link_type": link.link_type, "sha256": evidence.sha256,
+            "filename": evidence.original_filename,
+            "evidence_type": evidence.evidence_type,
+        }
+        for link, evidence in evidence_rows
+    ]
+    effectiveness_evidence = _validate_capa_effectiveness_evidence_links(linked_evidence)
     # A CAPA linked to a task/report affected by calibration cannot be verified
     # while the calibration-impact disposition remains pending or adverse.
     calibration_task_id = nc.task_id
@@ -1510,11 +1544,13 @@ async def verify_capa_action(action_id: int, payload: CAPAActionVerification, ac
             "evidence_reference": payload.evidence_reference, "notes": payload.notes,
             "calibration_task_id": calibration_task_id,
             "calibration_impact_assessments": calibration_impact_evidence,
+            "effectiveness_evidence": effectiveness_evidence,
         },
     )
     verification_audit = _capa_verification_audit_details(item, nc.id)
     verification_audit["calibration_task_id"] = calibration_task_id
     verification_audit["calibration_impact_assessments"] = calibration_impact_evidence
+    verification_audit["effectiveness_evidence"] = effectiveness_evidence
     await write_audit(
         db, actor_user_id=actor.id, action="capa_action.verify",
         entity_type="capa_action", entity_id=str(item.id),
