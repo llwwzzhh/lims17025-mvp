@@ -331,11 +331,6 @@ class ReliabilityObservationImmutabilityTests(unittest.TestCase):
             _block_reliability_observation_delete(None, None, observation)
 
     def test_observation_immutability_hooks_are_registered(self):
-        self.assertIn(
-            _block_reliability_observation_mutation,
-            event.listen.__self__ if hasattr(event.listen, "__self__") else
-            [listener for listener in []],
-        ) if False else None
         self.assertTrue(event.contains(
             LaboratoryReliabilityObservation, "before_update",
             _block_reliability_observation_mutation,
