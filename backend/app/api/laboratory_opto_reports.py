@@ -33,7 +33,7 @@ from app.models.identity import AuditLog, User
 from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportArtifact, LaboratoryOptocouplerLegacyDeliveryArtifact, LaboratoryOptocouplerLegacySnapshotVerification, LaboratoryOptocouplerDataCorrection, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerReportNoticeFollowUpEvent, LaboratoryOptocouplerReportDisputeQualityLink, LaboratoryOptocouplerImportBatch, LaboratoryOptocouplerRetest
 from app.models.laboratory_complaints import LaboratoryComplaint, LaboratoryComplaintEvent, LaboratoryComplaintNonconformity
 from app.models.quality import CAPAAction, Nonconformity
-from app.models.method_change_impact import MethodChangeImpactAssessment
+from app.models.method_change_impact import MethodChangeImpactAssessment, MethodChangeImpactEvent
 from app.models.method_validation import MethodValidation
 from app.models.semiconductor import ICProduct
 from app.models.laboratory_scope import LaboratoryTechnicalScope
@@ -999,7 +999,8 @@ def _validate_report_method_change(*, record_method_version: str, current_method
                                    assessment_created_by: int | None = None,
                                    assessment_reviewed_by: int | None = None,
                                    assessment_reviewed_at: datetime | None = None,
-                                   assessment_review_conclusion: str | None = None) -> None:
+                                   assessment_review_conclusion: str | None = None,
+                                   assessment_application_recorded: bool = False) -> None:
     """A report may rely on an older method revision only after a complete independent no-impact review."""
     if record_method_version == current_method_version:
         return
@@ -1016,6 +1017,11 @@ def _validate_report_method_change(*, record_method_version: str, current_method
         raise HTTPException(
             409,
             "The method no-impact assessment is missing independent reviewer, review time, or review conclusion evidence",
+        )
+    if not assessment_application_recorded:
+        raise HTTPException(
+            409,
+            "The approved method no-impact assessment has not been formally applied; report approval and delivery remain blocked",
         )
 
 async def _validate_report_current_method_impacts(db: AsyncSession, content: dict[str, Any]) -> None:
@@ -1076,6 +1082,33 @@ async def _validate_report_current_method_impacts(db: AsyncSession, content: dic
             (item.method_document_id, item.from_version): item for item in assessments
         }
 
+    applied_events_by_assessment = {}
+    assessment_ids = sorted({item.id for item in assessments})
+    if assessment_ids:
+        applied_events = list((await db.scalars(
+            select(MethodChangeImpactEvent)
+            .where(
+                MethodChangeImpactEvent.assessment_id.in_(assessment_ids),
+                MethodChangeImpactEvent.event_type == "impact_assessment_applied",
+            )
+            .order_by(MethodChangeImpactEvent.assessment_id, MethodChangeImpactEvent.id)
+        )).all())
+        for event in applied_events:
+            details = event.details if isinstance(event.details, dict) else {}
+            assessment = next((item for item in assessments if item.id == event.assessment_id), None)
+            if assessment is None:
+                continue
+            if (
+                details.get("method_document_id") == assessment.method_document_id
+                and details.get("from_version") == assessment.from_version
+                and details.get("to_version") == assessment.to_version
+                and details.get("disposition") == assessment.proposed_disposition
+                and details.get("applied_by") == event.actor_id
+                and isinstance(details.get("applied_at"), str)
+                and details.get("applied_at").strip()
+            ):
+                applied_events_by_assessment[event.assessment_id] = event
+
     for document_id, record_version in sorted(method_versions):
         method = methods_by_id[document_id]
         change_assessment = assessments_by_pair.get((document_id, record_version))
@@ -1088,6 +1121,10 @@ async def _validate_report_current_method_impacts(db: AsyncSession, content: dic
             assessment_reviewed_by=change_assessment.reviewed_by if change_assessment is not None else None,
             assessment_reviewed_at=change_assessment.reviewed_at if change_assessment is not None else None,
             assessment_review_conclusion=change_assessment.review_conclusion if change_assessment is not None else None,
+            assessment_application_recorded=(
+                change_assessment is not None
+                and change_assessment.id in applied_events_by_assessment
+            ),
         )
 
 
