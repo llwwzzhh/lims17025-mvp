@@ -66,6 +66,7 @@ from app.api.laboratory_reliability import (
     _ensure_no_open_sample_disposition,
     _match_planned_reliability_timepoint,
     _validate_reliability_import_preview_integrity,
+    _reliability_import_commit_audit_details,
     _normalize_and_validate_reliability_import_rows,
     _validate_reliability_failure_nc_coverage,
     _validate_reliability_nonconformity_sample_link,
@@ -1048,6 +1049,43 @@ class OrdinaryTaskReliabilityGateTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as context:
             _validate_no_open_ordinary_test_tasks(-1)
         self.assertEqual(context.exception.status_code, 409)
+
+
+class ReliabilityImportCommitAuditTests(unittest.TestCase):
+    def test_commit_audit_captures_exact_observation_and_source_provenance(self):
+        from datetime import datetime, timezone
+        from types import SimpleNamespace
+
+        committed_at = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
+        batch = SimpleNamespace(
+            original_filename="ATE_export.csv", file_format="csv", file_size=4096,
+            sha256="a" * 64, row_count=2, valid_count=2, invalid_count=0,
+        )
+        study = SimpleNamespace(id=17, study_number="REL-2026-001")
+        observations = [
+            SimpleNamespace(
+                id=101, source_file_row=2, unit_identifier="U001", result="pass",
+                measurement_time_basis="source_export",
+            ),
+            SimpleNamespace(
+                id=102, source_file_row=3, unit_identifier="U002", result="fail",
+                measurement_time_basis="import_time_fallback",
+            ),
+        ]
+
+        details = _reliability_import_commit_audit_details(
+            batch, study, observations, actor_id=9, committed_at=committed_at,
+        )
+
+        self.assertEqual(details["observation_ids"], [101, 102])
+        self.assertEqual(details["source_file_rows"], [2, 3])
+        self.assertEqual(details["failed_observation_ids"], [102])
+        self.assertEqual(details["unit_count"], 2)
+        self.assertEqual(details["source_export_timestamp_count"], 1)
+        self.assertEqual(details["import_time_fallback_count"], 1)
+        self.assertEqual(details["sha256"], "a" * 64)
+        self.assertEqual(details["committed_by"], 9)
+        self.assertEqual(details["committed_at"], committed_at.isoformat())
 
 
 class ReliabilityImportPreviewIntegrityTests(unittest.TestCase):
