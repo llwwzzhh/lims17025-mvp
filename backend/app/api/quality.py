@@ -580,6 +580,7 @@ async def record_raw_data(payload: RawDataCreate, actor: Annotated[User, Depends
         raise HTTPException(403, "Only the assigned technician may record raw data for this task")
     if task.status not in {"in_progress", "completed"}:
         raise HTTPException(409, "Raw data can only be recorded for an active or completed task")
+    await _ensure_external_task_calibration_impact_clear(db, task.id)
     template = await db.scalar(select(TestTemplate).where(TestTemplate.id == task.template_id).with_for_update())
     if template is None or not template.is_active or template.method_document_id is None:
         raise HTTPException(409, "An active test template linked to a controlled method is required")
