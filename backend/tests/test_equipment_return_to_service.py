@@ -11,13 +11,24 @@ from app.api.equipment import (
     CalibrationCreate,
     CheckCreate,
     MaintenanceCreate,
-    _validate_equipment_return_to_service, _maintenance_audit_details,
+    _validate_equipment_return_to_service, _validate_no_pending_calibration_impact_assessments, _maintenance_audit_details,
     _should_apply_calibration_to_equipment_state,
     _should_apply_maintenance_to_equipment_state,
     _latest_equipment_calibration_query,
     _latest_equipment_check_query,
     _latest_equipment_maintenance_query,
 )
+
+
+class PendingCalibrationImpactReleaseTests(unittest.TestCase):
+    def test_return_to_service_is_blocked_until_all_impact_assessments_are_reviewed(self):
+        with self.assertRaises(HTTPException) as raised:
+            _validate_no_pending_calibration_impact_assessments(assessment_ids=[12, 7, 12])
+        self.assertEqual(raised.exception.status_code, 409)
+        self.assertIn("7, 12", raised.exception.detail)
+
+    def test_return_to_service_is_allowed_when_no_pending_assessments_remain(self):
+        _validate_no_pending_calibration_impact_assessments(assessment_ids=[])
 
 
 class EquipmentCalibrationTaskSnapshotTests(unittest.TestCase):
