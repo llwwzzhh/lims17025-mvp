@@ -1979,3 +1979,37 @@ class ReliabilityNoticeAuditSnapshotTests(unittest.TestCase):
         )
         self.assertIsNone(details["replacement_delivery"])
         self.assertIsNone(details["acknowledgement_reference"])
+
+
+def test_reliability_completion_rejects_existing_nc_for_another_customer_sample():
+    from types import SimpleNamespace
+    from app.api.laboratory_reliability import _validate_reliability_nonconformity_for_observation
+
+    nc = SimpleNamespace(sample_id=902, laboratory_reliability_observation_id=41)
+    study = SimpleNamespace(sample_id=901)
+    observation = SimpleNamespace(id=41)
+    with pytest.raises(HTTPException) as exc:
+        _validate_reliability_nonconformity_for_observation(nc, study, observation)
+    assert exc.value.status_code == 409
+
+
+def test_reliability_completion_rejects_nc_linked_to_a_different_observation():
+    from types import SimpleNamespace
+    from app.api.laboratory_reliability import _validate_reliability_nonconformity_for_observation
+
+    nc = SimpleNamespace(sample_id=901, laboratory_reliability_observation_id=42)
+    study = SimpleNamespace(sample_id=901)
+    observation = SimpleNamespace(id=41)
+    with pytest.raises(HTTPException) as exc:
+        _validate_reliability_nonconformity_for_observation(nc, study, observation)
+    assert exc.value.status_code == 409
+
+
+def test_reliability_completion_accepts_nc_linked_to_same_sample_and_observation():
+    from types import SimpleNamespace
+    from app.api.laboratory_reliability import _validate_reliability_nonconformity_for_observation
+
+    nc = SimpleNamespace(sample_id=901, laboratory_reliability_observation_id=41)
+    study = SimpleNamespace(sample_id=901)
+    observation = SimpleNamespace(id=41)
+    _validate_reliability_nonconformity_for_observation(nc, study, observation)
