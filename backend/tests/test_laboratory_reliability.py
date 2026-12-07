@@ -1675,8 +1675,8 @@ class ReliabilityCorrectionOrmGuardTests(unittest.TestCase):
             requested_by=10, status=status,
             impact_assessment_status=impact,
         )
-        set_committed_value(correction, "status", status)
-        set_committed_value(correction, "impact_assessment_status", impact)
+        for attribute in inspect(correction).mapper.column_attrs:
+            set_committed_value(correction, attribute.key, getattr(correction, attribute.key))
         return correction
 
     def test_correction_proposal_and_request_identity_are_immutable(self):
@@ -1786,7 +1786,8 @@ class ReliabilityImportBatchOrmGuardTests(unittest.TestCase):
             row_count=1, valid_count=1, invalid_count=0,
             status="previewed", imported_by=10,
         )
-        set_committed_value(batch, "status", "previewed")
+        for attribute in inspect(batch).mapper.column_attrs:
+            set_committed_value(batch, attribute.key, getattr(batch, attribute.key))
         return batch
 
     def test_import_source_and_preview_cannot_be_rewritten(self):
