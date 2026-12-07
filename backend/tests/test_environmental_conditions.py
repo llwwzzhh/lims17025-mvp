@@ -87,3 +87,24 @@ def test_environmental_excursion_timestamp_is_normalized_for_nc_identity_and_aud
  assert normalized == datetime(2026, 12, 7, 0, tzinfo=timezone.utc)
  assert normalized.strftime('%Y%m%d%H%M%S') == '20261207000000'
  assert normalized.isoformat() == '2026-12-07T00:00:00+00:00'
+
+
+def test_environmental_reading_audit_details_capture_observation_and_approved_limits():
+ from datetime import datetime, timezone
+ from types import SimpleNamespace
+ from app.api.environmental_conditions import _environmental_reading_audit_details
+
+ details = _environmental_reading_audit_details(
+  limit=SimpleNamespace(id=5, limit_code="ENV-TEMP-05", location="Reliability lab",
+                       parameter="temperature", unit="C", minimum_value=18, maximum_value=28),
+  measured_value=31.2, measured_at=datetime(2026, 12, 7, 1, tzinfo=timezone.utc),
+  instrument_reference="ENV-METER-05", notes="Door opened during monitoring",
+  within_limits=False, nonconformity_id=77,
+ )
+ assert details == {
+  "limit_id": 5, "limit_code": "ENV-TEMP-05", "location": "Reliability lab",
+  "parameter": "temperature", "measured_value": 31.2,
+  "measured_at": "2026-12-07T01:00:00+00:00", "unit": "C",
+  "minimum_value": 18, "maximum_value": 28, "instrument_reference": "ENV-METER-05",
+  "notes": "Door opened during monitoring", "within_limits": False, "nonconformity_id": 77,
+ }
