@@ -19,6 +19,7 @@ from app.api.laboratory_complaints import (
     _locked_dispute_nonconformities_query, _locked_dispute_capa_actions_query,
     _locked_report_deliveries_for_closure_query, _locked_report_notices_for_closure_query,
     _complaint_closure_audit_details,
+    _customer_dispute_closure_audit_snapshot,
     _complaint_reopen_audit_details,
 )
 
@@ -498,6 +499,47 @@ class IndependentLaboratoryComplaintTests(unittest.TestCase):
         self.assertEqual(details["closed_by"], 8)
         self.assertEqual(details["closed_at"], closed_at.isoformat())
         self.assertEqual(details["closure_notes"], complaint.closure_notes)
+
+    def test_complaint_closure_audit_freezes_disputed_notice_and_quality_chain(self):
+        from datetime import datetime, timezone
+        from types import SimpleNamespace
+
+        event_at = datetime(2026, 12, 7, 10, tzinfo=timezone.utc)
+        event = SimpleNamespace(
+            id=91, notice_id=71, event_type="disputed",
+            notes="Customer challenged revised CTR value", created_at=event_at,
+        )
+        link = SimpleNamespace(
+            id=51, follow_up_event_id=91, complaint_id=12,
+            nonconformity_id=31, capa_action_id=41,
+        )
+        nc = SimpleNamespace(
+            id=31, nc_code="NC-031", status="closed",
+            effectiveness_outcome="passed",
+        )
+        capa = SimpleNamespace(
+            id=41, status="verified", verification_outcome="effective",
+            verification_evidence="EV-CAPA-041", verified_by=9,
+            verified_at=event_at,
+        )
+        snapshot = _customer_dispute_closure_audit_snapshot(
+            [event], {91: link}, {31: nc}, {41: capa},
+        )
+        complaint = SimpleNamespace(
+            complaint_code="CMP-012", closed_by=8, closed_at=event_at,
+            closure_notes="Customer dispute resolved after independent verification",
+        )
+        report = SimpleNamespace(id=17, report_code="OPTO-017", status="superseded")
+        audit = _complaint_closure_audit_details(complaint, [nc], report, snapshot)
+        chain = audit["customer_dispute_closure"]["disputed_quality_chain"][0]
+        self.assertEqual(audit["customer_dispute_closure"]["disputed_event_count"], 1)
+        self.assertEqual(chain["follow_up_event_id"], 91)
+        self.assertEqual(chain["notice_id"], 71)
+        self.assertEqual(chain["quality_link_id"], 51)
+        self.assertEqual(chain["nonconformity_code"], "NC-031")
+        self.assertEqual(chain["capa_verification_outcome"], "effective")
+        self.assertEqual(chain["capa_verification_evidence"], "EV-CAPA-041")
+        self.assertEqual(chain["capa_verified_at"], event_at.isoformat())
 
     def test_report_recall_closure_locks_delivery_and_notice_evidence(self):
         delivery_sql = str(
