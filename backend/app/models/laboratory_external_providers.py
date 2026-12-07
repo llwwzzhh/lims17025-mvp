@@ -1,7 +1,7 @@
 """Control of externally provided products and services under ISO/IEC 17025."""
 from datetime import date, datetime, timezone
 
-from sqlalchemy import Date, DateTime, ForeignKey, Integer, String, Text, event
+from sqlalchemy import Date, DateTime, ForeignKey, Integer, String, Text, event, inspect
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -57,3 +57,48 @@ def _block_provider_evaluation_delete(mapper, connection, target):
 
 event.listen(LaboratoryExternalProviderEvaluation, "before_update", _block_provider_evaluation_mutation)
 event.listen(LaboratoryExternalProviderEvaluation, "before_delete", _block_provider_evaluation_delete)
+
+
+def _guard_external_provider_update(mapper, connection, target):
+    state = inspect(target)
+    immutable_fields = (
+        "provider_code", "provider_name", "service_category", "supplied_scope",
+        "risk_level", "evaluation_criteria", "created_by", "created_at",
+    )
+    changed_immutable = [
+        name for name in immutable_fields if state.attrs[name].history.has_changes()
+    ]
+    if changed_immutable:
+        raise ValueError("External provider identity and qualification scope are immutable")
+
+    allowed_transitions = {
+        "pending": {"approved", "suspended"},
+        "approved": {"suspended"},
+        "suspended": {"approved"},
+    }
+    status_history = state.attrs.status.history
+    if not status_history.has_changes():
+        raise ValueError("External provider updates require a valid status transition")
+    old_status = status_history.deleted[0] if status_history.deleted else None
+    new_status = target.status
+    if old_status is None or new_status not in allowed_transitions.get(old_status, set()):
+        raise ValueError("Invalid external provider status transition")
+
+    if new_status == "approved":
+        if target.approved_by is None or target.approved_at is None:
+            raise ValueError("Provider approval requires independent actor and timestamp")
+        if any((target.suspended_by, target.suspended_at, target.suspension_reason)):
+            raise ValueError("Approved provider cannot retain suspension provenance")
+    elif new_status == "suspended":
+        if target.suspended_by is None or target.suspended_at is None:
+            raise ValueError("Provider suspension requires actor and timestamp")
+        if not target.suspension_reason or not target.suspension_reason.strip():
+            raise ValueError("Provider suspension requires a reason")
+
+
+def _block_external_provider_delete(mapper, connection, target):
+    raise ValueError("External provider records cannot be deleted; suspend them instead")
+
+
+event.listen(LaboratoryExternalProvider, "before_update", _guard_external_provider_update)
+event.listen(LaboratoryExternalProvider, "before_delete", _block_external_provider_delete)
