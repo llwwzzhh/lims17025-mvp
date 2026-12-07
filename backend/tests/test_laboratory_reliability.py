@@ -1660,3 +1660,108 @@ class ReliabilityFailureNonconformityCoverageTests(unittest.TestCase):
     def test_pass_observations_do_not_require_failure_nonconformities(self):
         observations = [SimpleNamespace(id=31, result="pass")]
         _validate_reliability_failure_nc_coverage(observations, set())
+
+
+class ReliabilityCorrectionOrmGuardTests(unittest.TestCase):
+    def _correction(self, status="pending_review", impact="awaiting_approval"):
+        from app.models.laboratory_reliability import LaboratoryReliabilityObservationCorrection
+
+        return LaboratoryReliabilityObservationCorrection(
+            report_id=1, observation_id=2, field_name="result",
+            original_value="pass", proposed_value="fail",
+            reason="原始记录录入错误", evidence_reference="EVID-001",
+            requested_by=10, status=status,
+            impact_assessment_status=impact,
+        )
+
+    def test_correction_proposal_and_request_identity_are_immutable(self):
+        from app.models.laboratory_reliability import _guard_reliability_correction_update
+
+        for field, value in (
+            ("proposed_value", "pass"),
+            ("original_value", "fail"),
+            ("reason", "改写后的理由"),
+            ("evidence_reference", "OTHER"),
+            ("requested_by", 99),
+            ("observation_id", 99),
+            ("report_id", 99),
+        ):
+            correction = self._correction()
+            setattr(correction, field, value)
+            with self.subTest(field=field):
+                with self.assertRaises(ValueError):
+                    _guard_reliability_correction_update(None, None, correction)
+
+    def test_review_requires_valid_transition_and_reviewer_provenance(self):
+        from app.models.laboratory_reliability import _guard_reliability_correction_update
+
+        correction = self._correction()
+        correction.status = "reviewed"
+        correction.reviewed_by = 20
+        correction.reviewed_at = datetime(2026, 12, 7, tzinfo=timezone.utc)
+        correction.review_notes = "技术审核通过"
+        _guard_reliability_correction_update(None, None, correction)
+
+        skipped = self._correction()
+        skipped.status = "approved"
+        skipped.approved_by = 30
+        skipped.approved_at = datetime(2026, 12, 7, tzinfo=timezone.utc)
+        skipped.impact_assessment_status = "pending_assessment"
+        with self.assertRaises(ValueError):
+            _guard_reliability_correction_update(None, None, skipped)
+
+        incomplete = self._correction()
+        incomplete.status = "reviewed"
+        incomplete.review_notes = "缺少审核人和时间"
+        with self.assertRaises(ValueError):
+            _guard_reliability_correction_update(None, None, incomplete)
+
+    def test_approval_requires_independent_approval_provenance(self):
+        from app.models.laboratory_reliability import _guard_reliability_correction_update
+
+        correction = self._correction(status="reviewed")
+        correction.status = "approved"
+        correction.approved_by = 30
+        correction.approved_at = datetime(2026, 12, 7, tzinfo=timezone.utc)
+        correction.approval_notes = "独立批准"
+        correction.impact_assessment_status = "pending_assessment"
+        _guard_reliability_correction_update(None, None, correction)
+
+        incomplete = self._correction(status="reviewed")
+        incomplete.status = "approved"
+        incomplete.approved_by = 30
+        incomplete.approval_notes = "缺少批准时间"
+        incomplete.impact_assessment_status = "pending_assessment"
+        with self.assertRaises(ValueError):
+            _guard_reliability_correction_update(None, None, incomplete)
+
+    def test_impact_assessment_is_one_time_and_requires_complete_evidence(self):
+        from app.models.laboratory_reliability import _guard_reliability_correction_update
+
+        correction = self._correction(status="approved", impact="pending_assessment")
+        correction.impact_assessment_status = "assessed_existing_nc"
+        correction.impact_assessment_decision = "existing_nc_sufficient"
+        correction.impact_assessment_notes = "现有不符合项已覆盖风险"
+        correction.impact_assessment_evidence_reference = "NC-001"
+        correction.impact_assessed_by = 40
+        correction.impact_assessed_at = datetime(2026, 12, 7, tzinfo=timezone.utc)
+        correction.nonconformity_id = 55
+        _guard_reliability_correction_update(None, None, correction)
+
+        repeated = self._correction(status="approved", impact="assessed_existing_nc")
+        repeated.impact_assessment_notes = "事后改写"
+        with self.assertRaises(ValueError):
+            _guard_reliability_correction_update(None, None, repeated)
+
+    def test_rejected_correction_cannot_be_reopened_or_deleted(self):
+        from app.models.laboratory_reliability import (
+            _block_reliability_correction_delete,
+            _guard_reliability_correction_update,
+        )
+
+        correction = self._correction(status="rejected")
+        correction.status = "pending_review"
+        with self.assertRaises(ValueError):
+            _guard_reliability_correction_update(None, None, correction)
+        with self.assertRaises(ValueError):
+            _block_reliability_correction_delete(None, None, correction)
