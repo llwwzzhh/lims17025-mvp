@@ -994,6 +994,22 @@ def _validate_report_sample_receipt(sample) -> None:
 
 
 
+def _method_change_application_event_matches(*, assessment, event) -> bool:
+    if assessment is None or event is None or event.assessment_id != assessment.id:
+        return False
+    details = event.details if isinstance(event.details, dict) else {}
+    return (
+        event.event_type == "impact_assessment_applied"
+        and details.get("method_document_id") == assessment.method_document_id
+        and details.get("from_version") == assessment.from_version
+        and details.get("to_version") == assessment.to_version
+        and details.get("disposition") == assessment.proposed_disposition
+        and details.get("applied_by") == event.actor_id
+        and isinstance(details.get("applied_at"), str)
+        and bool(details.get("applied_at").strip())
+    )
+
+
 def _validate_report_method_change(*, record_method_version: str, current_method_version: str,
                                    assessment_status: str | None, disposition: str | None,
                                    assessment_created_by: int | None = None,
@@ -1094,19 +1110,8 @@ async def _validate_report_current_method_impacts(db: AsyncSession, content: dic
             .order_by(MethodChangeImpactEvent.assessment_id, MethodChangeImpactEvent.id)
         )).all())
         for event in applied_events:
-            details = event.details if isinstance(event.details, dict) else {}
             assessment = next((item for item in assessments if item.id == event.assessment_id), None)
-            if assessment is None:
-                continue
-            if (
-                details.get("method_document_id") == assessment.method_document_id
-                and details.get("from_version") == assessment.from_version
-                and details.get("to_version") == assessment.to_version
-                and details.get("disposition") == assessment.proposed_disposition
-                and details.get("applied_by") == event.actor_id
-                and isinstance(details.get("applied_at"), str)
-                and details.get("applied_at").strip()
-            ):
+            if _method_change_application_event_matches(assessment=assessment, event=event):
                 applied_events_by_assessment[event.assessment_id] = event
 
     for document_id, record_version in sorted(method_versions):
@@ -1481,6 +1486,15 @@ async def create_report(
                 MethodChangeImpactAssessment.from_version == row.method_version,
                 MethodChangeImpactAssessment.to_version == method.current_version,
             ).with_for_update())
+        change_application_event = None
+        if change_assessment is not None:
+            change_application_event = await db.scalar(select(MethodChangeImpactEvent).where(
+                MethodChangeImpactEvent.assessment_id == change_assessment.id,
+                MethodChangeImpactEvent.event_type == "impact_assessment_applied",
+            ).order_by(MethodChangeImpactEvent.id.desc()).limit(1).with_for_update())
+        change_application_recorded = _method_change_application_event_matches(
+            assessment=change_assessment, event=change_application_event,
+        )
         _validate_report_method_change(
             record_method_version=row.method_version,
             current_method_version=method.current_version,
@@ -1490,6 +1504,7 @@ async def create_report(
             assessment_reviewed_by=change_assessment.reviewed_by if change_assessment is not None else None,
             assessment_reviewed_at=change_assessment.reviewed_at if change_assessment is not None else None,
             assessment_review_conclusion=change_assessment.review_conclusion if change_assessment is not None else None,
+            assessment_application_recorded=change_application_recorded,
         )
         method_revalidation = None
         revalidation_assessment = change_assessment
@@ -1574,6 +1589,9 @@ async def create_report(
                 "disposition": change_assessment.proposed_disposition,
                 "reviewed_by": change_assessment.reviewed_by,
                 "reviewed_at": change_assessment.reviewed_at.isoformat() if change_assessment.reviewed_at else None,
+                "application_event_id": change_application_event.id if change_application_recorded else None,
+                "applied_by": change_application_event.actor_id if change_application_recorded else None,
+                "applied_at": (change_application_event.details or {}).get("applied_at") if change_application_recorded else None,
             } if change_assessment is not None else None),
             "method_revalidation": ({
                 **method_revalidation,
