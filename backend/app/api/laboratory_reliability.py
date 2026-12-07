@@ -1741,6 +1741,33 @@ def _reliability_correction_approval_audit_details(correction: LaboratoryReliabi
     }
 
 
+def _validate_reliability_correction_source_snapshot(
+    report: LaboratoryReliabilityReport,
+    study: LaboratoryReliabilityStudy,
+    source_observation: LaboratoryReliabilityObservation,
+    observation_snapshot: dict[str, Any],
+) -> None:
+    """Ensure a correction targets the exact immutable observation and sample in its report."""
+    study_snapshot = report.content.get("study", {}) if isinstance(report.content, dict) else {}
+    if report.study_id != study.id or study_snapshot.get("id") != study.id:
+        raise HTTPException(409, "更正报告与可靠性试验关联不一致")
+    if study_snapshot.get("sample_id") != study.sample_id:
+        raise HTTPException(409, "更正报告中的样品与可靠性试验当前样品关联不一致")
+    if source_observation.study_id != study.id:
+        raise HTTPException(409, "更正所引用的原始观察记录不属于报告关联的可靠性试验")
+    if observation_snapshot.get("id") != source_observation.id:
+        raise HTTPException(409, "报告快照观察记录与数据库原始观察记录 ID 不一致")
+    source_fields = {
+        "unit_identifier": source_observation.unit_identifier,
+        "observation_time_hours": source_observation.observation_time_hours,
+        "result": source_observation.result,
+        "measurements": source_observation.measurements or {},
+        "notes": source_observation.notes,
+    }
+    if any(observation_snapshot.get(key) != value for key, value in source_fields.items()):
+        raise HTTPException(409, "报告快照观察数据与不可变原始观察记录不一致，禁止申请更正")
+
+
 def _reliability_correction_request_audit_details(
     correction: LaboratoryReliabilityObservationCorrection,
     *,
@@ -2258,6 +2285,11 @@ async def request_reliability_observation_correction(
     observation = next((row for row in report.content.get("observations", []) if row.get("id") == payload.observation_id), None)
     if observation is None:
         raise HTTPException(404, "指定观察记录不属于该报告快照")
+    study = await db.get(LaboratoryReliabilityStudy, report.study_id)
+    source_observation = await db.get(LaboratoryReliabilityObservation, payload.observation_id)
+    if study is None or source_observation is None:
+        raise HTTPException(409, "更正所引用的可靠性试验或原始观察记录不存在")
+    _validate_reliability_correction_source_snapshot(report, study, source_observation, observation)
     original_value = _correction_field_value(observation, payload.field_name)
     if payload.field_name == "result" and payload.proposed_value not in ("pass", "fail"):
         raise HTTPException(422, "result 更正值只能是 pass 或 fail")
