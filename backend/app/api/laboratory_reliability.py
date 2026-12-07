@@ -1553,6 +1553,28 @@ def _apply_approved_reliability_corrections(
     return content
 
 
+def _reliability_correction_approval_audit_details(correction: LaboratoryReliabilityObservationCorrection) -> dict[str, Any]:
+    """Preserve the complete approved correction provenance in the immutable audit event."""
+    return {
+        "report_id": correction.report_id,
+        "observation_id": correction.observation_id,
+        "field_name": correction.field_name,
+        "original_value": correction.original_value,
+        "proposed_value": correction.proposed_value,
+        "reason": correction.reason,
+        "evidence_reference": correction.evidence_reference,
+        "requested_by": correction.requested_by,
+        "reviewed_by": correction.reviewed_by,
+        "reviewed_at": correction.reviewed_at.isoformat() if correction.reviewed_at else None,
+        "review_notes": correction.review_notes,
+        "approved_by": correction.approved_by,
+        "approved_at": correction.approved_at.isoformat() if correction.approved_at else None,
+        "approval_notes": correction.approval_notes,
+        "nonconformity_id": correction.nonconformity_id,
+        "impact_assessment_status": correction.impact_assessment_status,
+    }
+
+
 def _reliability_observation_correction_view(row: LaboratoryReliabilityObservationCorrection) -> dict[str, Any]:
     return {
         "id": row.id, "report_id": row.report_id, "observation_id": row.observation_id,
@@ -2172,12 +2194,7 @@ async def approve_reliability_observation_correction(
     await write_audit(
         db, actor_user_id=actor.id, action="laboratory.reliability.observation_correction.approve",
         entity_type="laboratory_reliability_observation_correction", entity_id=str(correction.id),
-        details={
-            "report_id": report.id, "observation_id": correction.observation_id,
-            "field_name": correction.field_name, "evidence_reference": correction.evidence_reference,
-            "impact_assessment_status": correction.impact_assessment_status,
-            "nonconformity_id": correction.nonconformity_id,
-        },
+        details=_reliability_correction_approval_audit_details(correction),
     )
     await db.commit()
     await db.refresh(correction)
