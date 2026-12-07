@@ -1904,6 +1904,18 @@ def _report_notice_integrity(*, notices: list[Any], reports: list[Any], deliveri
         (notice.original_delivery_id, notice.notice_type)
         for notice in notices
     }
+    notices_by_delivery_and_type: dict[tuple[int, str], list[Any]] = {}
+    for notice in notices:
+        key = (notice.original_delivery_id, notice.notice_type)
+        notices_by_delivery_and_type.setdefault(key, []).append(notice)
+    for (delivery_id, notice_type), matching_notices in notices_by_delivery_and_type.items():
+        if len(matching_notices) > 1:
+            warnings.append({
+                "code": "duplicate_customer_report_notice",
+                "delivery_id": delivery_id,
+                "notice_type": notice_type,
+                "notice_ids": sorted(item.id for item in matching_notices),
+            })
     # Every recorded customer delivery must receive its own controlled notice after
     # report recall/supersession; one recipient's notice cannot cover other deliveries.
     for report_item in reports:
