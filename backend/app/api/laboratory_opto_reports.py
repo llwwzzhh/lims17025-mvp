@@ -1782,8 +1782,11 @@ def _notice_follow_up_history_integrity(
                 "notice_id": notice.id,
                 "event_id": escalations[0].id,
             })
-        if escalations and opened and (
-            escalations[0].recorded_at < opened[0].response_due_at
+        if (
+            escalations and opened
+            and opened[0].response_due_at is not None
+            and escalations[0].recorded_at is not None
+            and escalations[0].recorded_at < opened[0].response_due_at
         ):
             warnings.append({
                 "code": "follow_up_escalation_before_deadline",
