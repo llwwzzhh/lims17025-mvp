@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
 from app.core.security import current_user, require_permission
 from app.db import get_db
-from app.models.core import Contract, ControlledDocument, Customer, DocumentVersion, Equipment, Sample, SampleEvent, SampleReceiptInspection, SampleCustodyTransfer, SampleAliquot, SampleRetentionPlan, SampleDisposition, TestTask, TestTemplate, EquipmentUsageRecord
+from app.models.core import Contract, ControlledDocument, Customer, DocumentVersion, Equipment, Sample, SampleEvent, SampleReceiptInspection, SampleCustodyTransfer, SampleAliquot, SampleRetentionPlan, SampleDisposition, TestTask, TestTemplate, EquipmentUsageRecord, EquipmentCalibration, EquipmentCalibrationCertificateFile
 from app.models.laboratory_reliability import LaboratoryReliabilityStudy
 from app.models.method_change_impact import MethodChangeImpactAssessment
 from app.models.method_validation import MethodValidation
@@ -193,6 +193,33 @@ def _validate_equipment_available_for_testing(*, status: str, calibration_due_at
         raise HTTPException(409, "Equipment has no valid calibration due date or calibration is overdue")
     if maintenance_due is not None and maintenance_due <= current:
         raise HTTPException(409, "Equipment maintenance is overdue")
+
+
+def _equipment_calibration_start_snapshot(*, equipment, calibration=None, certificate_file=None) -> dict:
+    """Capture the calibration evidence visible when a laboratory task starts."""
+    def iso(value):
+        return value.isoformat() if value is not None else None
+
+    return {
+        "equipment_id": equipment.id,
+        "equipment_code": equipment.equipment_code,
+        "equipment_calibration_due_at": iso(equipment.calibration_due_at),
+        "equipment_maintenance_due_at": iso(equipment.maintenance_due_at),
+        "calibration_record_id": calibration.id if calibration is not None else None,
+        "calibration_certificate_number": calibration.certificate_number if calibration is not None else None,
+        "calibration_result": calibration.result if calibration is not None else None,
+        "calibrated_at": iso(calibration.calibrated_at) if calibration is not None else None,
+        "calibration_valid_until": iso(calibration.valid_until) if calibration is not None else None,
+        "certificate_reference": calibration.certificate_reference if calibration is not None else None,
+        "certificate_archive": ({
+            "file_id": certificate_file.id,
+            "file_name": certificate_file.file_name,
+            "content_type": certificate_file.content_type,
+            "size_bytes": certificate_file.size_bytes,
+            "sha256": certificate_file.sha256,
+            "uploaded_at": iso(certificate_file.uploaded_at),
+        } if certificate_file is not None else None),
+    }
 
 
 def _validate_template_method_revision_for_creation(*, document_status: str, current_version: str, requested_version: str | None, document_version_status: str | None) -> None:
@@ -1854,6 +1881,22 @@ async def start_task(task_id: int, actor: Annotated[User, Depends(require_permis
             status=equipment.status, calibration_due_at=equipment.calibration_due_at,
             maintenance_due_at=equipment.maintenance_due_at, now=now,
         )
+        latest_calibration = await db.scalar(
+            select(EquipmentCalibration)
+            .where(EquipmentCalibration.equipment_id == equipment.id)
+            .order_by(EquipmentCalibration.calibrated_at.desc(), EquipmentCalibration.id.desc())
+            .limit(1)
+            .with_for_update()
+        )
+        certificate_file = await db.scalar(
+            select(EquipmentCalibrationCertificateFile)
+            .where(EquipmentCalibrationCertificateFile.calibration_id == latest_calibration.id)
+            .with_for_update()
+        ) if latest_calibration is not None else None
+        calibration_snapshot = _equipment_calibration_start_snapshot(
+            equipment=equipment, calibration=latest_calibration,
+            certificate_file=certificate_file,
+        )
         active_usage_id = await db.scalar(_active_equipment_usage_query(item.equipment_id))
         if active_usage_id is not None:
             raise HTTPException(409, "Equipment already has an active task usage record")
@@ -1871,6 +1914,7 @@ async def start_task(task_id: int, actor: Annotated[User, Depends(require_permis
         details={
             "equipment_id": item.equipment_id, "started_at": now.isoformat(),
             "equipment_status_after_start": "in_use" if item.equipment_id is not None else None,
+            "equipment_calibration_snapshot": calibration_snapshot if item.equipment_id is not None else None,
         })
     await db.commit()
     await db.refresh(item)
