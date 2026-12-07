@@ -30,9 +30,27 @@ def upgrade() -> None:
         "ix_equipment_calibration_certificate_files_calibration_id",
         "equipment_calibration_certificate_files", ["calibration_id"],
     )
+    op.execute("""
+        CREATE FUNCTION reject_equipment_calibration_certificate_file_mutation()
+        RETURNS trigger
+        LANGUAGE plpgsql
+        AS $
+        BEGIN
+            RAISE EXCEPTION 'Equipment calibration certificate files are append-only and cannot be updated or deleted';
+        END;
+        $
+    """)
+    op.execute("""
+        CREATE TRIGGER trg_equipment_calibration_certificate_files_immutable
+        BEFORE UPDATE OR DELETE ON equipment_calibration_certificate_files
+        FOR EACH ROW
+        EXECUTE FUNCTION reject_equipment_calibration_certificate_file_mutation()
+    """)
 
 
 def downgrade() -> None:
+    op.execute("DROP TRIGGER IF EXISTS trg_equipment_calibration_certificate_files_immutable ON equipment_calibration_certificate_files")
+    op.execute("DROP FUNCTION IF EXISTS reject_equipment_calibration_certificate_file_mutation()")
     op.drop_index(
         "ix_equipment_calibration_certificate_files_calibration_id",
         table_name="equipment_calibration_certificate_files",
