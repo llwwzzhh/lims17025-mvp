@@ -47,6 +47,7 @@ from app.api.laboratory_reliability import (
     _verify_reliability_delivery_artifact,
     _validate_reliability_replacement_delivery,
     _validate_reliability_notice_linkage,
+    _reliability_notice_audit_details,
     _build_reliability_revision_content,
     _apply_approved_reliability_corrections,
     _reliability_correction_approval_audit_details,
@@ -1841,3 +1842,83 @@ class ReliabilityImportBatchOrmGuardTests(unittest.TestCase):
             _guard_reliability_import_batch_update(None, None, incomplete)
         with self.assertRaises(ValueError):
             _block_reliability_import_batch_delete(None, None, self._batch())
+
+
+class ReliabilityNoticeAuditSnapshotTests(unittest.TestCase):
+    def test_notice_audit_snapshot_preserves_both_report_versions_and_delivery_evidence(self):
+        notified_at = datetime(2026, 12, 6, 9, 0, tzinfo=timezone.utc)
+        acknowledged_at = datetime(2026, 12, 7, 10, 30, tzinfo=timezone.utc)
+        original = SimpleNamespace(
+            id=11, report_code="REL-2026-011", version=1,
+            status="superseded", snapshot_sha256="a" * 64,
+        )
+        replacement = SimpleNamespace(
+            id=12, report_code="REL-2026-011", version=2,
+            status="approved", snapshot_sha256="b" * 64,
+        )
+        original_delivery = SimpleNamespace(
+            id=31, report_id=11, channel="email",
+            recipient_name="Customer QA", recipient_email="qa@example.test",
+            evidence_reference="MAIL-OLD-31", delivered_by=4,
+            delivered_at=datetime(2026, 12, 1, 8, 0, tzinfo=timezone.utc),
+        )
+        replacement_delivery = SimpleNamespace(
+            id=32, report_id=12, channel="email",
+            recipient_name="Customer QA", recipient_email="qa@example.test",
+            evidence_reference="MAIL-NEW-32", delivered_by=5,
+            delivered_at=datetime(2026, 12, 6, 9, 30, tzinfo=timezone.utc),
+        )
+        notice = SimpleNamespace(
+            id=41, status="acknowledged", recipient_name="Customer QA",
+            recipient_email="qa@example.test", channel="email",
+            notified_at=notified_at, notification_evidence_reference="NOTICE-41",
+            notification_notes="Replacement notice sent",
+            notified_by=6, acknowledged_at=acknowledged_at,
+            acknowledgement_reference="ACK-41",
+            acknowledgement_notes="Customer confirmed receipt",
+            acknowledged_by=7,
+            created_at=datetime(2026, 12, 6, 8, 0, tzinfo=timezone.utc),
+        )
+        details = _reliability_notice_audit_details(
+            notice, original, replacement, original_delivery, replacement_delivery,
+        )
+        self.assertEqual(details["original_report"]["snapshot_sha256"], "a" * 64)
+        self.assertEqual(details["replacement_report"]["version"], 2)
+        self.assertEqual(details["original_delivery"]["evidence_reference"], "MAIL-OLD-31")
+        self.assertEqual(details["replacement_delivery"]["id"], 32)
+        self.assertEqual(details["recipient_email"], "qa@example.test")
+        self.assertEqual(details["notification_evidence_reference"], "NOTICE-41")
+        self.assertEqual(details["acknowledgement_reference"], "ACK-41")
+        self.assertEqual(details["notified_by"], 6)
+        self.assertEqual(details["acknowledged_by"], 7)
+        self.assertEqual(details["notified_at"], notified_at.isoformat())
+        self.assertEqual(details["acknowledged_at"], acknowledged_at.isoformat())
+
+    def test_notice_audit_snapshot_keeps_replacement_delivery_explicitly_absent(self):
+        original = SimpleNamespace(
+            id=11, report_code="REL-2026-011", version=1,
+            status="superseded", snapshot_sha256="a" * 64,
+        )
+        replacement = SimpleNamespace(
+            id=12, report_code="REL-2026-011", version=2,
+            status="approved", snapshot_sha256="b" * 64,
+        )
+        original_delivery = SimpleNamespace(
+            id=31, report_id=11, channel="email",
+            recipient_name="Customer QA", recipient_email="qa@example.test",
+            evidence_reference="MAIL-OLD-31", delivered_by=4,
+            delivered_at=None,
+        )
+        notice = SimpleNamespace(
+            id=41, status="notified", recipient_name="Customer QA",
+            recipient_email="qa@example.test", channel="email",
+            notified_at=None, notification_evidence_reference="NOTICE-41",
+            notification_notes=None, notified_by=6, acknowledged_at=None,
+            acknowledgement_reference=None, acknowledgement_notes=None,
+            acknowledged_by=None, created_at=None,
+        )
+        details = _reliability_notice_audit_details(
+            notice, original, replacement, original_delivery,
+        )
+        self.assertIsNone(details["replacement_delivery"])
+        self.assertIsNone(details["acknowledgement_reference"])
