@@ -7,6 +7,18 @@ from app.api.laboratory_opto_corrections import CorrectionCreate, CorrectionRevi
 
 class OptocouplerDataCorrectionTests(unittest.TestCase):
 
+    def test_report_delivery_lookup_is_deterministic_and_locked(self):
+        from app.api.laboratory_opto_corrections import _locked_report_delivery_query
+
+        statement = _locked_report_delivery_query(42)
+        sql = str(statement.compile(
+            dialect=__import__("sqlalchemy").dialects.postgresql.dialect(),
+            compile_kwargs={"literal_binds": True},
+        ))
+        self.assertIn("WHERE laboratory_optocoupler_report_deliveries.report_id = 42", sql)
+        self.assertIn("ORDER BY laboratory_optocoupler_report_deliveries.id", sql)
+        self.assertIn("FOR UPDATE", sql)
+
     def test_correction_audit_details_capture_before_after_values_and_review(self):
         details = correction_audit_details(
             report_id=1, complaint_id=2, test_record_id=3,
