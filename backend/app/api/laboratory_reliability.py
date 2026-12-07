@@ -1624,6 +1624,32 @@ def _apply_approved_reliability_corrections(
     return content
 
 
+def _reliability_report_revision_audit_details(
+    predecessor: LaboratoryReliabilityReport,
+    revised: LaboratoryReliabilityReport,
+    reason: str,
+) -> dict[str, Any]:
+    """Record the complete immutable version transition and applied correction references."""
+    revision = revised.content.get("revision", {}) if isinstance(revised.content, dict) else {}
+    applied = revised.content.get("applied_data_corrections", []) if isinstance(revised.content, dict) else []
+    return {
+        "predecessor_report_id": predecessor.id,
+        "predecessor_report_code": predecessor.report_code,
+        "predecessor_version": predecessor.version,
+        "predecessor_snapshot_sha256": predecessor.snapshot_sha256,
+        "revised_report_id": revised.id,
+        "revised_report_code": revised.report_code,
+        "revised_version": revised.version,
+        "revised_snapshot_sha256": revised.snapshot_sha256,
+        "study_id": revised.study_id,
+        "reason": reason,
+        "revision_scope": revision.get("revision_scope"),
+        "observation_data_changed": revision.get("observation_data_changed"),
+        "applied_correction_ids": revision.get("applied_correction_ids", []),
+        "applied_data_corrections": applied,
+    }
+
+
 def _reliability_correction_impact_audit_details(
     correction: LaboratoryReliabilityObservationCorrection,
     *,
@@ -2165,7 +2191,7 @@ async def create_reliability_report_revision(
         # unique successor/version constraints are the final defense against
         # a concurrent transaction whose statement snapshot predates a commit.
         await db.flush()
-        await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.report.revision.create", entity_type="laboratory_reliability_report", entity_id=str(revised.id), details={"supersedes_report_id": original.id, "report_code": revised.report_code, "version": revised.version, "reason": payload.reason, "snapshot_sha256": revised.snapshot_sha256})
+        await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.report.revision.create", entity_type="laboratory_reliability_report", entity_id=str(revised.id), details=_reliability_report_revision_audit_details(original, revised, payload.reason))
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
