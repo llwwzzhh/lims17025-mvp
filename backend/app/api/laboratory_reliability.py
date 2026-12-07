@@ -1169,6 +1169,17 @@ def _validate_reliability_nonconformity_sample_link(
         raise HTTPException(409, "不符合项已关联其他可靠性观察记录，不能重复绑定")
 
 
+def _validate_reliability_correction_nonconformity_link(
+    correction: LaboratoryReliabilityObservationCorrection,
+    linked_nc: Nonconformity | None,
+) -> None:
+    """Prevent a correction from retaining a stale or cross-linked NC reference."""
+    if correction.nonconformity_id is None:
+        return
+    if linked_nc is None or linked_nc.id != correction.nonconformity_id:
+        raise HTTPException(409, "更正申请保存的不符合项编号与当前观察记录关联的不符合项不一致")
+
+
 def _validate_reliability_nonconformity_for_observation(
     nc: Nonconformity,
     study: LaboratoryReliabilityStudy,
@@ -2430,7 +2441,10 @@ async def approve_reliability_observation_correction(
     if hashlib.sha256(canonical).hexdigest() != report.snapshot_sha256:
         raise HTTPException(409, "原报告快照完整性校验失败，不能批准更正")
     snapshot_observation = next((row for row in report.content.get("observations", []) if row.get("id") == correction.observation_id), None)
-    if snapshot_observation is None or _correction_field_value(snapshot_observation, correction.field_name) != correction.original_value:
+    if snapshot_observation is None:
+        raise HTTPException(409, "更正所引用的观察记录不在原报告快照中")
+    _validate_reliability_correction_source_snapshot(report, study, source_observation, snapshot_observation)
+    if _correction_field_value(snapshot_observation, correction.field_name) != correction.original_value:
         raise HTTPException(409, "更正原值已与报告快照不一致，不能批准")
     if source_observation.study_id != study.id or study.id != report.study_id:
         raise HTTPException(409, "更正所引用的原始观察记录不属于该报告的可靠性试验")
@@ -2502,9 +2516,15 @@ async def assess_reliability_correction_impact(
     if actor.id in {correction.requested_by, correction.reviewed_by, correction.approved_by}:
         raise HTTPException(403, "更正申请人、技术审核人和批准人不得执行更正影响评估")
     observation = source_observation
-    if observation.study_id != study.id or study.id != report.study_id:
-        raise HTTPException(409, "观察记录与报告不属于同一可靠性试验")
+    canonical = json.dumps(report.content, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    if hashlib.sha256(canonical).hexdigest() != report.snapshot_sha256:
+        raise HTTPException(409, "影响评估所引用的报告快照完整性校验失败")
+    snapshot_observation = next((row for row in report.content.get("observations", []) if row.get("id") == correction.observation_id), None)
+    if snapshot_observation is None:
+        raise HTTPException(409, "影响评估所引用的观察记录不在原报告快照中")
+    _validate_reliability_correction_source_snapshot(report, study, observation, snapshot_observation)
     linked_nc = await _find_reliability_observation_nonconformity(db, observation, actor.id)
+    _validate_reliability_correction_nonconformity_link(correction, linked_nc)
     if linked_nc is not None:
         _validate_reliability_nonconformity_for_observation(linked_nc, study, observation)
     _validate_correction_impact_decision(
