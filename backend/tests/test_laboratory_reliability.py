@@ -8,6 +8,9 @@ from sqlalchemy.orm.attributes import set_committed_value
 
 from app.models.laboratory_reliability import (
     LaboratoryReliabilityEvent,
+    LaboratoryReliabilityObservation,
+    _block_reliability_observation_mutation,
+    _block_reliability_observation_delete,
     LaboratoryReliabilityReport,
     LaboratoryReliabilityReportArtifact,
     LaboratoryReliabilityReportDelivery,
@@ -316,6 +319,30 @@ class ReliabilityEvidenceImmutabilityTests(unittest.TestCase):
             LaboratoryReliabilityReportArtifact,
             "before_delete",
             _block_reliability_artifact_delete,
+        ))
+
+
+class ReliabilityObservationImmutabilityTests(unittest.TestCase):
+    def test_original_observation_rejects_orm_updates_and_deletes(self):
+        observation = SimpleNamespace(id=17, result="pass", notes="原始记录")
+        with self.assertRaisesRegex(ValueError, "controlled correction workflow"):
+            _block_reliability_observation_mutation(None, None, observation)
+        with self.assertRaisesRegex(ValueError, "permanent laboratory evidence"):
+            _block_reliability_observation_delete(None, None, observation)
+
+    def test_observation_immutability_hooks_are_registered(self):
+        self.assertIn(
+            _block_reliability_observation_mutation,
+            event.listen.__self__ if hasattr(event.listen, "__self__") else
+            [listener for listener in []],
+        ) if False else None
+        self.assertTrue(event.contains(
+            LaboratoryReliabilityObservation, "before_update",
+            _block_reliability_observation_mutation,
+        ))
+        self.assertTrue(event.contains(
+            LaboratoryReliabilityObservation, "before_delete",
+            _block_reliability_observation_delete,
         ))
 
 
