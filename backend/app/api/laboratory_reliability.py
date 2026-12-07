@@ -1741,6 +1741,39 @@ def _reliability_correction_approval_audit_details(correction: LaboratoryReliabi
     }
 
 
+def _reliability_correction_request_audit_details(
+    correction: LaboratoryReliabilityObservationCorrection,
+    *,
+    report: LaboratoryReliabilityReport,
+    observation_snapshot: dict[str, Any],
+) -> dict[str, Any]:
+    """Preserve the submitted proposal together with its immutable report source."""
+    study_snapshot = report.content.get("study", {}) if isinstance(report.content, dict) else {}
+    return {
+        "correction_id": correction.id,
+        "status": correction.status,
+        "report": {
+            "id": report.id, "report_code": report.report_code,
+            "version": report.version, "study_id": report.study_id,
+            "snapshot_sha256": report.snapshot_sha256,
+        },
+        "study": {
+            "id": report.study_id,
+            "sample_id": study_snapshot.get("sample_id"),
+            "sample_code": study_snapshot.get("sample_code"),
+        },
+        "source_observation": observation_snapshot,
+        "observation_id": correction.observation_id,
+        "field_name": correction.field_name,
+        "original_value": correction.original_value,
+        "proposed_value": correction.proposed_value,
+        "reason": correction.reason,
+        "evidence_reference": correction.evidence_reference,
+        "requested_by": correction.requested_by,
+        "requested_at": correction.requested_at.isoformat() if correction.requested_at else None,
+    }
+
+
 def _reliability_observation_correction_view(row: LaboratoryReliabilityObservationCorrection) -> dict[str, Any]:
     return {
         "id": row.id, "report_id": row.report_id, "observation_id": row.observation_id,
@@ -2248,7 +2281,7 @@ async def request_reliability_observation_correction(
     )
     db.add(correction)
     await db.flush()
-    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.observation_correction.request", entity_type="laboratory_reliability_observation_correction", entity_id=str(correction.id), details={"report_id": report.id, "observation_id": payload.observation_id, "field_name": payload.field_name, "evidence_reference": payload.evidence_reference})
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.observation_correction.request", entity_type="laboratory_reliability_observation_correction", entity_id=str(correction.id), details=_reliability_correction_request_audit_details(correction, report=report, observation_snapshot=observation))
     await db.commit()
     await db.refresh(correction)
     return _reliability_observation_correction_view(correction)
