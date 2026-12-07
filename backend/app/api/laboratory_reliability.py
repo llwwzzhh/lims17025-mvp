@@ -2369,6 +2369,10 @@ async def submit_reliability_report_review(
     if report is None:
         raise HTTPException(404, "可靠性报告不存在")
     _validate_reliability_report_snapshot(report)
+    submit_study = await db.get(LaboratoryReliabilityStudy, report.study_id)
+    if submit_study is None:
+        raise HTTPException(409, "可靠性报告关联的试验不存在")
+    await _ensure_reliability_calibration_impact_clear(db, submit_study, report_id=report.id)
     if report.created_by != actor.id:
         raise HTTPException(403, "只有报告编制人可以提交技术审核")
     if report.status != "draft":
@@ -2393,6 +2397,10 @@ async def technically_review_reliability_report(
     if report is None:
         raise HTTPException(404, "可靠性报告不存在")
     _validate_reliability_report_snapshot(report)
+    review_study = await db.get(LaboratoryReliabilityStudy, report.study_id)
+    if review_study is None:
+        raise HTTPException(409, "可靠性报告关联的试验不存在")
+    await _ensure_reliability_calibration_impact_clear(db, review_study, report_id=report.id)
     if report.status != "technical_review":
         raise HTTPException(409, "报告当前不在技术审核状态")
     if report.created_by == actor.id:
