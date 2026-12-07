@@ -2224,3 +2224,33 @@ def test_reliability_correction_rejects_stale_or_cross_linked_nonconformity():
     unlinked_correction = SimpleNamespace(nonconformity_id=None)
     _validate_reliability_correction_nonconformity_link(unlinked_correction, None)
 
+
+
+def test_reliability_revision_link_requires_exact_approved_predecessor_snapshot():
+    from types import SimpleNamespace
+    from app.api.laboratory_reliability import _validate_reliability_revision_link
+
+    predecessor = SimpleNamespace(
+        id=18, report_code="REL-018-RPT", study_id=11, version=2,
+        snapshot_sha256="a" * 64,
+    )
+    revised = SimpleNamespace(
+        id=19, report_code="REL-018-RPT", study_id=11, version=3,
+        supersedes_report_id=18,
+        content={"revision": {
+            "report_id": 18, "report_code": "REL-018-RPT", "version": 2,
+            "previous_snapshot_sha256": "a" * 64,
+        }},
+    )
+    _validate_reliability_revision_link(revised, predecessor)
+
+    revised.content["revision"]["previous_snapshot_sha256"] = "b" * 64
+    with pytest.raises(HTTPException) as exc:
+        _validate_reliability_revision_link(revised, predecessor)
+    assert exc.value.status_code == 409
+
+    revised.content["revision"]["previous_snapshot_sha256"] = "a" * 64
+    revised.supersedes_report_id = 17
+    with pytest.raises(HTTPException) as exc:
+        _validate_reliability_revision_link(revised, predecessor)
+    assert exc.value.status_code == 409
