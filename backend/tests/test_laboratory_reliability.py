@@ -52,6 +52,7 @@ from app.api.laboratory_reliability import (
     _build_reliability_revision_content,
     _apply_approved_reliability_corrections,
     _reliability_correction_approval_audit_details,
+    _reliability_correction_review_audit_details,
     ReliabilityObservationCorrectionCreate,
     ReliabilityReportDeliveryCreate,
     ReliabilityReportNoticeNotification,
@@ -2014,4 +2015,26 @@ def test_reliability_completion_accepts_nc_linked_to_same_sample_and_observation
     study = SimpleNamespace(sample_id=901)
     observation = SimpleNamespace(id=41)
     _validate_reliability_nonconformity_for_observation(nc, study, observation)
+
+def test_reliability_correction_review_audit_preserves_rejected_proposal_snapshot():
+    requested_at = datetime(2026, 12, 7, 8, 0, tzinfo=timezone.utc)
+    reviewed_at = datetime(2026, 12, 7, 9, 0, tzinfo=timezone.utc)
+    correction = SimpleNamespace(
+        id=71, status="rejected", report_id=18, observation_id=44,
+        field_name="result", original_value="fail", proposed_value="pass",
+        reason="复核原始设备数据后提出更正", evidence_reference="RAW-SHA256-71",
+        requested_by=2, requested_at=requested_at, reviewed_by=3,
+        reviewed_at=reviewed_at, review_notes="证据不足，不接受本次更正",
+    )
+    details = _reliability_correction_review_audit_details(correction, "rejected")
+    assert details["decision"] == "rejected"
+    assert details["status"] == "rejected"
+    assert details["report_id"] == 18
+    assert details["observation_id"] == 44
+    assert details["original_value"] == "fail"
+    assert details["proposed_value"] == "pass"
+    assert details["evidence_reference"] == "RAW-SHA256-71"
+    assert details["requested_at"] == requested_at.isoformat()
+    assert details["reviewed_at"] == reviewed_at.isoformat()
+    assert details["review_notes"] == "证据不足，不接受本次更正"
 
