@@ -48,6 +48,26 @@ def _is_within_effective_period(measured_at: datetime, effective_from: datetime,
  start = as_utc(effective_from)
  end = as_utc(effective_until) if effective_until is not None else None
  return measured >= start and (end is None or measured < end)
+def _environmental_reading_audit_details(*, limit, measured_value: float, measured_at: datetime,
+                                          instrument_reference: str, notes: str | None,
+                                          within_limits: bool, nonconformity_id: int | None) -> dict:
+ """Capture the actual observation and approved criteria in the audit record."""
+ return {
+  "limit_id": limit.id,
+  "limit_code": limit.limit_code,
+  "location": limit.location,
+  "parameter": limit.parameter,
+  "measured_value": measured_value,
+  "measured_at": as_utc(measured_at).isoformat(),
+  "unit": limit.unit,
+  "minimum_value": limit.minimum_value,
+  "maximum_value": limit.maximum_value,
+  "instrument_reference": instrument_reference,
+  "notes": notes,
+  "within_limits": within_limits,
+  "nonconformity_id": nonconformity_id,
+ }
+
 @router.post("/limits",response_model=EnvironmentalLimitView,status_code=201)
 async def create_limit(payload:EnvironmentalLimitCreate,actor:Annotated[User,Depends(require_permission("laboratory.environment.manage"))],db:Annotated[AsyncSession,Depends(get_db)]):
  if await db.scalar(select(EnvironmentalConditionLimit.id).where(EnvironmentalConditionLimit.limit_code==payload.limit_code)):raise HTTPException(409,"Limit code already exists")
@@ -93,7 +113,7 @@ async def record_reading(payload:EnvironmentalReadingCreate,actor:Annotated[User
   db.add(NonconformityEvent(nonconformity_id=nc.id,event_type="environmental_excursion_detected",details={"limit_id":limit.id,"limit_code":limit.limit_code,"location":limit.location,"parameter":limit.parameter,"measured_value":payload.measured_value,"unit":limit.unit,"minimum_value":limit.minimum_value,"maximum_value":limit.maximum_value,"measured_at":measured_at.isoformat(),"instrument_reference":payload.instrument_reference},actor_id=actor.id))
  reading=EnvironmentalConditionReading(limit_id=limit.id,measured_value=payload.measured_value,measured_at=payload.measured_at,instrument_reference=payload.instrument_reference,notes=payload.notes,within_limits=within,nonconformity_id=nc.id if nc else None,recorded_by=actor.id)
  db.add(reading);await db.flush()
- await write_audit(db,actor_user_id=actor.id,action="laboratory.environment.reading.record",entity_type="environmental_reading",entity_id=str(reading.id),details={"limit_id":limit.id,"within_limits":within,"nonconformity_id":nc.id if nc else None})
+ await write_audit(db,actor_user_id=actor.id,action="laboratory.environment.reading.record",entity_type="environmental_reading",entity_id=str(reading.id),details=_environmental_reading_audit_details(limit=limit, measured_value=payload.measured_value, measured_at=measured_at, instrument_reference=payload.instrument_reference, notes=payload.notes, within_limits=within, nonconformity_id=nc.id if nc else None))
  await db.commit();await db.refresh(reading);return reading
 @router.get("/readings",response_model=list[EnvironmentalReadingView])
 async def list_readings(_:Annotated[User,Depends(require_permission("laboratory.environment.read"))],db:Annotated[AsyncSession,Depends(get_db)],limit_id:int|None=None,excursions_only:bool=False):
