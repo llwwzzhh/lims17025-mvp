@@ -2467,6 +2467,9 @@ async def approve_reliability_observation_correction(
         if linked_nc is not None:
             _validate_reliability_nonconformity_for_observation(linked_nc, study, source_observation)
         correction.nonconformity_id = linked_nc.id if linked_nc else None
+    else:
+        linked_nc = await _find_reliability_observation_nonconformity(db, source_observation, actor.id)
+    _validate_reliability_correction_nonconformity_link(correction, linked_nc)
     correction.impact_assessment_status = _initial_correction_impact_status(correction.field_name)
     correction.status = "approved"
     correction.approved_by = actor.id
