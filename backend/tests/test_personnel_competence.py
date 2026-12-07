@@ -318,3 +318,51 @@ class AuthorizationExpiryEndpointTests(unittest.IsolatedAsyncioTestCase):
             await personnel_api.list_authorizations_expiring(None, db, within_days=7)
         self.assertLessEqual(captured["now"], captured["cutoff"])
         self.assertEqual(captured["cutoff"] - captured["now"], timedelta(days=7))
+
+
+def test_personnel_competence_audit_snapshot_preserves_full_assessment_provenance():
+    from types import SimpleNamespace
+    from app.api.personnel import _personnel_competence_audit_snapshot
+
+    assessed = datetime(2026, 12, 1, 9, tzinfo=timezone.utc)
+    review_due = datetime(2027, 6, 1, 9, tzinfo=timezone.utc)
+    item = SimpleNamespace(
+        id=31, user_id=12, test_type="reliability", method_code="OPTO-HTRB-01",
+        assessment_type="witness", outcome="competent",
+        assessment_notes="Observed setup, execution, data review and acceptance decision",
+        evidence_reference="WITNESS-031.pdf", assessed_at=assessed,
+        review_due_at=review_due, assessor_id=9, created_at=assessed,
+    )
+    snapshot = _personnel_competence_audit_snapshot(item)
+    assert snapshot == {
+        "assessment_id": 31, "user_id": 12, "test_type": "reliability",
+        "method_code": "OPTO-HTRB-01", "assessment_type": "witness",
+        "outcome": "competent",
+        "assessment_notes": "Observed setup, execution, data review and acceptance decision",
+        "evidence_reference": "WITNESS-031.pdf",
+        "assessed_at": assessed.isoformat(), "review_due_at": review_due.isoformat(),
+        "assessor_id": 9, "created_at": assessed.isoformat(),
+    }
+
+
+def test_personnel_authorization_audit_snapshot_preserves_scope_and_validity():
+    from types import SimpleNamespace
+    from app.api.personnel import _personnel_authorization_audit_snapshot
+
+    start = datetime(2026, 12, 1, 9, tzinfo=timezone.utc)
+    end = datetime(2027, 12, 1, 9, tzinfo=timezone.utc)
+    item = SimpleNamespace(
+        id=41, user_id=12, test_type="final", method_code="OPTO-FINAL-01",
+        scope_description="Optocoupler final electrical test", status="revoked",
+        valid_from=start, valid_until=end, authorized_by=8,
+        evidence_reference="AUTH-041.pdf", created_at=start,
+    )
+    snapshot = _personnel_authorization_audit_snapshot(item)
+    assert snapshot["authorization_id"] == 41
+    assert snapshot["scope_description"] == "Optocoupler final electrical test"
+    assert snapshot["status"] == "revoked"
+    assert snapshot["valid_from"] == start.isoformat()
+    assert snapshot["valid_until"] == end.isoformat()
+    assert snapshot["authorized_by"] == 8
+    assert snapshot["evidence_reference"] == "AUTH-041.pdf"
+
