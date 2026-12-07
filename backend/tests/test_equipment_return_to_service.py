@@ -20,6 +20,34 @@ from app.api.equipment import (
 )
 
 
+class EquipmentUsageQuarantineClosureTests(unittest.TestCase):
+    def test_cancelled_task_keeps_equipment_out_of_service(self):
+        from app.api.core import _equipment_status_after_task_usage_close
+        self.assertEqual(
+            _equipment_status_after_task_usage_close(
+                current_status="out_of_service", end_status="cancelled",
+            ),
+            "out_of_service",
+        )
+
+    def test_completed_task_cannot_clear_equipment_quarantine(self):
+        from app.api.core import _equipment_status_after_task_usage_close
+        with self.assertRaises(HTTPException) as raised:
+            _equipment_status_after_task_usage_close(
+                current_status="out_of_service", end_status="completed",
+            )
+        self.assertEqual(raised.exception.status_code, 409)
+
+    def test_normal_task_closure_releases_equipment(self):
+        from app.api.core import _equipment_status_after_task_usage_close
+        self.assertEqual(
+            _equipment_status_after_task_usage_close(
+                current_status="in_use", end_status="completed",
+            ),
+            "available",
+        )
+
+
 class PendingCalibrationImpactReleaseTests(unittest.TestCase):
     def test_return_to_service_is_blocked_until_all_impact_assessments_are_reviewed(self):
         with self.assertRaises(HTTPException) as raised:
