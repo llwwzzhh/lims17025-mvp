@@ -1617,11 +1617,13 @@ async def list_equipment(_: Annotated[User, Depends(require_permission("equipmen
     return list((await db.scalars(select(Equipment).order_by(Equipment.id.desc()))).all())
 
 
-def _validate_equipment_status_transition(*, old_status: str, new_status: str) -> None:
+def _validate_equipment_status_transition(*, old_status: str, new_status: str, active_usage_id: int | None = None) -> None:
     if old_status == "retired" and new_status != "retired":
         raise HTTPException(409, "Retired equipment cannot be reactivated")
     if old_status == "out_of_service" and new_status not in {"out_of_service", "retired"}:
         raise HTTPException(409, "Out-of-service equipment must pass the controlled return-to-service workflow before use")
+    if active_usage_id is not None and new_status in {"out_of_service", "retired"}:
+        raise HTTPException(409, "Equipment cannot be taken out of service or retired while an active test task is using it; complete or cancel the task first")
 
 
 @router.patch("/equipment/{equipment_id}/status", response_model=EquipmentView)
@@ -1630,11 +1632,23 @@ async def set_equipment_status(equipment_id: int, payload: EquipmentStatusUpdate
     if item is None:
         raise HTTPException(404, "Equipment not found")
     old_status = item.status
-    _validate_equipment_status_transition(old_status=old_status, new_status=payload.status)
+    active_usage_id = None
+    if payload.status in {"out_of_service", "retired"} and payload.status != old_status:
+        active_usage_id = await db.scalar(_active_equipment_usage_query(item.id))
+    _validate_equipment_status_transition(
+        old_status=old_status, new_status=payload.status, active_usage_id=active_usage_id,
+    )
     item.status = payload.status
     if payload.notes:
         item.notes = payload.notes
-    await write_audit(db, actor_user_id=actor.id, action="equipment.status", entity_type="equipment", entity_id=str(item.id), details={"old": old_status, "new": item.status, "notes": payload.notes})
+    await write_audit(
+        db, actor_user_id=actor.id, action="equipment.status",
+        entity_type="equipment", entity_id=str(item.id),
+        details={
+            "old": old_status, "new": item.status, "notes": payload.notes,
+            "active_usage_id_at_transition": active_usage_id,
+        },
+    )
     await db.commit()
     await db.refresh(item)
     return item
