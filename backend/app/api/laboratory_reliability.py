@@ -1699,9 +1699,12 @@ def _reliability_correction_impact_audit_details(
 def _reliability_correction_review_audit_details(
     correction: LaboratoryReliabilityObservationCorrection,
     decision: str,
+    *,
+    report: LaboratoryReliabilityReport | None = None,
+    observation_snapshot: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Capture the exact proposal and evidence reviewed, including rejected requests."""
-    return {
+    """Capture the exact proposal, evidence and controlled source reviewed."""
+    details = {
         "decision": decision,
         "status": correction.status,
         "report_id": correction.report_id,
@@ -1717,6 +1720,20 @@ def _reliability_correction_review_audit_details(
         "reviewed_at": correction.reviewed_at.isoformat() if correction.reviewed_at else None,
         "review_notes": correction.review_notes,
     }
+    if report is not None:
+        study_snapshot = report.content.get("study", {}) if isinstance(report.content, dict) else {}
+        details["report"] = {
+            "id": report.id, "report_code": report.report_code,
+            "version": report.version, "study_id": report.study_id,
+            "snapshot_sha256": report.snapshot_sha256,
+        }
+        details["sample"] = {
+            "sample_id": study_snapshot.get("sample_id"),
+            "sample_code": study_snapshot.get("sample_code"),
+        }
+    if observation_snapshot is not None:
+        details["source_observation"] = observation_snapshot
+    return details
 
 
 def _reliability_correction_approval_audit_details(correction: LaboratoryReliabilityObservationCorrection) -> dict[str, Any]:
@@ -2368,7 +2385,7 @@ async def review_reliability_observation_correction(
     correction.reviewed_at = datetime.now(timezone.utc)
     correction.review_notes = payload.notes
     correction.status = "reviewed" if payload.decision == "accepted" else "rejected"
-    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.observation_correction.review", entity_type="laboratory_reliability_observation_correction", entity_id=str(correction.id), details=_reliability_correction_review_audit_details(correction, payload.decision))
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.observation_correction.review", entity_type="laboratory_reliability_observation_correction", entity_id=str(correction.id), details=_reliability_correction_review_audit_details(correction, payload.decision, report=report, observation_snapshot=next((row for row in report.content.get("observations", []) if row.get("id") == correction.observation_id), None)))
     await db.commit()
     await db.refresh(correction)
     return _reliability_observation_correction_view(correction)
