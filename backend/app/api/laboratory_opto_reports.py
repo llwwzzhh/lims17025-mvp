@@ -28,7 +28,7 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
-from app.models.core import Contract, Customer, Equipment, EquipmentCalibration, EquipmentCalibrationImpactAssessment, Sample, SampleDisposition, ControlledDocument, DocumentVersion, EquipmentCalibrationReportRestriction, TestTask, TestTemplate
+from app.models.core import Contract, Customer, Equipment, EquipmentCalibration, EquipmentCalibrationCertificateFile, EquipmentCalibrationImpactAssessment, Sample, SampleDisposition, ControlledDocument, DocumentVersion, EquipmentCalibrationReportRestriction, TestTask, TestTemplate
 from app.models.identity import AuditLog, User
 from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportArtifact, LaboratoryOptocouplerLegacyDeliveryArtifact, LaboratoryOptocouplerLegacySnapshotVerification, LaboratoryOptocouplerDataCorrection, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerReportNoticeFollowUpEvent, LaboratoryOptocouplerReportDisputeQualityLink, LaboratoryOptocouplerImportBatch, LaboratoryOptocouplerRetest
 from app.models.laboratory_complaints import LaboratoryComplaint, LaboratoryComplaintEvent, LaboratoryComplaintNonconformity
@@ -345,6 +345,7 @@ def _assess_equipment_calibration_at_measurement(*, calibrations: list[dict[str,
         "calibrated_at": latest.get("calibrated_at"),
         "valid_until": latest.get("valid_until"),
         "result": latest.get("result"),
+        "certificate_archive": latest.get("certificate_archive"),
     }
     try:
         valid_until = datetime.fromisoformat(latest["valid_until"].replace("Z", "+00:00"))
@@ -1347,14 +1348,31 @@ async def create_report(
         .where(EquipmentCalibration.equipment_id.in_(sorted(equipment_ids)))
         .order_by(EquipmentCalibration.equipment_id, EquipmentCalibration.calibrated_at, EquipmentCalibration.id)
     )).all()) if equipment_ids else []
+    calibration_ids = [row.id for row in calibration_rows]
+    certificate_files = list((await db.scalars(
+        select(EquipmentCalibrationCertificateFile)
+        .where(EquipmentCalibrationCertificateFile.calibration_id.in_(calibration_ids))
+        .order_by(EquipmentCalibrationCertificateFile.calibration_id, EquipmentCalibrationCertificateFile.id)
+        .with_for_update()
+    )).all()) if calibration_ids else []
+    certificates_by_calibration = {row.calibration_id: row for row in certificate_files}
     calibrations_by_equipment: dict[int, list[dict[str, Any]]] = {}
     for calibration in calibration_rows:
+        certificate = certificates_by_calibration.get(calibration.id)
         calibrations_by_equipment.setdefault(calibration.equipment_id, []).append({
             "id": calibration.id,
             "certificate_number": calibration.certificate_number,
             "calibrated_at": calibration.calibrated_at.isoformat() if calibration.calibrated_at else None,
             "valid_until": calibration.valid_until.isoformat() if calibration.valid_until else None,
             "result": calibration.result,
+            "certificate_archive": ({
+                "file_id": certificate.id,
+                "file_name": certificate.file_name,
+                "content_type": certificate.content_type,
+                "size_bytes": certificate.size_bytes,
+                "sha256": certificate.sha256,
+                "uploaded_at": certificate.uploaded_at.isoformat() if certificate.uploaded_at else None,
+            } if certificate is not None else None),
         })
     records = list((await db.scalars(
         select(LaboratoryOptocouplerTestRecord)
