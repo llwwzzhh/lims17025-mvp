@@ -269,6 +269,22 @@ class EquipmentCalibration(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class EquipmentCalibrationCertificateFile(Base):
+    """Immutable, server-hashed PDF certificate attached to one calibration record."""
+    __tablename__ = "equipment_calibration_certificate_files"
+    __table_args__ = (UniqueConstraint("calibration_id", name="uq_equipment_calibration_certificate_file"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    calibration_id: Mapped[int] = mapped_column(ForeignKey("equipment_calibrations.id", ondelete="RESTRICT"), index=True)
+    storage_key: Mapped[str] = mapped_column(String(80), unique=True)
+    file_name: Mapped[str] = mapped_column(String(255))
+    content_type: Mapped[str] = mapped_column(String(160))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    uploaded_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class EquipmentCheck(Base):
     __tablename__ = "equipment_checks"
 
@@ -775,7 +791,7 @@ def _block_equipment_evidence_delete(mapper, connection, target):
     raise ValueError(f"{type(target).__name__} is append-only equipment evidence and cannot be deleted")
 
 
-for _equipment_evidence_model in (EquipmentCalibration, EquipmentCheck, EquipmentMaintenance):
+for _equipment_evidence_model in (EquipmentCalibration, EquipmentCalibrationCertificateFile, EquipmentCheck, EquipmentMaintenance):
     event.listen(_equipment_evidence_model, "before_update", _block_equipment_evidence_update)
     event.listen(_equipment_evidence_model, "before_delete", _block_equipment_evidence_delete)
 
