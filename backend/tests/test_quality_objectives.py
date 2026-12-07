@@ -102,3 +102,39 @@ def test_quality_objective_rejects_non_finite_values_and_naive_periods():
         QualityObjectiveMeasurementCreate(**{**measurement, "measured_value": nan})
     with pytest.raises(ValidationError, match="timezone"):
         QualityObjectiveMeasurementCreate(**{**measurement, "measured_at": datetime(2026, 12, 4)})
+
+
+def test_quality_objective_measurement_audit_preserves_metric_source_and_target_snapshot():
+    from types import SimpleNamespace
+    from app.api.quality_objectives import _quality_objective_measurement_audit_details
+
+    start = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    end = datetime(2027, 1, 1, tzinfo=timezone.utc)
+    measured = datetime(2026, 12, 7, 9, tzinfo=timezone.utc)
+    objective = SimpleNamespace(
+        id=11, objective_code="QO-OPTO-DELIVERY", title="光耦报告按期交付率",
+        metric_name="按期交付率", unit="%", target_operator="gte",
+        target_value=95, measurement_frequency="monthly",
+        period_start=start, period_end=end,
+    )
+    item = SimpleNamespace(
+        id=21, period_label="2026-12", measured_value=92.5,
+        measured_at=measured, data_reference="REPORT-DELIVERY-2026-12",
+        analysis="核对交付台账后发现部分可靠性报告延期，需分析资源排期。",
+        corrective_action_required=True, recorded_by=8, recorded_at=measured,
+        snapshot={"target_value": 95, "target_met": False},
+    )
+    details = _quality_objective_measurement_audit_details(
+        objective=objective, item=item, target_met=False,
+    )
+    assert details["objective_code"] == "QO-OPTO-DELIVERY"
+    assert details["target_value"] == 95
+    assert details["measurement_id"] == 21
+    assert details["measured_value"] == 92.5
+    assert details["measured_at"] == measured.isoformat()
+    assert details["data_reference"] == "REPORT-DELIVERY-2026-12"
+    assert details["analysis"].startswith("核对交付台账")
+    assert details["target_met"] is False
+    assert details["corrective_action_required"] is True
+    assert details["objective_snapshot"] == {"target_value": 95, "target_met": False}
+
