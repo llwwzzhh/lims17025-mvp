@@ -21,7 +21,8 @@ from app.models.core import Contract, ControlledDocument, Customer, DocumentVers
 from app.api.personnel import require_current_authorization
 from app.models.identity import AuditLog, Role, User
 from app.models.quality import CAPAAction, DataCorrection, Nonconformity, NonconformityEvent, NonconformityEvidence, CAPADueDateExtension, CAPAEvidenceLink, CAPAReminder, RawDataRecord, Report, SystemValidationRecord, WorkflowReview
-from app.models.laboratory_reliability import LaboratoryReliabilityObservationCorrection
+from app.models.laboratory_reliability import LaboratoryReliabilityObservation, LaboratoryReliabilityObservationCorrection, LaboratoryReliabilityStudy
+from app.api.laboratory_reliability import _ensure_reliability_calibration_impact_clear
 from app.models.laboratory_external_providers import LaboratoryExternalProvider, LaboratoryExternalProviderEvaluation
 from app.models.external_test_results import ExternalTestResultSubmission, ExternalTestResultReview, ExternalTestResultFile
 from app.api.external_test_results import verify_external_result_submission_file, _ensure_external_task_calibration_impact_clear
@@ -1110,7 +1111,7 @@ async def verify_nonconformity_effectiveness(nc_id: int, payload: NonconformityE
         ).order_by(NonconformityEvidence.id)
     )).all())
     effectiveness_evidence = _validate_nonconformity_effectiveness_evidence(evidence_rows)
-    calibration_task_id, calibration_impact_evidence = await _ensure_nonconformity_calibration_impact_clear(db, item)
+    calibration_task_id, calibration_study_id, calibration_impact_evidence = await _ensure_nonconformity_calibration_impact_clear(db, item)
     item.effectiveness_check = payload.notes
     item.effectiveness_verified_by = actor.id
     item.effectiveness_verified_at = datetime.now(timezone.utc)
@@ -1123,6 +1124,7 @@ async def verify_nonconformity_effectiveness(nc_id: int, payload: NonconformityE
         "notes": payload.notes,
         "effectiveness_evidence": effectiveness_evidence,
         "calibration_task_id": calibration_task_id,
+        "calibration_study_id": calibration_study_id,
         "calibration_impact_assessments": calibration_impact_evidence,
     }
     _append_nonconformity_event(
@@ -1316,6 +1318,7 @@ async def update_nonconformity(nc_id: int, payload: NonconformityUpdate, actor: 
     closure_effectiveness_evidence = []
     closure_calibration_task_id = None
     closure_calibration_impact_evidence = []
+    closure_calibration_study_id = None
     if item.status == "closed":
         evidence_rows = list((await db.scalars(
             select(NonconformityEvidence).where(
@@ -1324,7 +1327,7 @@ async def update_nonconformity(nc_id: int, payload: NonconformityUpdate, actor: 
             ).order_by(NonconformityEvidence.id)
         )).all())
         closure_effectiveness_evidence = _validate_nonconformity_effectiveness_evidence(evidence_rows)
-        closure_calibration_task_id, closure_calibration_impact_evidence = await _ensure_nonconformity_calibration_impact_clear(db, item)
+        closure_calibration_task_id, closure_calibration_study_id, closure_calibration_impact_evidence = await _ensure_nonconformity_calibration_impact_clear(db, item)
         if item.laboratory_reliability_observation_id is not None:
             correction_impact_statuses = list((await db.scalars(
                 select(LaboratoryReliabilityObservationCorrection.impact_assessment_status).where(
@@ -1349,6 +1352,7 @@ async def update_nonconformity(nc_id: int, payload: NonconformityUpdate, actor: 
     if item.status == "closed":
         update_audit_details["effectiveness_evidence"] = closure_effectiveness_evidence
         update_audit_details["calibration_task_id"] = closure_calibration_task_id
+        update_audit_details["calibration_study_id"] = closure_calibration_study_id
         update_audit_details["calibration_impact_assessments"] = closure_calibration_impact_evidence
     await write_audit(
         db, actor_user_id=actor.id, action="nonconformity.update",
@@ -1461,8 +1465,9 @@ def _validate_nonconformity_effectiveness_evidence(rows: list[NonconformityEvide
     ]
 
 
-async def _ensure_nonconformity_calibration_impact_clear(db: AsyncSession, item: Nonconformity) -> tuple[int | None, list[dict[str, Any]]]:
+async def _ensure_nonconformity_calibration_impact_clear(db: AsyncSession, item: Nonconformity) -> tuple[int | None, int | None, list[dict[str, Any]]]:
     task_id = item.task_id
+    study_id = None
     if task_id is None and item.report_id is not None:
         report = await db.get(Report, item.report_id)
         if report is not None:
@@ -1470,7 +1475,18 @@ async def _ensure_nonconformity_calibration_impact_clear(db: AsyncSession, item:
     evidence = []
     if task_id is not None:
         evidence = await _ensure_external_task_calibration_impact_clear(db, task_id)
-    return task_id, evidence
+    elif item.laboratory_reliability_observation_id is not None:
+        observation = await db.get(LaboratoryReliabilityObservation, item.laboratory_reliability_observation_id)
+        if observation is None:
+            raise HTTPException(409, "The linked laboratory reliability observation is no longer available")
+        study = await db.get(LaboratoryReliabilityStudy, observation.study_id)
+        if study is None:
+            raise HTTPException(409, "The linked laboratory reliability study is no longer available")
+        study_id = study.id
+        evidence = await _ensure_reliability_calibration_impact_clear(
+            db, study, block_pending_equipment_wide=True,
+        )
+    return task_id, study_id, evidence
 
 
 def _validate_capa_effectiveness_evidence_links(links: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1601,16 +1617,9 @@ async def verify_capa_action(action_id: int, payload: CAPAActionVerification, ac
     effectiveness_evidence = _validate_capa_effectiveness_evidence_links(linked_evidence)
     # A CAPA linked to a task/report affected by calibration cannot be verified
     # while the calibration-impact disposition remains pending or adverse.
-    calibration_task_id = nc.task_id
-    if calibration_task_id is None and nc.report_id is not None:
-        linked_report = await db.get(Report, nc.report_id)
-        if linked_report is not None:
-            calibration_task_id = linked_report.task_id
-    calibration_impact_evidence = []
-    if calibration_task_id is not None:
-        calibration_impact_evidence = await _ensure_external_task_calibration_impact_clear(
-            db, calibration_task_id
-        )
+    calibration_task_id, calibration_study_id, calibration_impact_evidence = await _ensure_nonconformity_calibration_impact_clear(
+        db, nc
+    )
     item.status = "verified" if payload.outcome == "effective" else "ineffective"
     item.verification_outcome = payload.outcome
     item.verification_evidence = payload.evidence_reference
@@ -1624,12 +1633,14 @@ async def verify_capa_action(action_id: int, payload: CAPAActionVerification, ac
             "action_id": item.id, "outcome": payload.outcome,
             "evidence_reference": payload.evidence_reference, "notes": payload.notes,
             "calibration_task_id": calibration_task_id,
+            "calibration_study_id": calibration_study_id,
             "calibration_impact_assessments": calibration_impact_evidence,
             "effectiveness_evidence": effectiveness_evidence,
         },
     )
     verification_audit = _capa_verification_audit_details(item, nc.id)
     verification_audit["calibration_task_id"] = calibration_task_id
+    verification_audit["calibration_study_id"] = calibration_study_id
     verification_audit["calibration_impact_assessments"] = calibration_impact_evidence
     verification_audit["effectiveness_evidence"] = effectiveness_evidence
     await write_audit(
