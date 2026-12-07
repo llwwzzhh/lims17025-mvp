@@ -1546,6 +1546,7 @@ def test_report_notice_integrity_detects_duplicate_notices_for_same_delivery():
     duplicates = [item for item in warnings if item["code"] == "duplicate_customer_report_notice"]
     assert duplicates == [{
         "code": "duplicate_customer_report_notice",
+        "notice_id": 101,
         "delivery_id": 10,
         "notice_type": "recalled",
         "notice_ids": [101, 102],
