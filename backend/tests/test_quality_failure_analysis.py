@@ -145,3 +145,33 @@ def test_nonconformity_source_links_accept_consistent_task_report_sample():
     task = SimpleNamespace(id=22, sample_id=5)
     report = SimpleNamespace(id=8, task_id=22)
     _validate_nonconformity_source_relationships(task=task, report=report, sample_id=5)
+
+
+def test_capa_verification_requires_uploaded_implementation_evidence():
+    from app.api.quality import _validate_capa_implementation_evidence_links
+
+    with pytest.raises(HTTPException) as exc:
+        _validate_capa_implementation_evidence_links([])
+    assert exc.value.status_code == 409
+
+
+def test_capa_implementation_evidence_requires_valid_immutable_digest():
+    from app.api.quality import _validate_capa_implementation_evidence_links
+
+    invalid = {
+        "link_id": 1, "evidence_id": 9, "link_type": "implementation",
+        "sha256": "invalid", "filename": "work-order.pdf",
+    }
+    with pytest.raises(HTTPException) as exc:
+        _validate_capa_implementation_evidence_links([invalid])
+    assert exc.value.status_code == 409
+
+
+def test_capa_implementation_evidence_returns_linked_snapshot():
+    from app.api.quality import _validate_capa_implementation_evidence_links
+
+    link = {
+        "link_id": 4, "evidence_id": 12, "link_type": "implementation",
+        "sha256": "A" * 64, "filename": "corrective-action.pdf",
+    }
+    assert _validate_capa_implementation_evidence_links([link]) == [link]
