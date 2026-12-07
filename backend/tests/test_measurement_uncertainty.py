@@ -391,3 +391,25 @@ def test_uncertainty_review_cannot_be_rewritten_or_reopened():
     item.status = "draft"
     with pytest.raises(ValueError, match="immutable"):
         _protect_uncertainty_assessment_update(None, None, item)
+
+
+def test_uncertainty_budget_rejects_finite_inputs_that_overflow_intermediate_arithmetic():
+    payload = valid_payload()
+    payload["budget_components"] = [
+        {"source": "extreme", "distribution": "normal",
+         "sensitivity_coefficient": 1e200, "standard_uncertainty": 1e200},
+    ]
+    with pytest.raises(ValidationError, match="contribution and variance must remain finite"):
+        UncertaintyCreate(**payload)
+
+
+def test_welch_satterthwaite_rejects_overflowing_fourth_power():
+    payload = valid_payload()
+    payload["budget_components"] = [
+        {"source": "extreme", "distribution": "normal",
+         "sensitivity_coefficient": 1e100, "standard_uncertainty": 1e100,
+         "degrees_of_freedom": 10},
+    ]
+    with pytest.raises(ValidationError, match="Welch-Satterthwaite contribution"):
+        UncertaintyCreate(**payload)
+
