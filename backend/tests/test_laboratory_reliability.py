@@ -2262,10 +2262,25 @@ def test_reliability_report_export_revalidates_predecessor_snapshot_and_status()
     from types import SimpleNamespace
     from app.api.laboratory_reliability import _validate_reliability_report_predecessor_snapshot
 
-    predecessor_content = {}
+    import json
+
+    predecessor_content = {
+        "study": {"id": 11},
+        "observations": [{
+            "id": 1, "unit_identifier": "UNIT-001",
+            "observation_time_hours": 24, "result": "pass",
+            "measurements": {},
+        }],
+        "events": [],
+        "pass_count": 1,
+        "fail_count": 0,
+    }
+    canonical = json.dumps(
+        predecessor_content, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
     predecessor = SimpleNamespace(
         id=18, report_code="REL-018-RPT", study_id=11, version=2,
-        snapshot_sha256=hashlib.sha256(b"{}").hexdigest(),
+        snapshot_sha256=hashlib.sha256(canonical).hexdigest(),
         content=predecessor_content, status="superseded",
     )
     revised = SimpleNamespace(
