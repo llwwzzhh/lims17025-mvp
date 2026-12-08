@@ -96,14 +96,30 @@ def test_environmental_reading_audit_details_capture_observation_and_approved_li
 
  details = _environmental_reading_audit_details(
   limit=SimpleNamespace(id=5, limit_code="ENV-TEMP-05", location="Reliability lab",
-                       parameter="temperature", unit="C", minimum_value=18, maximum_value=28),
+                       parameter="temperature", unit="C", minimum_value=18, maximum_value=28,
+                       effective_from=datetime(2026, 12, 1, tzinfo=timezone.utc),
+                       effective_until=datetime(2027, 1, 1, tzinfo=timezone.utc),
+                       method_reference="ENV-MON-PROC rev 2", status="approved",
+                       created_by=3, created_at=datetime(2026, 11, 20, tzinfo=timezone.utc),
+                       reviewed_by=4, reviewed_at=datetime(2026, 11, 25, tzinfo=timezone.utc),
+                       review_conclusion="Approved for controlled monitoring"),
   measured_value=31.2, measured_at=datetime(2026, 12, 7, 1, tzinfo=timezone.utc),
   instrument_reference="ENV-METER-05", notes="Door opened during monitoring",
   within_limits=False, nonconformity_id=77,
  )
  assert details == {
   "limit_id": 5, "limit_code": "ENV-TEMP-05", "location": "Reliability lab",
-  "parameter": "temperature", "measured_value": 31.2,
+  "parameter": "temperature",
+  "approved_limit_snapshot": {
+   "unit": "C", "minimum_value": 18, "maximum_value": 28,
+   "effective_from": "2026-12-01T00:00:00+00:00",
+   "effective_until": "2027-01-01T00:00:00+00:00",
+   "method_reference": "ENV-MON-PROC rev 2", "status": "approved",
+   "created_by": 3, "created_at": "2026-11-20T00:00:00+00:00",
+   "reviewed_by": 4, "reviewed_at": "2026-11-25T00:00:00+00:00",
+   "review_conclusion": "Approved for controlled monitoring",
+  },
+  "measured_value": 31.2,
   "measured_at": "2026-12-07T01:00:00+00:00", "unit": "C",
   "minimum_value": 18, "maximum_value": 28, "instrument_reference": "ENV-METER-05",
   "notes": "Door opened during monitoring", "within_limits": False, "nonconformity_id": 77,
