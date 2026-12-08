@@ -39,6 +39,7 @@ def _current_authorizations_query(*, user_id: int, test_type: str, method_code: 
         PersonnelAuthorization.method_code == method_code,
         PersonnelAuthorization.status == "active",
         PersonnelAuthorization.valid_from <= at,
+        (PersonnelAuthorization.valid_until.is_(None) | (PersonnelAuthorization.valid_until > at)),
     ).order_by(
         PersonnelAuthorization.valid_from.desc(), PersonnelAuthorization.id.desc()
     ).with_for_update()
