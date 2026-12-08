@@ -1296,7 +1296,8 @@ def _validate_report_live_source_links(*, report, records: list[Any], batches: l
                 live_value = live_value or {}
             if snapshot_value != live_value:
                 raise HTTPException(409, f"Test record #{record_id} {field} no longer matches the report snapshot")
-        live_measured_at = record.measured_at.isoformat() if record.measured_at else None
+        measured_at = getattr(record, "measured_at", None)
+        live_measured_at = measured_at.isoformat() if measured_at else None
         if observation.get("measured_at") != live_measured_at:
             raise HTTPException(409, f"Test record #{record_id} measurement timestamp no longer matches the report snapshot")
         # An approved correction intentionally changes these two live fields; its
