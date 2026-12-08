@@ -1171,7 +1171,9 @@ def _validate_report_record_provenance(*, record, sample_id: int, product_id: in
         raise HTTPException(409, f"Test record #{record.id} is missing its method or specification revision")
 
     if import_batch is None:
-        if record.measurement_time_basis != "manual_entry" or record.source_file_row is not None:
+        if (record.import_batch_id is not None
+                or record.measurement_time_basis != "manual_entry"
+                or record.source_file_row is not None):
             raise HTTPException(409, f"Test record #{record.id} has incomplete or inconsistent source-file provenance")
         return
 
