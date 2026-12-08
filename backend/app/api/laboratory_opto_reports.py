@@ -1331,6 +1331,47 @@ def _validate_report_live_source_links(*, report, records: list[Any], batches: l
             raise HTTPException(409, f"Test record #{record_id} no longer maps to a valid retained source-file row")
 
 
+def _validate_report_retest_live_links(*, report, records: list[Any], retest_links: list[Any]) -> None:
+    """Reconcile every live retest edge with the immutable report observation snapshot."""
+    observations = (report.content or {}).get("observations")
+    if not isinstance(observations, list) or any(not isinstance(row, dict) for row in observations):
+        raise HTTPException(409, "The report retest observations are malformed")
+    observation_map = {row.get("record_id"): row for row in observations}
+    if (len(observation_map) != len(observations)
+            or any(isinstance(key, bool) or not isinstance(key, int) for key in observation_map)):
+        raise HTTPException(409, "The report retest source identifiers are invalid or duplicated")
+    record_map = {row.id: row for row in records}
+    if set(record_map) != set(observation_map):
+        raise HTTPException(409, "The live retest records do not match the report source observations")
+    links_by_retest = {}
+    for link in retest_links:
+        if link.retest_test_record_id in links_by_retest:
+            raise HTTPException(409, "A retest source record has duplicate live retest relationships")
+        if (link.original_test_record_id not in record_map
+                or link.retest_test_record_id not in record_map):
+            raise HTTPException(409, "A retest relationship crosses the report source-record boundary")
+        links_by_retest[link.retest_test_record_id] = link
+    for record_id, observation in observation_map.items():
+        live_link = links_by_retest.get(record_id)
+        snapshot = observation.get("retest_link")
+        if live_link is None:
+            if snapshot is not None:
+                raise HTTPException(409, f"Retest relationship for source record #{record_id} is missing")
+            continue
+        if not isinstance(snapshot, dict):
+            raise HTTPException(409, f"Retest relationship for source record #{record_id} was added after report preparation")
+        original = record_map[live_link.original_test_record_id]
+        retest = record_map[live_link.retest_test_record_id]
+        _validate_report_retest_link(
+            retest_record=retest, original_record=original, retest_link=live_link,
+        )
+        expected = _build_report_retest_snapshot(
+            retest_record=retest, original_record=original, retest_link=live_link,
+        )
+        if snapshot != expected:
+            raise HTTPException(409, f"Retest relationship or original failed observation for source record #{record_id} no longer matches the report snapshot")
+
+
 def _validate_report_correction_snapshot_links(*, report, corrections: list[Any], predecessor=None) -> None:
     """Bind corrected report observations to the separately approved correction record."""
     observations = (report.content or {}).get("observations")
@@ -1424,6 +1465,17 @@ async def _validate_report_live_source_provenance(db: AsyncSession, report) -> N
         .order_by(LaboratoryOptocouplerImportBatch.id)
     )).all()) if batch_ids else []
     _validate_report_live_source_links(report=report, records=records, batches=batches)
+    retest_links = list((await db.scalars(
+        select(LaboratoryOptocouplerRetest)
+        .where(
+            LaboratoryOptocouplerRetest.original_test_record_id.in_(record_ids)
+            | LaboratoryOptocouplerRetest.retest_test_record_id.in_(record_ids)
+        )
+        .order_by(LaboratoryOptocouplerRetest.id)
+    )).all())
+    _validate_report_retest_live_links(
+        report=report, records=records, retest_links=retest_links,
+    )
     correction_ids = sorted({
         row["correction"]["correction_request_id"]
         for row in observations
