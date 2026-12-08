@@ -220,12 +220,12 @@ def test_environmental_impact_review_cannot_select_tasks_or_usage_outside_candid
  from fastapi import HTTPException
  from app.api.environmental_conditions import _validate_environmental_impact_review
 
- _validate_environmental_impact_review(outcome="impact_confirmed", reviewed_task_ids=[12], reviewed_usage_record_ids=[21], candidate_task_ids={12, 13}, candidate_usage_record_ids={21, 22})
+ _validate_environmental_impact_review(outcome="impact_confirmed", reviewed_task_ids=[12], reviewed_usage_record_ids=[21], candidate_task_ids={12, 13}, candidate_usage_record_ids={21, 22}, nonconformity_created_by=7, reviewer_id=8)
  with pytest.raises(HTTPException) as unknown:
   _validate_environmental_impact_review(outcome="impact_confirmed", reviewed_task_ids=[14], reviewed_usage_record_ids=[], candidate_task_ids={12, 13}, candidate_usage_record_ids={21, 22})
  assert unknown.value.status_code == 422
  with pytest.raises(HTTPException) as empty:
-  _validate_environmental_impact_review(outcome="impact_confirmed", reviewed_task_ids=[], reviewed_usage_record_ids=[], candidate_task_ids={12}, candidate_usage_record_ids={21})
+  _validate_environmental_impact_review(outcome="impact_confirmed", reviewed_task_ids=[], reviewed_usage_record_ids=[], candidate_task_ids={12}, candidate_usage_record_ids={21}, nonconformity_created_by=7, reviewer_id=8)
  assert empty.value.status_code == 422
  with pytest.raises(HTTPException) as inconsistent:
   _validate_environmental_impact_review(outcome="no_impact", reviewed_task_ids=[12], reviewed_usage_record_ids=[], candidate_task_ids={12}, candidate_usage_record_ids={21})
@@ -251,3 +251,16 @@ def test_environmental_impact_review_can_select_equipment_usage_without_task_wid
   reviewed_usage_record_ids=[21], candidate_task_ids={12, 13},
   candidate_usage_record_ids={21, 22},
  )
+
+
+def test_environmental_impact_review_requires_independent_reviewer():
+ from fastapi import HTTPException
+ from app.api.environmental_conditions import _validate_environmental_impact_review
+
+ with pytest.raises(HTTPException) as same_actor:
+  _validate_environmental_impact_review(
+   outcome="no_impact", reviewed_task_ids=[], reviewed_usage_record_ids=[],
+   candidate_task_ids={12}, candidate_usage_record_ids={21},
+   nonconformity_created_by=7, reviewer_id=7,
+  )
+ assert same_actor.value.status_code == 403
