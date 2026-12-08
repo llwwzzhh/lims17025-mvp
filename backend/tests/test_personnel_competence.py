@@ -86,6 +86,8 @@ def test_current_authorization_query_locks_and_orders_effective_records_determin
     compiled = str(statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})).lower()
     assert "for update" in compiled
     assert "personnel_authorizations.valid_from <=" in compiled
+    assert "personnel_authorizations.valid_until >" in compiled
+    assert "personnel_authorizations.valid_until >=" not in compiled
     assert "order by personnel_authorizations.valid_from desc, personnel_authorizations.id desc" in compiled
 
 
