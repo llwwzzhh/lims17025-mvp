@@ -1,7 +1,7 @@
 """Schemas for internal audits and management reviews."""
 from datetime import datetime
 from typing import Any
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class AuditCreate(BaseModel):
@@ -15,6 +15,13 @@ class AuditCreate(BaseModel):
     lead_auditor_id: int
     auditor_ids: list[int] = Field(min_length=1)
     checklist: list[dict[str, Any]] = Field(min_length=1)
+
+    @field_validator("planned_start", "planned_end")
+    @classmethod
+    def require_timezone_for_audit_dates(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("Internal audit planned dates must include a timezone")
+        return value
 
     @model_validator(mode="after")
     def validate_dates_and_independence(self):
@@ -91,6 +98,13 @@ class ManagementReviewCreate(BaseModel):
     outputs: dict[str, Any]
     action_items: list[dict[str, Any]] = Field(min_length=1)
     conclusion: str = Field(min_length=20, max_length=4000)
+
+    @field_validator("review_date", "period_start", "period_end")
+    @classmethod
+    def require_timezone_for_review_dates(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("Management review dates must include a timezone")
+        return value
 
     @model_validator(mode="after")
     def validate_period(self):
