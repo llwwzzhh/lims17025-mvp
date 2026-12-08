@@ -1257,6 +1257,98 @@ def _verify_report_import_batch_integrity(batch) -> None:
     _verify_import_batch_integrity(batch)
 
 
+def _validate_report_live_source_links(*, report, records: list[Any], batches: list[Any]) -> None:
+    """Recheck live source records and retained import files immediately before review/approval."""
+    content = report.content or {}
+    observations = content.get("observations")
+    if not isinstance(observations, list) or not observations:
+        raise HTTPException(409, "The report has no verifiable source observations")
+    record_map = {row.id: row for row in records}
+    batch_map = {row.id: row for row in batches}
+    record_ids = [row.get("record_id") for row in observations if isinstance(row, dict)]
+    if len(record_ids) != len(observations) or any(
+        isinstance(value, bool) or not isinstance(value, int) for value in record_ids
+    ) or len(record_ids) != len(set(record_ids)):
+        raise HTTPException(409, "The report source observation identifiers are malformed or duplicated")
+    if set(record_ids) != set(record_map):
+        raise HTTPException(409, "The live test-record set no longer matches the report snapshot")
+    verified_batch_ids: set[int] = set()
+    for observation in observations:
+        record_id = observation["record_id"]
+        record = record_map[record_id]
+        if (record.sample_id != report.sample_id or record.product_id != report.product_id
+                or observation.get("import_batch_id") != record.import_batch_id
+                or observation.get("source_file_row") != record.source_file_row):
+            raise HTTPException(409, f"Test record #{record_id} no longer matches its report source link")
+        for field in (
+            "unit_identifier", "parameter_code", "test_stage", "raw_readings",
+            "unit", "lower_limit", "upper_limit", "test_conditions", "equipment_id",
+            "method_document_id", "method_version", "specification_revision",
+            "measurement_time_basis", "source_verdict",
+        ):
+            snapshot_value = observation.get(field)
+            live_value = getattr(record, field, None)
+            if field == "raw_readings":
+                snapshot_value = snapshot_value or []
+                live_value = live_value or []
+            if field == "test_conditions":
+                snapshot_value = snapshot_value or {}
+                live_value = live_value or {}
+            if snapshot_value != live_value:
+                raise HTTPException(409, f"Test record #{record_id} {field} no longer matches the report snapshot")
+        # An approved correction intentionally changes these two live fields; its
+        # immutable correction evidence is retained in the report revision snapshot.
+        if not isinstance(observation.get("correction"), dict):
+            if (observation.get("measured_value") != record.measured_value
+                    or observation.get("verdict") != record.verdict):
+                raise HTTPException(409, f"Test record #{record_id} measurement no longer matches the report snapshot")
+        batch_id = record.import_batch_id
+        if batch_id is None:
+            if (record.measurement_time_basis != "manual_entry" or record.source_file_row is not None
+                    or observation.get("source_file_sha256") is not None):
+                raise HTTPException(409, f"Manual test record #{record_id} has inconsistent source-file evidence")
+            continue
+        batch = batch_map.get(batch_id)
+        if batch is None:
+            raise HTTPException(409, f"Import batch #{batch_id} for test record #{record_id} is missing")
+        if batch_id not in verified_batch_ids:
+            _verify_report_import_batch_integrity(batch)
+            verified_batch_ids.add(batch_id)
+        if (batch.status != "committed" or batch.sample_id != report.sample_id
+                or batch.product_id != report.product_id
+                or observation.get("source_file_sha256") != batch.sha256
+                or observation.get("source_filename") != batch.original_filename):
+            raise HTTPException(409, f"Import batch #{batch_id} no longer matches the report's immutable source evidence")
+        source_row = next((
+            row for row in (batch.parsed_rows or [])
+            if isinstance(row, dict) and row.get("source_row") == record.source_file_row
+        ), None)
+        if source_row is None or not source_row.get("valid"):
+            raise HTTPException(409, f"Test record #{record_id} no longer maps to a valid retained source-file row")
+
+
+async def _validate_report_live_source_provenance(db: AsyncSession, report) -> None:
+    """Load live source links and verify them before a report enters a controlled decision."""
+    observations = (report.content or {}).get("observations")
+    if not isinstance(observations, list) or not observations:
+        raise HTTPException(409, "The report has no verifiable source observations")
+    record_ids = [row.get("record_id") for row in observations if isinstance(row, dict)]
+    if len(record_ids) != len(observations):
+        raise HTTPException(409, "The report source observations are malformed")
+    records = list((await db.scalars(
+        select(LaboratoryOptocouplerTestRecord)
+        .where(LaboratoryOptocouplerTestRecord.id.in_(record_ids))
+        .order_by(LaboratoryOptocouplerTestRecord.id)
+    )).all())
+    batch_ids = sorted({row.import_batch_id for row in records if row.import_batch_id is not None})
+    batches = list((await db.scalars(
+        select(LaboratoryOptocouplerImportBatch)
+        .where(LaboratoryOptocouplerImportBatch.id.in_(batch_ids))
+        .order_by(LaboratoryOptocouplerImportBatch.id)
+    )).all()) if batch_ids else []
+    _validate_report_live_source_links(report=report, records=records, batches=batches)
+
+
 def _retest_report_time_label(link: dict[str, Any]) -> str:
     """Prefer the actual measurement time; retain compatibility with older snapshots."""
     return str(link.get("measured_at") or link.get("created_at") or "")
@@ -2347,6 +2439,7 @@ async def submit_technical_review(
     if item.status != "draft":
         raise HTTPException(409, "Only draft reports can be submitted for technical review")
     _validate_report_technical_review_snapshot(item)
+    await _validate_report_live_source_provenance(db, item)
     item.status = "technical_review"
     await write_audit(db, actor_user_id=actor.id, action="laboratory.optocoupler_report.submit_review", entity_type="laboratory_optocoupler_report", entity_id=str(item.id), details={"report_code": item.report_code, "version": item.version})
     await db.commit()
@@ -2370,6 +2463,7 @@ async def technically_review_report(
     item = await _locked_report_or_404(db, report_id)
     check_technical_review(status=item.status, created_by=item.created_by, actor_id=actor.id)
     _validate_report_technical_review_snapshot(item)
+    await _validate_report_live_source_provenance(db, item)
     if payload.decision not in {"accepted", "rejected"}:
         raise HTTPException(422, "Technical review decision must be accepted or rejected")
     if payload.decision == "rejected":
@@ -2513,6 +2607,7 @@ async def approve_report(
         raise HTTPException(404, "Optocoupler laboratory report not found")
     check_approval(status=item.status, created_by=item.created_by, technical_reviewer_id=item.technical_reviewed_by, actor_id=actor.id)
     _verify_report_snapshot(item)
+    await _validate_report_live_source_provenance(db, item)
     if _has_pending_scope_reassessment(item.content or {}):
         raise HTTPException(409, "A corrected observation requires a fresh internal technical-scope assessment before report approval")
     item.status = "approved"
