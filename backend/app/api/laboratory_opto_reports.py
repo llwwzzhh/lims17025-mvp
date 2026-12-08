@@ -1331,12 +1331,32 @@ def _validate_report_live_source_links(*, report, records: list[Any], batches: l
             raise HTTPException(409, f"Test record #{record_id} no longer maps to a valid retained source-file row")
 
 
-def _validate_report_correction_snapshot_links(*, report, corrections: list[Any]) -> None:
+def _validate_report_correction_snapshot_links(*, report, corrections: list[Any], predecessor=None) -> None:
     """Bind corrected report observations to the separately approved correction record."""
     observations = (report.content or {}).get("observations")
     if not isinstance(observations, list):
         raise HTTPException(409, "The corrected report observations are malformed")
     correction_map = {item.id: item for item in corrections}
+    if correction_map:
+        predecessor_id = (report.content or {}).get("predecessor_snapshot_report_id")
+        predecessor_hash = (report.content or {}).get("predecessor_snapshot_sha256")
+        if predecessor is None or predecessor.id != predecessor_id:
+            raise HTTPException(409, "The corrected report predecessor snapshot is unavailable")
+        actual_predecessor_hash = _verify_report_snapshot(predecessor)
+        if not isinstance(predecessor_hash, str) or not hmac.compare_digest(predecessor_hash, actual_predecessor_hash):
+            raise HTTPException(409, "The corrected report predecessor snapshot link failed integrity verification")
+        if predecessor.status not in {"approved", "superseded", "recalled"}:
+            raise HTTPException(409, "The corrected report predecessor is not a valid issued report")
+        predecessor_rows = (predecessor.content or {}).get("observations")
+        if not isinstance(predecessor_rows, list):
+            raise HTTPException(409, "The predecessor report observations are malformed")
+        predecessor_map = {
+            row.get("record_id"): row for row in predecessor_rows
+            if isinstance(row, dict) and isinstance(row.get("record_id"), int)
+            and not isinstance(row.get("record_id"), bool)
+        }
+    else:
+        predecessor_map = {}
     seen_ids: set[int] = set()
     for observation in observations:
         if not isinstance(observation, dict):
@@ -1360,6 +1380,11 @@ def _validate_report_correction_snapshot_links(*, report, corrections: list[Any]
             raise HTTPException(409, f"Correction request #{correction_id} no longer matches its report, complaint or source record")
         previous = correction.previous_values or {}
         corrected = correction.corrected_values or {}
+        predecessor_observation = predecessor_map.get(observation.get("record_id"))
+        if (predecessor_observation is None
+                or previous.get("measured_value") != predecessor_observation.get("measured_value")
+                or previous.get("verdict") != predecessor_observation.get("verdict")):
+            raise HTTPException(409, f"Correction request #{correction_id} no longer matches the immutable predecessor observation")
         corrected_value = corrected.get("measured_value")
         original_value = previous.get("measured_value")
         if (evidence.get("original_measured_value") != original_value
@@ -1416,7 +1441,15 @@ async def _validate_report_live_source_provenance(db: AsyncSession, report) -> N
         .where(LaboratoryOptocouplerDataCorrection.id.in_(correction_ids))
         .order_by(LaboratoryOptocouplerDataCorrection.id)
     )).all()) if correction_ids else []
-    _validate_report_correction_snapshot_links(report=report, corrections=corrections)
+    predecessor = None
+    if corrections:
+        predecessor_id = (report.content or {}).get("predecessor_snapshot_report_id")
+        if isinstance(predecessor_id, bool) or not isinstance(predecessor_id, int):
+            raise HTTPException(409, "The corrected report predecessor identifier is malformed")
+        predecessor = await db.get(LaboratoryOptocouplerReport, predecessor_id)
+    _validate_report_correction_snapshot_links(
+        report=report, corrections=corrections, predecessor=predecessor,
+    )
 
 
 def _retest_report_time_label(link: dict[str, Any]) -> str:
