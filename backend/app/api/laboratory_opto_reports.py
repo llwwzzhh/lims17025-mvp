@@ -652,10 +652,10 @@ def check_report_revision_observation_continuity(*, predecessor_content: dict[st
     for old, new in zip(previous, revised):
         if old == new:
             continue
-        if set(old) != set(new) or any(
-            old.get(key) != new.get(key)
-            for key in set(old) | set(new) if key not in allowed_changes
-        ):
+        if (not set(old).issubset(new)
+                or any(old.get(key) != new.get(key)
+                       for key in old if key not in allowed_changes)
+                or any(key not in allowed_changes for key in set(new) - set(old))):
             raise HTTPException(409, "A report revision changed predecessor observation data or traceability evidence outside the corrected result")
         evidence = new.get("correction")
         if not isinstance(evidence, dict):
