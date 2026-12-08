@@ -69,16 +69,19 @@ def _environmental_impact_review_history_query(nonconformity_id: int):
   NonconformityEvent.event_type == "environmental_impact_assessment_reviewed",
  ).order_by(NonconformityEvent.created_at, NonconformityEvent.id).limit(500)
 
-def _validate_environmental_impact_review(*, outcome: str, reviewed_task_ids: list[int], candidate_task_ids: set[int]) -> None:
+def _validate_environmental_impact_review(*, outcome: str, reviewed_task_ids: list[int], reviewed_usage_record_ids: list[int], candidate_task_ids: set[int], candidate_usage_record_ids: set[int]) -> None:
  if len(set(reviewed_task_ids)) != len(reviewed_task_ids):
   raise HTTPException(422, "Reviewed task IDs must be unique")
- unknown = set(reviewed_task_ids) - candidate_task_ids
- if unknown:
-  raise HTTPException(422, "Reviewed task IDs must belong to the current impact candidate set")
- if outcome == "impact_confirmed" and not reviewed_task_ids:
-  raise HTTPException(422, "Confirmed impact requires at least one affected task")
- if outcome == "no_impact" and reviewed_task_ids:
-  raise HTTPException(422, "No-impact conclusion cannot list affected tasks")
+ if len(set(reviewed_usage_record_ids)) != len(reviewed_usage_record_ids):
+  raise HTTPException(422, "Reviewed equipment usage record IDs must be unique")
+ unknown_tasks = set(reviewed_task_ids) - candidate_task_ids
+ unknown_usage = set(reviewed_usage_record_ids) - candidate_usage_record_ids
+ if unknown_tasks or unknown_usage:
+  raise HTTPException(422, "Reviewed task and equipment usage IDs must belong to the current impact candidate set")
+ if outcome == "impact_confirmed" and not (reviewed_task_ids or reviewed_usage_record_ids):
+  raise HTTPException(422, "Confirmed impact requires at least one affected task or equipment usage record")
+ if outcome == "no_impact" and (reviewed_task_ids or reviewed_usage_record_ids):
+  raise HTTPException(422, "No-impact conclusion cannot list affected tasks or equipment usage records")
 
 def _environmental_excursion_quality_snapshot(*, nonconformity, event, reading=None) -> dict | None:
  if nonconformity is None:
@@ -224,7 +227,8 @@ async def review_environmental_reading_impact(reading_id: int, payload: Environm
   raise HTTPException(409, "Environmental limit for reading is unavailable")
  rows = (await db.execute(_environmental_impact_candidates_query(location=limit.location, measured_at=reading.measured_at))).all()
  candidate_task_ids = {task.id for task, _sample, _equipment, _usage in rows}
- _validate_environmental_impact_review(outcome=payload.outcome, reviewed_task_ids=payload.reviewed_task_ids, candidate_task_ids=candidate_task_ids)
+ candidate_usage_record_ids = {usage.id for _task, _sample, _equipment, usage in rows}
+ _validate_environmental_impact_review(outcome=payload.outcome, reviewed_task_ids=payload.reviewed_task_ids, reviewed_usage_record_ids=payload.reviewed_usage_record_ids, candidate_task_ids=candidate_task_ids, candidate_usage_record_ids=candidate_usage_record_ids)
  now = datetime.now(timezone.utc)
  details = {
   "reading_id": reading.id,
@@ -232,7 +236,9 @@ async def review_environmental_reading_impact(reading_id: int, payload: Environm
   "outcome": payload.outcome,
   "rationale": payload.rationale,
   "reviewed_task_ids": sorted(payload.reviewed_task_ids),
+  "reviewed_usage_record_ids": sorted(payload.reviewed_usage_record_ids),
   "candidate_task_ids_at_review": sorted(candidate_task_ids),
+  "candidate_usage_record_ids_at_review": sorted(candidate_usage_record_ids),
   "evidence_reference": payload.evidence_reference,
   "reviewed_by": actor.id,
   "reviewed_at": now.isoformat(),
