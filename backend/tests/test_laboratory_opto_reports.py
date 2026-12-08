@@ -2553,7 +2553,7 @@ class ReportLiveMeasurementTimestampTests(unittest.TestCase):
 
 class ReportCorrectionSnapshotLinkTests(unittest.TestCase):
     def test_corrected_observation_must_match_approved_correction_record(self):
-        from app.api.laboratory_opto_reports import _validate_report_correction_snapshot_links
+        from app.api.laboratory_opto_reports import _validate_report_correction_snapshot_links, _seal_report_content
         correction = SimpleNamespace(
             id=12, status="approved", report_id=77, test_record_id=501,
             complaint_id=31, previous_values={"measured_value": 1.1, "verdict": "fail"},
