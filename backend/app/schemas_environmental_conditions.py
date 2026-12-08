@@ -45,13 +45,16 @@ class EnvironmentalImpactAssessmentReview(BaseModel):
  outcome:str=Field(pattern="^(no_impact|impact_confirmed|inconclusive)$")
  rationale:str=Field(min_length=20,max_length=3000)
  reviewed_task_ids:list[int]=Field(default_factory=list,max_length=500)
+ reviewed_usage_record_ids:list[int]=Field(default_factory=list,max_length=1000)
  evidence_reference:str|None=Field(default=None,max_length=1000)
  @model_validator(mode="after")
  def validate_decision_scope(self):
   if len(set(self.reviewed_task_ids))!=len(self.reviewed_task_ids):
    raise ValueError("Reviewed task IDs must be unique")
-  if self.outcome=="impact_confirmed" and not self.reviewed_task_ids:
-   raise ValueError("Confirmed impact requires at least one affected task")
-  if self.outcome=="no_impact" and self.reviewed_task_ids:
-   raise ValueError("No-impact conclusion cannot list affected tasks")
+  if len(set(self.reviewed_usage_record_ids))!=len(self.reviewed_usage_record_ids):
+   raise ValueError("Reviewed equipment usage record IDs must be unique")
+  if self.outcome=="impact_confirmed" and not (self.reviewed_task_ids or self.reviewed_usage_record_ids):
+   raise ValueError("Confirmed impact requires at least one affected task or equipment usage record")
+  if self.outcome=="no_impact" and (self.reviewed_task_ids or self.reviewed_usage_record_ids):
+   raise ValueError("No-impact conclusion cannot list affected tasks or equipment usage records")
   return self
