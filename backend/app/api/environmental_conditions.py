@@ -12,7 +12,7 @@ from app.models.identity import User
 from app.models.environmental_conditions import EnvironmentalConditionLimit,EnvironmentalConditionReading
 from app.models.core import Equipment,EquipmentUsageRecord,Sample,TestTask
 from app.models.quality import Nonconformity,NonconformityEvent
-from app.schemas_environmental_conditions import EnvironmentalLimitCreate,EnvironmentalLimitReview,EnvironmentalLimitView,EnvironmentalReadingCreate,EnvironmentalReadingView
+from app.schemas_environmental_conditions import EnvironmentalLimitCreate,EnvironmentalLimitReview,EnvironmentalLimitView,EnvironmentalReadingCreate,EnvironmentalReadingView,EnvironmentalImpactAssessmentReview
 router=APIRouter(prefix="/api/environmental-conditions",tags=["laboratory environment monitoring"])
 
 
@@ -60,6 +60,18 @@ def _environmental_impact_candidates_query(*, location: str, measured_at: dateti
   .where(Equipment.location == location, EquipmentUsageRecord.started_at <= moment,
          or_(EquipmentUsageRecord.ended_at.is_(None), EquipmentUsageRecord.ended_at >= moment))
   .order_by(TestTask.id, EquipmentUsageRecord.id))
+
+
+def _validate_environmental_impact_review(*, outcome: str, reviewed_task_ids: list[int], candidate_task_ids: set[int]) -> None:
+ if len(set(reviewed_task_ids)) != len(reviewed_task_ids):
+  raise HTTPException(422, "Reviewed task IDs must be unique")
+ unknown = set(reviewed_task_ids) - candidate_task_ids
+ if unknown:
+  raise HTTPException(422, "Reviewed task IDs must belong to the current impact candidate set")
+ if outcome == "impact_confirmed" and not reviewed_task_ids:
+  raise HTTPException(422, "Confirmed impact requires at least one affected task")
+ if outcome == "no_impact" and reviewed_task_ids:
+  raise HTTPException(422, "No-impact conclusion cannot list affected tasks")
 
 def _environmental_excursion_quality_snapshot(*, nonconformity, event, reading=None) -> dict | None:
  if nonconformity is None:
@@ -185,6 +197,48 @@ async def environmental_reading_impact_candidates(reading_id: int, _: Annotated[
  if limit is None: raise HTTPException(409, "Environmental limit for reading is unavailable")
  rows = (await db.execute(_environmental_impact_candidates_query(location=limit.location, measured_at=reading.measured_at))).all()
  return {"reading_id": reading.id, "location": limit.location, "measured_at": as_utc(reading.measured_at).isoformat(), "impact_assessment_status": "review_required", "candidates": [{"task_id": task.id, "task_code": task.task_code, "task_status": task.status, "sample_id": sample.id, "sample_code": sample.sample_code, "equipment_id": equipment.id, "equipment_code": equipment.equipment_code, "usage_record_id": usage.id, "usage_started_at": as_utc(usage.started_at).isoformat(), "usage_ended_at": as_utc(usage.ended_at).isoformat() if usage.ended_at else None, "candidate_reason": "equipment_usage_overlaps_excursion_reading_timestamp", "result_validity": "not_assessed"} for task, sample, equipment, usage in rows]}
+
+@router.post("/readings/{reading_id}/impact-assessment")
+async def review_environmental_reading_impact(reading_id: int, payload: EnvironmentalImpactAssessmentReview, actor: Annotated[User, Depends(require_permission("laboratory.environment.review"))], db: Annotated[AsyncSession, Depends(get_db)]):
+ reading = await db.get(EnvironmentalConditionReading, reading_id, with_for_update=True)
+ if reading is None:
+  raise HTTPException(404, "Environmental reading not found")
+ if reading.within_limits or reading.nonconformity_id is None:
+  raise HTTPException(409, "Impact review requires an environmental excursion linked to a nonconformity")
+ nc = await db.get(Nonconformity, reading.nonconformity_id, with_for_update=True)
+ if nc is None:
+  raise HTTPException(409, "Environmental excursion nonconformity is unavailable")
+ if nc.source != "environmental_condition":
+  raise HTTPException(409, "Linked nonconformity is not an environmental excursion")
+ if nc.status in {"closed", "cancelled"}:
+  raise HTTPException(409, "Closed or cancelled nonconformities cannot receive a new impact review")
+ limit = await db.get(EnvironmentalConditionLimit, reading.limit_id)
+ if limit is None:
+  raise HTTPException(409, "Environmental limit for reading is unavailable")
+ rows = (await db.execute(_environmental_impact_candidates_query(location=limit.location, measured_at=reading.measured_at))).all()
+ candidate_task_ids = {task.id for task, _sample, _equipment, _usage in rows}
+ _validate_environmental_impact_review(outcome=payload.outcome, reviewed_task_ids=payload.reviewed_task_ids, candidate_task_ids=candidate_task_ids)
+ now = datetime.now(timezone.utc)
+ details = {
+  "reading_id": reading.id,
+  "nonconformity_id": nc.id,
+  "outcome": payload.outcome,
+  "rationale": payload.rationale,
+  "reviewed_task_ids": sorted(payload.reviewed_task_ids),
+  "candidate_task_ids_at_review": sorted(candidate_task_ids),
+  "evidence_reference": payload.evidence_reference,
+  "reviewed_by": actor.id,
+  "reviewed_at": now.isoformat(),
+  "result_validity": "not_assessed",
+  "candidate_scope": "equipment_usage_overlaps_excursion_reading_timestamp",
+ }
+ event = NonconformityEvent(nonconformity_id=nc.id, event_type="environmental_impact_assessment_reviewed", details=details, actor_id=actor.id)
+ db.add(event)
+ await write_audit(db, actor_user_id=actor.id, action="laboratory.environment.impact_assessment.review", entity_type="environmental_reading", entity_id=str(reading.id), details=details)
+ await db.commit()
+ await db.refresh(event)
+ return {"reading_id": reading.id, "nonconformity_id": nc.id, "review_event_id": event.id, **details}
+
 @router.get("/readings",response_model=list[EnvironmentalReadingView])
 async def list_readings(_:Annotated[User,Depends(require_permission("laboratory.environment.read"))],db:Annotated[AsyncSession,Depends(get_db)],limit_id:int|None=None,excursions_only:bool=False):
  q=select(EnvironmentalConditionReading).order_by(EnvironmentalConditionReading.measured_at.desc()).limit(1000)
