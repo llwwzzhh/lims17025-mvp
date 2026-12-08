@@ -2515,3 +2515,37 @@ class ReportLiveSourceProvenanceTests(unittest.TestCase):
                 report=self._report(self._observation()), records=[], batches=[],
             )
         self.assertEqual(raised.exception.status_code, 409)
+
+
+class ReportLiveMeasurementTimestampTests(unittest.TestCase):
+    def test_live_measurement_timestamp_must_match_report_snapshot(self):
+        from app.api.laboratory_opto_reports import _validate_report_live_source_links
+        measured_at = datetime(2026, 12, 8, 9, 30, tzinfo=timezone.utc)
+        observation = {
+            "record_id": 501, "import_batch_id": None, "source_file_row": None,
+            "source_file_sha256": None, "source_filename": None,
+            "measurement_time_basis": "manual_entry",
+            "unit_identifier": "U-501", "parameter_code": "VF",
+            "test_stage": "final", "raw_readings": [], "unit": "V",
+            "lower_limit": 1.0, "upper_limit": 1.5, "test_conditions": {},
+            "equipment_id": 8, "method_document_id": 9, "method_version": "3",
+            "specification_revision": "B", "source_verdict": "pass",
+            "task_id": None, "measured_at": measured_at.isoformat(),
+            "measured_value": 1.2, "verdict": "pass",
+        }
+        record = SimpleNamespace(
+            id=501, sample_id=5, product_id=9, import_batch_id=None,
+            source_file_row=None, measurement_time_basis="manual_entry",
+            unit_identifier="U-501", parameter_code="VF", test_stage="final",
+            raw_readings=[], unit="V", lower_limit=1.0, upper_limit=1.5,
+            test_conditions={}, equipment_id=8, method_document_id=9,
+            method_version="3", specification_revision="B", source_verdict="pass",
+            task_id=None, measured_at=measured_at, measured_value=1.2, verdict="pass",
+        )
+        report = SimpleNamespace(id=78, sample_id=5, product_id=9, content={"observations": [observation]})
+        _validate_report_live_source_links(report=report, records=[record], batches=[])
+        record.measured_at = datetime(2026, 12, 8, 9, 31, tzinfo=timezone.utc)
+        with self.assertRaises(HTTPException) as raised:
+            _validate_report_live_source_links(report=report, records=[record], batches=[])
+        self.assertEqual(raised.exception.status_code, 409)
+        self.assertIn("timestamp", raised.exception.detail)
