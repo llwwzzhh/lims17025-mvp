@@ -235,7 +235,7 @@ def test_environmental_impact_review_history_is_ordered_and_scoped_to_nc_event_t
  from sqlalchemy.dialects import postgresql
  from app.api.environmental_conditions import _environmental_impact_review_history_query
 
- sql = str(_environmental_impact_review_history_query(77).compile(dialect=postgresql.dialect())).lower()
+ sql = str(_environmental_impact_review_history_query(77).compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})).lower()
  assert "nonconformity_events.nonconformity_id = " in sql
  assert "environmental_impact_assessment_reviewed" in sql
  assert "order by nonconformity_events.created_at, nonconformity_events.id" in sql
