@@ -196,3 +196,36 @@ def test_environmental_impact_candidates_require_equipment_usage_at_excursion_ti
  assert "join samples" in sql
  assert "join test_tasks" not in sql
  assert "join equipment_usage_records" in sql
+
+
+def test_environmental_impact_review_requires_reasoned_and_consistent_conclusion():
+ from app.schemas_environmental_conditions import EnvironmentalImpactAssessmentReview
+ from pydantic import ValidationError
+
+ review = EnvironmentalImpactAssessmentReview(
+  outcome="impact_confirmed", rationale="The sample was tested in the affected room during the excursion.",
+  reviewed_task_ids=[12], evidence_reference="ENV-IMPACT-2026-01",
+ )
+ assert review.reviewed_task_ids == [12]
+ with pytest.raises(ValidationError):
+  EnvironmentalImpactAssessmentReview(outcome="impact_confirmed", rationale="Insufficient rationale", reviewed_task_ids=[])
+ with pytest.raises(ValidationError):
+  EnvironmentalImpactAssessmentReview(outcome="no_impact", rationale="No task was affected by the excursion.", reviewed_task_ids=[12])
+ with pytest.raises(ValidationError):
+  EnvironmentalImpactAssessmentReview(outcome="no_impact", rationale="No task was affected by the excursion.", reviewed_task_ids=[12, 12])
+
+
+def test_environmental_impact_review_cannot_select_tasks_outside_candidate_snapshot():
+ from fastapi import HTTPException
+ from app.api.environmental_conditions import _validate_environmental_impact_review
+
+ _validate_environmental_impact_review(outcome="impact_confirmed", reviewed_task_ids=[12], candidate_task_ids={12, 13})
+ with pytest.raises(HTTPException) as unknown:
+  _validate_environmental_impact_review(outcome="impact_confirmed", reviewed_task_ids=[14], candidate_task_ids={12, 13})
+ assert unknown.value.status_code == 422
+ with pytest.raises(HTTPException) as empty:
+  _validate_environmental_impact_review(outcome="impact_confirmed", reviewed_task_ids=[], candidate_task_ids={12})
+ assert empty.value.status_code == 422
+ with pytest.raises(HTTPException) as inconsistent:
+  _validate_environmental_impact_review(outcome="no_impact", reviewed_task_ids=[12], candidate_task_ids={12})
+ assert inconsistent.value.status_code == 422
