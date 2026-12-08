@@ -69,7 +69,9 @@ def _environmental_impact_review_history_query(nonconformity_id: int):
   NonconformityEvent.event_type == "environmental_impact_assessment_reviewed",
  ).order_by(NonconformityEvent.created_at, NonconformityEvent.id).limit(500)
 
-def _validate_environmental_impact_review(*, outcome: str, reviewed_task_ids: list[int], reviewed_usage_record_ids: list[int], candidate_task_ids: set[int], candidate_usage_record_ids: set[int]) -> None:
+def _validate_environmental_impact_review(*, outcome: str, reviewed_task_ids: list[int], reviewed_usage_record_ids: list[int], candidate_task_ids: set[int], candidate_usage_record_ids: set[int], nonconformity_created_by: int, reviewer_id: int) -> None:
+ if reviewer_id == nonconformity_created_by:
+  raise HTTPException(403, "The nonconformity creator cannot independently review its environmental impact")
  if len(set(reviewed_task_ids)) != len(reviewed_task_ids):
   raise HTTPException(422, "Reviewed task IDs must be unique")
  if len(set(reviewed_usage_record_ids)) != len(reviewed_usage_record_ids):
@@ -228,7 +230,7 @@ async def review_environmental_reading_impact(reading_id: int, payload: Environm
  rows = (await db.execute(_environmental_impact_candidates_query(location=limit.location, measured_at=reading.measured_at))).all()
  candidate_task_ids = {task.id for task, _sample, _equipment, _usage in rows}
  candidate_usage_record_ids = {usage.id for _task, _sample, _equipment, usage in rows}
- _validate_environmental_impact_review(outcome=payload.outcome, reviewed_task_ids=payload.reviewed_task_ids, reviewed_usage_record_ids=payload.reviewed_usage_record_ids, candidate_task_ids=candidate_task_ids, candidate_usage_record_ids=candidate_usage_record_ids)
+ _validate_environmental_impact_review(outcome=payload.outcome, reviewed_task_ids=payload.reviewed_task_ids, reviewed_usage_record_ids=payload.reviewed_usage_record_ids, candidate_task_ids=candidate_task_ids, candidate_usage_record_ids=candidate_usage_record_ids, nonconformity_created_by=nc.created_by, reviewer_id=actor.id)
  now = datetime.now(timezone.utc)
  details = {
   "reading_id": reading.id,
