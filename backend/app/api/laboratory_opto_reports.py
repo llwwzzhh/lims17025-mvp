@@ -1284,7 +1284,7 @@ def _validate_report_live_source_links(*, report, records: list[Any], batches: l
             "unit_identifier", "parameter_code", "test_stage", "raw_readings",
             "unit", "lower_limit", "upper_limit", "test_conditions", "equipment_id",
             "method_document_id", "method_version", "specification_revision",
-            "measurement_time_basis", "source_verdict",
+            "measurement_time_basis", "source_verdict", "task_id", "source_file_row",
         ):
             snapshot_value = observation.get(field)
             live_value = getattr(record, field, None)
@@ -1296,6 +1296,9 @@ def _validate_report_live_source_links(*, report, records: list[Any], batches: l
                 live_value = live_value or {}
             if snapshot_value != live_value:
                 raise HTTPException(409, f"Test record #{record_id} {field} no longer matches the report snapshot")
+        live_measured_at = record.measured_at.isoformat() if record.measured_at else None
+        if observation.get("measured_at") != live_measured_at:
+            raise HTTPException(409, f"Test record #{record_id} measurement timestamp no longer matches the report snapshot")
         # An approved correction intentionally changes these two live fields; its
         # immutable correction evidence is retained in the report revision snapshot.
         if not isinstance(observation.get("correction"), dict):
@@ -2736,6 +2739,9 @@ async def create_report_revision(
     original = _require_latest_approved_report(series, report_id)
     check_revision(status=original.status, reason=payload.reason)
     _verify_report_snapshot(original)
+    # Revalidate the predecessor's live source records and retained import files
+    # before applying a correction to a new report version.
+    await _validate_report_live_source_provenance(db, original)
     if correction.report_id != original.id:
         raise HTTPException(422, "Correction request does not belong to the predecessor report")
     if complaint.laboratory_report_id != original.id or complaint.status not in {"response_approved", "response_sent", "closed"}:
