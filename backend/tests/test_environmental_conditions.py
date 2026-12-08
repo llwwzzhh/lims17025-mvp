@@ -229,3 +229,14 @@ def test_environmental_impact_review_cannot_select_tasks_outside_candidate_snaps
  with pytest.raises(HTTPException) as inconsistent:
   _validate_environmental_impact_review(outcome="no_impact", reviewed_task_ids=[12], candidate_task_ids={12})
  assert inconsistent.value.status_code == 422
+
+
+def test_environmental_impact_review_history_is_ordered_and_scoped_to_nc_event_type():
+ from sqlalchemy.dialects import postgresql
+ from app.api.environmental_conditions import _environmental_impact_review_history_query
+
+ sql = str(_environmental_impact_review_history_query(77).compile(dialect=postgresql.dialect())).lower()
+ assert "nonconformity_events.nonconformity_id = " in sql
+ assert "environmental_impact_assessment_reviewed" in sql
+ assert "order by nonconformity_events.created_at, nonconformity_events.id" in sql
+ assert "limit" in sql
