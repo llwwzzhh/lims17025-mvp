@@ -176,6 +176,57 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
                     check_report_revision_predecessor(**(valid | change))
                 self.assertEqual(error.exception.status_code, 409)
 
+    def test_revision_preserves_all_predecessor_observations_and_traceability(self):
+        from app.api.laboratory_opto_reports import check_report_revision_observation_continuity
+
+        predecessor = {"observations": [
+            {"record_id": 11, "measured_value": 1.5, "verdict": "fail",
+             "retest_link": {"original_test_record_id": 10, "reason": "repeat after failure"},
+             "source_file_sha256": "a" * 64},
+            {"record_id": 12, "measured_value": 2.5, "verdict": "pass",
+             "source_file_sha256": "b" * 64},
+        ]}
+        revision = {"observations": [
+            {"record_id": 11, "measured_value": 1.8, "verdict": "pass",
+             "retest_link": {"original_test_record_id": 10, "reason": "repeat after failure"},
+             "source_file_sha256": "a" * 64,
+             "correction": {"correction_request_id": 91, "original_measured_value": 1.5,
+                            "corrected_measured_value": 1.8}},
+            predecessor["observations"][1].copy(),
+        ]}
+        check_report_revision_observation_continuity(
+            predecessor_content=predecessor, revision_content=revision,
+        )
+
+    def test_revision_rejects_dropped_or_modified_predecessor_evidence(self):
+        from app.api.laboratory_opto_reports import check_report_revision_observation_continuity
+
+        predecessor = {"observations": [
+            {"record_id": 11, "measured_value": 1.5, "verdict": "fail",
+             "retest_link": {"original_test_record_id": 10, "reason": "repeat after failure"}},
+            {"record_id": 12, "measured_value": 2.5, "verdict": "pass"},
+        ]}
+        corrected = {
+            "record_id": 11, "measured_value": 1.8, "verdict": "pass",
+            "retest_link": {"original_test_record_id": 10, "reason": "repeat after failure"},
+            "correction": {"correction_request_id": 91, "original_measured_value": 1.5,
+                           "corrected_measured_value": 1.8},
+        }
+        invalid_revisions = [
+            {"observations": [corrected]},
+            {"observations": [corrected, predecessor["observations"][1] | {"retest_link": {"reason": "tampered"}}]},
+            {"observations": [corrected, predecessor["observations"][1] | {"source_file_sha256": "x"}]},
+            {"observations": [corrected, predecessor["observations"][1], predecessor["observations"][1]]},
+        ]
+        for revision in invalid_revisions:
+            with self.subTest(revision=revision):
+                with self.assertRaises(HTTPException) as error:
+                    check_report_revision_observation_continuity(
+                        predecessor_content=predecessor, revision_content=revision,
+                    )
+                self.assertEqual(error.exception.status_code, 409)
+
+
     def test_revision_snapshot_must_bind_exact_predecessor_id_and_digest(self):
         from app.api.laboratory_opto_reports import check_report_revision_snapshot_lineage
 
