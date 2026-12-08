@@ -10,6 +10,7 @@ from app.core.security import require_permission
 from app.db import get_db
 from app.models.identity import User
 from app.models.environmental_conditions import EnvironmentalConditionLimit,EnvironmentalConditionReading
+from app.models.core import Equipment,EquipmentUsageRecord,Sample,TestTask
 from app.models.quality import Nonconformity,NonconformityEvent
 from app.schemas_environmental_conditions import EnvironmentalLimitCreate,EnvironmentalLimitReview,EnvironmentalLimitView,EnvironmentalReadingCreate,EnvironmentalReadingView
 router=APIRouter(prefix="/api/environmental-conditions",tags=["laboratory environment monitoring"])
@@ -48,6 +49,18 @@ def _is_within_effective_period(measured_at: datetime, effective_from: datetime,
  start = as_utc(effective_from)
  end = as_utc(effective_until) if effective_until is not None else None
  return measured >= start and (end is None or measured < end)
+
+def _environmental_impact_candidates_query(*, location: str, measured_at: datetime):
+ from sqlalchemy import or_
+ moment = as_utc(measured_at)
+ return (select(TestTask, Sample, Equipment, EquipmentUsageRecord)
+  .join(Sample, Sample.id == TestTask.sample_id)
+  .join(EquipmentUsageRecord, EquipmentUsageRecord.task_id == TestTask.id)
+  .join(Equipment, Equipment.id == EquipmentUsageRecord.equipment_id)
+  .where(Equipment.location == location, EquipmentUsageRecord.started_at <= moment,
+         or_(EquipmentUsageRecord.ended_at.is_(None), EquipmentUsageRecord.ended_at >= moment))
+  .order_by(TestTask.id, EquipmentUsageRecord.id))
+
 def _environmental_excursion_quality_snapshot(*, nonconformity, event, reading=None) -> dict | None:
  if nonconformity is None:
   return None
@@ -162,6 +175,16 @@ async def record_reading(payload:EnvironmentalReadingCreate,actor:Annotated[User
  await write_audit(db,actor_user_id=actor.id,action="laboratory.environment.reading.record",entity_type="environmental_reading",entity_id=str(reading.id),details=_environmental_reading_audit_details(limit=limit, measured_value=payload.measured_value, measured_at=measured_at, instrument_reference=payload.instrument_reference, notes=payload.notes, within_limits=within, nonconformity_id=nc.id if nc else None,
   quality_snapshot=_environmental_excursion_quality_snapshot(nonconformity=nc, event=nc_event, reading=reading)))
  await db.commit();await db.refresh(reading);return reading
+
+
+@router.get("/readings/{reading_id}/impact-candidates")
+async def environmental_reading_impact_candidates(reading_id: int, _: Annotated[User, Depends(require_permission("laboratory.environment.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
+ reading = await db.get(EnvironmentalConditionReading, reading_id)
+ if reading is None: raise HTTPException(404, "Environmental reading not found")
+ limit = await db.get(EnvironmentalConditionLimit, reading.limit_id)
+ if limit is None: raise HTTPException(409, "Environmental limit for reading is unavailable")
+ rows = (await db.execute(_environmental_impact_candidates_query(location=limit.location, measured_at=reading.measured_at))).all()
+ return {"reading_id": reading.id, "location": limit.location, "measured_at": as_utc(reading.measured_at).isoformat(), "impact_assessment_status": "review_required", "candidates": [{"task_id": task.id, "task_code": task.task_code, "task_status": task.status, "sample_id": sample.id, "sample_code": sample.sample_code, "equipment_id": equipment.id, "equipment_code": equipment.equipment_code, "usage_record_id": usage.id, "usage_started_at": as_utc(usage.started_at).isoformat(), "usage_ended_at": as_utc(usage.ended_at).isoformat() if usage.ended_at else None, "candidate_reason": "equipment_usage_overlaps_excursion_reading_timestamp", "result_validity": "not_assessed"} for task, sample, equipment, usage in rows]}
 @router.get("/readings",response_model=list[EnvironmentalReadingView])
 async def list_readings(_:Annotated[User,Depends(require_permission("laboratory.environment.read"))],db:Annotated[AsyncSession,Depends(get_db)],limit_id:int|None=None,excursions_only:bool=False):
  q=select(EnvironmentalConditionReading).order_by(EnvironmentalConditionReading.measured_at.desc()).limit(1000)
