@@ -2346,6 +2346,12 @@ async def technically_review_report(
     actor: Annotated[User, Depends(require_permission("reports.review"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
+    candidate = await db.get(LaboratoryOptocouplerReport, report_id)
+    if candidate is None:
+        raise HTTPException(404, "Optocoupler laboratory report not found")
+    # Revalidate mutable method/calibration evidence immediately before the reviewer acts.
+    await _validate_report_current_method_impacts(db, candidate.content or {})
+    await _validate_report_calibration_quality_gate(db, report_id, candidate.content or {})
     item = await _locked_report_or_404(db, report_id)
     check_technical_review(status=item.status, created_by=item.created_by, actor_id=actor.id)
     _validate_report_technical_review_snapshot(item)
