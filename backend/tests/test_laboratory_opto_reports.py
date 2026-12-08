@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from fastapi import HTTPException
 from types import SimpleNamespace
 
-from app.api.laboratory_opto_reports import (_retest_report_time_label, check_report_revision_predecessor, build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance, _report_content_digest, _verify_report_snapshot, _verify_delivery_artifact_integrity, _locked_report_query, _locked_report_snapshot_source_query, check_legacy_snapshot_verification, check_legacy_delivery_artifact_verification, check_replacement_delivery, check_supersession_notice, check_notice_recipient, check_report_business_identity, calculate_corrected_verdict, _has_pending_scope_reassessment, check_report_recall, check_report_pdf_export, ReportRecallNoticeCreate, ReportSupersessionNoticeCreate, _validate_report_calibration_quality_gate, _validate_report_calibration_candidate_scope, _assert_no_pending_report_revision, _validate_report_technical_review_snapshot)
+from app.api.laboratory_opto_reports import (_retest_report_time_label, check_report_revision_predecessor, build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance, _report_content_digest, _verify_report_snapshot, _verify_delivery_artifact_integrity, _locked_report_query, _locked_report_snapshot_source_query, check_legacy_snapshot_verification, check_legacy_delivery_artifact_verification, check_replacement_delivery, check_supersession_notice, check_notice_recipient, check_report_business_identity, calculate_corrected_verdict, _has_pending_scope_reassessment, check_report_recall, check_report_pdf_export, ReportRecallNoticeCreate, ReportSupersessionNoticeCreate, _validate_report_calibration_quality_gate, _validate_report_calibration_candidate_scope, _assert_no_pending_report_revision, _validate_report_technical_review_snapshot, _validate_report_live_source_links)
 
 
 class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
@@ -2431,3 +2431,87 @@ def test_recall_notice_follow_up_audit_details_include_notice_identity():
     assert details["original_report_id"] == 22
     assert details["original_delivery_id"] == 31
     assert details["event_id"] == 92
+
+
+class ReportLiveSourceProvenanceTests(unittest.TestCase):
+    def _report(self, observation):
+        return SimpleNamespace(
+            id=77, sample_id=5, product_id=9,
+            content={"observations": [observation]},
+        )
+
+    def _record(self, **overrides):
+        values = dict(
+            id=101, sample_id=5, product_id=9, import_batch_id=None,
+            source_file_row=None, measurement_time_basis="manual_entry",
+            unit_identifier="U1", parameter_code="VF", test_stage="final",
+            raw_readings=[1.1, 1.2], unit="V", lower_limit=1.0,
+            upper_limit=1.5, test_conditions={"temperature": 25},
+            equipment_id=3, method_document_id=4, method_version="2",
+            specification_revision="A", source_verdict="pass",
+            measured_value=1.15, verdict="pass",
+        )
+        values.update(overrides)
+        return SimpleNamespace(**values)
+
+    def _observation(self, **overrides):
+        values = dict(
+            record_id=101, import_batch_id=None, source_file_row=None,
+            source_file_sha256=None, source_filename=None,
+            measurement_time_basis="manual_entry",
+            unit_identifier="U1", parameter_code="VF", test_stage="final",
+            raw_readings=[1.1, 1.2], unit="V", lower_limit=1.0,
+            upper_limit=1.5, test_conditions={"temperature": 25},
+            equipment_id=3, method_document_id=4, method_version="2",
+            specification_revision="A", source_verdict="pass",
+            measured_value=1.15, verdict="pass",
+        )
+        values.update(overrides)
+        return values
+
+    def test_live_manual_record_must_match_report_snapshot(self):
+        _validate_report_live_source_links(
+            report=self._report(self._observation()),
+            records=[self._record()], batches=[],
+        )
+        changed = self._record(measured_value=1.3)
+        with self.assertRaises(HTTPException) as raised:
+            _validate_report_live_source_links(
+                report=self._report(self._observation()),
+                records=[changed], batches=[],
+            )
+        self.assertEqual(raised.exception.status_code, 409)
+
+    def test_missing_import_batch_blocks_report_decision(self):
+        observation = self._observation(
+            import_batch_id=22, source_file_row=4,
+            source_file_sha256="a" * 64, source_filename="export.csv",
+            measurement_time_basis="source_export",
+        )
+        record = self._record(
+            import_batch_id=22, source_file_row=4,
+            measurement_time_basis="source_export",
+        )
+        with self.assertRaises(HTTPException) as raised:
+            _validate_report_live_source_links(
+                report=self._report(observation), records=[record], batches=[],
+            )
+        self.assertEqual(raised.exception.status_code, 409)
+        self.assertIn("missing", raised.exception.detail)
+
+    def test_corrected_measurement_uses_retained_correction_evidence(self):
+        observation = self._observation(
+            correction={"correction_request_id": 12},
+            measured_value=1.4, verdict="pass",
+        )
+        record = self._record(measured_value=1.4, verdict="pass")
+        _validate_report_live_source_links(
+            report=self._report(observation), records=[record], batches=[],
+        )
+
+    def test_report_record_set_must_match_live_record_set(self):
+        with self.assertRaises(HTTPException) as raised:
+            _validate_report_live_source_links(
+                report=self._report(self._observation()), records=[], batches=[],
+            )
+        self.assertEqual(raised.exception.status_code, 409)
