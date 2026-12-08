@@ -1331,6 +1331,54 @@ def _validate_report_live_source_links(*, report, records: list[Any], batches: l
             raise HTTPException(409, f"Test record #{record_id} no longer maps to a valid retained source-file row")
 
 
+def _validate_report_correction_snapshot_links(*, report, corrections: list[Any]) -> None:
+    """Bind corrected report observations to the separately approved correction record."""
+    observations = (report.content or {}).get("observations")
+    if not isinstance(observations, list):
+        raise HTTPException(409, "The corrected report observations are malformed")
+    correction_map = {item.id: item for item in corrections}
+    seen_ids: set[int] = set()
+    for observation in observations:
+        if not isinstance(observation, dict):
+            raise HTTPException(409, "The corrected report observation is malformed")
+        evidence = observation.get("correction")
+        if evidence is None:
+            continue
+        if not isinstance(evidence, dict):
+            raise HTTPException(409, "The report correction evidence is malformed")
+        correction_id = evidence.get("correction_request_id")
+        if isinstance(correction_id, bool) or not isinstance(correction_id, int) or correction_id in seen_ids:
+            raise HTTPException(409, "The report correction request identifiers are invalid or duplicated")
+        seen_ids.add(correction_id)
+        correction = correction_map.get(correction_id)
+        if correction is None or correction.status != "approved":
+            raise HTTPException(409, f"Approved correction request #{correction_id} is missing or no longer approved")
+        predecessor_id = (report.content or {}).get("predecessor_snapshot_report_id")
+        if (correction.report_id != predecessor_id
+                or correction.test_record_id != observation.get("record_id")
+                or correction.complaint_id != evidence.get("complaint_id")):
+            raise HTTPException(409, f"Correction request #{correction_id} no longer matches its report, complaint or source record")
+        previous = correction.previous_values or {}
+        corrected = correction.corrected_values or {}
+        corrected_value = corrected.get("measured_value")
+        original_value = previous.get("measured_value")
+        if (evidence.get("original_measured_value") != original_value
+                or evidence.get("corrected_measured_value") != corrected_value
+                or observation.get("measured_value") != corrected_value
+                or evidence.get("reason") != correction.reason
+                or evidence.get("evidence_reference") != correction.evidence_reference
+                or evidence.get("review_notes") != correction.review_notes
+                or evidence.get("approved_by") != correction.reviewed_by
+                or evidence.get("approved_at") != (correction.reviewed_at.isoformat() if correction.reviewed_at else None)):
+            raise HTTPException(409, f"Correction request #{correction_id} no longer matches the immutable report correction evidence")
+        if observation.get("verdict") != calculate_corrected_verdict(
+            measured_value=corrected_value,
+            lower_limit=observation.get("lower_limit"),
+            upper_limit=observation.get("upper_limit"),
+        ):
+            raise HTTPException(409, f"Corrected verdict for source record #{observation.get('record_id')} no longer matches its approved correction")
+
+
 async def _validate_report_live_source_provenance(db: AsyncSession, report) -> None:
     """Load live source links and verify them before a report enters a controlled decision."""
     observations = (report.content or {}).get("observations")
@@ -1351,6 +1399,24 @@ async def _validate_report_live_source_provenance(db: AsyncSession, report) -> N
         .order_by(LaboratoryOptocouplerImportBatch.id)
     )).all()) if batch_ids else []
     _validate_report_live_source_links(report=report, records=records, batches=batches)
+    correction_ids = sorted({
+        row["correction"]["correction_request_id"]
+        for row in observations
+        if isinstance(row, dict) and isinstance(row.get("correction"), dict)
+        and isinstance(row["correction"].get("correction_request_id"), int)
+        and not isinstance(row["correction"].get("correction_request_id"), bool)
+    })
+    if any(isinstance(row.get("correction"), dict) and (
+        isinstance(row["correction"].get("correction_request_id"), bool)
+        or not isinstance(row["correction"].get("correction_request_id"), int)
+    ) for row in observations if isinstance(row, dict)):
+        raise HTTPException(409, "The report correction request identifiers are malformed")
+    corrections = list((await db.scalars(
+        select(LaboratoryOptocouplerDataCorrection)
+        .where(LaboratoryOptocouplerDataCorrection.id.in_(correction_ids))
+        .order_by(LaboratoryOptocouplerDataCorrection.id)
+    )).all()) if correction_ids else []
+    _validate_report_correction_snapshot_links(report=report, corrections=corrections)
 
 
 def _retest_report_time_label(link: dict[str, Any]) -> str:
