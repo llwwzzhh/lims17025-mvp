@@ -379,6 +379,15 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
                 method=None, method_version_record=approved_method_version, equipment=SimpleNamespace(id=12), import_batch=None,
             )
         self.assertEqual(ctx.exception.status_code, 409)
+        # A missing referenced batch must never be silently downgraded to manual entry.
+        record.import_batch_id = 21
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_report_record_provenance(
+                record=record, sample_id=4, product_id=8,
+                method=SimpleNamespace(id=15), method_version_record=approved_method_version,
+                equipment=SimpleNamespace(id=12), import_batch=None,
+            )
+        self.assertEqual(ctx.exception.status_code, 409)
 
     def test_imported_report_record_requires_matching_committed_batch_and_file_digest(self):
         raw_file = b"original test-system export"
