@@ -152,6 +152,7 @@ def test_environmental_excursion_quality_snapshot_freezes_nc_and_detection_event
  assert snapshot["risk_assessment"] == nc.risk_assessment
  assert snapshot["immediate_action"] == nc.immediate_action
  assert snapshot["status"] == "open"
+ assert snapshot["reading"] is None
  assert snapshot["detection_event"] == {
   "event_id": 91, "event_type": "environmental_excursion_detected",
   "details": {"limit_id": 5, "measured_value": 31.2, "instrument_reference": "ENV-METER-05"},
@@ -159,3 +160,23 @@ def test_environmental_excursion_quality_snapshot_freezes_nc_and_detection_event
  }
  assert _environmental_excursion_quality_snapshot(nonconformity=None, event=None) is None
 
+
+
+def test_environmental_excursion_snapshot_links_nc_event_to_immutable_reading():
+ from datetime import datetime, timezone
+ from types import SimpleNamespace
+ from app.api.environmental_conditions import _environmental_excursion_quality_snapshot
+
+ nc = SimpleNamespace(id=77, nc_code="ENV-77", title="Excursion", description="Out of range",
+                      source="environmental_condition", risk_level="medium", risk_assessment="Assess impact",
+                      immediate_action="Pause testing", owner_id=8, status="open")
+ reading = SimpleNamespace(id=123, measured_at=datetime(2026, 12, 8, tzinfo=timezone.utc),
+                           measured_value=31.2, instrument_reference="ENV-METER-05", within_limits=False)
+ event = SimpleNamespace(id=91, event_type="environmental_excursion_detected",
+                         details={"environmental_reading_id": 123}, actor_id=8)
+ snapshot = _environmental_excursion_quality_snapshot(nonconformity=nc, event=event, reading=reading)
+ assert snapshot["reading"] == {
+  "reading_id": 123, "measured_at": "2026-12-08T00:00:00+00:00",
+  "measured_value": 31.2, "instrument_reference": "ENV-METER-05", "within_limits": False,
+ }
+ assert snapshot["detection_event"]["details"]["environmental_reading_id"] == 123
