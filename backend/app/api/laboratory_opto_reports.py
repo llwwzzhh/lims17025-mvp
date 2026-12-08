@@ -1233,6 +1233,19 @@ def _validate_report_record_provenance(*, record, sample_id: int, product_id: in
             raise HTTPException(409, f"Test record #{record.id} measurement timestamp does not match its immutable source-file row")
     elif source_measured_at is not None:
         raise HTTPException(409, f"Test record #{record.id} source timestamp basis is inconsistent with its import row")
+    else:
+        # Rows without an exported timestamp use the exact commit instant as their
+        # recorded time; do not allow that fallback timestamp to drift independently.
+        record_time = record.measured_at
+        batch_time = import_batch.committed_at
+        if record_time is None or batch_time is None:
+            raise HTTPException(409, f"Test record #{record.id} is missing its import-time fallback timestamp")
+        if record_time.tzinfo is None or record_time.utcoffset() is None:
+            record_time = record_time.replace(tzinfo=timezone.utc)
+        if batch_time.tzinfo is None or batch_time.utcoffset() is None:
+            batch_time = batch_time.replace(tzinfo=timezone.utc)
+        if record_time.astimezone(timezone.utc) != batch_time.astimezone(timezone.utc):
+            raise HTTPException(409, f"Test record #{record.id} import-time fallback does not match its committed import batch")
 
 
 
