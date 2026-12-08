@@ -633,6 +633,43 @@ def check_report_revision_predecessor(*, report_code: str, version: int,
         raise HTTPException(409, "The revision does not match the predecessor report identity and version chain")
 
 
+def check_report_revision_observation_continuity(*, predecessor_content: dict[str, Any], revision_content: dict[str, Any]) -> None:
+    """Require a revision to retain every predecessor observation and its evidence, changing only one corrected result."""
+    previous = predecessor_content.get("observations")
+    revised = revision_content.get("observations")
+    if (not isinstance(previous, list) or not isinstance(revised, list)
+            or not previous or len(previous) != len(revised)
+            or any(not isinstance(row, dict) for row in previous + revised)):
+        raise HTTPException(409, "The report revision must retain the complete predecessor observation set")
+    previous_ids = [row.get("record_id") for row in previous]
+    revised_ids = [row.get("record_id") for row in revised]
+    if (any(isinstance(value, bool) or not isinstance(value, int) for value in previous_ids + revised_ids)
+            or len(set(previous_ids)) != len(previous_ids)
+            or revised_ids != previous_ids):
+        raise HTTPException(409, "The report revision observation identifiers or ordering do not match its predecessor")
+    changed = []
+    allowed_changes = {"measured_value", "verdict", "correction"}
+    for old, new in zip(previous, revised):
+        if old == new:
+            continue
+        if set(old) != set(new) or any(
+            old.get(key) != new.get(key)
+            for key in set(old) | set(new) if key not in allowed_changes
+        ):
+            raise HTTPException(409, "A report revision changed predecessor observation data or traceability evidence outside the corrected result")
+        evidence = new.get("correction")
+        if not isinstance(evidence, dict):
+            raise HTTPException(409, "A changed report observation is missing its approved correction evidence")
+        correction_id = evidence.get("correction_request_id")
+        if (isinstance(correction_id, bool) or not isinstance(correction_id, int) or correction_id <= 0
+                or evidence.get("original_measured_value") != old.get("measured_value")
+                or evidence.get("corrected_measured_value") != new.get("measured_value")):
+            raise HTTPException(409, "The corrected observation does not match its predecessor value and correction evidence")
+        changed.append(new.get("record_id"))
+    if len(changed) != 1:
+        raise HTTPException(409, "A report revision must contain exactly one evidence-backed corrected observation")
+
+
 def check_report_revision_snapshot_lineage(*, content: dict[str, Any],
                                             predecessor_report_id: int,
                                             predecessor_snapshot_sha256: str) -> None:
@@ -2778,6 +2815,10 @@ async def approve_report(
         check_report_revision_snapshot_lineage(
             content=item.content or {}, predecessor_report_id=predecessor.id,
             predecessor_snapshot_sha256=predecessor_digest,
+        )
+        check_report_revision_observation_continuity(
+            predecessor_content=predecessor.content or {},
+            revision_content=item.content or {},
         )
         check_report_revision_predecessor(
             report_code=item.report_code, version=item.version,
