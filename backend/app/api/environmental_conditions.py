@@ -62,6 +62,13 @@ def _environmental_impact_candidates_query(*, location: str, measured_at: dateti
   .order_by(TestTask.id, EquipmentUsageRecord.id))
 
 
+
+def _environmental_impact_review_history_query(nonconformity_id: int):
+ return select(NonconformityEvent).where(
+  NonconformityEvent.nonconformity_id == nonconformity_id,
+  NonconformityEvent.event_type == "environmental_impact_assessment_reviewed",
+ ).order_by(NonconformityEvent.created_at, NonconformityEvent.id).limit(500)
+
 def _validate_environmental_impact_review(*, outcome: str, reviewed_task_ids: list[int], candidate_task_ids: set[int]) -> None:
  if len(set(reviewed_task_ids)) != len(reviewed_task_ids):
   raise HTTPException(422, "Reviewed task IDs must be unique")
@@ -238,6 +245,27 @@ async def review_environmental_reading_impact(reading_id: int, payload: Environm
  await db.commit()
  await db.refresh(event)
  return {"reading_id": reading.id, "nonconformity_id": nc.id, "review_event_id": event.id, **details}
+
+
+@router.get("/readings/{reading_id}/impact-assessments")
+async def list_environmental_reading_impact_assessments(reading_id: int, _: Annotated[User, Depends(require_permission("laboratory.environment.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
+ reading = await db.get(EnvironmentalConditionReading, reading_id)
+ if reading is None:
+  raise HTTPException(404, "Environmental reading not found")
+ if reading.nonconformity_id is None:
+  return {"reading_id": reading.id, "reviews": []}
+ events = (await db.scalars(_environmental_impact_review_history_query(reading.nonconformity_id))).all()
+ return {
+  "reading_id": reading.id,
+  "nonconformity_id": reading.nonconformity_id,
+  "reviews": [{
+   "event_id": event.id,
+   "event_type": event.event_type,
+   "actor_id": event.actor_id,
+   "created_at": as_utc(event.created_at).isoformat(),
+   **dict(event.details or {}),
+  } for event in events],
+ }
 
 @router.get("/readings",response_model=list[EnvironmentalReadingView])
 async def list_readings(_:Annotated[User,Depends(require_permission("laboratory.environment.read"))],db:Annotated[AsyncSession,Depends(get_db)],limit_id:int|None=None,excursions_only:bool=False):
