@@ -180,3 +180,19 @@ def test_environmental_excursion_snapshot_links_nc_event_to_immutable_reading():
   "measured_value": 31.2, "instrument_reference": "ENV-METER-05", "within_limits": False,
  }
  assert snapshot["detection_event"]["details"]["environmental_reading_id"] == 123
+
+
+def test_environmental_impact_candidates_require_equipment_usage_at_excursion_time():
+ from datetime import datetime, timezone
+ from sqlalchemy.dialects import postgresql
+ from app.api.environmental_conditions import _environmental_impact_candidates_query
+
+ query = _environmental_impact_candidates_query(location="Reliability lab", measured_at=datetime(2026, 12, 8, tzinfo=timezone.utc))
+ sql = str(query.compile(dialect=postgresql.dialect())).lower()
+ assert "equipment_usage_records.started_at <=" in sql
+ assert "equipment_usage_records.ended_at is null" in sql
+ assert "equipment_usage_records.ended_at >=" in sql
+ assert "equipment.location =" in sql
+ assert "join samples" in sql
+ assert "join test_tasks" not in sql
+ assert "join equipment_usage_records" in sql
