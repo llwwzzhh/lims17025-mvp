@@ -2572,7 +2572,13 @@ class ReportCorrectionSnapshotLinkTests(unittest.TestCase):
                        "lower_limit": 1.0, "upper_limit": 1.5, "correction": evidence}
         report = SimpleNamespace(content={"predecessor_snapshot_report_id": 77,
                                            "observations": [observation]})
-        _validate_report_correction_snapshot_links(report=report, corrections=[correction])
+        predecessor_content = {"observations": [{"record_id": 501, "measured_value": 1.1, "verdict": "fail"}]}
+        _seal_report_content(predecessor_content)
+        predecessor = SimpleNamespace(id=77, status="approved", content=predecessor_content)
+        report.content["predecessor_snapshot_sha256"] = predecessor_content["snapshot_sha256"]
+        _validate_report_correction_snapshot_links(
+            report=report, corrections=[correction], predecessor=predecessor,
+        )
 
     def test_missing_or_modified_correction_evidence_blocks_report_decision(self):
         from app.api.laboratory_opto_reports import _validate_report_correction_snapshot_links
@@ -2589,7 +2595,7 @@ class ReportCorrectionSnapshotLinkTests(unittest.TestCase):
         report = SimpleNamespace(content={"predecessor_snapshot_report_id": 77,
                                            "observations": [observation]})
         with self.assertRaises(HTTPException) as raised:
-            _validate_report_correction_snapshot_links(report=report, corrections=[correction])
+            _validate_report_correction_snapshot_links(report=report, corrections=[correction], predecessor=SimpleNamespace(id=77, status="approved", content={"observations": [{"record_id": 501, "measured_value": 1.1, "verdict": "fail"}], "snapshot_sha256": "0" * 64}))
         self.assertEqual(raised.exception.status_code, 409)
         with self.assertRaises(HTTPException) as missing:
             _validate_report_correction_snapshot_links(report=report, corrections=[])
