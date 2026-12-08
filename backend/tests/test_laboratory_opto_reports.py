@@ -2549,3 +2549,48 @@ class ReportLiveMeasurementTimestampTests(unittest.TestCase):
             _validate_report_live_source_links(report=report, records=[record], batches=[])
         self.assertEqual(raised.exception.status_code, 409)
         self.assertIn("timestamp", raised.exception.detail)
+
+
+class ReportCorrectionSnapshotLinkTests(unittest.TestCase):
+    def test_corrected_observation_must_match_approved_correction_record(self):
+        from app.api.laboratory_opto_reports import _validate_report_correction_snapshot_links
+        correction = SimpleNamespace(
+            id=12, status="approved", report_id=77, test_record_id=501,
+            complaint_id=31, previous_values={"measured_value": 1.1, "verdict": "fail"},
+            corrected_values={"measured_value": 1.3}, reason="Verified transcription error",
+            evidence_reference="SOURCE-LOG-501", review_notes="Independently checked against source log",
+            reviewed_by=9, reviewed_at=datetime(2026, 12, 8, 10, tzinfo=timezone.utc),
+        )
+        evidence = {
+            "correction_request_id": 12, "complaint_id": 31,
+            "original_measured_value": 1.1, "corrected_measured_value": 1.3,
+            "reason": correction.reason, "evidence_reference": correction.evidence_reference,
+            "review_notes": correction.review_notes, "approved_by": 9,
+            "approved_at": correction.reviewed_at.isoformat(),
+        }
+        observation = {"record_id": 501, "measured_value": 1.3, "verdict": "pass",
+                       "lower_limit": 1.0, "upper_limit": 1.5, "correction": evidence}
+        report = SimpleNamespace(content={"predecessor_snapshot_report_id": 77,
+                                           "observations": [observation]})
+        _validate_report_correction_snapshot_links(report=report, corrections=[correction])
+
+    def test_missing_or_modified_correction_evidence_blocks_report_decision(self):
+        from app.api.laboratory_opto_reports import _validate_report_correction_snapshot_links
+        correction = SimpleNamespace(
+            id=12, status="approved", report_id=77, test_record_id=501,
+            complaint_id=31, previous_values={"measured_value": 1.1, "verdict": "fail"},
+            corrected_values={"measured_value": 1.3}, reason="Verified transcription error",
+            evidence_reference="SOURCE-LOG-501", review_notes="Independently checked against source log",
+            reviewed_by=9, reviewed_at=datetime(2026, 12, 8, 10, tzinfo=timezone.utc),
+        )
+        observation = {"record_id": 501, "measured_value": 1.4, "verdict": "pass",
+                       "lower_limit": 1.0, "upper_limit": 1.5,
+                       "correction": {"correction_request_id": 12, "complaint_id": 31}}
+        report = SimpleNamespace(content={"predecessor_snapshot_report_id": 77,
+                                           "observations": [observation]})
+        with self.assertRaises(HTTPException) as raised:
+            _validate_report_correction_snapshot_links(report=report, corrections=[correction])
+        self.assertEqual(raised.exception.status_code, 409)
+        with self.assertRaises(HTTPException) as missing:
+            _validate_report_correction_snapshot_links(report=report, corrections=[])
+        self.assertEqual(missing.exception.status_code, 409)
