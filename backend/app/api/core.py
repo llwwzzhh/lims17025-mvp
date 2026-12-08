@@ -336,6 +336,28 @@ def _task_environmental_requirements(template: TestTemplate) -> tuple[str, list[
     return location.strip(), [value.strip() for value in parameters], max_age
 
 
+def _current_approved_environmental_limit_query(*, location: str, parameter: str, now: datetime):
+    """Select a limit active at now using the same half-open interval as limit approval."""
+    return (
+        select(EnvironmentalConditionLimit)
+        .where(
+            EnvironmentalConditionLimit.location == location,
+            EnvironmentalConditionLimit.parameter == parameter,
+            EnvironmentalConditionLimit.status == "approved",
+            EnvironmentalConditionLimit.effective_from <= now,
+            (
+                EnvironmentalConditionLimit.effective_until.is_(None)
+                | (EnvironmentalConditionLimit.effective_until > now)
+            ),
+        )
+        .order_by(
+            EnvironmentalConditionLimit.effective_from.desc(),
+            EnvironmentalConditionLimit.id.desc(),
+        )
+        .with_for_update()
+    )
+
+
 async def _require_current_task_environment(db: AsyncSession, template: TestTemplate, now: datetime) -> None:
     requirements = _task_environmental_requirements(template)
     if requirements is None:
@@ -344,16 +366,9 @@ async def _require_current_task_environment(db: AsyncSession, template: TestTemp
     cutoff = now - timedelta(minutes=max_age)
     for parameter in parameters:
         limit = await db.scalar(
-            select(EnvironmentalConditionLimit)
-            .where(
-                EnvironmentalConditionLimit.location == location,
-                EnvironmentalConditionLimit.parameter == parameter,
-                EnvironmentalConditionLimit.status == "approved",
-                EnvironmentalConditionLimit.effective_from <= now,
-                (EnvironmentalConditionLimit.effective_until.is_(None) | (EnvironmentalConditionLimit.effective_until >= now)),
+            _current_approved_environmental_limit_query(
+                location=location, parameter=parameter, now=now,
             )
-            .order_by(EnvironmentalConditionLimit.effective_from.desc(), EnvironmentalConditionLimit.id.desc())
-            .with_for_update()
         )
         if limit is None:
             raise HTTPException(409, f"No currently approved environmental limit for {location}: {parameter}")
