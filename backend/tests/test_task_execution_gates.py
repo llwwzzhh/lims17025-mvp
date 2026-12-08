@@ -76,6 +76,24 @@ def test_approved_method_validation_query_is_scoped_to_exact_method_revision_and
         assert expected in sql
 
 
+def test_task_environmental_limit_query_excludes_the_exact_effective_until_boundary():
+    from sqlalchemy.dialects import postgresql
+    from app.api.core import _current_approved_environmental_limit_query
+
+    statement = _current_approved_environmental_limit_query(
+        location="Reliability lab",
+        parameter="temperature",
+        now=datetime(2026, 12, 8, tzinfo=timezone.utc),
+    )
+    sql = str(statement.compile(
+        dialect=postgresql.dialect(),
+        compile_kwargs={"literal_binds": True},
+    )).lower()
+    assert "environmental_condition_limits.effective_until >" in sql
+    assert "environmental_condition_limits.effective_until >=" not in sql
+    assert "for update" in sql
+
+
 def test_environmental_gate_is_opt_in_and_parses_explicit_template_scope():
     assert _task_environmental_requirements(_TestTemplate(parameters={})) is None
     template = _TestTemplate(parameters={
