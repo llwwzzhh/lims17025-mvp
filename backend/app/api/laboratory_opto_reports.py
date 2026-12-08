@@ -589,6 +589,13 @@ def check_technical_review(*, status: str, created_by: int, actor_id: int) -> No
         raise HTTPException(403, "The report author cannot technically review their own report")
 
 
+def _validate_report_technical_review_snapshot(report: LaboratoryOptocouplerReport) -> None:
+    """Require an intact, reassessment-complete snapshot before independent review."""
+    _verify_report_snapshot(report)
+    if _has_pending_scope_reassessment(report.content or {}):
+        raise HTTPException(409, "A corrected observation requires a fresh internal technical-scope assessment before technical review")
+
+
 def check_approval(*, status: str, created_by: int, technical_reviewer_id: int | None, actor_id: int) -> None:
     if status != "technically_reviewed":
         raise HTTPException(409, "Only technically reviewed reports can be approved")
@@ -2313,11 +2320,18 @@ async def submit_technical_review(
     actor: Annotated[User, Depends(require_permission("reports.create"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
+    candidate = await db.get(LaboratoryOptocouplerReport, report_id)
+    if candidate is None:
+        raise HTTPException(404, "Optocoupler laboratory report not found")
+    # Match approval's method -> impact assessment -> report lock order.
+    await _validate_report_current_method_impacts(db, candidate.content or {})
+    await _validate_report_calibration_quality_gate(db, report_id, candidate.content or {})
     item = await _locked_report_or_404(db, report_id)
     if item.created_by != actor.id:
         raise HTTPException(403, "Only the report author can submit this draft for technical review")
     if item.status != "draft":
         raise HTTPException(409, "Only draft reports can be submitted for technical review")
+    _validate_report_technical_review_snapshot(item)
     item.status = "technical_review"
     await write_audit(db, actor_user_id=actor.id, action="laboratory.optocoupler_report.submit_review", entity_type="laboratory_optocoupler_report", entity_id=str(item.id), details={"report_code": item.report_code, "version": item.version})
     await db.commit()
@@ -2334,7 +2348,7 @@ async def technically_review_report(
 ):
     item = await _locked_report_or_404(db, report_id)
     check_technical_review(status=item.status, created_by=item.created_by, actor_id=actor.id)
-    _verify_report_snapshot(item)
+    _validate_report_technical_review_snapshot(item)
     if payload.decision not in {"accepted", "rejected"}:
         raise HTTPException(422, "Technical review decision must be accepted or rejected")
     if payload.decision == "rejected":
