@@ -23,6 +23,33 @@ class QualityManagementSchemaTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             AuditCreate(**{**base, "planned_end": start - timedelta(hours=1)})
 
+    def test_audit_and_management_review_reject_naive_datetimes(self):
+        now = datetime(2026, 12, 8, 9, tzinfo=timezone.utc)
+        audit = {
+            "audit_code": "IA-TZ-01", "title": "Independent laboratory audit",
+            "scope": "Review of laboratory technical records and test activities",
+            "criteria": "ISO/IEC 17025:2017", "audit_type": "system",
+            "planned_start": now, "planned_end": now + timedelta(days=1),
+            "lead_auditor_id": 10, "auditor_ids": [11],
+            "checklist": [{"clause": "7.5", "topic": "Technical records"}],
+        }
+        for field in ("planned_start", "planned_end"):
+            with self.subTest(field=field), self.assertRaises(ValidationError):
+                AuditCreate(**(audit | {field: now.replace(tzinfo=None)}))
+
+        review = {
+            "review_code": "MR-TZ-01", "review_date": now,
+            "period_start": now - timedelta(days=180), "period_end": now,
+            "participants": [10, 11], "inputs": {"audit": "completed"},
+            "outputs": {"resources": "approved"},
+            "action_items": [{"action": "Review calibration status", "owner_id": 11}],
+            "conclusion": "The management system remains suitable and effective.",
+        }
+        for field in ("review_date", "period_start", "period_end"):
+            with self.subTest(field=field), self.assertRaises(ValidationError):
+                ManagementReviewCreate(**(review | {field: now.replace(tzinfo=None)}))
+
+
     def test_audit_rejects_duplicate_roster_and_incomplete_checklist(self):
         start = datetime.now(timezone.utc)
         base = {
