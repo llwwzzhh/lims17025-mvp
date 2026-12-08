@@ -2600,3 +2600,54 @@ class ReportCorrectionSnapshotLinkTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as missing:
             _validate_report_correction_snapshot_links(report=report, corrections=[])
         self.assertEqual(missing.exception.status_code, 409)
+
+
+class ReportLiveRetestProvenanceTests(unittest.TestCase):
+    def _fixtures(self):
+        from app.api.laboratory_opto_reports import _build_report_retest_snapshot
+        original = SimpleNamespace(
+            id=10, sample_id=4, product_id=8, unit_identifier="U001",
+            parameter_code="CTR", specification_revision="R2", verdict="fail",
+            measured_at=datetime.fromisoformat("2026-12-01T10:00:00+08:00"),
+            method_document_id=15, method_version="V1", equipment_id=22,
+            measured_value=35.0, unit="%", lower_limit=50.0, upper_limit=600.0,
+        )
+        retest = SimpleNamespace(
+            id=11, sample_id=4, product_id=8, unit_identifier="U001",
+            parameter_code="CTR", specification_revision="R2", verdict="pass",
+            measured_at=datetime.fromisoformat("2026-12-01T11:00:00+08:00"),
+        )
+        link = SimpleNamespace(
+            id=3, original_test_record_id=10, retest_test_record_id=11,
+            reason="复测原因及实验室批准依据", initiated_by=7,
+            created_at=datetime.fromisoformat("2026-12-01T10:30:00+08:00"),
+        )
+        snapshot = _build_report_retest_snapshot(
+            retest_record=retest, original_record=original, retest_link=link,
+        )
+        report = SimpleNamespace(content={"observations": [
+            {"record_id": 10, "retest_link": None},
+            {"record_id": 11, "retest_link": snapshot},
+        ]})
+        return report, [original, retest], link
+
+    def test_live_retest_edge_must_match_report_snapshot(self):
+        from app.api.laboratory_opto_reports import _validate_report_retest_live_links
+        report, records, link = self._fixtures()
+        _validate_report_retest_live_links(report=report, records=records, retest_links=[link])
+
+    def test_removed_retest_edge_blocks_report_decision(self):
+        from app.api.laboratory_opto_reports import _validate_report_retest_live_links
+        report, records, _ = self._fixtures()
+        with self.assertRaises(HTTPException) as raised:
+            _validate_report_retest_live_links(report=report, records=records, retest_links=[])
+        self.assertEqual(raised.exception.status_code, 409)
+
+    def test_retargeted_retest_edge_blocks_report_decision(self):
+        from app.api.laboratory_opto_reports import _validate_report_retest_live_links
+        report, records, link = self._fixtures()
+        link.original_test_record_id = 10
+        link.reason = "被篡改后的复测理由"
+        with self.assertRaises(HTTPException) as raised:
+            _validate_report_retest_live_links(report=report, records=records, retest_links=[link])
+        self.assertEqual(raised.exception.status_code, 409)
