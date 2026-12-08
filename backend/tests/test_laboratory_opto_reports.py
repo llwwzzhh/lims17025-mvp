@@ -467,6 +467,26 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
             )
         self.assertEqual(ctx.exception.status_code, 409)
 
+        # Missing source timestamps are explicitly based on the immutable batch commit instant.
+        batch.raw_file_data = raw_file
+        batch.parsed_rows[0]["measured_at"] = None
+        batch.parsed_rows[0]["measurement_time_basis"] = "import_time_fallback"
+        record.measurement_time_basis = "import_time_fallback"
+        record.measured_at = batch.committed_at
+        _validate_report_record_provenance(
+            record=record, sample_id=4, product_id=8,
+            method=SimpleNamespace(id=15), method_version_record=approved_method_version,
+            equipment=SimpleNamespace(id=12), import_batch=batch,
+        )
+        record.measured_at = record.measured_at.replace(second=1)
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_report_record_provenance(
+                record=record, sample_id=4, product_id=8,
+                method=SimpleNamespace(id=15), method_version_record=approved_method_version,
+                equipment=SimpleNamespace(id=12), import_batch=batch,
+            )
+        self.assertEqual(ctx.exception.status_code, 409)
+
     def test_report_retest_link_must_match_import_batch_target_and_reason(self):
         from app.api.laboratory_opto_reports import _validate_report_retest_import_provenance
 
