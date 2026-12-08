@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from fastapi import HTTPException
 from types import SimpleNamespace
 
-from app.api.laboratory_opto_reports import (_retest_report_time_label, check_report_revision_predecessor, build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance, _report_content_digest, _verify_report_snapshot, _verify_delivery_artifact_integrity, _locked_report_query, _locked_report_snapshot_source_query, check_legacy_snapshot_verification, check_legacy_delivery_artifact_verification, check_replacement_delivery, check_supersession_notice, check_notice_recipient, check_report_business_identity, calculate_corrected_verdict, _has_pending_scope_reassessment, check_report_recall, check_report_pdf_export, ReportRecallNoticeCreate, ReportSupersessionNoticeCreate, _validate_report_calibration_quality_gate, _validate_report_calibration_candidate_scope, _assert_no_pending_report_revision)
+from app.api.laboratory_opto_reports import (_retest_report_time_label, check_report_revision_predecessor, build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance, _report_content_digest, _verify_report_snapshot, _verify_delivery_artifact_integrity, _locked_report_query, _locked_report_snapshot_source_query, check_legacy_snapshot_verification, check_legacy_delivery_artifact_verification, check_replacement_delivery, check_supersession_notice, check_notice_recipient, check_report_business_identity, calculate_corrected_verdict, _has_pending_scope_reassessment, check_report_recall, check_report_pdf_export, ReportRecallNoticeCreate, ReportSupersessionNoticeCreate, _validate_report_calibration_quality_gate, _validate_report_calibration_candidate_scope, _assert_no_pending_report_revision, _validate_report_technical_review_snapshot)
 
 
 class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
@@ -78,6 +78,40 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
         self.assertFalse(result["accreditation_claim"])
         self.assertEqual(result["observations"][0]["matched_scopes"][0]["scope_id"], 3)
         self.assertFalse(result["observations"][1]["covered"])
+
+    def test_technical_review_requires_intact_snapshot_and_completed_scope_reassessment(self):
+        from app.api.laboratory_opto_reports import _seal_report_content
+
+        content = {"observations": [], "technical_scope_assessment": {
+            "assessment_type": "internal_technical_scope_match",
+            "accreditation_claim": False,
+            "observation_count": 1,
+            "covered_record_count": 1,
+            "uncovered_record_count": 0,
+            "observations": [{"record_id": 7, "covered": True, "matched_scopes": [{"scope_id": 2}]}],
+        }}
+        _seal_report_content(content)
+        report = SimpleNamespace(content=content)
+        _validate_report_technical_review_snapshot(report)
+
+        pending_content = {"technical_scope_assessment": {
+            "assessment_type": "internal_technical_scope_match",
+            "accreditation_claim": False,
+            "observation_count": 1,
+            "covered_record_count": 0,
+            "uncovered_record_count": 1,
+            "observations": [{"record_id": 7, "covered": False, "matched_scopes": [], "reassessment_required": True}],
+        }}
+        _seal_report_content(pending_content)
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_report_technical_review_snapshot(SimpleNamespace(content=pending_content))
+        self.assertEqual(ctx.exception.status_code, 409)
+
+        tampered = dict(content)
+        tampered["observations"] = [{"record_id": 99}]
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_report_technical_review_snapshot(SimpleNamespace(content=tampered))
+        self.assertEqual(ctx.exception.status_code, 409)
 
     def test_corrected_report_cannot_be_approved_until_scope_is_reassessed(self):
         pending = {"technical_scope_assessment": {
