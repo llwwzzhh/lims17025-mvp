@@ -262,6 +262,46 @@ def _guard_package_report_update(mapper, connection, target):
         )
 
 
+def _guard_failure_analysis_case_update(mapper, connection, target):
+    state = inspect(target)
+    changed = {
+        attribute.key for attribute in state.attrs
+        if attribute.history.has_changes()
+    }
+    immutable = {
+        "case_number", "product_id", "lot_id", "unit_identifier",
+        "source_test_run_id", "failure_symptom", "created_by", "created_at",
+    }
+    if changed & immutable:
+        raise ValueError("ICFailureAnalysisCase identity and source scope are immutable")
+    status_history = state.attrs.status.history
+    if status_history.has_changes():
+        old_status = status_history.deleted[0] if status_history.deleted else None
+        if old_status != "open" or target.status != "closed":
+            raise ValueError("ICFailureAnalysisCase permits only open -> closed")
+        if changed != {"status", "closed_at"} or target.closed_at is None:
+            raise ValueError("Closing an FA case can only record status and closure time")
+        required = (
+            target.failure_mode, target.analysis_method, target.root_cause,
+            target.corrective_action, target.effectiveness_verification,
+        )
+        if any(not isinstance(value, str) or not value.strip() for value in required):
+            raise ValueError("Closing an FA case requires complete analysis, corrective action and effectiveness evidence")
+        return
+    if target.status == "closed":
+        raise ValueError("Closed ICFailureAnalysisCase records are immutable")
+    if "closed_at" in changed:
+        raise ValueError("FA case closure time can only be recorded during closure")
+
+
+def _block_failure_analysis_case_delete(mapper, connection, target):
+    raise ValueError("ICFailureAnalysisCase history cannot be deleted")
+
+
+event.listen(ICFailureAnalysisCase, "before_update", _guard_failure_analysis_case_update)
+event.listen(ICFailureAnalysisCase, "before_delete", _block_failure_analysis_case_delete)
+
+
 for _immutable_semiconductor_model in (
     ICReliabilityObservation,
     ICElectricalMeasurement,
