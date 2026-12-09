@@ -29,6 +29,19 @@ class SampleAliquotPreparationSchemaTests(unittest.TestCase):
             _validate_no_whole_sample_lifecycle_reservation(has_retention=False, has_disposition=True)
         self.assertEqual(context.exception.status_code, 409)
 
+    def test_boolean_aliquot_quantity_and_method_id_are_rejected(self):
+        base = dict(
+            aliquot_code="ALQ-BOOL-001", quantity=2, unit="pcs",
+            purpose="Reliability testing", preparation_method_document_id=1,
+            preparation_method_version="A", preparation_condition="ESD protected",
+            storage_location="Cabinet A",
+        )
+        for field in ("quantity", "preparation_method_document_id"):
+            values = dict(base)
+            values[field] = True
+            with self.subTest(field=field), self.assertRaises(ValidationError):
+                SampleAliquotCreate(**values)
+
     def test_aliquot_preparation_allowed_without_whole_sample_reservation(self):
         _validate_no_whole_sample_lifecycle_reservation(has_retention=False, has_disposition=False)
 
