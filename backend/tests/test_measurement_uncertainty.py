@@ -413,3 +413,43 @@ def test_welch_satterthwaite_rejects_overflowing_fourth_power():
     with pytest.raises(ValidationError, match="Welch-Satterthwaite contribution"):
         UncertaintyCreate(**payload)
 
+
+
+
+def test_uncertainty_rejects_boolean_top_level_numeric_inputs():
+    for field in (
+        "method_validation_id", "combined_standard_uncertainty", "coverage_factor",
+        "expanded_uncertainty", "effective_degrees_of_freedom",
+    ):
+        values = valid_payload()
+        values[field] = True
+        with pytest.raises(ValidationError):
+            UncertaintyCreate(**values)
+
+
+def test_uncertainty_budget_rejects_boolean_component_numeric_inputs():
+    cases = (
+        ("sensitivity_coefficient", True),
+        ("standard_uncertainty", True),
+        ("input_value", True),
+        ("divisor", True),
+        ("degrees_of_freedom", True),
+    )
+    for field, value in cases:
+        values = valid_payload()
+        component = dict(values["budget_components"][0])
+        component[field] = value
+        if field in {"input_value", "divisor"}:
+            component["input_value"] = component.get("input_value", 2)
+            component["divisor"] = component.get("divisor", 1)
+            component["standard_uncertainty"] = 2
+        values["budget_components"] = [component]
+        with pytest.subTest(field=field), pytest.raises(ValidationError):
+            UncertaintyCreate(**values)
+
+
+def test_uncertainty_budget_rejects_boolean_correlation_coefficient():
+    values = valid_payload()
+    values["budget_components"][0]["correlations"] = {"repeatability": True}
+    with pytest.raises(ValidationError):
+        UncertaintyCreate(**values)
