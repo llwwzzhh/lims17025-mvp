@@ -1,7 +1,7 @@
 """Impartiality risk records for an independent testing laboratory."""
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, event, inspect
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -57,3 +57,33 @@ class LaboratoryConfidentialityRecord(Base):
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     review_notes: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+def _guard_confidentiality_record_update(mapper, connection, target):
+    """Confidentiality commitments are immutable after creation and review is one-way."""
+    state = inspect(target)
+    immutable_fields = (
+        "record_code", "record_type", "subject_name", "subject_reference",
+        "information_scope", "purpose_or_legal_basis", "evidence_reference",
+        "effective_at", "expires_at", "created_by", "created_at",
+    )
+    if any(state.attrs[name].history.has_changes() for name in immutable_fields):
+        raise ValueError("Confidentiality record content and evidence are immutable")
+    status_history = state.attrs.status.history
+    if not status_history.has_changes():
+        raise ValueError("Confidentiality record updates require a one-way review transition")
+    old_status = status_history.deleted[0] if status_history.deleted else None
+    if old_status != "draft" or target.status not in {"approved", "rejected"}:
+        raise ValueError("Confidentiality record review is final and cannot be reopened or overwritten")
+    if target.review_notes is None or not target.review_notes.strip():
+        raise ValueError("Confidentiality review requires documented notes")
+    if target.status == "approved":
+        if target.approved_by is None or target.approved_at is None:
+            raise ValueError("Approved confidentiality record requires reviewer and timestamp")
+    elif target.approved_by is not None or target.approved_at is not None:
+        raise ValueError("Rejected confidentiality record cannot contain approval provenance")
+
+def _block_confidentiality_record_delete(mapper, connection, target):
+    raise ValueError("Confidentiality records cannot be deleted; retain the audit trail")
+
+event.listen(LaboratoryConfidentialityRecord, "before_update", _guard_confidentiality_record_update)
+event.listen(LaboratoryConfidentialityRecord, "before_delete", _block_confidentiality_record_delete)
