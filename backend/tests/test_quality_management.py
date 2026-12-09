@@ -238,3 +238,28 @@ async def test_management_review_action_owners_must_be_active_users():
             [{"action": "Review method", "owner_id": 31}, {"action": "Check equipment", "owner_id": 33}],
         )
     assert exc.value.status_code == 422
+
+@pytest.mark.asyncio
+async def test_internal_audit_team_is_revalidated_as_active_at_completion():
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from app.api.quality_management import _validate_internal_audit_team_is_active
+
+    class FakeDB:
+        def __init__(self, users):
+            self.users = users
+
+        async def get(self, model, user_id):
+            return self.users.get(user_id)
+
+    active = SimpleNamespace(is_active=True)
+    inactive = SimpleNamespace(is_active=False)
+    await _validate_internal_audit_team_is_active(FakeDB({41: active, 42: active}), 41, [42])
+    with pytest.raises(HTTPException) as exc:
+        await _validate_internal_audit_team_is_active(FakeDB({41: active, 42: inactive}), 41, [42])
+    assert exc.value.status_code == 409
+    assert "42" in exc.value.detail
+    with pytest.raises(HTTPException) as exc:
+        await _validate_internal_audit_team_is_active(FakeDB({41: active}), 41, [43])
+    assert exc.value.status_code == 409
+    assert "43" in exc.value.detail
