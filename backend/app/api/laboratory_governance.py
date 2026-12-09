@@ -43,6 +43,13 @@ class ImpartialityRiskCreate(BaseModel):
     proposed_actions: str | None = Field(default=None, max_length=4000)
     owner_user_id: int | None = None
 
+    @field_validator("inherent_likelihood", "inherent_impact", "owner_user_id", mode="before")
+    @classmethod
+    def reject_boolean_numeric_inputs(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("risk scores and owner_user_id must not be booleans")
+        return value
+
     @field_validator("risk_code", "category", "activity_scope", "risk_source", "risk_description", "existing_controls", mode="before")
     @classmethod
     def trim_required_text(cls, value):
@@ -61,6 +68,13 @@ class ImpartialityRiskReview(BaseModel):
     residual_likelihood: int = Field(ge=1, le=5)
     residual_impact: int = Field(ge=1, le=5)
     review_notes: str = Field(min_length=1, max_length=4000)
+
+    @field_validator("residual_likelihood", "residual_impact", mode="before")
+    @classmethod
+    def reject_boolean_residual_scores(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("residual risk scores must not be booleans")
+        return value
 
     @field_validator("review_notes", mode="before")
     @classmethod
