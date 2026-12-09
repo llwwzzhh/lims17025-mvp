@@ -31,6 +31,14 @@ def upgrade() -> None:
                 RAISE EXCEPTION 'Reliability report identity and snapshot are immutable; create a revision instead';
             END IF;
 
+            IF NEW.revision_reason IS DISTINCT FROM OLD.revision_reason
+               AND NOT (
+                    OLD.status = 'technical_review'
+                    AND NEW.status IN ('draft', 'technically_reviewed')
+               ) THEN
+                RAISE EXCEPTION 'Reliability report review reason can only change during a technical review decision';
+            END IF;
+
             IF OLD.status = 'draft' AND NEW.status = 'technical_review' THEN
                 IF NEW.technical_reviewed_by IS DISTINCT FROM OLD.technical_reviewed_by
                    OR NEW.technical_reviewed_at IS DISTINCT FROM OLD.technical_reviewed_at
