@@ -90,7 +90,11 @@ def upgrade() -> None:
                AND specification_revision = NEW.specification_revision
              FOR UPDATE;
 
-            IF NOT FOUND OR spec_row.status <> 'approved'
+            IF NOT FOUND THEN
+                RAISE EXCEPTION 'IC optocoupler report specification revision does not exist';
+            END IF;
+
+            IF spec_row.status <> 'approved'
                OR spec_row.required_sample_quantity < 1
                OR jsonb_typeof(spec_row.required_test_parameters::jsonb) <> 'array'
                OR jsonb_array_length(spec_row.required_test_parameters::jsonb) < 1
