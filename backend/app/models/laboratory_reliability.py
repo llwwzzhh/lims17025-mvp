@@ -483,14 +483,23 @@ def _guard_reliability_correction_update(mapper, connection, target):
         allowed_fields = review_fields if old_status == "pending_review" else approval_fields
         if changed - allowed_fields:
             raise ValueError("Reliability correction proposal and decision evidence are immutable")
-        if old_status == "pending_review" and new_status == "reviewed":
+        if old_status == "pending_review" and new_status in {"reviewed", "rejected"}:
             required = {"reviewed_by", "reviewed_at"}
-            if not required.issubset(changed):
-                raise ValueError("Accepted correction review requires reviewer and timestamp")
+            if (
+                not required.issubset(changed)
+                or target.reviewed_by is None
+                or target.reviewed_by == target.requested_by
+            ):
+                raise ValueError("Correction review requires an independent reviewer and timestamp")
         if old_status == "reviewed" and new_status == "approved":
             required = {"approved_by", "approved_at", "impact_assessment_status"}
-            if not required.issubset(changed):
-                raise ValueError("Correction approval requires approver, timestamp and impact state")
+            if (
+                not required.issubset(changed)
+                or target.approved_by is None
+                or target.approved_by in {target.requested_by, target.reviewed_by}
+                or target.approved_at is None
+            ):
+                raise ValueError("Correction approval requires a distinct approver, timestamp and impact state")
         return
 
     if changed & impact_fields:
@@ -512,8 +521,13 @@ def _guard_reliability_correction_update(mapper, connection, target):
             "impact_assessment_notes", "impact_assessment_evidence_reference",
             "impact_assessed_by", "impact_assessed_at",
         }
-        if not required.issubset(changed):
-            raise ValueError("Correction impact assessment requires complete decision evidence")
+        if (
+            not required.issubset(changed)
+            or target.impact_assessed_by is None
+            or target.impact_assessed_by in {target.requested_by, target.reviewed_by, target.approved_by}
+            or target.impact_assessed_at is None
+        ):
+            raise ValueError("Correction impact assessment requires a distinct assessor and complete decision evidence")
         return
 
     raise ValueError("Reliability correction records are immutable outside controlled decisions")
