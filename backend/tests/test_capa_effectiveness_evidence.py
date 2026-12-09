@@ -2,7 +2,7 @@
 import pytest
 from fastapi import HTTPException
 
-from app.api.quality import _validate_capa_effectiveness_evidence_links
+from app.api.quality import _validate_capa_effectiveness_evidence_links, _validate_capa_evidence_type
 
 
 def test_capa_verification_requires_linked_effectiveness_attachment():
@@ -83,5 +83,41 @@ def test_capa_verification_rejects_non_string_sha256():
     with pytest.raises(HTTPException) as exc:
         _validate_capa_effectiveness_evidence_links([
             {"link_type": "effectiveness", "evidence_id": 7, "sha256": 123},
+        ])
+    assert exc.value.status_code == 409
+
+
+@pytest.mark.parametrize("link_type,evidence_type", [
+    ("root_cause", "root_cause"),
+    ("implementation", "corrective_action"),
+    ("effectiveness", "effectiveness"),
+    ("other", "other"),
+])
+def test_capa_evidence_link_type_requires_matching_evidence_classification(link_type, evidence_type):
+    _validate_capa_evidence_type(link_type=link_type, evidence_type=evidence_type)
+
+
+@pytest.mark.parametrize("link_type,evidence_type", [
+    ("root_cause", "investigation"),
+    ("implementation", "effectiveness"),
+    ("implementation", "containment"),
+    ("effectiveness", "corrective_action"),
+    ("other", "investigation"),
+])
+def test_capa_evidence_link_type_rejects_unrelated_evidence_classification(link_type, evidence_type):
+    with pytest.raises(HTTPException) as exc:
+        _validate_capa_evidence_type(link_type=link_type, evidence_type=evidence_type)
+    assert exc.value.status_code == 422
+
+
+def test_capa_effectiveness_gate_rejects_non_effectiveness_attachment_even_with_valid_digest():
+    with pytest.raises(HTTPException) as exc:
+        _validate_capa_effectiveness_evidence_links([
+            {
+                "link_type": "effectiveness",
+                "evidence_id": 8,
+                "sha256": "a" * 64,
+                "evidence_type": "investigation",
+            },
         ])
     assert exc.value.status_code == 409
