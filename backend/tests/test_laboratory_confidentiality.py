@@ -90,3 +90,54 @@ if __name__ == "__main__":
             )
         self.assertEqual(invalid.exception.status_code, 422)
 
+
+
+class ConfidentialityRecordLifecycleGuardTests(unittest.TestCase):
+    def _record(self, status="draft"):
+        from sqlalchemy.orm.attributes import set_committed_value
+        from app.models.laboratory_governance import LaboratoryConfidentialityRecord
+        item = LaboratoryConfidentialityRecord(
+            id=1, record_code="CONF-001", record_type="personnel_undertaking",
+            subject_name="Analyst", subject_reference=None, information_scope="Customer data",
+            purpose_or_legal_basis=None, evidence_reference="signed.pdf",
+            effective_at=datetime(2026, 12, 1, tzinfo=timezone.utc), expires_at=None,
+            status=status, created_by=10, approved_by=None, approved_at=None,
+            review_notes=None, created_at=datetime(2026, 12, 1, tzinfo=timezone.utc),
+        )
+        for attribute in item.__mapper__.column_attrs:
+            set_committed_value(item, attribute.key, getattr(item, attribute.key))
+        return item
+
+    def test_confidentiality_content_and_evidence_cannot_be_changed(self):
+        from app.models.laboratory_governance import _guard_confidentiality_record_update
+        item = self._record()
+        item.information_scope = "Changed scope"
+        with self.assertRaisesRegex(ValueError, "immutable"):
+            _guard_confidentiality_record_update(None, None, item)
+        item = self._record()
+        item.evidence_reference = "replacement.pdf"
+        with self.assertRaisesRegex(ValueError, "immutable"):
+            _guard_confidentiality_record_update(None, None, item)
+
+    def test_confidentiality_review_is_one_way_and_requires_provenance(self):
+        from app.models.laboratory_governance import _guard_confidentiality_record_update
+        item = self._record()
+        item.status = "approved"
+        item.approved_by = 20
+        item.approved_at = datetime(2026, 12, 9, tzinfo=timezone.utc)
+        item.review_notes = "Independently reviewed"
+        _guard_confidentiality_record_update(None, None, item)
+        item = self._record("approved")
+        item.status = "rejected"
+        item.review_notes = "Attempted overwrite"
+        with self.assertRaisesRegex(ValueError, "final"):
+            _guard_confidentiality_record_update(None, None, item)
+        item = self._record()
+        item.status = "approved"
+        with self.assertRaisesRegex(ValueError, "requires reviewer"):
+            _guard_confidentiality_record_update(None, None, item)
+
+    def test_confidentiality_records_cannot_be_deleted(self):
+        from app.models.laboratory_governance import _block_confidentiality_record_delete
+        with self.assertRaisesRegex(ValueError, "cannot be deleted"):
+            _block_confidentiality_record_delete(None, None, self._record("approved"))
