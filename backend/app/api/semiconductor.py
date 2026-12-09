@@ -15,7 +15,7 @@ from app.core.security import require_permission
 from app.db import get_db
 from app.models.core import ControlledDocument, DocumentVersion, Equipment
 from app.models.identity import User
-from app.models.semiconductor import ICProduct, ICLot, ICTestProgram, ICTestRun, ICTestResult
+from app.models.semiconductor import ICProduct, ICProductLifecycleEvent, ICLot, ICTestProgram, ICTestRun, ICTestResult
 from app.models.semiconductor_quality import ICReliabilityObservation, ICReliabilityStudy
 from app.schemas_semiconductor import ICProductCreate, ICLotCreate, ICTestProgramCreate, ICTestRunCreate, ICTestResultCreate
 
@@ -50,6 +50,18 @@ class LotReleaseRequest(BaseModel):
     def validate_reason(cls, value: str) -> str:
         if len(value.strip()) < 5:
             raise ValueError("A meaningful release reason is required")
+        return value
+
+
+class ICProductLifecycleRequest(BaseModel):
+    lifecycle_status: str = Field(pattern="^(qualification|production|obsolete)$")
+    reason: str = Field(min_length=10, max_length=2000)
+
+    @field_validator("reason")
+    @classmethod
+    def validate_reason(cls, value: str) -> str:
+        if len(value.strip()) < 10:
+            raise ValueError("A meaningful product lifecycle change reason is required")
         return value
 
 
@@ -102,6 +114,56 @@ async def create_product(payload: ICProductCreate, actor: Annotated[User, Depend
 @router.get("/products")
 async def list_products(_: Annotated[User, Depends(require_permission("ic.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
     return list((await db.scalars(select(ICProduct).order_by(ICProduct.id.desc()))).all())
+
+
+@router.post("/products/{product_id}/lifecycle")
+async def change_product_lifecycle(
+    product_id: int,
+    payload: ICProductLifecycleRequest,
+    actor: Annotated[User, Depends(require_permission("ic.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    product = await db.scalar(
+        select(ICProduct).where(ICProduct.id == product_id).with_for_update()
+    )
+    if product is None:
+        raise HTTPException(404, "IC product not found")
+    allowed = {
+        "development": {"qualification", "obsolete"},
+        "qualification": {"production", "obsolete"},
+        "production": {"obsolete"},
+        "obsolete": set(),
+    }
+    if payload.lifecycle_status not in allowed.get(product.lifecycle_status, set()):
+        raise HTTPException(409, "IC product lifecycle transition is not permitted")
+    if actor.id == product.created_by:
+        raise HTTPException(403, "The IC product creator cannot independently authorize its lifecycle transition")
+
+    previous_status = product.lifecycle_status
+    changed_at = datetime.now(timezone.utc)
+    reason = payload.reason.strip()
+    product.lifecycle_status = payload.lifecycle_status
+    product.lifecycle_changed_by = actor.id
+    product.lifecycle_changed_at = changed_at
+    product.lifecycle_change_reason = reason
+    await db.flush()
+
+    db.add(ICProductLifecycleEvent(
+        product_id=product.id,
+        previous_status=previous_status,
+        new_status=payload.lifecycle_status,
+        reason=reason,
+        actor_user_id=actor.id,
+        created_at=changed_at,
+    ))
+    await write_audit(
+        db, actor_user_id=actor.id, action="ic.product.lifecycle_change",
+        entity_type="ic_product", entity_id=str(product.id),
+        details={"previous_status": previous_status, "new_status": payload.lifecycle_status, "reason": reason},
+    )
+    await db.commit()
+    await db.refresh(product)
+    return product
 
 
 @router.post("/lots", status_code=201)
