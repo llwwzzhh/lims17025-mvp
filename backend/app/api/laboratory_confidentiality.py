@@ -37,12 +37,19 @@ class ConfidentialityRecordCreate(BaseModel):
     def trim_text(cls, value):
         return value.strip() if isinstance(value, str) else value
 
+    @field_validator("effective_at", "expires_at")
+    @classmethod
+    def require_timezone_aware_timestamps(cls, value):
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+            raise ValueError("Confidentiality record timestamps must include a timezone")
+        return value
+
     @model_validator(mode="after")
     def validate_record(self):
         for field in ("record_code", "subject_name", "information_scope", "evidence_reference"):
             if not getattr(self, field):
                 raise ValueError(f"{field} cannot be blank")
-        if self.expires_at is not None and self.expires_at <= self.effective_at:
+        if self.expires_at is not None and self.expires_at.astimezone(timezone.utc) <= self.effective_at.astimezone(timezone.utc):
             raise ValueError("expires_at must be later than effective_at")
         if self.record_type == "authorized_disclosure" and not (self.purpose_or_legal_basis or "").strip():
             raise ValueError("Authorized disclosure requires a documented purpose or legal basis")
@@ -87,11 +94,14 @@ def _validate_confidentiality_approval(*, status: str, created_by: int, actor_id
 
 
 def _validate_confidentiality_review_period(*, decision: str, effective_at: datetime, expires_at: datetime | None, now: datetime) -> None:
-    """Prevent approving a confidentiality record whose validity has already ended."""
+    """Require unambiguous timestamps and prevent approval of expired records."""
+    timestamps = (effective_at, now) + ((expires_at,) if expires_at is not None else ())
+    if any(value.tzinfo is None or value.utcoffset() is None for value in timestamps):
+        raise HTTPException(422, "Confidentiality record timestamps must include a timezone")
+    if expires_at is not None and expires_at.astimezone(timezone.utc) <= effective_at.astimezone(timezone.utc):
+        raise HTTPException(422, "expires_at must be later than effective_at")
     if decision == "approved" and expires_at is not None:
-        expiry = expires_at if expires_at.tzinfo is not None else expires_at.replace(tzinfo=timezone.utc)
-        current = now if now.tzinfo is not None else now.replace(tzinfo=timezone.utc)
-        if expiry <= current:
+        if expires_at.astimezone(timezone.utc) <= now.astimezone(timezone.utc):
             raise HTTPException(409, "An expired confidentiality record cannot be approved; create a current record")
 
 
