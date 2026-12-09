@@ -366,6 +366,17 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             _validate_xlsx_container(buffer.getvalue())
 
+    def test_xlsx_container_rejects_windows_traversal_and_drive_paths(self):
+        for unsafe_name in (r"xl\\..\\outside.xml", "C:/outside.xml"):
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, "w") as archive:
+                archive.writestr("[Content_Types].xml", "<Types/>")
+                archive.writestr("xl/workbook.xml", "<workbook/>")
+                archive.writestr(unsafe_name, "unexpected")
+            with self.subTest(unsafe_name=unsafe_name):
+                with self.assertRaises(ValueError):
+                    _validate_xlsx_container(buffer.getvalue())
+
     def test_xlsx_export_is_parsed(self):
         workbook = Workbook()
         sheet = workbook.active
