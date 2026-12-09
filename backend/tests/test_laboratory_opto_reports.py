@@ -963,6 +963,23 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
             _verify_delivery_artifact_integrity(artifact, report)
         self.assertEqual(ctx.exception.status_code, 409)
 
+    def test_retained_delivery_pdf_rejects_malformed_integrity_metadata(self):
+        report = SimpleNamespace(content={"observations": []})
+        report.content["snapshot_sha256"] = _report_content_digest(report.content)
+        artifact = SimpleNamespace(
+            id=4, report_id=17, snapshot_sha256=None,
+            pdf_sha256="0" * 64, pdf_content=b"%PDF-1.7 retained bytes",
+        )
+        with self.assertRaises(HTTPException) as ctx:
+            _verify_delivery_artifact_integrity(artifact, report)
+        self.assertEqual(ctx.exception.status_code, 409)
+
+        artifact.snapshot_sha256 = report.content["snapshot_sha256"]
+        artifact.pdf_content = "not-bytes"
+        with self.assertRaises(HTTPException) as ctx:
+            _verify_delivery_artifact_integrity(artifact, report)
+        self.assertEqual(ctx.exception.status_code, 409)
+
     def test_delivery_requires_recipient_and_evidence(self):
         payload = ReportDeliveryCreate(
             channel="email", recipient_name="客户质量部",
