@@ -1,7 +1,4 @@
-import math
-
 import pytest
-from fastapi import HTTPException
 
 
 def test_raw_values_digest_is_stable_across_mapping_key_order():
