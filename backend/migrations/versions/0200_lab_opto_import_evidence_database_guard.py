@@ -1,4 +1,4 @@
-"""Validate immutable Excel/CSV import evidence and versioned parser-template lifecycle."""
+"""Validate immutable CSV/XLS/XLSX import evidence and versioned parser-template lifecycle."""
 
 from alembic import op
 import sqlalchemy as sa
@@ -10,28 +10,24 @@ depends_on = None
 
 
 def upgrade() -> None:
-    duplicate_active = op.get_bind().execute(sa.text("""
+    bind = op.get_bind()
+    duplicate_active = bind.execute(sa.text("""
         SELECT EXISTS (
-            SELECT 1
-              FROM laboratory_optocoupler_import_templates
+            SELECT 1 FROM laboratory_optocoupler_import_templates
              WHERE status = 'active'
-             GROUP BY template_code
-            HAVING COUNT(*) > 1
+             GROUP BY template_code HAVING COUNT(*) > 1
+        )
+    """)).scalar()
+    duplicate_committed = bind.execute(sa.text("""
+        SELECT EXISTS (
+            SELECT 1 FROM laboratory_optocoupler_import_batches
+             WHERE status = 'committed'
+             GROUP BY sample_id, sha256 HAVING COUNT(*) > 1
         )
     """)).scalar()
     if duplicate_active:
         raise RuntimeError("An optocoupler import template code has multiple active versions")
-
-    duplicate_committed_sources = op.get_bind().execute(sa.text("""
-        SELECT EXISTS (
-            SELECT 1
-              FROM laboratory_optocoupler_import_batches
-             WHERE status = 'committed'
-             GROUP BY sample_id, sha256
-            HAVING COUNT(*) > 1
-        )
-    """)).scalar()
-    if duplicate_committed_sources:
+    if duplicate_committed:
         raise RuntimeError("A source file has been committed more than once for the same customer sample")
 
     op.create_index(
@@ -73,8 +69,8 @@ def upgrade() -> None:
                 SELECT 1
                   FROM jsonb_each(NEW.column_mapping::jsonb) AS mapping(field_name, header_name)
                  WHERE NULLIF(BTRIM(field_name), '') IS NULL
-                    OR NULLIF(BTRIM(header_name #>> '{}'), '') IS NULL
                     OR jsonb_typeof(header_name) <> 'string'
+                    OR NULLIF(BTRIM(header_name #>> '{}'), '') IS NULL
             ) THEN
                 RAISE EXCEPTION 'Import template mapping must contain non-empty text headers';
             END IF;
@@ -125,7 +121,7 @@ def upgrade() -> None:
             IF OLD.status = 'inactive' AND NEW.status = 'active' THEN
                 IF NEW.activated_by IS NULL OR NEW.activated_at IS NULL
                    OR NEW.activated_at <= OLD.activated_at THEN
-                    RAISE EXCEPTION 'Reactivating an import template requires fresh actor and timestamp attribution';
+                    RAISE EXCEPTION 'Reactivating an import template requires fresh activation attribution';
                 END IF;
                 RETURN NEW;
             END IF;
@@ -161,8 +157,7 @@ def upgrade() -> None:
                OR NEW.committed_by IS NOT NULL OR NEW.committed_at IS NOT NULL
                OR NULLIF(BTRIM(NEW.original_filename), '') IS NULL
                OR NEW.file_format NOT IN ('csv', 'xlsx', 'xls')
-               OR right(lower(NEW.original_filename), length(NEW.file_format) + 1)
-                    <> '.' || NEW.file_format
+               OR right(lower(NEW.original_filename), length(NEW.file_format) + 1) <> '.' || NEW.file_format
                OR NEW.file_size < 1
                OR octet_length(NEW.raw_file_data) <> NEW.file_size
                OR COALESCE(NEW.sha256, '') !~ '^[0-9a-f]{64}$'
@@ -206,9 +201,8 @@ def upgrade() -> None:
                 RAISE EXCEPTION 'Import preview rows must retain source row numbers, validation state and error evidence';
             END IF;
 
-            SELECT s.id, s.customer_id, s.contract_id, s.model, s.quantity,
-                   s.receipt_status, s.status, c.customer_id AS contract_customer_id,
-                   c.review_status AS contract_status
+            SELECT s.id, s.customer_id, s.model, s.quantity, s.receipt_status, s.status,
+                   c.customer_id AS contract_customer_id, c.review_status AS contract_status
               INTO sample_row
               FROM samples s
               JOIN contracts c ON c.id = s.contract_id
@@ -288,7 +282,11 @@ def upgrade() -> None:
                AND specification_revision = NEW.specification_revision
              FOR UPDATE;
 
-            IF NOT FOUND OR specification_row.status <> 'approved' THEN
+            IF NOT FOUND THEN
+                RAISE EXCEPTION 'Import batch specification revision does not exist';
+            END IF;
+
+            IF specification_row.status <> 'approved' THEN
                 RAISE EXCEPTION 'Import batch must reference an approved product specification revision';
             END IF;
 
@@ -304,7 +302,11 @@ def upgrade() -> None:
                  WHERE id = NEW.template_id
                  FOR UPDATE;
 
-                IF NOT FOUND OR template_row.status <> 'active'
+                IF NOT FOUND THEN
+                    RAISE EXCEPTION 'Import batch template does not exist';
+                END IF;
+
+                IF template_row.status <> 'active'
                    OR template_row.file_format NOT IN ('any', NEW.file_format)
                    OR COALESCE(NEW.template_snapshot::jsonb->>'id', '') <> template_row.id::text
                    OR COALESCE(NEW.template_snapshot::jsonb->>'template_code', '') <> template_row.template_code
@@ -313,7 +315,11 @@ def upgrade() -> None:
                    OR COALESCE(NEW.template_snapshot::jsonb->>'source_system', '') <> template_row.source_system
                    OR COALESCE(NEW.template_snapshot::jsonb->>'file_format', '') <> template_row.file_format
                    OR COALESCE(NEW.template_snapshot::jsonb->>'activated_by', '') <> template_row.activated_by::text
-                   OR COALESCE(NEW.template_snapshot::jsonb->>'column_mapping_sha256', '') !~ '^[0-9a-f]{64}
+                   OR COALESCE(NEW.template_snapshot::jsonb->>'column_mapping_sha256', '') !~ '^[0-9a-f]{64}$'
+                   OR NEW.template_snapshot::jsonb->'column_mapping'
+                        IS DISTINCT FROM template_row.column_mapping::jsonb
+                   OR (NEW.template_snapshot::jsonb->>'activated_at')::timestamptz
+                        IS DISTINCT FROM template_row.activated_at THEN
                     RAISE EXCEPTION 'Import batch template snapshot must match the exact active template version';
                 END IF;
             END IF;
@@ -330,7 +336,11 @@ def upgrade() -> None:
                  WHERE id = NEW.retest_of_record_id
                  FOR UPDATE;
 
-                IF NOT FOUND OR retest_row.sample_id <> NEW.sample_id
+                IF NOT FOUND THEN
+                    RAISE EXCEPTION 'Retest import original measurement does not exist';
+                END IF;
+
+                IF retest_row.sample_id <> NEW.sample_id
                    OR retest_row.product_id <> NEW.product_id
                    OR retest_row.specification_revision <> NEW.specification_revision
                    OR retest_row.verdict <> 'fail'
@@ -367,58 +377,4 @@ def downgrade() -> None:
     op.execute("DROP TRIGGER IF EXISTS trg_lab_opto_import_template_insert_guard ON laboratory_optocoupler_import_templates")
     op.execute("DROP FUNCTION IF EXISTS guard_lab_opto_import_template_insert()")
     op.drop_index("uq_lab_opto_import_committed_sample_sha", table_name="laboratory_optocoupler_import_batches")
-    op.drop_index("uq_lab_opto_import_template_single_active", table_name="laboratory_optocoupler_import_templates")
-
-                   OR NEW.template_snapshot::jsonb->'column_mapping'
-                        IS DISTINCT FROM template_row.column_mapping::jsonb
-                   OR (NEW.template_snapshot::jsonb->>'activated_at')::timestamptz
-                        IS DISTINCT FROM template_row.activated_at THEN
-                    RAISE EXCEPTION 'Import batch template snapshot must match the exact active template version';
-                END IF;
-            END IF;
-
-            IF NEW.retest_of_record_id IS NULL THEN
-                IF NEW.retest_reason IS NOT NULL THEN
-                    RAISE EXCEPTION 'A retest reason requires a linked original failed record';
-                END IF;
-            ELSE
-                SELECT id, sample_id, product_id, specification_revision,
-                       unit_identifier, parameter_code, verdict
-                  INTO retest_row
-                  FROM laboratory_optocoupler_test_records
-                 WHERE id = NEW.retest_of_record_id
-                 FOR UPDATE;
-
-                IF NOT FOUND OR retest_row.sample_id <> NEW.sample_id
-                   OR retest_row.product_id <> NEW.product_id
-                   OR retest_row.specification_revision <> NEW.specification_revision
-                   OR retest_row.verdict <> 'fail'
-                   OR NULLIF(BTRIM(NEW.retest_reason), '') IS NULL
-                   OR length(btrim(NEW.retest_reason)) < 10
-                   OR jsonb_array_length(NEW.parsed_rows::jsonb) <> 1
-                   OR NEW.parsed_rows::jsonb->0->>'unit_identifier' <> retest_row.unit_identifier
-                   OR NEW.parsed_rows::jsonb->0->>'parameter_code' <> retest_row.parameter_code THEN
-                    RAISE EXCEPTION 'Retest import batch must contain exactly one matching result for an original failed measurement';
-                END IF;
-            END IF;
-
-            RETURN NEW;
-        END;
-        $$;
-    """)
-    op.execute("""
-        CREATE TRIGGER trg_lab_opto_import_batch_insert_guard
-        BEFORE INSERT ON laboratory_optocoupler_import_batches
-        FOR EACH ROW
-        EXECUTE FUNCTION guard_lab_opto_import_batch_insert()
-    """)
-
-
-def downgrade() -> None:
-    op.execute("DROP TRIGGER IF EXISTS trg_lab_opto_import_batch_insert_guard ON laboratory_optocoupler_import_batches")
-    op.execute("DROP FUNCTION IF EXISTS guard_lab_opto_import_batch_insert()")
-    op.execute("DROP TRIGGER IF EXISTS trg_lab_opto_import_template_lifecycle_guard ON laboratory_optocoupler_import_templates")
-    op.execute("DROP FUNCTION IF EXISTS guard_lab_opto_import_template_lifecycle()")
-    op.execute("DROP TRIGGER IF EXISTS trg_lab_opto_import_template_insert_guard ON laboratory_optocoupler_import_templates")
-    op.execute("DROP FUNCTION IF EXISTS guard_lab_opto_import_template_insert()")
     op.drop_index("uq_lab_opto_import_template_single_active", table_name="laboratory_optocoupler_import_templates")
