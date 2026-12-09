@@ -144,8 +144,9 @@ def upgrade() -> None:
 
                 IF version_row.status <> 'approved'
                    OR version_row.approved_by IS NULL OR version_row.approved_at IS NULL
-                   OR version_row.approved_by = version_row.created_by THEN
-                    RAISE EXCEPTION 'IC test program activation requires an independently approved method version';
+                   OR version_row.approved_by = version_row.created_by
+                   OR version_row.approved_by = NEW.activated_by THEN
+                    RAISE EXCEPTION 'IC test program activation requires an independently approved method version and a separate activation authority';
                 END IF;
 
                 RETURN NEW;
