@@ -715,12 +715,15 @@ async def audit_raw_data_integrity(
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
 ):
     """Page through raw records for a read-only integrity audit; use next_after_id until null."""
-    records = list((await db.scalars(
+    # Read one look-ahead row so the cursor is only advertised when another page exists.
+    page = list((await db.scalars(
         select(RawDataRecord)
         .where(RawDataRecord.id > after_id)
         .order_by(RawDataRecord.id)
-        .limit(limit)
+        .limit(limit + 1)
     )).all())
+    has_more = len(page) > limit
+    records = page[:limit]
     results = [_raw_data_integrity_result(record) for record in records]
     counts = {
         status: sum(1 for result in results if result["status"] == status)
@@ -730,7 +733,7 @@ async def audit_raw_data_integrity(
         "scanned": len(results),
         "counts": counts,
         "results": results,
-        "next_after_id": records[-1].id if len(records) == limit else None,
+        "next_after_id": records[-1].id if has_more and records else None,
     }
 
 
