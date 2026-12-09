@@ -93,10 +93,25 @@ class TechnicalScopeCreate(BaseModel):
     def trim_text(cls, value):
         return value.strip() if isinstance(value, str) else value
 
-    @field_validator("range_min", "range_max")
+    @field_validator("revision", "method_document_id", mode="before")
+    @classmethod
+    def reject_boolean_identifiers(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("revision and method_document_id must be integer values, not booleans")
+        return value
+
+    @field_validator("range_min", "range_max", mode="before")
     @classmethod
     def validate_finite_range_bound(cls, value):
-        if value is not None and (isinstance(value, bool) or not math.isfinite(value)):
+        if value is None:
+            return value
+        if isinstance(value, bool):
+            raise ValueError("range bounds must be finite numbers, not booleans")
+        try:
+            numeric_value = float(value)
+        except (TypeError, ValueError):
+            return value
+        if not math.isfinite(numeric_value):
             raise ValueError("range bounds must be finite numbers")
         return value
 
