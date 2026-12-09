@@ -66,8 +66,8 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
   const selectedProfile=activeProfiles.find(p=>String(p.id)===packageForm.profileId);
   const profileItems=selectedProfile?.inspection_items??[];
   const selectedItem=profileItems.find(x=>x.code===packageForm.item||x.name===packageForm.item);
-  const productLots=useMemo(()=>lots.filter(x=>x.product_id===Number(packageForm.productId)),[lots,packageForm.productId]);
-  const caseProductLots=useMemo(()=>lots.filter(x=>x.product_id===Number(caseForm.productId)),[lots,caseForm.productId]);
+  const productLots=useMemo(()=>lots.filter(x=>x.product_id===Number(packageForm.productId)&&!['hold','released','scrapped'].includes(x.status)),[lots,packageForm.productId]);
+  const caseProductLots=useMemo(()=>lots.filter(x=>x.product_id===Number(caseForm.productId)&&!['scrapped'].includes(x.status)),[lots,caseForm.productId]);
   const activeMethods=methods.filter(x=>x.status==='active');
   const availableEquipment=equipment.filter(x=>x.status==='available'&&!!x.calibration_due_at&&Date.parse(x.calibration_due_at)>=Date.now()&&(!x.maintenance_due_at||Date.parse(x.maintenance_due_at)>=Date.now()));
   function setPackage<K extends keyof typeof initialPackage>(key:K,value:string){setPackageForm(old=>({...old,[key]:value}))}
@@ -79,6 +79,7 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
     try {
       const inspectionData=JSON.parse(packageForm.inspectionData||'{}');
       if(!inspectionData||Array.isArray(inspectionData)||typeof inspectionData!=='object')throw new Error('检查数据必须是 JSON 对象');
+      if(packageForm.result==='fail'&&(!packageForm.defectCode.trim()||(!packageForm.evidenceReference.trim()&&Object.keys(inspectionData).length===0)))throw new Error('FAIL 必须填写缺陷代码，并提供证据引用或检查数据');
       await api('/api/ic/quality/package-inspections',token,{method:'POST',body:JSON.stringify({
         product_id:Number(packageForm.productId),lot_id:Number(packageForm.lotId),unit_identifier:packageForm.unitIdentifier.trim(),
         package_type:selectedProfile?.package_type,inspection_item:packageForm.item,result:packageForm.result,
