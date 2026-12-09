@@ -28,10 +28,47 @@ from app.api.laboratory_opto_imports import (
     _validate_retest_time_order,
     _ensure_retest_target_is_latest_failure,
     _validate_template_snapshot,
+    _build_import_nonconformity_source_details,
 )
 
 
 class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
+    def test_auto_created_nonconformity_captures_exact_import_source_evidence(self):
+        from fastapi import HTTPException
+
+        batch = SimpleNamespace(
+            id=31, original_filename="ATE-export.csv", sha256="a" * 64,
+        )
+        sample = SimpleNamespace(id=7, sample_code="SAMPLE-007")
+        record = SimpleNamespace(
+            id=88, import_batch_id=31, sample_id=7, source_file_row=14,
+            parameter_code="VCE", unit_identifier="U-009",
+        )
+        details = _build_import_nonconformity_source_details(
+            batch=batch, record=record, sample=sample,
+        )
+        self.assertEqual(details, {
+            "record_id": 88, "import_batch_id": 31,
+            "source_filename": "ATE-export.csv", "source_file_sha256": "a" * 64,
+            "source_file_row": 14, "sample_id": 7, "sample_code": "SAMPLE-007",
+            "parameter_code": "VCE", "unit_identifier": "U-009",
+        })
+
+        record.source_file_row = 1
+        with self.assertRaises(HTTPException) as invalid_row:
+            _build_import_nonconformity_source_details(
+                batch=batch, record=record, sample=sample,
+            )
+        self.assertEqual(invalid_row.exception.status_code, 409)
+
+        record.source_file_row = 14
+        record.import_batch_id = 32
+        with self.assertRaises(HTTPException):
+            _build_import_nonconformity_source_details(
+                batch=batch, record=record, sample=sample,
+            )
+
+
 
     def test_import_requires_exact_independently_approved_method_version(self):
         from datetime import datetime, timezone
