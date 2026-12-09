@@ -28,6 +28,14 @@ def _validate_risk_opportunity_due_at(*, due_at: datetime | None, now: datetime)
         raise HTTPException(422, "风险/机遇措施期限必须晚于当前时间")
 
 
+def _validate_risk_opportunity_reviewer(*, created_by: int, owner_id: int, actor_id: int) -> None:
+    """Require review by someone other than the creator and action owner."""
+    if actor_id == created_by:
+        raise HTTPException(403, "创建人不能独立审核本人记录")
+    if actor_id == owner_id:
+        raise HTTPException(403, "措施责任人不能独立审核本人措施")
+
+
 def _validate_risk_opportunity_review(*, record_type: str, current_status: str,
                                       target_status: str, likelihood: int,
                                       impact: int, residual_likelihood: int,
@@ -115,9 +123,9 @@ async def list_records(_: Annotated[User, Depends(require_permission("laboratory
 async def review_record(record_id: int, payload: RiskOpportunityReview, actor: Annotated[User, Depends(require_permission("laboratory.risk.review"))], db: Annotated[AsyncSession, Depends(get_db)]):
     item = await db.scalar(_locked_risk_opportunity_query(record_id))
     if item is None: raise HTTPException(404, "记录不存在")
-    if item.created_by == actor.id: raise HTTPException(403, "创建人不能独立审核本人记录")
-    if item.owner_id == actor.id:
-        raise HTTPException(403, "措施责任人不能独立审核本人措施")
+    _validate_risk_opportunity_reviewer(
+        created_by=item.created_by, owner_id=item.owner_id, actor_id=actor.id,
+    )
     owner = await db.get(User, item.owner_id, with_for_update=True)
     if owner is None or not owner.is_active:
         raise HTTPException(409, "措施责任人已失效，须先重新指定有效责任人")
