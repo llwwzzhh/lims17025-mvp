@@ -49,7 +49,11 @@ def upgrade() -> None:
              WHERE id = NEW.study_id
              FOR UPDATE;
 
-            IF NOT FOUND OR study_row.status <> 'completed'
+            IF NOT FOUND THEN
+                RAISE EXCEPTION 'IC reliability report references a missing study';
+            END IF;
+
+            IF study_row.status <> 'completed'
                OR study_row.started_at IS NULL OR study_row.completed_at IS NULL
                OR NEW.content::jsonb->'study'->>'id' <> study_row.id::text
                OR NEW.content::jsonb->'study'->>'study_number' <> study_row.study_number
