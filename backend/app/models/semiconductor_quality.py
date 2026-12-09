@@ -401,6 +401,7 @@ for _immutable_semiconductor_model in (
     event.listen(_immutable_semiconductor_model, "before_delete", _block_semiconductor_evidence_delete)
 
 event.listen(ICPackageInspection, "before_update", _guard_package_inspection_evidence_update)
+event.listen(ICPackageInspection, "before_delete", _block_semiconductor_evidence_delete)
 event.listen(ICReliabilityReport, "before_update", _guard_reliability_report_update)
 event.listen(ICReliabilityReport, "before_delete", _block_semiconductor_evidence_delete)
 event.listen(ICPackageInspectionReport, "before_update", _guard_package_report_update)
