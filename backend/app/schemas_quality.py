@@ -12,6 +12,12 @@ class ORMModel(BaseModel):
 
 class RawDataCreate(BaseModel):
     task_id: int
+    @field_validator("task_id", mode="before")
+    @classmethod
+    def reject_boolean_task_id(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("task_id must be an integer, not a boolean")
+        return value
     record_type: str = Field(default="measurement", max_length=60)
     values: dict[str, Any]
     source_filename: str | None = None
@@ -74,6 +80,12 @@ class ReviewView(ORMModel):
 
 class ReportCreate(BaseModel):
     report_code: str = Field(min_length=1, max_length=80)
+    @field_validator("task_id", mode="before")
+    @classmethod
+    def reject_boolean_task_id(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("task_id must be an integer, not a boolean")
+        return value
     task_id: int
     content: dict[str, Any]
 
@@ -100,6 +112,12 @@ class ReportView(ORMModel):
 
 class NonconformityCreate(BaseModel):
     nc_code: str = Field(min_length=1, max_length=80)
+    @field_validator("task_id", "sample_id", "report_id", "owner_id", mode="before")
+    @classmethod
+    def reject_boolean_linked_ids(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("Nonconformity linked IDs must be integers, not booleans")
+        return value
     title: str = Field(min_length=1, max_length=240)
     description: str = Field(min_length=1)
     source: str = Field(min_length=1, max_length=100)
