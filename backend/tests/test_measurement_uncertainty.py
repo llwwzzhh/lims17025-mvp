@@ -444,7 +444,7 @@ def test_uncertainty_budget_rejects_boolean_component_numeric_inputs():
             component["divisor"] = component.get("divisor", 1)
             component["standard_uncertainty"] = 2
         values["budget_components"] = [component]
-        with pytest.subTest(field=field), pytest.raises(ValidationError):
+        with pytest.raises(ValidationError):
             UncertaintyCreate(**values)
 
 
