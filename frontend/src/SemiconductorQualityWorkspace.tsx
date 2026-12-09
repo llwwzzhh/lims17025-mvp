@@ -26,6 +26,7 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
   const [reports,setReports]=useState<PackageReport[]>([]);
   const [reportCode,setReportCode]=useState('');
   const [reportLotId,setReportLotId]=useState('');
+  const [revisionReason,setRevisionReason]=useState('');
   const [attachments,setAttachments]=useState<Attachment[]>([]);
   const [selectedCase,setSelectedCase]=useState('');
   const [packageForm,setPackageForm]=useState(initialPackage);
@@ -128,6 +129,18 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
     finally {setBusy(false)}
   }
 
+  async function createPackageReportRevision(reportId:number) {
+    if(!canCreateReport||revisionReason.trim().length<10)return;
+    setBusy(true);setError('');
+    try {
+      await api(`/api/ic/quality/package-inspection-reports/${reportId}/revision`,token,{method:'POST',body:JSON.stringify({revision_reason:revisionReason.trim()})});
+      setRevisionReason('');
+      const rows=await api<PackageReport[]>('/api/ic/quality/package-inspection-reports',token);setReports(rows);
+      setError('报告修订草稿已创建，原批准版本继续保留。');
+    } catch(e) {setError(e instanceof Error?e.message:'创建报告修订失败')}
+    finally {setBusy(false)}
+  }
+
   async function downloadPackageReport(report:PackageReport) {
     try {
       const response=await fetch(`${import.meta.env.VITE_API_BASE??''}/api/ic/quality/package-inspection-reports/${report.id}/pdf`,{headers:{Authorization:`Bearer ${token}`}});
@@ -224,7 +237,7 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
         {reports.map(r=><tr key={r.id}><td>{r.report_code}</td><td>v{r.version}</td><td>{lots.find(l=>l.id===r.lot_id)?.lot_number??r.lot_id}</td><td>{r.status}</td><td>{new Date(r.created_at).toLocaleString()}</td><td>
           {r.status==='draft'&&canReviewReport&&<button className="secondary" disabled={busy} onClick={()=>void advanceReport(r.id,'technical-review')}>技术审核</button>}
           {r.status==='technical_reviewed'&&canApproveReport&&<button className="secondary" disabled={busy} onClick={()=>void advanceReport(r.id,'approve')}>批准</button>}
-          {r.status==='approved'&&<button className="secondary" onClick={()=>void downloadPackageReport(r)}>下载 PDF</button>}
+          {r.status==='approved'&&<><button className="secondary" onClick={()=>void downloadPackageReport(r)}>下载 PDF</button>{canCreateReport&&<><input aria-label="修订原因" minLength={10} maxLength={2000} placeholder="填写修订原因（至少10字）" value={revisionReason} onChange={e=>setRevisionReason(e.target.value)}/><button className="secondary" disabled={busy||revisionReason.trim().length<10} onClick={()=>void createPackageReportRevision(r.id)}>创建修订</button></>}</>}
         </td></tr>)}
         {!reports.length&&<tr><td colSpan={6} className="muted">暂无封装检查报告</td></tr>}
       </tbody></table></div>
