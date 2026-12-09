@@ -149,12 +149,13 @@ async def review_confidentiality_record(
     if not payload.review_notes:
         raise HTTPException(422, "Review notes cannot be blank")
     _validate_confidentiality_approval(status=item.status, created_by=item.created_by, actor_id=actor.id)
-    _validate_confidentiality_review_period(decision=payload.decision, effective_at=item.effective_at, expires_at=item.expires_at, now=datetime.now(timezone.utc))
+    review_at = datetime.now(timezone.utc)
+    _validate_confidentiality_review_period(decision=payload.decision, effective_at=item.effective_at, expires_at=item.expires_at, now=review_at)
     item.status = payload.decision
     item.review_notes = payload.review_notes
     if payload.decision == "approved":
         item.approved_by = actor.id
-        item.approved_at = datetime.now(timezone.utc)
+        item.approved_at = review_at
     await write_audit(db, actor_user_id=actor.id, action="laboratory.confidentiality_record.review", entity_type="laboratory_confidentiality_record", entity_id=str(item.id), details={"decision": payload.decision})
     await db.commit()
     await db.refresh(item)
