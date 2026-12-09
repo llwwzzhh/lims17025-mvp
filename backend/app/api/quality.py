@@ -1635,6 +1635,21 @@ async def _ensure_nonconformity_calibration_impact_clear(db: AsyncSession, item:
     return task_id, study_id, evidence
 
 
+def _validate_capa_evidence_type(*, link_type: str, evidence_type: str) -> None:
+    """Prevent evidence with an unrelated purpose from satisfying a CAPA evidence gate."""
+    expected_types = {
+        "root_cause": {"root_cause"},
+        "implementation": {"corrective_action"},
+        "effectiveness": {"effectiveness"},
+        "other": {"other"},
+    }
+    if evidence_type not in expected_types.get(link_type, set()):
+        raise HTTPException(
+            422,
+            f"CAPA {link_type} links require evidence classified as {', '.join(sorted(expected_types.get(link_type, set())))}",
+        )
+
+
 def _validate_capa_implementation_evidence_links(links: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Require uploaded, immutable implementation evidence before independent CAPA verification."""
     implementation = [link for link in links if link.get("link_type") == "implementation"]
@@ -1646,6 +1661,7 @@ def _validate_capa_implementation_evidence_links(links: list[dict[str, Any]]) ->
     invalid = [
         link for link in implementation
         if not link.get("evidence_id")
+        or link.get("evidence_type") != "corrective_action"
         or not isinstance(link.get("sha256"), str)
         or len(link["sha256"]) != 64
         or any(character not in "0123456789abcdef" for character in link["sha256"].lower())
@@ -1666,6 +1682,7 @@ def _validate_capa_effectiveness_evidence_links(links: list[dict[str, Any]]) -> 
     invalid = [
         link for link in effectiveness
         if not link.get("evidence_id")
+        or link.get("evidence_type") != "effectiveness"
         or not isinstance(link.get("sha256"), str)
         or len(link["sha256"]) != 64
         or any(character not in "0123456789abcdef" for character in link["sha256"].lower())
@@ -2059,6 +2076,7 @@ async def link_capa_evidence(
     if evidence is None:
         raise HTTPException(404, "Nonconformity evidence not found")
     _validate_capa_evidence_scope(action_nonconformity_id=action.nonconformity_id, evidence_nonconformity_id=evidence.nonconformity_id)
+    _validate_capa_evidence_type(link_type=payload.link_type, evidence_type=evidence.evidence_type)
     duplicate = await db.scalar(select(CAPAEvidenceLink).where(
         CAPAEvidenceLink.action_id == action.id,
         CAPAEvidenceLink.evidence_id == evidence.id,
