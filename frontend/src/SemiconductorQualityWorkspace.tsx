@@ -299,7 +299,7 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
           <label className="wide">有效性验证<textarea required rows={2} maxLength={4000} value={investigation.effectivenessVerification} onChange={e=>setInvestigation(x=>({...x,effectivenessVerification:e.target.value}))}/></label>
           <button className="primary" disabled={busy}>保存调查与纠正措施</button>
         </form>
-        <button className="secondary" disabled={busy||!attachments.length} onClick={()=>void closeFailureCase()}>关闭案件（需完整调查与证据）</button>
+        <button className="secondary" disabled={busy||(!attachments.length&&!linkedEvidence.length)} onClick={()=>void closeFailureCase()}>关闭案件（需完整调查与证据）</button>
         <form className="form-grid" onSubmit={uploadAttachment}><label className="wide">上传 PDF / PNG / JPEG 证据<input type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" onChange={e=>setAttachmentFile(e.target.files?.[0]??null)}/></label><button className="primary" disabled={busy||!attachmentFile}>上传证据附件</button></form>
       </>}
       <div className="table-wrap"><table><thead><tr><th>文件名</th><th>类型</th><th>大小</th><th>SHA-256</th><th>上传时间</th><th>下载</th></tr></thead><tbody>
