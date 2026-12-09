@@ -13,6 +13,13 @@ class AuthorizationCreate(BaseModel):
     valid_until: datetime | None = None
     evidence_reference: str | None = Field(default=None, max_length=500)
 
+    @field_validator("user_id", mode="before")
+    @classmethod
+    def reject_boolean_user_id(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("user_id must be an integer, not a boolean")
+        return value
+
     @field_validator("test_type", "method_code", "scope_description", mode="before")
     @classmethod
     def trim_authorization_scope(cls, value):
@@ -66,6 +73,13 @@ class CompetenceAssessmentCreate(BaseModel):
     evidence_reference: str = Field(min_length=3, max_length=500)
     assessed_at: datetime
     review_due_at: datetime | None = None
+
+    @field_validator("user_id", mode="before")
+    @classmethod
+    def reject_boolean_assessment_user_id(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("user_id must be an integer, not a boolean")
+        return value
 
     @field_validator("test_type", "method_code", "assessment_notes", "evidence_reference", mode="before")
     @classmethod
