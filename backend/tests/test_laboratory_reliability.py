@@ -52,6 +52,7 @@ from app.api.laboratory_reliability import (
     _build_reliability_revision_content,
     _apply_approved_reliability_corrections,
     _reliability_correction_approval_audit_details,
+    _reliability_attachment_content_disposition,
     _reliability_correction_review_audit_details,
     _reliability_correction_impact_audit_details,
     _reliability_correction_request_audit_details,
@@ -1294,6 +1295,19 @@ class ReliabilityImportCommitAuditTests(unittest.TestCase):
 
 
 class ReliabilityImportPreviewIntegrityTests(unittest.TestCase):
+    def test_source_download_header_preserves_utf8_filename_safely(self):
+        header = _reliability_attachment_content_disposition("光耦可靠性测试.csv")
+        self.assertEqual(
+            header,
+            'attachment; filename="reliability-export.csv"; filename*=UTF-8\'\'%E5%85%89%E8%80%A6%E5%8F%AF%E9%9D%A0%E6%80%A7%E6%B5%8B%E8%AF%95.csv',
+        )
+        self.assertNotIn("\\r", header)
+        self.assertNotIn("\\n", header)
+        self.assertEqual(
+            _reliability_attachment_content_disposition('../../evil\\r\\n".csv'),
+            'attachment; filename="reliability-export.csv"; filename*=UTF-8\'\'evil.csv',
+        )
+
     def _batch(self):
         import hashlib
         from app.api.laboratory_reliability import _read_export_file
