@@ -60,6 +60,14 @@ async def _validate_management_review_action_owners(db: AsyncSession, action_ite
             raise HTTPException(422, f"Management review action owner {uid} is not an active user")
 
 
+async def _validate_internal_audit_team_is_active(db: AsyncSession, lead_auditor_id: int, auditor_ids: list[int]) -> None:
+    """Revalidate the assigned audit team at completion, not only at planning time."""
+    for uid in set(auditor_ids + [lead_auditor_id]):
+        person = await db.get(User, uid)
+        if person is None or not person.is_active:
+            raise HTTPException(409, f"Assigned auditor {uid} is no longer an active user")
+
+
 def _validate_audit_findings_have_nc_links(findings: list[dict], linked_finding_codes: set[str]) -> None:
     """Require every classified audit NC to enter the controlled NC/CAPA workflow before approval."""
     required_codes = {
@@ -102,6 +110,7 @@ async def complete_internal_audit(audit_id: int, payload: AuditComplete, actor: 
         raise HTTPException(404, "Internal audit not found")
     if item.status != "planned":
         raise HTTPException(409, "Only planned audits can be completed")
+    await _validate_internal_audit_team_is_active(db, item.lead_auditor_id, item.auditor_ids or [])
     if actor.id == item.lead_auditor_id or actor.id in item.auditor_ids:
         pass
     else:
