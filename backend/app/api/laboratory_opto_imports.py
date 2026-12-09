@@ -217,7 +217,7 @@ def _validate_xlsx_container(data: bytes) -> None:
             if len(entry_names) != len(set(entry_names)):
                 raise ValueError("XLSX 文件包含重复的 ZIP 组件名称")
             if any(
-                not name or name.startswith("/") or "\\" in name
+                not name or name.startswith("/") or "\\" in name or re.match(r"^[A-Za-z]:", name)
                 or ".." in PurePosixPath(name).parts
                 for name in entry_names
             ):
