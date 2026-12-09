@@ -6,6 +6,12 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
+def _reject_boolean_integer(value):
+    if isinstance(value, bool):
+        raise ValueError("Integer identifiers and quantities must not be booleans")
+    return value
+
+
 class ORMModel(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -26,6 +32,10 @@ class CustomerView(CustomerCreate, ORMModel):
 
 class ContractCreate(BaseModel):
     contract_code: str = Field(min_length=1, max_length=60)
+    @field_validator("customer_id", mode="before")
+    @classmethod
+    def reject_boolean_customer_id(cls, value):
+        return _reject_boolean_integer(value)
     customer_id: int
     scope: str
     method_requirements: dict[str, Any] = Field(default_factory=dict)
@@ -78,6 +88,10 @@ class ContractView(ORMModel):
 
 class SampleCreate(BaseModel):
     sample_code: str = Field(min_length=1, max_length=80)
+    @field_validator("customer_id", "contract_id", "quantity", mode="before")
+    @classmethod
+    def reject_boolean_identifiers_and_quantity(cls, value):
+        return _reject_boolean_integer(value)
     customer_id: int
     contract_id: int
     manufacturer: str | None = None
@@ -91,6 +105,10 @@ class SampleCreate(BaseModel):
 
 class SampleReceiptInspectionCreate(BaseModel):
     quantity_received: int = Field(gt=0)
+    @field_validator("quantity_received", mode="before")
+    @classmethod
+    def reject_boolean_quantity(cls, value):
+        return _reject_boolean_integer(value)
     packaging_condition: str = Field(pattern="^(intact|damaged|unknown)$")
     seal_condition: str | None = Field(default=None, pattern="^(intact|broken|missing|not_applicable|unknown)$")
     identification_match: bool
@@ -135,6 +153,10 @@ class SampleCustodianView(BaseModel):
 
 class SampleCustodyTransferCreate(BaseModel):
     from_location: str = Field(min_length=1, max_length=200)
+    @field_validator("recipient_user_id", mode="before")
+    @classmethod
+    def reject_boolean_recipient_id(cls, value):
+        return _reject_boolean_integer(value)
     to_location: str = Field(min_length=1, max_length=200)
     recipient_user_id: int = Field(gt=0)
     dispatch_condition: str = Field(min_length=1, max_length=2000)
@@ -195,6 +217,10 @@ class SamplePreparationMethodView(BaseModel):
 
 class SampleDispositionCreate(BaseModel):
     aliquot_id: int | None = Field(default=None, gt=0)
+    @field_validator("aliquot_id", "witness_user_id", mode="before")
+    @classmethod
+    def reject_boolean_optional_ids(cls, value):
+        return _reject_boolean_integer(value)
     action: str = Field(pattern="^(return_to_customer|destroy)$")
     reason: str = Field(min_length=1, max_length=2000)
     customer_authorization_reference: str = Field(min_length=1, max_length=500)
