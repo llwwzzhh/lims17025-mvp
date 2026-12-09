@@ -43,6 +43,23 @@ class EquipmentEvidenceImmutabilityTests(unittest.TestCase):
                     _block_sample_workflow_delete(None, None, model())
 
 
+    def test_equipment_usage_closure_requires_both_end_time_and_terminal_status(self):
+        from datetime import datetime, timezone
+        from sqlalchemy.orm.attributes import set_committed_value
+
+        started = datetime(2026, 12, 4, 8, 0, tzinfo=timezone.utc)
+        record = EquipmentUsageRecord(
+            id=3, equipment_id=2, task_id=5, operator_user_id=4,
+            started_at=started, ended_at=None, end_status=None,
+            purpose="Reliability test",
+        )
+        for column in record.__table__.columns:
+            set_committed_value(record, column.key, getattr(record, column.key))
+        record.ended_at = started
+        with self.assertRaisesRegex(ValueError, "both end time and terminal status"):
+            _guard_equipment_usage_update(None, None, record)
+
+
 if __name__ == "__main__":
     unittest.main()
 
