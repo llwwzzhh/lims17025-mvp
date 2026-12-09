@@ -80,7 +80,7 @@ def upgrade() -> None:
             END IF;
 
             IF NEW.status = 'hold' AND OLD.status IN ('received', 'in_testing', 'tested', 'released') THEN
-                IF NEW.hold_previous_status <> OLD.status
+                IF NEW.hold_previous_status IS DISTINCT FROM OLD.status
                    OR NULLIF(BTRIM(NEW.hold_reason), '') IS NULL
                    OR length(btrim(NEW.hold_reason)) < 5
                    OR NEW.hold_nc_id IS NULL
@@ -100,8 +100,12 @@ def upgrade() -> None:
                  WHERE id = NEW.hold_nc_id
                  FOR UPDATE;
 
-                IF NOT FOUND OR linked_nc.status = 'closed' THEN
-                    RAISE EXCEPTION 'IC lot hold requires an existing open nonconformity';
+                IF NOT FOUND THEN
+                    RAISE EXCEPTION 'IC lot hold nonconformity does not exist';
+                END IF;
+
+                IF linked_nc.status = 'closed' THEN
+                    RAISE EXCEPTION 'IC lot hold requires an open nonconformity';
                 END IF;
 
                 IF NOT (
@@ -130,8 +134,8 @@ def upgrade() -> None:
 
             IF OLD.status = 'hold' AND NEW.status = OLD.hold_previous_status THEN
                 IF OLD.hold_nc_id IS NULL
-                   OR NEW.hold_previous_status NOT IN ('received', 'in_testing', 'tested', 'released')
                    OR NEW.hold_previous_status IS NULL
+                   OR NEW.hold_previous_status NOT IN ('received', 'in_testing', 'tested', 'released')
                    OR NULLIF(BTRIM(NEW.release_reason), '') IS NULL
                    OR length(btrim(NEW.release_reason)) < 5
                    OR NEW.released_by IS NULL OR NEW.released_at IS NULL
@@ -152,7 +156,11 @@ def upgrade() -> None:
                  WHERE id = OLD.hold_nc_id
                  FOR UPDATE;
 
-                IF NOT FOUND OR linked_nc.status <> 'closed'
+                IF NOT FOUND THEN
+                    RAISE EXCEPTION 'IC lot hold nonconformity does not exist';
+                END IF;
+
+                IF linked_nc.status <> 'closed'
                    OR linked_nc.closed_by IS NULL
                    OR linked_nc.created_by = NEW.released_by
                    OR linked_nc.closed_by = NEW.released_by THEN
@@ -231,6 +239,22 @@ def upgrade() -> None:
                                  JOIN ic_reliability_studies study ON study.id = observation.study_id
                                 WHERE study.lot_id = NEW.id
                            )
+                       )
+                ) OR EXISTS (
+                    SELECT 1
+                      FROM nonconformities nc
+                     WHERE nc.optocoupler_test_record_id IN (
+                               SELECT id FROM ic_optocoupler_test_records WHERE lot_id = NEW.id
+                           )
+                        OR nc.reliability_observation_id IN (
+                               SELECT observation.id
+                                 FROM ic_reliability_observations observation
+                                 JOIN ic_reliability_studies study ON study.id = observation.study_id
+                                WHERE study.lot_id = NEW.id
+                           )
+                       AND (
+                           nc.created_by = NEW.quality_released_by
+                           OR nc.closed_by = NEW.quality_released_by
                        )
                 ) THEN
                     RAISE EXCEPTION 'Untracked failures or open nonconformities prevent IC lot quality release';
