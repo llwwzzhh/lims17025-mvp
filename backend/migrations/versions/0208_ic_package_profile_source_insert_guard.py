@@ -18,8 +18,8 @@ def upgrade() -> None:
             item JSONB;
             method_row RECORD;
             version_row RECORD;
-            document_id INTEGER;
-            document_version TEXT;
+            criteria_doc_id INTEGER;
+            criteria_doc_version TEXT;
         BEGIN
             IF TG_OP = 'INSERT' THEN
                 IF NEW.status <> 'draft'
@@ -52,13 +52,13 @@ def upgrade() -> None:
                         RAISE EXCEPTION 'Every IC package profile item requires criteria and a controlled document version reference';
                     END IF;
 
-                    document_id := (item->>'criteria_document_id')::INTEGER;
-                    document_version := BTRIM(item->>'criteria_document_version');
+                    criteria_doc_id := (item->>'criteria_document_id')::INTEGER;
+                    criteria_doc_version := BTRIM(item->>'criteria_document_version');
 
                     SELECT id, status, current_version
                       INTO method_row
                       FROM controlled_documents
-                     WHERE id = document_id
+                     WHERE id = criteria_doc_id
                      FOR UPDATE;
 
                     IF NOT FOUND THEN
@@ -66,15 +66,15 @@ def upgrade() -> None:
                     END IF;
 
                     IF method_row.status <> 'active'
-                       OR method_row.current_version <> document_version THEN
+                       OR method_row.current_version <> criteria_doc_version THEN
                         RAISE EXCEPTION 'IC package profile criteria must reference the exact current active controlled document version';
                     END IF;
 
                     SELECT id, status, created_by, approved_by, approved_at
                       INTO version_row
                       FROM document_versions
-                     WHERE document_id = document_id
-                       AND version = document_version
+                     WHERE document_versions.document_id = criteria_doc_id
+                       AND document_versions.version = criteria_doc_version
                      FOR UPDATE;
 
                     IF NOT FOUND THEN
