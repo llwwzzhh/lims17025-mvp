@@ -1,9 +1,41 @@
 """Impact assessment and immutable event history for controlled method revisions."""
 from datetime import datetime,timezone
-from sqlalchemy import DateTime,ForeignKey,Integer,JSON,String,Text,Index,UniqueConstraint,event
+from sqlalchemy import DateTime,ForeignKey,Integer,JSON,String,Text,Index,UniqueConstraint,event,inspect
 from sqlalchemy.orm import Mapped,mapped_column
 from app.models.base import Base
 def utcnow():return datetime.now(timezone.utc)
+def _guard_method_change_assessment_update(mapper, connection, target):
+ state = inspect(target)
+ immutable_fields = (
+  "change_code", "method_document_id", "from_version", "to_version",
+  "change_summary", "technical_change_details", "impact_evaluation",
+  "evidence_references", "affected_template_ids", "affected_task_ids",
+  "affected_report_ids", "created_by", "created_at",
+ )
+ if any(state.attrs[name].history.has_changes() for name in immutable_fields):
+  raise ValueError("Method change impact scope, evidence and affected-record snapshot are immutable")
+ review_fields = ("proposed_disposition", "review_conclusion", "status", "reviewed_by", "reviewed_at")
+ changed = {name for name in review_fields if state.attrs[name].history.has_changes()}
+ status_history = state.attrs.status.history
+ if (
+  changed != set(review_fields)
+  or status_history.deleted != ["pending"]
+  or len(status_history.added) != 1
+  or status_history.added[0] not in {"approved", "rejected"}
+ ):
+  raise ValueError("Method change impact permits only a complete one-time pending review transition")
+ if target.proposed_disposition not in {"no_impact", "revalidation_required", "retest_required", "withdraw_method"}:
+  raise ValueError("Method change review requires a supported disposition")
+ if not isinstance(target.review_conclusion, str) or not target.review_conclusion.strip():
+  raise ValueError("Method change review requires a non-empty conclusion")
+ if not target.reviewed_by or not target.reviewed_at or target.reviewed_by == target.created_by:
+  raise ValueError("Method change review requires an independent reviewer and timestamp")
+
+
+def _block_method_change_assessment_delete(mapper, connection, target):
+ raise ValueError("Method change impact assessments are controlled evidence and cannot be deleted")
+
+
 class MethodChangeImpactAssessment(Base):
  __tablename__="method_change_impact_assessments"
  __table_args__=(Index("ix_method_change_assessments_document_versions","method_document_id","from_version","to_version"),UniqueConstraint("method_document_id","from_version","to_version",name="uq_method_change_impact_transition"))
@@ -44,3 +76,6 @@ def _block_method_change_event_delete(mapper, connection, target):
 
 event.listen(MethodChangeImpactEvent,"before_update",_block_method_change_event_update)
 event.listen(MethodChangeImpactEvent,"before_delete",_block_method_change_event_delete)
+
+event.listen(MethodChangeImpactAssessment,"before_update",_guard_method_change_assessment_update)
+event.listen(MethodChangeImpactAssessment,"before_delete",_block_method_change_assessment_delete)
