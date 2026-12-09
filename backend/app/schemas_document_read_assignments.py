@@ -1,8 +1,13 @@
 from datetime import datetime
-from pydantic import BaseModel,ConfigDict,Field,model_validator
+from pydantic import BaseModel,ConfigDict,Field,field_validator,model_validator
 class DocumentReadAssignmentCreate(BaseModel):
  document_version_id:int
  user_id:int
+ @field_validator("document_version_id", "user_id", mode="before")
+ @classmethod
+ def reject_boolean_ids(cls,value):
+  if isinstance(value,bool):raise ValueError("Document version and user IDs must not be booleans")
+  return value
  due_at:datetime|None=None
  @model_validator(mode="after")
  def timezone_aware(self):
