@@ -96,18 +96,24 @@ def upgrade() -> None:
                 RAISE EXCEPTION 'IC electrical measurement method version requires independent approval';
             END IF;
 
-            SELECT id, status, calibration_due_at, maintenance_due_at
-              INTO equipment_row
-              FROM equipment
-             WHERE id = NEW.equipment_id
-             FOR UPDATE;
+            IF NEW.equipment_id IS NOT NULL THEN
+                SELECT id, status, calibration_due_at, maintenance_due_at
+                  INTO equipment_row
+                  FROM equipment
+                 WHERE id = NEW.equipment_id
+                 FOR UPDATE;
 
-            IF NOT FOUND OR equipment_row.status <> 'available'
-               OR equipment_row.calibration_due_at IS NULL
-               OR equipment_row.calibration_due_at < CURRENT_TIMESTAMP
-               OR (equipment_row.maintenance_due_at IS NOT NULL
-                   AND equipment_row.maintenance_due_at < CURRENT_TIMESTAMP) THEN
-                RAISE EXCEPTION 'IC electrical measurement equipment must be available, calibrated and within maintenance';
+                IF NOT FOUND THEN
+                    RAISE EXCEPTION 'IC electrical measurement equipment does not exist';
+                END IF;
+
+                IF equipment_row.status <> 'available'
+                   OR equipment_row.calibration_due_at IS NULL
+                   OR equipment_row.calibration_due_at < CURRENT_TIMESTAMP
+                   OR (equipment_row.maintenance_due_at IS NOT NULL
+                       AND equipment_row.maintenance_due_at < CURRENT_TIMESTAMP) THEN
+                    RAISE EXCEPTION 'IC electrical measurement equipment must be available, calibrated and within maintenance';
+                END IF;
             END IF;
 
             SELECT id, status, acceptance_limits
