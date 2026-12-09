@@ -264,3 +264,17 @@ def test_environmental_impact_review_requires_independent_reviewer():
    nonconformity_created_by=7, reviewer_id=7,
   )
  assert same_actor.value.status_code == 403
+
+
+def test_environmental_reading_model_rejects_mutation_and_deletion():
+ from app.models.environmental_conditions import (
+  EnvironmentalConditionReading,
+  _block_environment_reading_mutation,
+  _block_environment_reading_delete,
+ )
+
+ reading = EnvironmentalConditionReading(id=1, limit_id=2, measured_value=23.5)
+ with pytest.raises(ValueError, match="append-only"):
+  _block_environment_reading_mutation(None, None, reading)
+ with pytest.raises(ValueError, match="append-only"):
+  _block_environment_reading_delete(None, None, reading)
