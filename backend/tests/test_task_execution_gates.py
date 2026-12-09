@@ -425,3 +425,14 @@ def test_task_and_template_schemas_reject_boolean_identifiers():
     assert TemplateCreate(**valid_template).method_document_id == 9
     with pytest.raises(ValidationError):
         TemplateCreate(**(valid_template | {"method_document_id": True}))
+
+
+def test_outsourced_task_deadline_requires_explicit_timezone():
+    from pydantic import ValidationError
+    from app.schemas_core import TaskCreate
+
+    base = {"task_code": "OUT-001", "sample_id": 1, "template_id": 2, "external_provider_id": 3}
+    assert TaskCreate(**(base | {"external_due_at": "2026-12-20T10:00:00+08:00"})).external_due_at.utcoffset() is not None
+    for value in ("2026-12-20T10:00:00", "2026-12-20"):
+        with pytest.raises(ValidationError):
+            TaskCreate(**(base | {"external_due_at": value}))
