@@ -1,7 +1,7 @@
 """Semiconductor IC product, lot, test program and test execution records."""
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, ForeignKey, Integer, JSON, String, Text
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Integer, JSON, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -77,6 +77,16 @@ class ICTestProgram(Base):
 
 class ICTestRun(Base):
     __tablename__ = "ic_test_runs"
+    __table_args__ = (
+        CheckConstraint(
+            "tested_quantity >= 0 AND pass_quantity >= 0 AND fail_quantity >= 0 AND pass_quantity + fail_quantity <= tested_quantity",
+            name="ck_ic_test_run_counts_nonnegative",
+        ),
+        CheckConstraint(
+            "yield_percent IS NULL OR (yield_percent >= 0 AND yield_percent <= 100)",
+            name="ck_ic_test_run_yield_finite_range",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     run_number: Mapped[str] = mapped_column(String(100), unique=True, index=True)
@@ -103,6 +113,9 @@ class ICTestRun(Base):
 
 class ICTestResult(Base):
     __tablename__ = "ic_test_results"
+    __table_args__ = (
+        UniqueConstraint("test_run_id", "unit_identifier", name="uq_ic_test_result_run_unit"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     test_run_id: Mapped[int] = mapped_column(ForeignKey("ic_test_runs.id", ondelete="CASCADE"), index=True)
