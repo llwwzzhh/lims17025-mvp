@@ -6,6 +6,8 @@ from types import SimpleNamespace
 from openpyxl import Workbook
 
 from app.api.laboratory_opto_imports import (
+    DEFAULT_MAPPING,
+    _normalize_header,
     _map_export_rows,
     _locked_import_batch_query,
     _lock_import_batch_after_sample,
