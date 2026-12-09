@@ -13,7 +13,7 @@ from app.api.personnel import require_current_authorization
 from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
-from app.models.core import ControlledDocument, Equipment
+from app.models.core import ControlledDocument, DocumentVersion, Equipment
 from app.models.identity import User
 from app.models.semiconductor import ICProduct, ICLot, ICTestProgram, ICTestRun, ICTestResult
 from app.models.semiconductor_quality import ICReliabilityObservation, ICReliabilityStudy
@@ -352,9 +352,27 @@ async def quality_release_lot(
 async def create_test_program(payload: ICTestProgramCreate, actor: Annotated[User, Depends(require_permission("ic.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
     if await db.get(ICProduct, payload.product_id) is None:
         raise HTTPException(404, "IC product not found")
-    method = await db.get(ControlledDocument, payload.method_document_id)
+    method = await db.scalar(
+        select(ControlledDocument)
+        .where(ControlledDocument.id == payload.method_document_id)
+        .with_for_update()
+    )
     if method is None or method.status != "active" or method.current_version != payload.method_version:
         raise HTTPException(409, "Test method must be active and its current version must match the program")
+    method_version = await db.scalar(
+        select(DocumentVersion)
+        .where(
+            DocumentVersion.document_id == payload.method_document_id,
+            DocumentVersion.version == payload.method_version,
+        )
+        .with_for_update()
+    )
+    if (
+        method_version is None or method_version.status != "approved"
+        or method_version.approved_by is None or method_version.approved_at is None
+        or method_version.approved_by == method_version.created_by
+    ):
+        raise HTTPException(409, "Test program requires an independently approved controlled method version")
     item = ICTestProgram(**payload.model_dump(), created_by=actor.id, status="draft")
     db.add(item)
     await db.flush()
@@ -371,12 +389,40 @@ async def list_test_programs(_: Annotated[User, Depends(require_permission("ic.r
 
 @router.post("/test-programs/{program_id}/activate")
 async def activate_test_program(program_id: int, actor: Annotated[User, Depends(require_permission("ic.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    item = await db.get(ICTestProgram, program_id)
+    item = await db.scalar(
+        select(ICTestProgram)
+        .where(ICTestProgram.id == program_id)
+        .with_for_update()
+    )
     if item is None:
         raise HTTPException(404, "Test program not found")
-    method = await db.get(ControlledDocument, item.method_document_id)
+    if item.status != "draft":
+        raise HTTPException(409, "Only draft test program revisions can be activated")
+    if item.created_by == actor.id:
+        raise HTTPException(403, "The test program creator cannot independently activate the same revision")
+    method = await db.scalar(
+        select(ControlledDocument)
+        .where(ControlledDocument.id == item.method_document_id)
+        .with_for_update()
+    )
     if method is None or method.status != "active" or method.current_version != item.method_version:
         raise HTTPException(409, "The controlled method version is not active")
+    method_version = await db.scalar(
+        select(DocumentVersion)
+        .where(
+            DocumentVersion.document_id == item.method_document_id,
+            DocumentVersion.version == item.method_version,
+        )
+        .with_for_update()
+    )
+    if (
+        method_version is None or method_version.status != "approved"
+        or method_version.approved_by is None or method_version.approved_at is None
+        or method_version.approved_by == method_version.created_by
+    ):
+        raise HTTPException(409, "The test program controlled method version lacks independent approval")
+    item.activated_by = actor.id
+    item.activated_at = datetime.now(timezone.utc)
     item.status = "active"
     await write_audit(db, actor_user_id=actor.id, action="ic.test_program.activate", entity_type="ic_test_program", entity_id=str(item.id))
     await db.commit()
