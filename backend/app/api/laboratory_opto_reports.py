@@ -1376,6 +1376,42 @@ def _validate_report_live_source_links(*, report, records: list[Any], batches: l
         ), None)
         if source_row is None or not source_row.get("valid"):
             raise HTTPException(409, f"Test record #{record_id} no longer maps to a valid retained source-file row")
+        source_row_values = (
+            ("unit identifier", source_row.get("unit_identifier"), record.unit_identifier),
+            ("parameter", source_row.get("parameter_code"), record.parameter_code),
+            ("measured value", source_row.get("measured_value"), record.measured_value),
+            ("unit", source_row.get("unit"), record.unit),
+            ("raw readings", source_row.get("raw_readings") or [], record.raw_readings or []),
+            ("test conditions", source_row.get("test_conditions") or {}, record.test_conditions or {}),
+            ("source verdict", source_row.get("source_verdict"), record.source_verdict),
+            ("measurement time basis", source_row.get("measurement_time_basis"), record.measurement_time_basis),
+        )
+        for label, source_value, record_value in source_row_values:
+            if source_value != record_value:
+                raise HTTPException(409, f"Test record #{record_id} {label} no longer matches its retained source-file row")
+        source_measured_at = source_row.get("measured_at")
+        record_time = getattr(record, "measured_at", None)
+        batch_time = getattr(batch, "committed_at", None)
+        if record.measurement_time_basis == "source_export":
+            try:
+                parsed_source_time = datetime.fromisoformat(source_measured_at)
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(409, f"Test record #{record_id} has an invalid retained source timestamp") from exc
+            if record_time is None:
+                raise HTTPException(409, f"Test record #{record_id} has no recorded measurement timestamp")
+            if record_time.tzinfo is None or record_time.utcoffset() is None:
+                record_time = record_time.replace(tzinfo=timezone.utc)
+            if parsed_source_time.astimezone(timezone.utc) != record_time.astimezone(timezone.utc):
+                raise HTTPException(409, f"Test record #{record_id} timestamp no longer matches its retained source-file row")
+        elif source_measured_at is not None or record_time is None or batch_time is None:
+            raise HTTPException(409, f"Test record #{record_id} import-time fallback provenance is inconsistent")
+        else:
+            if record_time.tzinfo is None or record_time.utcoffset() is None:
+                record_time = record_time.replace(tzinfo=timezone.utc)
+            if batch_time.tzinfo is None or batch_time.utcoffset() is None:
+                batch_time = batch_time.replace(tzinfo=timezone.utc)
+            if record_time.astimezone(timezone.utc) != batch_time.astimezone(timezone.utc):
+                raise HTTPException(409, f"Test record #{record_id} fallback timestamp no longer matches its committed import batch")
 
 
 def _validate_report_retest_live_links(*, report, records: list[Any], retest_links: list[Any]) -> None:
