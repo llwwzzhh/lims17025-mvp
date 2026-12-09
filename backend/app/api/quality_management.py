@@ -62,8 +62,18 @@ async def _validate_management_review_action_owners(
             raise HTTPException(status_code, f"Management review action owner {uid} is not an active user")
 
 
+async def _validate_management_review_participants_active(
+    db: AsyncSession, participant_ids: list[int], *, status_code: int = 422
+) -> None:
+    """Require every management-review participant to remain an active user."""
+    for uid in set(participant_ids):
+        person = await db.get(User, uid)
+        if person is None or not person.is_active:
+            raise HTTPException(status_code, f"Management review participant {uid} is not an active user")
+
+
 async def _validate_internal_audit_team_is_active(db: AsyncSession, lead_auditor_id: int, auditor_ids: list[int]) -> None:
-    """Revalidate the assigned audit team at completion, not only at planning time."""
+    """Revalidate the assigned audit team at completion and approval."""
     for uid in set(auditor_ids + [lead_auditor_id]):
         person = await db.get(User, uid)
         if person is None or not person.is_active:
@@ -162,10 +172,7 @@ async def approve_internal_audit(audit_id: int, actor: Annotated[User, Depends(r
 async def create_management_review(payload: ManagementReviewCreate, actor: Annotated[User, Depends(require_permission("laboratory.management_review.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
     if actor.id in payload.participants:
         raise HTTPException(422, "Review preparer cannot be a listed participant approving their own review")
-    for uid in payload.participants:
-        person = await db.get(User, uid)
-        if person is None or not person.is_active:
-            raise HTTPException(422, f"Participant {uid} is not an active user")
+    await _validate_management_review_participants_active(db, payload.participants)
     await _validate_management_review_action_owners(db, payload.action_items)
     item = ManagementReview(**payload.model_dump(), prepared_by=actor.id)
     db.add(item)
@@ -190,6 +197,7 @@ async def approve_management_review(review_id: int, actor: Annotated[User, Depen
         raise HTTPException(409, "Only draft management reviews can be approved")
     if actor.id == item.prepared_by or actor.id in item.participants:
         raise HTTPException(403, "Preparer and listed participants cannot approve the same management review")
+    await _validate_management_review_participants_active(db, item.participants or [], status_code=409)
     await _validate_management_review_action_owners(db, item.action_items or [], status_code=409)
     item.status = "approved"
     item.approved_by = actor.id
