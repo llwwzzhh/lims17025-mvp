@@ -1,6 +1,6 @@
 from datetime import datetime
 from math import isfinite
-from pydantic import BaseModel,ConfigDict,Field,model_validator
+from pydantic import BaseModel,ConfigDict,Field,field_validator,model_validator
 class EnvironmentalLimitCreate(BaseModel):
  limit_code:str=Field(min_length=3,max_length=80)
  location:str=Field(min_length=2,max_length=160)
@@ -11,6 +11,11 @@ class EnvironmentalLimitCreate(BaseModel):
  effective_from:datetime
  effective_until:datetime|None=None
  method_reference:str=Field(min_length=5,max_length=3000)
+ @field_validator("minimum_value","maximum_value",mode="before")
+ @classmethod
+ def reject_boolean_bounds(cls,value):
+  if isinstance(value,bool):raise ValueError("Environmental bounds must be numeric, not boolean")
+  return value
  @model_validator(mode="after")
  def validate_bounds(self):
   if self.minimum_value is None and self.maximum_value is None:raise ValueError("At least one environmental limit bound is required")
@@ -25,6 +30,16 @@ class EnvironmentalReadingCreate(BaseModel):
  measured_at:datetime
  instrument_reference:str=Field(min_length=2,max_length=160)
  notes:str|None=Field(default=None,max_length=3000)
+ @field_validator("limit_id",mode="before")
+ @classmethod
+ def reject_boolean_limit_id(cls,value):
+  if isinstance(value,bool):raise ValueError("limit_id must not be a boolean")
+  return value
+ @field_validator("measured_value",mode="before")
+ @classmethod
+ def reject_boolean_measured_value(cls,value):
+  if isinstance(value,bool):raise ValueError("measured_value must be numeric, not boolean")
+  return value
  @model_validator(mode="after")
  def aware(self):
   if self.measured_at.tzinfo is None:raise ValueError("Measurement timestamp must include timezone")
@@ -47,6 +62,12 @@ class EnvironmentalImpactAssessmentReview(BaseModel):
  reviewed_task_ids:list[int]=Field(default_factory=list,max_length=500)
  reviewed_usage_record_ids:list[int]=Field(default_factory=list,max_length=1000)
  evidence_reference:str|None=Field(default=None,max_length=1000)
+ @field_validator("reviewed_task_ids","reviewed_usage_record_ids",mode="before")
+ @classmethod
+ def reject_boolean_review_ids(cls,value):
+  if isinstance(value,list) and any(isinstance(item,bool) for item in value):
+   raise ValueError("Reviewed record IDs must be integers, not booleans")
+  return value
  @model_validator(mode="after")
  def validate_decision_scope(self):
   if len(set(self.reviewed_task_ids))!=len(self.reviewed_task_ids):
