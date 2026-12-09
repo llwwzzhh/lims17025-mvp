@@ -189,9 +189,11 @@ class ExternalTestResultCreate(BaseModel):
 
     @field_validator("report_date")
     @classmethod
-    def require_timezone_aware_report_date(cls, value):
+    def require_timezone_aware_non_future_report_date(cls, value):
         if value.tzinfo is None or value.utcoffset() is None:
             raise ValueError("report_date must include a timezone")
+        if value.astimezone(timezone.utc) > datetime.now(timezone.utc):
+            raise ValueError("report_date cannot be in the future")
         return value
 
 
