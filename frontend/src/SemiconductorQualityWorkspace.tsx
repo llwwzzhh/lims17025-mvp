@@ -36,7 +36,7 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
   const [profileRevision,setProfileRevision]=useState('A');
   const [profilePackageType,setProfilePackageType]=useState('DIP');
   const [profileReason,setProfileReason]=useState('');
-  const [profileItemsJson,setProfileItemsJson]=useState('[{\"code\":\"VISUAL\",\"name\":\"外观检查\",\"unit\":\"项\",\"acceptance_criteria\":{\"criteria\":\"无裂纹、缺角、污染\"},\"criteria_document_id\":1,\"criteria_document_version\":\"A\",\"required\":true}]');
+  const [profileItemsJson,setProfileItemsJson]=useState('[]');
   const [reportLotId,setReportLotId]=useState('');
   const [revisionReason,setRevisionReason]=useState('');
   const [attachments,setAttachments]=useState<Attachment[]>([]);
@@ -311,7 +311,7 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
       <label>版本<input required maxLength={40} value={profileRevision} onChange={e=>setProfileRevision(e.target.value)}/></label>
       <label>封装类型<input required maxLength={100} value={profilePackageType} onChange={e=>setProfilePackageType(e.target.value)}/></label>
       <label>变更原因<input required minLength={5} maxLength={1000} value={profileReason} onChange={e=>setProfileReason(e.target.value)}/></label>
-      <label className="wide">检查项目 JSON（每项必须引用受控验收依据）<textarea rows={4} value={profileItemsJson} onChange={e=>setProfileItemsJson(e.target.value)}/></label>
+      <label className="wide">检查项目 JSON（每项必须引用受控验收依据）<textarea rows={4} value={profileItemsJson} onChange={e=>setProfileItemsJson(e.target.value)} placeholder='[{"code":"VISUAL","name":"外观检查","unit":"项","acceptance_criteria":{"criteria":"填写受控验收准则"},"criteria_document_id":实际文件版本ID,"criteria_document_version":"A","required":true}]'/></label>
       <button className="primary" disabled={busy||!profileCode.trim()||!profileReason.trim()}>创建配置草稿</button>
     </form>}
     <div className="table-wrap"><table><thead><tr><th>配置代码</th><th>版本</th><th>封装类型</th><th>状态</th><th>批准人</th><th>操作</th></tr></thead><tbody>
