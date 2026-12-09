@@ -1370,6 +1370,33 @@ class ReliabilityImportPreviewIntegrityTests(unittest.TestCase):
 
 
 class ReliabilityImportDuplicateNormalizationTests(unittest.TestCase):
+    def test_duplicate_source_headers_are_rejected(self):
+        with self.assertRaises(HTTPException) as context:
+            _parse_reliability_rows(
+                ["Unit ID", "Observation Hours", "Result", " unit_id "],
+                [["U001", 24, "PASS", "U002"]],
+                {"unit_identifier": "Unit ID", "observation_time_hours": "Observation Hours", "result": "Result"},
+            )
+        self.assertEqual(context.exception.status_code, 422)
+
+    def test_blank_source_headers_are_rejected(self):
+        with self.assertRaises(HTTPException) as context:
+            _parse_reliability_rows(
+                ["Unit ID", "", "Result"],
+                [["U001", 24, "PASS"]],
+                {"unit_identifier": "Unit ID", "observation_time_hours": "Hours", "result": "Result"},
+            )
+        self.assertEqual(context.exception.status_code, 422)
+
+    def test_duplicate_column_mapping_is_rejected(self):
+        with self.assertRaises(HTTPException) as context:
+            _parse_reliability_rows(
+                ["Unit ID", "Observation Hours", "Result"],
+                [["U001", 24, "PASS"]],
+                {"unit_identifier": "Unit ID", "observation_time_hours": "Unit ID", "result": "Result"},
+            )
+        self.assertEqual(context.exception.status_code, 422)
+
     def test_near_equal_times_in_same_batch_are_rejected_after_normalization(self):
         rows = [
             {"unit_identifier": "U001", "observation_time_hours": 24.0},
