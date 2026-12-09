@@ -368,3 +368,16 @@ def test_personnel_authorization_audit_snapshot_preserves_scope_and_validity():
     assert snapshot["authorized_by"] == 8
     assert snapshot["evidence_reference"] == "AUTH-041.pdf"
 
+
+
+def test_authorization_persisted_period_is_normalized_to_utc():
+    from app.api.personnel import _normalized_authorization_period
+
+    start, end = _normalized_authorization_period(
+        datetime(2026, 12, 1, 9, 0, 0),
+        datetime(2026, 12, 1, 19, 0, 0, tzinfo=timezone(timedelta(hours=9))),
+    )
+    assert start == datetime(2026, 12, 1, 9, 0, 0, tzinfo=timezone.utc)
+    assert end == datetime(2026, 12, 1, 10, 0, 0, tzinfo=timezone.utc)
+    assert start.tzinfo == timezone.utc
+    assert end.tzinfo == timezone.utc
