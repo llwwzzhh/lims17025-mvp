@@ -60,7 +60,16 @@ def test_audit_finding_nc_due_date_must_be_in_future():
 
     now = datetime(2026, 12, 4, 12, tzinfo=timezone.utc)
     _validate_audit_finding_due_at(now + timedelta(seconds=1), now=now)
-    for due_at in (now, now - timedelta(seconds=1)):
+    for due_at in (now, now - timedelta(seconds=1), now.replace(tzinfo=None)):
         with pytest.raises(HTTPException) as exc:
             _validate_audit_finding_due_at(due_at, now=now)
         assert exc.value.status_code == 422
+
+    class InvalidTimezone(datetime.tzinfo):
+        def utcoffset(self, dt):
+            return None
+
+    invalid_timezone_due = now.replace(tzinfo=InvalidTimezone())
+    with pytest.raises(HTTPException) as exc:
+        _validate_audit_finding_due_at(invalid_timezone_due, now=now)
+    assert exc.value.status_code == 422
