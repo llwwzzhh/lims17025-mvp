@@ -1397,6 +1397,15 @@ class ReliabilityImportDuplicateNormalizationTests(unittest.TestCase):
             )
         self.assertEqual(context.exception.status_code, 422)
 
+    def test_boolean_observation_timepoint_is_rejected(self):
+        rows = _parse_reliability_rows(
+            ["Unit", "Hours", "Result"],
+            [["U001", True, "PASS"]],
+            {"unit_identifier": "Unit", "observation_time_hours": "Hours", "result": "Result"},
+        )
+        self.assertTrue(rows[0]["errors"])
+        self.assertIn("不能使用布尔值", rows[0]["errors"][0])
+
     def test_near_equal_times_in_same_batch_are_rejected_after_normalization(self):
         rows = [
             {"unit_identifier": "U001", "observation_time_hours": 24.0},
