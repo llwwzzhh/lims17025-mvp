@@ -409,6 +409,13 @@ def _validate_capa_action_due_at(due_at: datetime, *, now: datetime | None = Non
     return normalized_due
 
 
+async def _validate_capa_action_owner_active(db: AsyncSession, owner_id: int) -> None:
+    """Revalidate the assigned CAPA owner at approval and implementation time."""
+    owner = await db.get(User, owner_id, with_for_update=True)
+    if owner is None or not owner.is_active:
+        raise HTTPException(409, f"CAPA action owner {owner_id} is no longer active")
+
+
 def _classify_capa_reminder(*, due_at: datetime, now: datetime) -> str | None:
     due = _normalize_capa_datetime(due_at)
     current = _normalize_capa_datetime(now)
@@ -1651,6 +1658,7 @@ async def review_capa_action(action_id: int, payload: CAPAActionApproval, actor:
     item = await db.scalar(_locked_capa_action_query(action_id))
     if item is None or item.nonconformity_id != nc.id:
         raise HTTPException(409, "CAPA action relationship changed during review")
+    await _validate_capa_action_owner_active(db, item.owner_id)
     _check_capa_approval(status_value=item.status, proposed_by=item.proposed_by, owner_id=item.owner_id, actor_id=actor.id)
     item.status = payload.decision
     item.approved_by = actor.id
@@ -1674,6 +1682,7 @@ async def implement_capa_action(action_id: int, payload: CAPAActionImplementatio
     item = await db.scalar(_locked_capa_action_query(action_id))
     if item is None or item.nonconformity_id != nc.id:
         raise HTTPException(409, "CAPA action relationship changed during implementation")
+    await _validate_capa_action_owner_active(db, item.owner_id)
     _check_capa_implementation(status_value=item.status, owner_id=item.owner_id, actor_id=actor.id)
     item.status = "implemented"
     item.implementation_summary = payload.summary
