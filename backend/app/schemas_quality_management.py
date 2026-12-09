@@ -49,6 +49,17 @@ class AuditComplete(BaseModel):
     findings: list[dict[str, Any]]
     conclusion: str = Field(min_length=20, max_length=4000)
 
+    @field_validator("findings", mode="before")
+    @classmethod
+    def normalize_finding_text(cls, value):
+        if not isinstance(value, list):
+            return value
+        return [
+            {key: item.strip() if isinstance(item, str) else item for key, item in finding.items()}
+            if isinstance(finding, dict) else finding
+            for finding in value
+        ]
+
     @model_validator(mode="after")
     def validate_findings(self):
         allowed = {"conformity", "observation", "minor_nc", "major_nc"}
