@@ -1376,10 +1376,21 @@ def _validate_report_live_source_links(*, report, records: list[Any], batches: l
         ), None)
         if source_row is None or not source_row.get("valid"):
             raise HTTPException(409, f"Test record #{record_id} no longer maps to a valid retained source-file row")
+        # A controlled correction changes the live/report value, not the retained
+        # original export. Bind the retained row to the approved correction's original
+        # value; the correction validator below separately binds the revised value.
+        correction_evidence = observation.get("correction")
+        if correction_evidence is not None:
+            if (not isinstance(correction_evidence, dict)
+                    or "original_measured_value" not in correction_evidence):
+                raise HTTPException(409, f"Test record #{record_id} has incomplete retained correction evidence")
+            expected_source_measured_value = correction_evidence.get("original_measured_value")
+        else:
+            expected_source_measured_value = record.measured_value
         source_row_values = (
             ("unit identifier", source_row.get("unit_identifier"), record.unit_identifier),
             ("parameter", source_row.get("parameter_code"), record.parameter_code),
-            ("measured value", source_row.get("measured_value"), record.measured_value),
+            ("measured value", source_row.get("measured_value"), expected_source_measured_value),
             ("unit", source_row.get("unit"), record.unit),
             ("raw readings", source_row.get("raw_readings") or [], record.raw_readings or []),
             ("test conditions", source_row.get("test_conditions") or {}, record.test_conditions or {}),
