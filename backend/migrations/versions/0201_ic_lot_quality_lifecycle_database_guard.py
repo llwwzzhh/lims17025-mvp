@@ -127,6 +127,18 @@ def upgrade() -> None:
                           JOIN nonconformities nc ON nc.reliability_observation_id = observation.id
                          WHERE study.lot_id = NEW.id AND nc.id = NEW.hold_nc_id
                     )
+                    OR EXISTS (
+                        SELECT 1
+                          FROM ic_electrical_measurements measurement
+                          JOIN nonconformities nc ON nc.electrical_measurement_id = measurement.id
+                         WHERE measurement.lot_id = NEW.id AND nc.id = NEW.hold_nc_id
+                    )
+                    OR EXISTS (
+                        SELECT 1
+                          FROM ic_package_inspections inspection
+                          JOIN nonconformities nc ON nc.package_inspection_id = inspection.id
+                         WHERE inspection.lot_id = NEW.id AND nc.id = NEW.hold_nc_id
+                    )
                 ) THEN
                     RAISE EXCEPTION 'IC lot hold nonconformity must be traceable to evidence from the same lot';
                 END IF;
@@ -182,6 +194,12 @@ def upgrade() -> None:
                                  FROM ic_reliability_observations observation
                                  JOIN ic_reliability_studies study ON study.id = observation.study_id
                                 WHERE study.lot_id = NEW.id
+                           )
+                           OR nc.electrical_measurement_id IN (
+                               SELECT id FROM ic_electrical_measurements WHERE lot_id = NEW.id
+                           )
+                           OR nc.package_inspection_id IN (
+                               SELECT id FROM ic_package_inspections WHERE lot_id = NEW.id
                            )
                        )
                 ) INTO has_open_nc;
@@ -274,6 +292,20 @@ def upgrade() -> None:
                        AND nc.id IS NULL
                 ) OR EXISTS (
                     SELECT 1
+                      FROM ic_electrical_measurements measurement
+                      LEFT JOIN nonconformities nc ON nc.electrical_measurement_id = measurement.id
+                     WHERE measurement.lot_id = NEW.id
+                       AND measurement.verdict = 'fail'
+                       AND nc.id IS NULL
+                ) OR EXISTS (
+                    SELECT 1
+                      FROM ic_package_inspections inspection
+                      LEFT JOIN nonconformities nc ON nc.package_inspection_id = inspection.id
+                     WHERE inspection.lot_id = NEW.id
+                       AND inspection.result = 'fail'
+                       AND nc.id IS NULL
+                ) OR EXISTS (
+                    SELECT 1
                       FROM nonconformities nc
                      WHERE nc.status <> 'closed'
                        AND (
@@ -285,6 +317,12 @@ def upgrade() -> None:
                                  FROM ic_reliability_observations observation
                                  JOIN ic_reliability_studies study ON study.id = observation.study_id
                                 WHERE study.lot_id = NEW.id
+                           )
+                           OR nc.electrical_measurement_id IN (
+                               SELECT id FROM ic_electrical_measurements WHERE lot_id = NEW.id
+                           )
+                           OR nc.package_inspection_id IN (
+                               SELECT id FROM ic_package_inspections WHERE lot_id = NEW.id
                            )
                        )
                 ) OR EXISTS (
@@ -299,6 +337,12 @@ def upgrade() -> None:
                                  FROM ic_reliability_observations observation
                                  JOIN ic_reliability_studies study ON study.id = observation.study_id
                                 WHERE study.lot_id = NEW.id
+                           )
+                           OR nc.electrical_measurement_id IN (
+                               SELECT id FROM ic_electrical_measurements WHERE lot_id = NEW.id
+                           )
+                           OR nc.package_inspection_id IN (
+                               SELECT id FROM ic_package_inspections WHERE lot_id = NEW.id
                            )
                        )
                        AND (
