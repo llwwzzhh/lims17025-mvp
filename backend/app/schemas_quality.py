@@ -356,6 +356,13 @@ class CAPAEscalationReviewCreate(BaseModel):
     action_plan: str = Field(min_length=10, max_length=4000)
     target_resolution_at: datetime | None = None
 
+    @field_validator("target_resolution_at")
+    @classmethod
+    def require_timezone_aware_target_resolution(cls, value: datetime | None) -> datetime | None:
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+            raise ValueError("CAPA escalation target resolution must include a valid timezone")
+        return value
+
 
 class FailureAnalysisRecordCreate(BaseModel):
     analysis_method: str = Field(pattern="^(visual_inspection|electrical_characterization|curve_tracing|thermal_analysis|xray|decapsulation|microscopy|cross_section|material_analysis|other)$")
