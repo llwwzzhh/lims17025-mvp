@@ -298,6 +298,29 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
         self.assertFalse(checked[0]["valid"])
         self.assertTrue(any("已存在" in error for error in checked[0]["errors"]))
 
+    def test_import_verdict_is_recomputed_not_trusted_from_preview(self):
+        rows = _map_export_rows(
+            ["unit_identifier", "parameter_code", "measured_value", "unit"],
+            [["U010", "VCE", 1.5, "V"]],
+            {},
+        )
+        spec = SimpleNamespace(
+            acceptance_limits={"VCE": {"unit": "V", "lower": 1.0, "upper": 2.0}},
+            required_test_parameters=["VCE"],
+        )
+        sample = SimpleNamespace(quantity=1)
+        rows[0]["verdict"] = "fail"
+        forged_fail = _validate_import_rows(rows, spec, sample, set())
+        self.assertEqual(forged_fail[0]["verdict"], "pass")
+        self.assertTrue(forged_fail[0]["valid"])
+
+        rows[0]["measured_value"] = 3.0
+        rows[0]["verdict"] = "pass"
+        forged_pass = _validate_import_rows(rows, spec, sample, set())
+        self.assertEqual(forged_pass[0]["verdict"], "fail")
+        self.assertEqual(forged_pass[0]["failure_category"], "electrical")
+        self.assertTrue(forged_pass[0]["valid"])
+
     def test_source_verdict_mismatch_is_blocked_against_approved_limits(self):
         rows = _map_export_rows(
             ["unit_identifier", "parameter_code", "measured_value", "unit", "verdict"],
