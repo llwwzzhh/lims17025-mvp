@@ -10,6 +10,17 @@ depends_on = None
 
 
 def upgrade() -> None:
+    duplicate_retests = op.get_bind().execute(sa.text("""
+        SELECT EXISTS (
+            SELECT 1
+              FROM laboratory_optocoupler_retests
+             GROUP BY original_test_record_id
+            HAVING COUNT(*) > 1
+        )
+    """)).scalar()
+    if duplicate_retests:
+        raise RuntimeError("A laboratory failed measurement has multiple retest branches")
+
     op.create_unique_constraint(
         "uq_lab_opto_retest_single_followup",
         "laboratory_optocoupler_retests",
@@ -45,8 +56,17 @@ def upgrade() -> None:
                OR NEW.recorded_by IS NULL OR NEW.measured_at IS NULL
                OR NOT (NEW.measured_value > '-Infinity'::double precision
                        AND NEW.measured_value < 'Infinity'::double precision)
+               OR NEW.measurement_time_basis NOT IN ('manual_entry', 'source_export', 'import_time_fallback')
+               OR (NEW.source_verdict IS NOT NULL AND NEW.source_verdict NOT IN ('pass', 'fail'))
                OR jsonb_typeof(NEW.raw_readings::jsonb) <> 'array'
-               OR jsonb_typeof(NEW.test_conditions::jsonb) <> 'object' THEN
+               OR jsonb_typeof(NEW.test_conditions::jsonb) <> 'object'
+               OR EXISTS (
+                    SELECT 1
+                      FROM jsonb_array_elements(NEW.raw_readings::jsonb) AS readings(value)
+                     WHERE jsonb_typeof(value) <> 'number'
+                        OR NOT ((value::text)::double precision > '-Infinity'::double precision
+                                AND (value::text)::double precision < 'Infinity'::double precision)
+               ) THEN
                 RAISE EXCEPTION 'Laboratory measurement requires complete identity, finite value and structured source evidence';
             END IF;
 
