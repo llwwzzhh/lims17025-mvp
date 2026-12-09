@@ -57,7 +57,7 @@ class ICOptocouplerReportGuardTests(unittest.TestCase):
         unique_columns = {
             tuple(column.name for column in constraint.columns)
             for constraint in ICOptocouplerReport.__table__.constraints
-            if getattr(constraint, "unique", False)
+            if constraint.__class__.__name__ == "UniqueConstraint"
         }
         self.assertIn(("supersedes_report_id",), unique_columns)
 
