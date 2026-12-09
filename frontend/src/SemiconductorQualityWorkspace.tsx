@@ -8,13 +8,14 @@ type Method = { id:number; document_code:string; title:string; status:string; cu
 type ProfileItem = { code:string; name:string; criteria_document_id:number; criteria_document_version:string; acceptance_criteria?:Record<string,unknown> };
 type Profile = { id:number; profile_code:string; revision:string; package_type:string; status:string; inspection_items:ProfileItem[] };
 type Inspection = { id:number; product_id:number; lot_id:number; unit_identifier:string; package_type:string; inspection_item:string; result:string; disposition:string; defect_code?:string|null; inspected_by:number; inspected_at:string; nonconformity_id?:number|null };
+type PackageReport = { id:number; report_code:string; version:number; lot_id:number; status:string; created_at:string; revision_reason?:string|null };
 type FailureCase = { id:number; case_number:string; product_id:number; lot_id:number|null; unit_identifier:string; source_test_run_id:number|null; failure_symptom:string; status:string; failure_mode?:string|null; analysis_method?:string|null; root_cause?:string|null; corrective_action?:string|null; effectiveness_verification?:string|null; created_at:string };
 type Attachment = { id:number; original_filename:string; media_type:string; size_bytes:number; sha256:string; uploaded_at:string };
 
 const initialPackage = { productId:'', lotId:'', profileId:'', item:'', unitIdentifier:'', result:'pass', defectCode:'', evidenceReference:'', inspectionData:'{}', methodId:'', methodVersion:'', equipmentId:'' };
 const initialCase = { caseNumber:'', productId:'', lotId:'', unitIdentifier:'', sourceTestRunId:'', symptom:'' };
 
-export default function SemiconductorQualityWorkspace({token,canExecute,canManage}:{token:string;canExecute:boolean;canManage:boolean}) {
+export default function SemiconductorQualityWorkspace({token,canExecute,canManage,canReadReports,canCreateReport,canReviewReport,canApproveReport}:{token:string;canExecute:boolean;canManage:boolean;canReadReports:boolean;canCreateReport:boolean;canReviewReport:boolean;canApproveReport:boolean}) {
   const [products,setProducts]=useState<Product[]>([]);
   const [lots,setLots]=useState<Lot[]>([]);
   const [equipment,setEquipment]=useState<Equipment[]>([]);
@@ -22,6 +23,8 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
   const [profiles,setProfiles]=useState<Profile[]>([]);
   const [inspections,setInspections]=useState<Inspection[]>([]);
   const [cases,setCases]=useState<FailureCase[]>([]);
+  const [reports,setReports]=useState<PackageReport[]>([]);
+  const [reportCode,setReportCode]=useState('');
   const [attachments,setAttachments]=useState<Attachment[]>([]);
   const [selectedCase,setSelectedCase]=useState('');
   const [packageForm,setPackageForm]=useState(initialPackage);
@@ -53,6 +56,15 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
     if(failures.length===results.length)setError('无法加载半导体质量数据，请检查账户权限或服务连接。');
   }
   useEffect(()=>{void loadAll()},[token]);
+  useEffect(()=>{
+    if(!canReadReports){setReports([]);return}
+    let live=true;
+    api<PackageReport[]>('/api/ic/quality/package-inspection-reports',token)
+      .then(rows=>{if(live)setReports(rows)})
+      .catch(e=>{if(live)setError(e instanceof Error?e.message:'加载封装检查报告失败')});
+    return()=>{live=false};
+  },[token,canReadReports]);
+
   useEffect(()=>{
     if(!selectedCase){setAttachments([]);return}
     let live=true;
@@ -91,6 +103,37 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
       setPackageForm(initialPackage);await loadAll();setError('封装检查记录已保存；FAIL 结果会自动建立不符合项并隔离批次。');
     } catch(e) {setError(e instanceof Error?e.message:'保存封装检查记录失败')}
     finally {setBusy(false)}
+  }
+
+  async function createPackageReport(event:FormEvent) {
+    event.preventDefault();if(!canCreateReport)return;
+    setBusy(true);setError('');
+    try {
+      await api('/api/ic/quality/package-inspection-reports',token,{method:'POST',body:JSON.stringify({report_code:reportCode.trim(),lot_id:Number(packageForm.lotId||caseForm.lotId)})});
+      setReportCode('');
+      const rows=await api<PackageReport[]>('/api/ic/quality/package-inspection-reports',token);setReports(rows);
+      setError('封装检查报告快照已创建，等待独立技术审核和批准。');
+    } catch(e) {setError(e instanceof Error?e.message:'创建封装检查报告失败')}
+    finally {setBusy(false)}
+  }
+
+  async function advanceReport(reportId:number,action:'technical-review'|'approve') {
+    setBusy(true);setError('');
+    try {
+      await api(`/api/ic/quality/package-inspection-reports/${reportId}/${action}`,token,{method:'POST'});
+      const rows=await api<PackageReport[]>('/api/ic/quality/package-inspection-reports',token);setReports(rows);
+      setError(action==='approve'?'封装检查报告已批准。':'封装检查报告技术审核已完成。');
+    } catch(e) {setError(e instanceof Error?e.message:'报告流程操作失败')}
+    finally {setBusy(false)}
+  }
+
+  async function downloadPackageReport(report:PackageReport) {
+    try {
+      const response=await fetch(`${import.meta.env.VITE_API_BASE??''}/api/ic/quality/package-inspection-reports/${report.id}/pdf`,{headers:{Authorization:`Bearer ${token}`}});
+      if(!response.ok)throw new Error('报告 PDF 下载失败');
+      const blob=await response.blob();const url=URL.createObjectURL(blob);const link=document.createElement('a');
+      link.href=url;link.download=`${report.report_code}-v${report.version}.pdf`;link.click();window.setTimeout(()=>URL.revokeObjectURL(url),1000);
+    } catch(e) {setError(e instanceof Error?e.message:'报告 PDF 下载失败')}
   }
 
   async function submitFailureCase(event:FormEvent) {
@@ -170,6 +213,21 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
       {inspections.map(x=><tr key={x.id}><td>{new Date(x.inspected_at).toLocaleString()}</td><td>{products.find(p=>p.id===x.product_id)?.product_code??x.product_id} / {lots.find(l=>l.id===x.lot_id)?.lot_number??x.lot_id}</td><td>{x.unit_identifier}</td><td>{x.inspection_item}</td><td>{x.result}</td><td>{x.disposition}</td><td>{x.nonconformity_id??'—'}</td></tr>)}
       {!inspections.length&&<tr><td colSpan={7} className="muted">暂无封装检查记录</td></tr>}
     </tbody></table></div>
+    {canReadReports&&<><h3>封装检查报告</h3>
+      {canCreateReport&&<form className="form-grid" onSubmit={createPackageReport}>
+        <label>报告编号<input required minLength={3} maxLength={80} value={reportCode} onChange={e=>setReportCode(e.target.value)}/></label>
+        <label>批次<select required value={packageForm.lotId||caseForm.lotId} onChange={e=>{setPackageForm(x=>({...x,lotId:e.target.value}));setCaseForm(x=>({...x,lotId:e.target.value}))}}><option value="">选择已有检查记录的批次</option>{lots.map(l=><option key={l.id} value={l.id}>{l.lot_number}</option>)}</select></label>
+        <button className="primary" disabled={busy||!reportCode.trim()||!packageForm.lotId&&!caseForm.lotId}>生成报告快照</button>
+      </form>}
+      <div className="table-wrap"><table><thead><tr><th>报告编号</th><th>版本</th><th>批次</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead><tbody>
+        {reports.map(r=><tr key={r.id}><td>{r.report_code}</td><td>v{r.version}</td><td>{lots.find(l=>l.id===r.lot_id)?.lot_number??r.lot_id}</td><td>{r.status}</td><td>{new Date(r.created_at).toLocaleString()}</td><td>
+          {r.status==='draft'&&canReviewReport&&<button className="secondary" disabled={busy} onClick={()=>void advanceReport(r.id,'technical-review')}>技术审核</button>}
+          {r.status==='technical_reviewed'&&canApproveReport&&<button className="secondary" disabled={busy} onClick={()=>void advanceReport(r.id,'approve')}>批准</button>}
+          {r.status==='approved'&&<button className="secondary" onClick={()=>void downloadPackageReport(r)}>下载 PDF</button>}
+        </td></tr>)}
+        {!reports.length&&<tr><td colSpan={6} className="muted">暂无封装检查报告</td></tr>}
+      </tbody></table></div>
+    </>}
     <h3>失效分析案件</h3>
     {canManage&&<form className="form-grid" onSubmit={submitFailureCase}>
       <label>案件编号<input required maxLength={100} value={caseForm.caseNumber} onChange={e=>setCase('caseNumber',e.target.value)}/></label>
