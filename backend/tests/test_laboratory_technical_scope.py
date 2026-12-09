@@ -32,6 +32,10 @@ class TechnicalScopeTests(unittest.TestCase):
             TechnicalScopeCreate(**valid_payload(range_min=float("nan")))
         with self.assertRaises(ValueError):
             TechnicalScopeCreate(**valid_payload(test_stage="manufacturing"))
+        for field, value in (("revision", True), ("method_document_id", True), ("range_min", True), ("range_max", False)):
+            with self.subTest(field=field, value=value):
+                with self.assertRaises(ValueError):
+                    TechnicalScopeCreate(**valid_payload(**{field: value}))
 
     def test_scope_coverage_requires_exact_active_method_stage_unit_and_range(self):
         from types import SimpleNamespace
