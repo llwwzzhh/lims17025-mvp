@@ -462,7 +462,12 @@ def _detect_import_row_warnings(measured_value: float, raw_readings: list[float]
 
 
 def _map_export_rows(headers: list[str], rows: list[list[Any]], mapping: dict[str, str]) -> list[dict[str, Any]]:
-    header_indexes = {_normalize_header(header): index for index, header in enumerate(headers)}
+    normalized_headers = [_normalize_header(header) for header in headers]
+    if any(not header for header in normalized_headers):
+        raise HTTPException(422, "源文件包含空列标题，请先修正导出文件")
+    if len(normalized_headers) != len(set(normalized_headers)):
+        raise HTTPException(422, "源文件存在重复列标题（忽略空格和大小写后），请先修正导出文件")
+    header_indexes = {header: index for index, header in enumerate(normalized_headers)}
     indexes: dict[str, int] = {}
     for field in ("unit_identifier", "parameter_code", "measured_value", "unit"):
         header = mapping.get(field, DEFAULT_MAPPING[field])
