@@ -8,6 +8,7 @@ import json
 import math
 from datetime import datetime, timezone
 from pathlib import PurePosixPath
+from urllib.parse import quote
 import re
 import zipfile
 from typing import Annotated, Any
@@ -730,6 +731,16 @@ def _verify_import_batch_integrity(batch: LaboratoryOptocouplerImportBatch) -> N
         raise HTTPException(409, "导入预览数据与原始文件重新解析结果不一致，已阻止提交") from exc
 
 
+def _attachment_content_disposition(filename: str) -> str:
+    """Return an ASCII-safe attachment header while preserving the UTF-8 source filename."""
+    safe_name = PurePosixPath((filename or "").replace("\\", "/")).name
+    safe_name = safe_name.replace("\r", "").replace("\n", "").replace('"', "_")
+    suffix = PurePosixPath(safe_name).suffix.casefold()
+    fallback = f"test-results{suffix}" if suffix in ALLOWED_FORMATS else "test-results"
+    encoded = quote(safe_name, safe="")
+    return f'attachment; filename="{fallback}"; filename*=UTF-8\'\'{encoded}'
+
+
 def _verified_source_content(data: bytes, expected_sha256: str) -> bytes:
     """Refuse to serve an original export if its stored bytes no longer match the intake digest."""
     actual_sha256 = hashlib.sha256(data).hexdigest()
@@ -1010,7 +1021,7 @@ async def download_original_export(
         content=source_content,
         media_type=batch.content_type or "application/octet-stream",
         headers={
-            "Content-Disposition": f'attachment; filename="{batch.original_filename}"',
+            "Content-Disposition": _attachment_content_disposition(batch.original_filename),
             "X-Content-SHA256": batch.sha256,
         },
     )
