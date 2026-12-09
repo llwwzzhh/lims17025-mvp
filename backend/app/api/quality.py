@@ -1615,11 +1615,13 @@ def _validate_capa_effectiveness_evidence_links(links: list[dict[str, Any]]) -> 
         )
     invalid = [
         link for link in effectiveness
-        if not link.get("evidence_id") or not link.get("sha256")
-        or len(str(link.get("sha256"))) != 64
+        if not link.get("evidence_id")
+        or not isinstance(link.get("sha256"), str)
+        or len(link["sha256"]) != 64
+        or any(character not in "0123456789abcdef" for character in link["sha256"].lower())
     ]
     if invalid:
-        raise HTTPException(409, "CAPA effectiveness evidence is missing its immutable evidence identifier or SHA-256 digest")
+        raise HTTPException(409, "CAPA effectiveness evidence is missing its immutable evidence identifier or valid SHA-256 digest")
     return effectiveness
 
 
