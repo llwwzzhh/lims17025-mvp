@@ -1042,7 +1042,11 @@ async def revise_optocoupler_report(
     actor: Annotated[User, Depends(require_permission("reports.create"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    original = await db.get(ICOptocouplerReport, report_id)
+    original = await db.scalar(
+        select(ICOptocouplerReport)
+        .where(ICOptocouplerReport.id == report_id)
+        .with_for_update()
+    )
     if original is None:
         raise HTTPException(404, "Optocoupler report not found")
     latest = await db.scalar(
@@ -1050,6 +1054,7 @@ async def revise_optocoupler_report(
         .where(ICOptocouplerReport.report_code == original.report_code)
         .order_by(ICOptocouplerReport.version.desc())
         .limit(1)
+        .with_for_update()
     )
     _validate_opto_report_revision(
         original_status=original.status, original_id=original.id,
@@ -1062,7 +1067,8 @@ async def revise_optocoupler_report(
         report_code=original.report_code, version=latest.version + 1,
         product_id=original.product_id, lot_id=original.lot_id,
         specification_revision=spec.specification_revision, status="draft",
-        content=snapshot, revision_reason=payload.revision_reason.strip(), created_by=actor.id,
+        content=snapshot, revision_reason=payload.revision_reason.strip(),
+        supersedes_report_id=original.id, created_by=actor.id,
     )
     db.add(item)
     await db.flush()
