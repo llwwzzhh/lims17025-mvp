@@ -295,6 +295,20 @@ class SemiconductorQualityValidationTests(unittest.TestCase):
                 unit="%", method_document_id=1, method_version="A",
             )
 
+    def test_electrical_measurement_allows_optional_equipment_attribution(self):
+        payload = ElectricalMeasurementCreate(
+            product_id=1,
+            unit_identifier="U1",
+            parameter_code="CTR",
+            parameter_name="Current transfer ratio",
+            measured_value=100,
+            unit="%",
+            specification_revision="R1",
+            method_document_id=1,
+            method_version="A",
+        )
+        self.assertIsNone(payload.equipment_id)
+
     def test_failed_package_inspection_requires_defect_code_and_objective_evidence(self):
         base = dict(
             product_id=1, lot_id=2, profile_id=9, unit_identifier="U1",
