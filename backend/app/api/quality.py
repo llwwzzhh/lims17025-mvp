@@ -398,6 +398,17 @@ def _normalize_capa_datetime(value: datetime) -> datetime:
     return value.astimezone(timezone.utc)
 
 
+def _validate_capa_action_due_at(due_at: datetime, *, now: datetime | None = None) -> datetime:
+    """Require a future, timezone-aware deadline for a newly proposed CAPA action."""
+    if due_at.tzinfo is None or due_at.utcoffset() is None:
+        raise HTTPException(422, "CAPA action due date must include a valid timezone")
+    normalized_due = _normalize_capa_datetime(due_at)
+    current = _normalize_capa_datetime(now or datetime.now(timezone.utc))
+    if normalized_due <= current:
+        raise HTTPException(422, "CAPA action due date must be in the future")
+    return normalized_due
+
+
 def _classify_capa_reminder(*, due_at: datetime, now: datetime) -> str | None:
     due = _normalize_capa_datetime(due_at)
     current = _normalize_capa_datetime(now)
@@ -1597,6 +1608,7 @@ def _validate_capa_effectiveness_evidence_links(links: list[dict[str, Any]]) -> 
 
 @router.post("/nonconformities/{nc_id}/capa-actions", response_model=CAPAActionView, status_code=201)
 async def create_capa_action(nc_id: int, payload: CAPAActionCreate, actor: Annotated[User, Depends(require_permission("nonconformities.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    _validate_capa_action_due_at(payload.due_at)
     nc = await db.scalar(_locked_nonconformity_query(nc_id))
     if nc is None:
         raise HTTPException(404, "Nonconformity not found")
