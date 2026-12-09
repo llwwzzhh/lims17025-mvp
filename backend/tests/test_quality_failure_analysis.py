@@ -199,3 +199,72 @@ def test_data_correction_audit_snapshot_preserves_before_after_values_and_digest
     assert snapshot["corrected_by"] == 7
     assert snapshot["reviewed_by"] == 9
     assert snapshot["status"] == "approved"
+
+
+def test_nonconformity_closure_requires_passed_independent_verification():
+    from datetime import datetime, timezone
+    from fastapi import HTTPException
+    import pytest
+    from app.api.quality import _validate_nonconformity_closure_verification
+
+    valid = {
+        "actor_id": 40,
+        "created_by": 10,
+        "owner_id": 20,
+        "verified_by": 30,
+        "verified_at": datetime(2026, 12, 9, tzinfo=timezone.utc),
+        "outcome": "passed",
+        "evidence_reference": "EV-NC-2026-0042",
+    }
+    _validate_nonconformity_closure_verification(**valid)
+    for changes in (
+        {"outcome": None},
+        {"outcome": "failed"},
+        {"verified_by": None},
+        {"verified_at": None},
+        {"evidence_reference": None},
+        {"evidence_reference": "   "},
+    ):
+        with pytest.raises(HTTPException) as exc:
+            _validate_nonconformity_closure_verification(**{**valid, **changes})
+        assert exc.value.status_code == 409
+
+
+def test_nc_creator_owner_and_effectiveness_verifier_cannot_close():
+    from datetime import datetime, timezone
+    from fastapi import HTTPException
+    import pytest
+    from app.api.quality import _validate_nonconformity_closure_verification
+
+    valid = {
+        "actor_id": 40,
+        "created_by": 10,
+        "owner_id": 20,
+        "verified_by": 30,
+        "verified_at": datetime(2026, 12, 9, tzinfo=timezone.utc),
+        "outcome": "passed",
+        "evidence_reference": "EV-NC-2026-0042",
+    }
+    for actor_id in (10, 20, 30):
+        with pytest.raises(HTTPException) as exc:
+            _validate_nonconformity_closure_verification(**{**valid, "actor_id": actor_id})
+        assert exc.value.status_code == 403
+    for verified_by in (10, 20):
+        with pytest.raises(HTTPException) as exc:
+            _validate_nonconformity_closure_verification(**{**valid, "verified_by": verified_by})
+        assert exc.value.status_code == 409
+
+
+def test_nc_without_owner_can_be_closed_by_independent_reviewer():
+    from datetime import datetime, timezone
+    from app.api.quality import _validate_nonconformity_closure_verification
+
+    _validate_nonconformity_closure_verification(
+        actor_id=40,
+        created_by=10,
+        owner_id=None,
+        verified_by=30,
+        verified_at=datetime(2026, 12, 9, tzinfo=timezone.utc),
+        outcome="passed",
+        evidence_reference="EV-NC-2026-0042",
+    )
