@@ -461,8 +461,8 @@ def _check_capa_extension_reviewer(*, requested_by: int, action_owner_id: int, a
 def _validate_capa_due_date_extension(*, status_value: str, current_due_at: datetime, requested_due_at: datetime, now: datetime) -> tuple[datetime, datetime]:
     if status_value not in {"approved", "implemented"}:
         raise HTTPException(409, "Only active approved CAPA actions may request a due-date extension")
-    if requested_due_at.tzinfo is None:
-        raise HTTPException(422, "Requested due date must include a timezone")
+    if requested_due_at.tzinfo is None or requested_due_at.utcoffset() is None:
+        raise HTTPException(422, "Requested due date must include a valid timezone")
     current_due = _normalize_capa_datetime(current_due_at)
     requested_due = _normalize_capa_datetime(requested_due_at)
     current_time = _normalize_capa_datetime(now)
