@@ -15,6 +15,25 @@ def test_risk_opportunity_create_accepts_semiconductor_lab_process():
     assert payload.likelihood * payload.impact == 12
     assert payload.record_type == "risk"
 
+def test_risk_opportunity_rejects_boolean_scores_and_owner_ids():
+    for field in ("likelihood", "impact", "owner_id"):
+        values = dict(
+            record_code="RISK-BOOL-001", record_type="risk", process_area="final",
+            source="source", description="A sufficiently long risk description.",
+            potential_effect="A possible adverse impact.", likelihood=2, impact=2,
+            existing_controls="Existing controls", planned_action="Planned actions", owner_id=1,
+        )
+        values[field] = True
+        with pytest.raises(ValidationError):
+            RiskOpportunityCreate(**values)
+    for field in ("residual_likelihood", "residual_impact"):
+        values = dict(status="effective", residual_likelihood=2, residual_impact=2,
+                      effectiveness_evidence="Verified through records and a documented follow-up review.")
+        values[field] = True
+        with pytest.raises(ValidationError):
+            RiskOpportunityReview(**values)
+
+
 def test_risk_opportunity_rejects_out_of_range_scores():
     with pytest.raises(ValidationError):
         RiskOpportunityCreate(
