@@ -503,10 +503,15 @@ def _seal_report_content(content: dict[str, Any]) -> dict[str, Any]:
 
 
 def _verify_report_snapshot(report: LaboratoryOptocouplerReport) -> str:
-    content = report.content or {}
+    content = report.content
+    if not isinstance(content, dict):
+        raise HTTPException(409, "Report snapshot integrity verification failed; report content must be an object")
     stored = content.get("snapshot_sha256")
-    actual = _report_content_digest(content)
-    if not stored or not isinstance(stored, str) or not hmac.compare_digest(stored, actual):
+    try:
+        actual = _report_content_digest(content)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise HTTPException(409, "Report snapshot integrity verification failed; report content is not canonical JSON") from exc
+    if not isinstance(stored, str) or not re.fullmatch(r"[0-9a-f]{64}", stored) or not hmac.compare_digest(stored, actual):
         raise HTTPException(409, "Report snapshot integrity verification failed; approval or PDF export is blocked")
     return actual
 
