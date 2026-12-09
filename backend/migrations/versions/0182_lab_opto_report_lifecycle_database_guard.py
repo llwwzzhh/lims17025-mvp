@@ -125,3 +125,32 @@ def upgrade() -> None:
         END;
         $$;
     """)
+
+
+def downgrade() -> None:
+    op.execute("""
+        CREATE OR REPLACE FUNCTION guard_laboratory_optocoupler_report_snapshot()
+        RETURNS trigger
+        LANGUAGE plpgsql
+        AS $$
+        BEGIN
+            IF TG_OP = 'DELETE' THEN
+                RAISE EXCEPTION 'Laboratory optocoupler report history cannot be deleted; create a controlled revision';
+            END IF;
+            IF OLD.report_code IS DISTINCT FROM NEW.report_code
+                OR OLD.version IS DISTINCT FROM NEW.version
+                OR OLD.sample_id IS DISTINCT FROM NEW.sample_id
+                OR OLD.product_id IS DISTINCT FROM NEW.product_id
+                OR OLD.specification_revision IS DISTINCT FROM NEW.specification_revision
+                OR OLD.content IS DISTINCT FROM NEW.content
+                OR OLD.revision_reason IS DISTINCT FROM NEW.revision_reason
+                OR OLD.supersedes_report_id IS DISTINCT FROM NEW.supersedes_report_id
+                OR OLD.created_by IS DISTINCT FROM NEW.created_by
+                OR OLD.created_at IS DISTINCT FROM NEW.created_at
+            THEN
+                RAISE EXCEPTION 'Laboratory optocoupler report identity and snapshot are immutable; create a controlled revision';
+            END IF;
+            RETURN NEW;
+        END;
+        $$;
+    """)
