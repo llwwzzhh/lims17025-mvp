@@ -216,7 +216,7 @@ def test_management_review_action_owners_must_be_active_users():
         def __init__(self, users):
             self.users = users
 
-        async def get(self, model, user_id):
+        async def get(self, model, user_id, **kwargs):
             return self.users.get(user_id)
 
     active = SimpleNamespace(is_active=True)
@@ -250,7 +250,7 @@ def test_internal_audit_team_is_revalidated_as_active_at_completion():
         def __init__(self, users):
             self.users = users
 
-        async def get(self, model, user_id):
+        async def get(self, model, user_id, **kwargs):
             return self.users.get(user_id)
 
     active = SimpleNamespace(is_active=True)
@@ -276,7 +276,7 @@ def test_management_review_approval_revalidates_action_owners():
         def __init__(self, users):
             self.users = users
 
-        async def get(self, model, user_id):
+        async def get(self, model, user_id, **kwargs):
             return self.users.get(user_id)
 
     action_items = [
@@ -316,7 +316,7 @@ def test_management_review_participants_must_remain_active_through_approval():
         def __init__(self, users):
             self.users = users
 
-        async def get(self, model, user_id):
+        async def get(self, model, user_id, **kwargs):
             return self.users.get(user_id)
 
     asyncio.run(_validate_management_review_participants_active(
