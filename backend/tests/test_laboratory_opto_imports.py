@@ -27,6 +27,7 @@ from app.api.laboratory_opto_imports import (
     _validate_template_mapping,
     _validate_preview_column_mapping,
     _verified_source_content,
+    _attachment_content_disposition,
     _verify_import_batch_integrity,
     _required_import_authorization_types,
     _validate_import_method_version,
@@ -606,6 +607,15 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as mismatch:
             _validate_template_snapshot(batch)
         self.assertEqual(mismatch.exception.status_code, 409)
+
+    def test_original_export_download_header_preserves_utf8_filename_safely(self):
+        header = _attachment_content_disposition("光耦检测结果.xlsx")
+        self.assertIn('filename="test-results.xlsx"', header)
+        self.assertIn("filename*=UTF-8''", header)
+        self.assertIn("%E5%85%89%E8%80%A6", header)
+        self.assertNotIn("\\r", header)
+        self.assertNotIn("\\n", header)
+        self.assertNotIn('"光耦', header)
 
     def test_original_source_download_integrity_accepts_matching_digest(self):
         import hashlib
