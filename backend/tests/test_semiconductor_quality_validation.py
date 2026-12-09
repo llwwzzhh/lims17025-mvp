@@ -130,8 +130,11 @@ class SemiconductorQualityValidationTests(unittest.TestCase):
         self.assertEqual(_safe_attachment_name("micrograph.png"), "micrograph.png")
         self.assertEqual(_safe_attachment_name("../bad" + chr(10) + "name.png"), "badname.png")
         self.assertEqual(_safe_attachment_name("../nested/micrograph.png"), "micrograph.png")
+        self.assertEqual(_safe_attachment_name(r"..\\nested\\micrograph.png"), "micrograph.png")
         with self.assertRaises(HTTPException):
             _safe_attachment_name("   ")
+        with self.assertRaises(HTTPException):
+            _safe_attachment_name("bad" + chr(0) + "name.png")
         self.assertEqual(_ALLOWED_FA_UPLOADS[".png"][1], bytes.fromhex("89504e470d0a1a0a"))
         self.assertEqual(_ALLOWED_FA_UPLOADS[".jpg"][1], bytes.fromhex("ffd8ff"))
         self.assertTrue(_ALLOWED_FA_UPLOADS[".pdf"][1].startswith(b"%PDF-"))
