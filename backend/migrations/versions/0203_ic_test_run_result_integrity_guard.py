@@ -21,6 +21,20 @@ def upgrade() -> None:
     if duplicate_units:
         raise RuntimeError("IC test run already contains duplicate unit results; resolve duplicates before enforcing uniqueness")
 
+    invalid_run_metrics = op.get_bind().execute(sa.text("""
+        SELECT EXISTS (
+            SELECT 1
+              FROM ic_test_runs
+             WHERE tested_quantity < 0
+                OR pass_quantity < 0
+                OR fail_quantity < 0
+                OR pass_quantity + fail_quantity > tested_quantity
+                OR (yield_percent IS NOT NULL AND (yield_percent < 0 OR yield_percent > 100))
+        )
+    """)).scalar()
+    if invalid_run_metrics:
+        raise RuntimeError("IC test run contains invalid historical counters or yield; reconcile the run before enforcing constraints")
+
     op.create_unique_constraint(
         "uq_ic_test_result_run_unit",
         "ic_test_results",
