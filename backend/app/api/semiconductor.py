@@ -419,8 +419,9 @@ async def activate_test_program(program_id: int, actor: Annotated[User, Depends(
         method_version is None or method_version.status != "approved"
         or method_version.approved_by is None or method_version.approved_at is None
         or method_version.approved_by == method_version.created_by
+        or method_version.approved_by == actor.id
     ):
-        raise HTTPException(409, "The test program controlled method version lacks independent approval")
+        raise HTTPException(409, "The test program controlled method version lacks independent approval or requires a separate activation authority")
     item.activated_by = actor.id
     item.activated_at = datetime.now(timezone.utc)
     item.status = "active"
