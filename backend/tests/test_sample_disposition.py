@@ -61,6 +61,17 @@ class SampleDispositionOverlapQueryTests(unittest.IsolatedAsyncioTestCase):
 
 
 class SampleDispositionTests(unittest.TestCase):
+    def test_boolean_optional_disposition_identifiers_are_rejected(self):
+        for field in ("aliquot_id", "witness_user_id"):
+            with self.subTest(field=field), self.assertRaises(ValidationError):
+                SampleDispositionCreate(
+                    action="destroy", reason="Approved sample destruction",
+                    customer_authorization_reference="Customer authorization REF-001",
+                    disposition_method="Controlled destruction procedure",
+                    witness_user_id=True if field == "witness_user_id" else 2,
+                    aliquot_id=True if field == "aliquot_id" else None,
+                )
+
     def test_active_or_draft_retention_blocks_disposition(self):
         _validate_no_active_retention_for_disposition(False)
         with self.assertRaises(HTTPException) as context:
