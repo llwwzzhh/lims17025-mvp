@@ -236,7 +236,10 @@ async def create_authorization(
         review_due = review_due.replace(tzinfo=timezone.utc)
     if assessed_at > now or assessed_at > valid_from or (review_due is not None and (review_due <= now or valid_from >= review_due)):
         raise HTTPException(409, "The latest competence assessment must be current and precede the authorization effective period")
-    item = PersonnelAuthorization(**payload.model_dump(), authorized_by=actor.id)
+    authorization_values = payload.model_dump()
+    authorization_values["valid_from"] = valid_from
+    authorization_values["valid_until"] = valid_until
+    item = PersonnelAuthorization(**authorization_values, authorized_by=actor.id)
     db.add(item)
     await db.flush()
     await write_audit(db, actor_user_id=actor.id, action="personnel.authorization.create",
