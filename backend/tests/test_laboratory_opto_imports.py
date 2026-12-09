@@ -23,6 +23,7 @@ from app.api.laboratory_opto_imports import (
     _validate_import_rows,
     _detect_import_row_warnings,
     _validate_template_mapping,
+    _validate_preview_column_mapping,
     _verified_source_content,
     _verify_import_batch_integrity,
     _required_import_authorization_types,
