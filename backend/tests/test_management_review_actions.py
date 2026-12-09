@@ -9,6 +9,18 @@ def test_management_review_action_requires_timezone_and_traceable_fields():
     with pytest.raises(ValidationError):
         ManagementReviewActionCreate(review_id=1,action_code="MR-ACT-002",description="Validate the optocoupler reliability method and retain evidence.",owner_id=2,due_at=datetime(2026,12,31))
 
+def test_management_review_action_rejects_boolean_ids():
+    for field in ("review_id", "owner_id"):
+        values = dict(
+            review_id=1, action_code="MR-ACT-BOOL",
+            description="Validate the optocoupler reliability method and retain evidence.",
+            owner_id=2, due_at=datetime(2026, 12, 31, tzinfo=timezone.utc),
+        )
+        values[field] = True
+        with pytest.raises(ValidationError):
+            ManagementReviewActionCreate(**values)
+
+
 def test_action_update_requires_evidence_only_when_completed():
     ManagementReviewActionUpdate(status="completed",completion_evidence="Approved validation protocol and raw evidence archived.")
     with pytest.raises(ValidationError):
