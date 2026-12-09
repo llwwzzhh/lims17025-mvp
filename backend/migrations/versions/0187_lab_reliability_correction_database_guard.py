@@ -63,7 +63,7 @@ def upgrade() -> None:
                    OR NEW.approved_at IS NULL
                    OR OLD.approved_by IS NOT NULL OR OLD.approved_at IS NOT NULL
                    OR NEW.impact_assessment_status IS DISTINCT FROM
-                      CASE WHEN NEW.field_name = 'notes' THEN 'not_required' ELSE 'pending_assessment' END
+                      (CASE WHEN NEW.field_name = 'notes' THEN 'not_required' ELSE 'pending_assessment' END)
                    OR NEW.impact_assessment_decision IS DISTINCT FROM OLD.impact_assessment_decision
                    OR NEW.impact_assessment_notes IS DISTINCT FROM OLD.impact_assessment_notes
                    OR NEW.impact_assessment_evidence_reference IS DISTINCT FROM OLD.impact_assessment_evidence_reference
@@ -93,13 +93,13 @@ def upgrade() -> None:
                    OR NEW.impact_assessed_by IS NULL
                    OR NEW.impact_assessed_by IN (NEW.requested_by, NEW.reviewed_by, NEW.approved_by)
                    OR NEW.impact_assessed_at IS NULL
-                   OR NEW.impact_assessment_status IS DISTINCT FROM CASE NEW.impact_assessment_decision
+                   OR NEW.impact_assessment_status IS DISTINCT FROM (CASE NEW.impact_assessment_decision
                         WHEN 'no_additional_nc' THEN 'assessed_no_additional_nc'
                         WHEN 'existing_nc_sufficient' THEN 'assessed_existing_nc'
                         WHEN 'follow_up_required' THEN 'follow_up_required'
                         WHEN 'new_nc_required' THEN 'nc_created'
                         ELSE NULL
-                   END THEN
+                   END) THEN
                     RAISE EXCEPTION 'Reliability correction impact assessment requires a distinct assessor and complete decision evidence';
                 END IF;
                 RETURN NEW;
