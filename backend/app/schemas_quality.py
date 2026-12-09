@@ -286,6 +286,13 @@ class CAPADueDateExtensionCreate(BaseModel):
     reason: str = Field(min_length=10, max_length=2000)
     evidence_reference: str = Field(min_length=3, max_length=1000)
 
+    @field_validator("requested_due_at")
+    @classmethod
+    def require_timezone_aware_requested_due_at(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("Requested CAPA due date must include a valid timezone")
+        return value
+
 
 class CAPADueDateExtensionReview(BaseModel):
     decision: str = Field(pattern="^(approved|rejected)$")
