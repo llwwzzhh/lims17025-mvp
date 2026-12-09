@@ -15,6 +15,7 @@ branch_labels = None
 depends_on = None
 
 POST_BASELINE_TABLES = {
+    "ic_product_lifecycle_events",
     "audit_finding_nonconformity_links",
     "document_read_assignments",
     "document_read_assignment_events",
