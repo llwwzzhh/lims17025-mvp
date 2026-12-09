@@ -709,10 +709,10 @@ async def verify_raw_data_integrity(record_id: int, _: Annotated[User, Depends(r
 
 @router.get("/raw-data/integrity-audit")
 async def audit_raw_data_integrity(
+    _: Annotated[User, Depends(require_permission("data.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
     after_id: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
-    _: Annotated[User, Depends(require_permission("data.read"))] = None,
-    db: Annotated[AsyncSession, Depends(get_db)] = None,
 ):
     """Page through raw records for a read-only integrity audit; use next_after_id until null."""
     records = list((await db.scalars(
