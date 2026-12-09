@@ -401,6 +401,28 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
             response_due_at=due, evidence_reference=None,
             notes="Set customer response deadline",
         )
+        fixed_now = datetime(2026, 12, 9, 10, 0, tzinfo=timezone.utc)
+        for invalid_due in (
+            fixed_now,
+            fixed_now - timedelta(seconds=1),
+        ):
+            with self.subTest(invalid_due=invalid_due):
+                with self.assertRaises(HTTPException) as blocked:
+                    check_notice_follow_up_transition(
+                        current_status="not_opened", event_type="opened",
+                        response_due_at=invalid_due, evidence_reference=None,
+                        notes="Set customer response deadline",
+                        now=fixed_now,
+                    )
+                self.assertEqual(blocked.exception.status_code, 422)
+        with self.assertRaises(HTTPException) as blocked:
+            check_notice_follow_up_transition(
+                current_status="not_opened", event_type="opened",
+                response_due_at=due, evidence_reference=None,
+                notes="Set customer response deadline",
+                now=datetime(2026, 12, 9, 10, 0),
+            )
+        self.assertEqual(blocked.exception.status_code, 422)
         check_notice_follow_up_transition(
             current_status="pending", event_type="acknowledged",
             response_due_at=None, evidence_reference="ACK-EMAIL-001",
