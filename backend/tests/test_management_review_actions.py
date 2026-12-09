@@ -102,8 +102,7 @@ def test_management_review_action_due_date_must_be_future_and_timezone_aware():
         assert exc.value.status_code == 422
 
 
-@pytest.mark.asyncio
-async def test_management_review_action_execution_requires_active_owner():
+def test_management_review_action_execution_requires_active_owner():
     from types import SimpleNamespace
     from fastapi import HTTPException
     from app.api.management_review_actions import _validate_management_review_action_owner_active
@@ -115,10 +114,11 @@ async def test_management_review_action_execution_requires_active_owner():
         async def get(self, model, user_id):
             return self.users.get(user_id)
 
-    await _validate_management_review_action_owner_active(
+    import asyncio
+    asyncio.run(_validate_management_review_action_owner_active(
         FakeDB({61: SimpleNamespace(is_active=True)}), 61
-    )
+    ))
     for users in ({61: SimpleNamespace(is_active=False)}, {}):
         with pytest.raises(HTTPException) as exc:
-            await _validate_management_review_action_owner_active(FakeDB(users), 61)
+            asyncio.run(_validate_management_review_action_owner_active(FakeDB(users), 61))
         assert exc.value.status_code == 409
