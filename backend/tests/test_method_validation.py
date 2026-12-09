@@ -142,7 +142,7 @@ def test_method_validation_review_is_one_time_and_independent():
     for name in ("status", "conclusion", "reviewed_by", "reviewed_at"):
         set_committed_value(item, name, getattr(item, name))
     item.status = "rejected"
-    with pytest.raises(ValueError, match="must start from draft"):
+    with pytest.raises(ValueError, match="complete one-time draft review transition"):
         _guard_method_validation_update(None, None, item)
 
 
@@ -181,3 +181,51 @@ def test_method_validation_rejects_duplicate_evidence_references_and_blank_crite
     payload["acceptance_criteria"] = {"repeatability": " "}
     with pytest.raises(ValidationError, match="non-empty acceptance"):
         MethodValidationCreate(**payload)
+
+
+def test_method_validation_cannot_edit_review_conclusion_after_approval():
+    from datetime import datetime, timezone
+    from sqlalchemy.orm.attributes import set_committed_value
+    from app.models.method_validation import MethodValidation, _guard_method_validation_update
+
+    item = MethodValidation(
+        id=3, validation_code="MV-IMM-003", method_document_id=2,
+        method_version="1.0", activity_type="verification",
+        intended_use="Verify the optocoupler reliability test method.",
+        product_family="Optocoupler", test_stage="reliability",
+        characteristics={"repeatability": "study"},
+        acceptance_criteria={"repeatability": "within limit"},
+        protocol_reference="PRO-003", evidence_references=["raw.csv"],
+        status="approved", conclusion="Original independent review conclusion.",
+        created_by=10, reviewed_by=11,
+        reviewed_at=datetime(2026, 12, 5, tzinfo=timezone.utc),
+    )
+    for column in item.__table__.columns:
+        set_committed_value(item, column.key, getattr(item, column.key))
+    item.conclusion = "Altered conclusion after approval."
+    with pytest.raises(ValueError, match="complete one-time draft review transition"):
+        _guard_method_validation_update(None, None, item)
+
+
+def test_method_validation_cannot_change_review_metadata_without_status_transition():
+    from datetime import datetime, timezone
+    from sqlalchemy.orm.attributes import set_committed_value
+    from app.models.method_validation import MethodValidation, _guard_method_validation_update
+
+    item = MethodValidation(
+        id=4, validation_code="MV-IMM-004", method_document_id=2,
+        method_version="1.0", activity_type="verification",
+        intended_use="Verify the optocoupler reliability test method.",
+        product_family="Optocoupler", test_stage="reliability",
+        characteristics={"repeatability": "study"},
+        acceptance_criteria={"repeatability": "within limit"},
+        protocol_reference="PRO-004", evidence_references=["raw.csv"],
+        status="draft", created_by=10,
+    )
+    for column in item.__table__.columns:
+        set_committed_value(item, column.key, getattr(item, column.key))
+    item.conclusion = "A review conclusion that should not be added before a status transition."
+    item.reviewed_by = 11
+    item.reviewed_at = datetime(2026, 12, 5, tzinfo=timezone.utc)
+    with pytest.raises(ValueError, match="complete one-time draft review transition"):
+        _guard_method_validation_update(None, None, item)
