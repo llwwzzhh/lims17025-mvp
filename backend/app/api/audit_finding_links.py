@@ -28,6 +28,14 @@ def _validate_audit_finding_due_at(due_at:datetime, *, now:datetime|None=None)->
  current=current.astimezone(timezone.utc)
  if due<=current:
   raise HTTPException(422,"NC corrective-action due date must be in the future")
+def _resolve_audit_finding(findings:list[dict], finding_code:str):
+ normalized=finding_code.strip().casefold()
+ for finding in findings:
+  stored_code=finding.get("finding_code")
+  if isinstance(stored_code,str) and stored_code.strip().casefold()==normalized:
+   return finding,stored_code.strip()
+ return None,None
+
 @router.post("/{audit_id}/findings/{finding_code}/convert",response_model=AuditFindingLinkView,status_code=201)
 async def convert_finding(audit_id:int,finding_code:str,payload:AuditFindingConvert,actor:Annotated[User,Depends(require_permission("nonconformities.manage"))],db:Annotated[AsyncSession,Depends(get_db)]):
  finding_code=finding_code.strip()
@@ -35,7 +43,7 @@ async def convert_finding(audit_id:int,finding_code:str,payload:AuditFindingConv
  audit=await db.scalar(_locked_internal_audit_query(audit_id))
  if audit is None:raise HTTPException(404,"Internal audit not found")
  if audit.status not in {"completed","approved"}:raise HTTPException(409,"Audit must be completed before a finding can become an NC")
- finding=next((f for f in (audit.findings or []) if str(f.get("finding_code",""))==finding_code),None)
+ finding,finding_code=_resolve_audit_finding(audit.findings or [],finding_code)
  if finding is None:raise HTTPException(404,"Finding code not found in this audit")
  if finding.get("classification") not in {"minor_nc","major_nc"}:raise HTTPException(422,"Only minor_nc or major_nc findings can be converted to a nonconformity")
  if await db.scalar(select(AuditFindingNonconformityLink.id).where(AuditFindingNonconformityLink.audit_id==audit_id,AuditFindingNonconformityLink.finding_code==finding_code)):raise HTTPException(409,"Finding already has a linked nonconformity")
