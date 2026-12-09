@@ -43,7 +43,11 @@ def upgrade() -> None:
              WHERE id = NEW.lot_id
              FOR UPDATE;
 
-            IF NOT FOUND OR lot_row.product_id <> NEW.product_id
+            IF NOT FOUND THEN
+                RAISE EXCEPTION 'Reliability study lot does not exist';
+            END IF;
+
+            IF lot_row.product_id <> NEW.product_id
                OR NEW.sample_quantity > lot_row.quantity THEN
                 RAISE EXCEPTION 'Reliability study product, lot and sample quantity must be consistent';
             END IF;
@@ -54,7 +58,11 @@ def upgrade() -> None:
              WHERE id = NEW.method_document_id
              FOR UPDATE;
 
-            IF NOT FOUND OR method_row.status <> 'active'
+            IF NOT FOUND THEN
+                RAISE EXCEPTION 'Reliability study controlled method does not exist';
+            END IF;
+
+            IF method_row.status <> 'active'
                OR method_row.current_version <> NEW.method_version THEN
                 RAISE EXCEPTION 'Reliability study requires an active controlled method at its exact current version';
             END IF;
@@ -65,7 +73,11 @@ def upgrade() -> None:
              WHERE id = NEW.equipment_id
              FOR UPDATE;
 
-            IF NOT FOUND OR equipment_row.status <> 'available'
+            IF NOT FOUND THEN
+                RAISE EXCEPTION 'Reliability study equipment does not exist';
+            END IF;
+
+            IF equipment_row.status <> 'available'
                OR equipment_row.calibration_due_at IS NULL
                OR equipment_row.calibration_due_at < CURRENT_TIMESTAMP
                OR (equipment_row.maintenance_due_at IS NOT NULL
