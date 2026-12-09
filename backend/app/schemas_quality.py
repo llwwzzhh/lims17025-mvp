@@ -214,6 +214,13 @@ class CAPAActionCreate(BaseModel):
     due_at: datetime
     supersedes_action_id: int | None = None
 
+    @field_validator("due_at")
+    @classmethod
+    def require_timezone_aware_due_at(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("CAPA action due_at must include a valid timezone")
+        return value
+
 
 class CAPAActionApproval(BaseModel):
     decision: str = Field(pattern="^(approved|rejected)$")
