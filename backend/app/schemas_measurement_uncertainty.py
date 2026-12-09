@@ -41,6 +41,16 @@ class UncertaintyCreate(BaseModel):
     decision_rule: str = Field(min_length=10, max_length=3000)
 
     @field_validator(
+        "method_validation_id", "combined_standard_uncertainty", "coverage_factor",
+        "expanded_uncertainty", "effective_degrees_of_freedom", mode="before",
+    )
+    @classmethod
+    def reject_boolean_numeric_inputs(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("Measurement uncertainty numeric inputs must not be booleans")
+        return value
+
+    @field_validator(
         "assessment_code", "measurand", "measurement_range", "unit",
         "confidence_level", "decision_rule", mode="before",
     )
@@ -66,6 +76,8 @@ class UncertaintyCreate(BaseModel):
             distribution = str(item["distribution"]).strip().lower()
             if distribution not in {"normal", "rectangular", "triangular", "u_shaped", "other"}:
                 raise ValueError("Distribution must be normal, rectangular, triangular, u_shaped or other")
+            if isinstance(item["sensitivity_coefficient"], bool) or isinstance(item["standard_uncertainty"], bool):
+                raise ValueError("Sensitivity coefficient and standard uncertainty must not be booleans")
             try:
                 coefficient = float(item["sensitivity_coefficient"])
                 standard_uncertainty = float(item["standard_uncertainty"])
@@ -80,6 +92,8 @@ class UncertaintyCreate(BaseModel):
             if raw_value is not None or divisor is not None:
                 if raw_value is None or divisor is None:
                     raise ValueError("Distribution conversion requires both input_value and divisor")
+                if isinstance(raw_value, bool) or isinstance(divisor, bool):
+                    raise ValueError("Distribution input_value and divisor must not be booleans")
                 try:
                     raw_value = float(raw_value)
                     divisor = float(divisor)
@@ -106,6 +120,8 @@ class UncertaintyCreate(BaseModel):
             for other_source, rho in correlations.items():
                 if str(other_source).strip() == source:
                     raise ValueError("A component cannot be correlated with itself")
+                if isinstance(rho, bool):
+                    raise ValueError("Correlation coefficients must not be booleans")
                 try:
                     rho = float(rho)
                 except (TypeError, ValueError):
@@ -124,6 +140,8 @@ class UncertaintyCreate(BaseModel):
                 raise ValueError("Combined uncertainty variance must remain finite")
             degrees_of_freedom = item.get("degrees_of_freedom")
             if degrees_of_freedom is not None:
+                if isinstance(degrees_of_freedom, bool):
+                    raise ValueError("Degrees of freedom must not be a boolean")
                 try:
                     degrees_of_freedom = float(degrees_of_freedom)
                 except (TypeError, ValueError):
