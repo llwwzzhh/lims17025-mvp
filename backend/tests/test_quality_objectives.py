@@ -22,6 +22,10 @@ class QualityObjectiveSchemaTests(unittest.TestCase):
             QualityObjectiveCreate(**{**base, "period_end": now})
         with self.assertRaises(ValidationError):
             QualityObjectiveCreate(**{**base, "measurement_frequency": "daily"})
+        for field in ("owner_id", "target_value"):
+            with self.subTest(field=field):
+                with self.assertRaises(ValidationError):
+                    QualityObjectiveCreate(**{**base, field: True})
 
     def test_measurement_requires_traceable_source_and_analysis(self):
         base = {
@@ -35,6 +39,8 @@ class QualityObjectiveSchemaTests(unittest.TestCase):
             QualityObjectiveMeasurementCreate(**{**base, "data_reference": "x"})
         with self.assertRaises(ValidationError):
             QualityObjectiveMeasurementCreate(**{**base, "analysis": "不足"})
+        with self.assertRaises(ValidationError):
+            QualityObjectiveMeasurementCreate(**{**base, "measured_value": True})
 
 if __name__ == "__main__":
     unittest.main()
