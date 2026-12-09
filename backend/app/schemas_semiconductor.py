@@ -2,7 +2,13 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+def _reject_boolean_integer(value):
+    if isinstance(value, bool):
+        raise ValueError("Boolean values are not valid integer identifiers or quantities")
+    return value
 
 
 class ORMModel(BaseModel):
@@ -10,6 +16,11 @@ class ORMModel(BaseModel):
 
 
 class ICProductCreate(BaseModel):
+    @field_validator("wafer_size_mm", mode="before")
+    @classmethod
+    def reject_boolean_wafer_size(cls, value):
+        return _reject_boolean_integer(value)
+
     product_code: str = Field(min_length=1, max_length=80)
     product_name: str = Field(min_length=1, max_length=200)
     device_family: str = Field(min_length=1, max_length=100)
@@ -22,6 +33,11 @@ class ICProductCreate(BaseModel):
 
 
 class ICLotCreate(BaseModel):
+    @field_validator("product_id", "quantity", mode="before")
+    @classmethod
+    def reject_boolean_product_and_quantity(cls, value):
+        return _reject_boolean_integer(value)
+
     lot_number: str = Field(min_length=1, max_length=100)
     product_id: int
     wafer_lot: str | None = None
@@ -33,6 +49,11 @@ class ICLotCreate(BaseModel):
 
 
 class ICTestProgramCreate(BaseModel):
+    @field_validator("product_id", "method_document_id", mode="before")
+    @classmethod
+    def reject_boolean_program_identifiers(cls, value):
+        return _reject_boolean_integer(value)
+
     program_code: str = Field(min_length=1, max_length=100)
     product_id: int
     revision: str = Field(min_length=1, max_length=40)
@@ -44,6 +65,11 @@ class ICTestProgramCreate(BaseModel):
 
 
 class ICTestRunCreate(BaseModel):
+    @field_validator("lot_id", "program_id", "tester_equipment_id", "handler_or_prober_id", "loadboard_or_probecard_id", mode="before")
+    @classmethod
+    def reject_boolean_run_identifiers(cls, value):
+        return _reject_boolean_integer(value)
+
     run_number: str = Field(min_length=1, max_length=100)
     lot_id: int
     program_id: int
@@ -56,6 +82,11 @@ class ICTestRunCreate(BaseModel):
 
 
 class ICTestResultCreate(BaseModel):
+    @field_validator("site_number", "x_coordinate", "y_coordinate", mode="before")
+    @classmethod
+    def reject_boolean_result_coordinates(cls, value):
+        return _reject_boolean_integer(value)
+
     unit_identifier: str = Field(min_length=1, max_length=120)
     site_number: int | None = None
     x_coordinate: int | None = None
