@@ -434,6 +434,22 @@ def _require_quality_manager(actor: User) -> None:
         raise HTTPException(403, "Only an active quality manager may review escalated CAPA actions")
 
 
+def _validate_system_validation_approval(item: SystemValidationRecord, actor_id: int) -> None:
+    """Enforce independent, evidence-backed approval of executed system validation."""
+    if item.performed_by == actor_id:
+        raise HTTPException(403, "Validation performer cannot approve their own record")
+    if item.approved_by is not None or item.approved_at is not None:
+        raise HTTPException(409, "Validation record has already been approved")
+    if item.outcome not in {"passed", "conditionally_accepted"}:
+        raise HTTPException(409, "Only passed or formally conditionally accepted validation can be approved")
+    if not (item.evidence_reference or "").strip():
+        raise HTTPException(409, "Validation approval requires a traceable evidence reference")
+    if not (item.test_summary or "").strip() or not (item.scope or "").strip():
+        raise HTTPException(409, "Validation scope and execution summary must be complete before approval")
+    if item.outcome == "conditionally_accepted" and len(item.test_summary.strip()) < 30:
+        raise HTTPException(409, "Conditional acceptance requires a detailed rationale, restrictions and follow-up plan in the execution summary")
+
+
 async def _check_capa_escalation_reviews(db: AsyncSession, *, nonconformity_id: int) -> None:
     cutoff = datetime.now(timezone.utc) - timedelta(days=3)
     actions = list((await db.scalars(select(CAPAAction).where(
@@ -1877,18 +1893,7 @@ async def approve_validation(record_id: int, actor: Annotated[User, Depends(requ
     item = await db.get(SystemValidationRecord, record_id, with_for_update=True)
     if item is None:
         raise HTTPException(404, "Validation record not found")
-    if item.performed_by == actor.id:
-        raise HTTPException(403, "Validation performer cannot approve their own record")
-    if item.approved_by is not None or item.approved_at is not None:
-        raise HTTPException(409, "Validation record has already been approved")
-    if item.outcome not in {"passed", "conditionally_accepted"}:
-        raise HTTPException(409, "Only passed or formally conditionally accepted validation can be approved")
-    if not (item.evidence_reference or "").strip():
-        raise HTTPException(409, "Validation approval requires a traceable evidence reference")
-    if not (item.test_summary or "").strip() or not (item.scope or "").strip():
-        raise HTTPException(409, "Validation scope and execution summary must be complete before approval")
-    if item.outcome == "conditionally_accepted" and len(item.test_summary.strip()) < 30:
-        raise HTTPException(409, "Conditional acceptance requires a detailed rationale, restrictions and follow-up plan in the execution summary")
+    _validate_system_validation_approval(item, actor.id)
     item.approved_by = actor.id
     item.approved_at = datetime.now(timezone.utc)
     await write_audit(
