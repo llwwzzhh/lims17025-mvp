@@ -184,6 +184,16 @@ class IndependentLaboratoryOptocouplerTests(unittest.TestCase):
         self.assertIn("measured_at <=", sql)
         self.assertLess(sql.index("WHERE"), sql.index("GROUP BY"))
 
+    def test_boolean_measurements_are_rejected(self):
+        for value in (True, False):
+            with self.subTest(value=value):
+                with self.assertRaises(ValidationError):
+                    LaboratoryOptocouplerTestCreate(**self.base_payload(measured_value=value))
+        self.assertEqual(
+            LaboratoryOptocouplerTestCreate(**self.base_payload(measured_value=125)).measured_value,
+            125.0,
+        )
+
     def test_non_finite_measurement_is_rejected(self):
         with self.assertRaises(ValidationError):
             LaboratoryOptocouplerTestCreate(**self.base_payload(measured_value=float("inf")))
