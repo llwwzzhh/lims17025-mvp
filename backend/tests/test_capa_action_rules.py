@@ -364,3 +364,37 @@ def test_capa_action_owner_must_remain_active_at_review_and_implementation():
         with pytest.raises(HTTPException) as exc:
             asyncio.run(_validate_capa_action_owner_active(FakeDB(users), 71))
         assert exc.value.status_code == 409
+
+
+
+def test_capa_due_date_extension_payload_requires_timezone_aware_datetime():
+    from datetime import datetime, timezone
+    from pydantic import ValidationError
+    from app.schemas_quality import CAPADueDateExtensionCreate
+
+    CAPADueDateExtensionCreate(
+        requested_due_at=datetime(2027, 1, 15, tzinfo=timezone.utc),
+        reason="Additional validation work is required after the method impact review.",
+        evidence_reference="EV-CAPA-EXT-01",
+    )
+    with pytest.raises(ValidationError):
+        CAPADueDateExtensionCreate(
+            requested_due_at=datetime(2027, 1, 15),
+            reason="Additional validation work is required after the method impact review.",
+            evidence_reference="EV-CAPA-EXT-01",
+        )
+
+
+def test_capa_due_date_extension_helper_rejects_naive_datetime():
+    from datetime import datetime, timezone
+    from app.api.quality import _validate_capa_due_date_extension
+
+    now = datetime(2026, 12, 9, tzinfo=timezone.utc)
+    with pytest.raises(HTTPException) as exc:
+        _validate_capa_due_date_extension(
+            status_value="approved",
+            current_due_at=datetime(2026, 12, 20, tzinfo=timezone.utc),
+            requested_due_at=datetime(2027, 1, 1),
+            now=now,
+        )
+    assert exc.value.status_code == 422
