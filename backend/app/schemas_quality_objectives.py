@@ -1,7 +1,7 @@
 """Validation schemas for quality objectives and KPI records."""
 from datetime import datetime
 from math import isfinite
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class QualityObjectiveCreate(BaseModel):
@@ -17,6 +17,20 @@ class QualityObjectiveCreate(BaseModel):
     owner_id: int
     period_start: datetime
     period_end: datetime
+
+    @field_validator("owner_id", mode="before")
+    @classmethod
+    def reject_boolean_owner_id(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("owner_id must be an integer, not a boolean")
+        return value
+
+    @field_validator("target_value", mode="before")
+    @classmethod
+    def reject_boolean_target_value(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("target_value must be numeric, not a boolean")
+        return value
 
     @model_validator(mode="after")
     def validate_period(self):
@@ -37,6 +51,13 @@ class QualityObjectiveMeasurementCreate(BaseModel):
     data_reference: str = Field(min_length=3, max_length=1000)
     analysis: str = Field(min_length=20, max_length=4000)
     corrective_action_required: bool = False
+
+    @field_validator("measured_value", mode="before")
+    @classmethod
+    def reject_boolean_measured_value(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("measured_value must be numeric, not a boolean")
+        return value
 
     @model_validator(mode="after")
     def validate_measurement(self):
