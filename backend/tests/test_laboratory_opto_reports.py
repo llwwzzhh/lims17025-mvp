@@ -2639,6 +2639,20 @@ class ReportLiveSourceProvenanceTests(unittest.TestCase):
                     report=self._report(observation), records=[record], batches=[batch],
                 )
             self.assertEqual(changed_time.exception.status_code, 409)
+            source_row["measured_at"] = "2026-12-08T09:30:00"
+            with self.assertRaises(HTTPException) as naive_time:
+                _validate_report_live_source_links(
+                    report=self._report(observation), records=[record], batches=[batch],
+                )
+            self.assertEqual(naive_time.exception.status_code, 409)
+            source_row["measured_at"] = measured_at.isoformat()
+            record.measurement_time_basis = "unexpected_basis"
+            observation["measurement_time_basis"] = "unexpected_basis"
+            with self.assertRaises(HTTPException) as invalid_basis:
+                _validate_report_live_source_links(
+                    report=self._report(observation), records=[record], batches=[batch],
+                )
+            self.assertEqual(invalid_basis.exception.status_code, 409)
 
     def test_corrected_measurement_uses_retained_correction_evidence(self):
         observation = self._observation(
