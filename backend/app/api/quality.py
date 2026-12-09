@@ -1225,7 +1225,8 @@ async def verify_nonconformity_effectiveness(nc_id: int, payload: NonconformityE
             NonconformityEvidence.evidence_type == "effectiveness",
         ).order_by(NonconformityEvidence.id)
     )).all())
-    effectiveness_evidence = _validate_nonconformity_effectiveness_evidence(evidence_rows)
+    reopened_at = await _latest_nonconformity_reopened_at(db, item.id)
+    effectiveness_evidence = _validate_nonconformity_effectiveness_evidence(evidence_rows, after=reopened_at)
     calibration_task_id, calibration_study_id, calibration_impact_evidence = await _ensure_nonconformity_calibration_impact_clear(db, item)
     item.effectiveness_check = payload.notes
     item.effectiveness_verified_by = actor.id
@@ -1450,7 +1451,8 @@ async def update_nonconformity(nc_id: int, payload: NonconformityUpdate, actor: 
                 NonconformityEvidence.evidence_type == "effectiveness",
             ).order_by(NonconformityEvidence.id)
         )).all())
-        closure_effectiveness_evidence = _validate_nonconformity_effectiveness_evidence(evidence_rows)
+        reopened_at = await _latest_nonconformity_reopened_at(db, item.id)
+        closure_effectiveness_evidence = _validate_nonconformity_effectiveness_evidence(evidence_rows, after=reopened_at)
         closure_calibration_task_id, closure_calibration_study_id, closure_calibration_impact_evidence = await _ensure_nonconformity_calibration_impact_clear(db, item)
         if item.laboratory_reliability_observation_id is not None:
             correction_impact_statuses = list((await db.scalars(
@@ -1562,14 +1564,34 @@ def _check_capa_verification(*, status_value: str, proposed_by: int, owner_id: i
         raise HTTPException(403, "CAPA verification must be independent of proposal, ownership, and implementation")
 
 
-def _validate_nonconformity_effectiveness_evidence(rows: list[NonconformityEvidence]) -> list[dict[str, Any]]:
-    """Require immutable, hash-identified effectiveness attachments for NC progression."""
+async def _latest_nonconformity_reopened_at(db: AsyncSession, nonconformity_id: int) -> datetime | None:
+    return await db.scalar(
+        select(NonconformityEvent.created_at).where(
+            NonconformityEvent.nonconformity_id == nonconformity_id,
+            NonconformityEvent.event_type == "reopened",
+        ).order_by(NonconformityEvent.created_at.desc(), NonconformityEvent.id.desc()).limit(1)
+    )
+
+
+def _validate_nonconformity_effectiveness_evidence(
+    rows: list[NonconformityEvidence],
+    *,
+    after: datetime | None = None,
+) -> list[dict[str, Any]]:
+    """Require immutable effectiveness attachments created after the latest NC reopen, when applicable."""
     evidence = [
         row for row in rows
         if row.evidence_type == "effectiveness"
         and row.sha256
         and len(row.sha256) == 64
         and all(character in "0123456789abcdef" for character in row.sha256.lower())
+        and (
+            after is None
+            or (
+                row.uploaded_at is not None
+                and _normalize_capa_datetime(row.uploaded_at) > _normalize_capa_datetime(after)
+            )
+        )
     ]
     if not evidence:
         raise HTTPException(
