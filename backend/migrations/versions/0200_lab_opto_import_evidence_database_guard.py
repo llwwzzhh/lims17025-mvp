@@ -22,12 +22,31 @@ def upgrade() -> None:
     if duplicate_active:
         raise RuntimeError("An optocoupler import template code has multiple active versions")
 
+    duplicate_committed_sources = op.get_bind().execute(sa.text("""
+        SELECT EXISTS (
+            SELECT 1
+              FROM laboratory_optocoupler_import_batches
+             WHERE status = 'committed'
+             GROUP BY sample_id, sha256
+            HAVING COUNT(*) > 1
+        )
+    """)).scalar()
+    if duplicate_committed_sources:
+        raise RuntimeError("A source file has been committed more than once for the same customer sample")
+
     op.create_index(
         "uq_lab_opto_import_template_single_active",
         "laboratory_optocoupler_import_templates",
         ["template_code"],
         unique=True,
         postgresql_where=sa.text("status = 'active'"),
+    )
+    op.create_index(
+        "uq_lab_opto_import_committed_sample_sha",
+        "laboratory_optocoupler_import_batches",
+        ["sample_id", "sha256"],
+        unique=True,
+        postgresql_where=sa.text("status = 'committed'"),
     )
 
     op.execute("""
@@ -347,6 +366,7 @@ def downgrade() -> None:
     op.execute("DROP FUNCTION IF EXISTS guard_lab_opto_import_template_lifecycle()")
     op.execute("DROP TRIGGER IF EXISTS trg_lab_opto_import_template_insert_guard ON laboratory_optocoupler_import_templates")
     op.execute("DROP FUNCTION IF EXISTS guard_lab_opto_import_template_insert()")
+    op.drop_index("uq_lab_opto_import_committed_sample_sha", table_name="laboratory_optocoupler_import_batches")
     op.drop_index("uq_lab_opto_import_template_single_active", table_name="laboratory_optocoupler_import_templates")
 
                    OR NEW.template_snapshot::jsonb->'column_mapping'
