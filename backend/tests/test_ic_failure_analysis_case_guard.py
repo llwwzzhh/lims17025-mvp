@@ -1,0 +1,82 @@
+"""Regression tests for IC failure-analysis case lifecycle protection."""
+
+import unittest
+from datetime import datetime, timezone
+
+from sqlalchemy.orm.attributes import set_committed_value
+
+from app.models.semiconductor_quality import (
+    ICFailureAnalysisCase,
+    _block_failure_analysis_case_delete,
+    _guard_failure_analysis_case_update,
+)
+
+
+class ICFailureAnalysisCaseGuardTests(unittest.TestCase):
+    def make_case(self, status="open"):
+        item = ICFailureAnalysisCase(
+            id=31, case_number="FA-031", product_id=4, lot_id=5,
+            unit_identifier="U-031", source_test_run_id=6,
+            failure_symptom="Intermittent output degradation",
+            failure_mode="Output drift", analysis_method="Electrical isolation",
+            root_cause="Bond interface contamination",
+            corrective_action="Update handling and cleaning controls",
+            effectiveness_verification="Three verification lots passed",
+            evidence_references=[], status=status, owner_user_id=7,
+            created_by=8, created_at=datetime(2026, 12, 1, tzinfo=timezone.utc),
+            closed_at=datetime(2026, 12, 3, tzinfo=timezone.utc) if status == "closed" else None,
+        )
+        for column in item.__table__.columns:
+            set_committed_value(item, column.key, getattr(item, column.key))
+        return item
+
+    def test_case_identity_and_source_scope_are_immutable(self):
+        for field, value in (
+            ("case_number", "FA-032"), ("product_id", 99),
+            ("lot_id", 99), ("unit_identifier", "U-999"),
+            ("source_test_run_id", 99), ("failure_symptom", "changed"),
+            ("created_by", 99),
+        ):
+            with self.subTest(field=field):
+                item = self.make_case()
+                setattr(item, field, value)
+                with self.assertRaisesRegex(ValueError, "identity and source scope are immutable"):
+                    _guard_failure_analysis_case_update(None, None, item)
+
+    def test_open_case_investigation_fields_can_be_updated(self):
+        item = self.make_case()
+        item.root_cause = "Verified contamination at bond interface"
+        _guard_failure_analysis_case_update(None, None, item)
+
+    def test_closure_requires_complete_analysis_and_only_closure_fields(self):
+        item = self.make_case()
+        item.status = "closed"
+        item.closed_at = datetime(2026, 12, 4, tzinfo=timezone.utc)
+        _guard_failure_analysis_case_update(None, None, item)
+
+        incomplete = self.make_case()
+        incomplete.effectiveness_verification = ""
+        set_committed_value(incomplete, "effectiveness_verification", "")
+        incomplete.status = "closed"
+        incomplete.closed_at = datetime(2026, 12, 4, tzinfo=timezone.utc)
+        with self.assertRaisesRegex(ValueError, "complete analysis"):
+            _guard_failure_analysis_case_update(None, None, incomplete)
+
+    def test_closed_case_cannot_be_changed_or_reopened(self):
+        item = self.make_case(status="closed")
+        item.root_cause = "Changed after closure"
+        with self.assertRaisesRegex(ValueError, "Closed ICFailureAnalysisCase records are immutable"):
+            _guard_failure_analysis_case_update(None, None, item)
+
+        reopened = self.make_case(status="closed")
+        reopened.status = "open"
+        with self.assertRaisesRegex(ValueError, "permits only open -> closed"):
+            _guard_failure_analysis_case_update(None, None, reopened)
+
+    def test_case_history_cannot_be_deleted(self):
+        with self.assertRaisesRegex(ValueError, "history cannot be deleted"):
+            _block_failure_analysis_case_delete(None, None, self.make_case())
+
+
+if __name__ == "__main__":
+    unittest.main()
