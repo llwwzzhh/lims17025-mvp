@@ -399,6 +399,18 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             _parse_conditions({"ambient_temperature_c": float("nan")}, {})
 
+    def test_boolean_test_conditions_are_not_coerced_to_numeric_values(self):
+        for value in (True, False):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "布尔值"):
+                    _parse_conditions(None, {"ambient_temperature_c": value})
+                with self.assertRaisesRegex(ValueError, "布尔值"):
+                    _parse_conditions({"ambient_temperature_c": value}, {})
+        self.assertEqual(
+            _parse_conditions('{"ambient_temperature_c": 25}', {}),
+            {"ambient_temperature_c": 25.0},
+        )
+
     def test_template_mapping_requires_all_mandatory_columns(self):
         mapping = {"unit_identifier": "序列号", "parameter_code": "项目", "measured_value": "结果", "unit": "单位"}
         self.assertEqual(_validate_template_mapping(mapping, "xlsx"), mapping)
