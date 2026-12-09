@@ -358,3 +358,21 @@ def test_management_review_participants_must_remain_active_through_approval():
             ))
         assert exc.value.status_code == 409
         assert "82" in exc.value.detail
+
+
+
+def test_quality_record_schemas_reject_boolean_linked_ids():
+    from app.schemas_quality import RawDataCreate, ReportCreate, NonconformityCreate
+
+    with pytest.raises(ValidationError):
+        RawDataCreate(task_id=True, values={"CTR": 120})
+    with pytest.raises(ValidationError):
+        ReportCreate(report_code="RPT-BOOL-001", task_id=True, content={})
+    base = dict(
+        nc_code="NC-BOOL-001", title="Data review required",
+        description="A source record requires independent review.",
+        source="test", immediate_action="Quarantine the affected data and investigate.",
+    )
+    for field in ("task_id", "sample_id", "report_id", "owner_id"):
+        with pytest.raises(ValidationError):
+            NonconformityCreate(**(base | {field: True}))
