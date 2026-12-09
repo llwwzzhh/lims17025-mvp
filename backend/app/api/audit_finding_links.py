@@ -19,7 +19,11 @@ def _locked_internal_audit_query(audit_id:int):
  return select(InternalAudit).where(InternalAudit.id==audit_id).with_for_update()
 
 def _validate_audit_finding_due_at(due_at:datetime, *, now:datetime|None=None)->None:
+ if due_at.tzinfo is None or due_at.utcoffset() is None:
+  raise HTTPException(422,"NC corrective-action due date must include a valid timezone")
  current=now or datetime.now(timezone.utc)
+ if current.tzinfo is None or current.utcoffset() is None:
+  raise ValueError("Validation clock must be timezone-aware")
  due=due_at.astimezone(timezone.utc)
  current=current.astimezone(timezone.utc)
  if due<=current:
