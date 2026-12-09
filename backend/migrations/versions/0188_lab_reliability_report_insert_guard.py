@@ -43,7 +43,7 @@ def upgrade() -> None:
                     RAISE EXCEPTION 'An original reliability report requires a completed study';
                 END IF;
 
-                IF NEW.content ? 'revision' THEN
+                IF NEW.content::jsonb ? 'revision' THEN
                     RAISE EXCEPTION 'An original reliability report cannot contain revision metadata';
                 END IF;
                 RETURN NEW;
@@ -64,7 +64,7 @@ def upgrade() -> None:
                 RAISE EXCEPTION 'A reliability report revision must directly supersede the current approved report version';
             END IF;
 
-            revision_data := NEW.content->'revision';
+            revision_data := NEW.content::jsonb->'revision';
             IF revision_data IS NULL
                OR revision_data->>'report_id' <> predecessor.id::text
                OR revision_data->>'report_code' <> predecessor.report_code
