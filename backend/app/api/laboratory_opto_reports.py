@@ -1397,13 +1397,16 @@ def _validate_report_live_source_links(*, report, records: list[Any], batches: l
                 parsed_source_time = datetime.fromisoformat(source_measured_at)
             except (TypeError, ValueError) as exc:
                 raise HTTPException(409, f"Test record #{record_id} has an invalid retained source timestamp") from exc
+            if parsed_source_time.tzinfo is None or parsed_source_time.utcoffset() is None:
+                raise HTTPException(409, f"Test record #{record_id} retained source timestamp must include a timezone")
             if record_time is None:
                 raise HTTPException(409, f"Test record #{record_id} has no recorded measurement timestamp")
             if record_time.tzinfo is None or record_time.utcoffset() is None:
                 record_time = record_time.replace(tzinfo=timezone.utc)
             if parsed_source_time.astimezone(timezone.utc) != record_time.astimezone(timezone.utc):
                 raise HTTPException(409, f"Test record #{record_id} timestamp no longer matches its retained source-file row")
-        elif source_measured_at is not None or record_time is None or batch_time is None:
+        elif (record.measurement_time_basis != "import_time_fallback"
+                or source_measured_at is not None or record_time is None or batch_time is None):
             raise HTTPException(409, f"Test record #{record_id} import-time fallback provenance is inconsistent")
         else:
             if record_time.tzinfo is None or record_time.utcoffset() is None:
