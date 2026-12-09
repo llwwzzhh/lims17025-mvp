@@ -1781,7 +1781,7 @@ async def download_package_inspection_report_pdf(
     data = item.content
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(buffer, pagesize=landscape(A4), rightMargin=10*mm, leftMargin=10*mm, topMargin=10*mm, bottomMargin=10*mm)
-    story = [Paragraph("光电耦合器封装检查报告", title),
+    story = [Paragraph("集成电路封装检查报告", title),
         Paragraph(f"报告编号：{escape(item.report_code)}　版本：v{item.version}　批次：{escape(str(data.get('lot', {}).get('lot_number', '')))}", body),
         Paragraph(f"快照 SHA-256：{escape(item.content['snapshot_sha256'])}", body),
         Paragraph(f"快照采集时间：{escape(str(data.get('captured_at', '')))}", body),
