@@ -289,6 +289,9 @@ def _parse_conditions(value: Any, row: dict[str, Any]) -> dict[str, Any]:
 
 
 def _parse_numeric_cell(value: Any) -> float:
+    # Spreadsheet boolean cells must never be coerced to 1.0/0.0 measurements.
+    if isinstance(value, bool):
+        raise ValueError("测量值不能是布尔值")
     if isinstance(value, str):
         value = value.strip()
         if value.count(",") == 1 and "." not in value:
