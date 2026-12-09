@@ -36,6 +36,7 @@ def upgrade() -> None:
             lower_bound DOUBLE PRECISION;
             upper_bound DOUBLE PRECISION;
             existing_unit_count BIGINT;
+            is_retest BOOLEAN := FALSE;
         BEGIN
             IF NULLIF(BTRIM(NEW.unit_identifier), '') IS NULL
                OR NULLIF(BTRIM(NEW.parameter_code), '') IS NULL
@@ -197,6 +198,7 @@ def upgrade() -> None:
                 IF NOT FOUND THEN
                     RAISE EXCEPTION 'Laboratory measurement import batch does not exist';
                 END IF;
+                is_retest := import_batch_row.retest_of_record_id IS NOT NULL;
 
                 IF import_batch_row.status <> 'previewed'
                    OR import_batch_row.sample_id <> NEW.sample_id
@@ -218,6 +220,9 @@ def upgrade() -> None:
                    OR (source_row->>'measured_value')::double precision <> NEW.measured_value
                    OR source_row->>'unit' <> NEW.unit
                    OR source_row->>'verdict' <> NEW.verdict
+                   OR (source_row->>'lower_limit')::double precision IS DISTINCT FROM NEW.lower_limit
+                   OR (source_row->>'upper_limit')::double precision IS DISTINCT FROM NEW.upper_limit
+                   OR source_row->>'failure_category' <> NEW.failure_category
                    OR source_row->'raw_readings' IS DISTINCT FROM NEW.raw_readings::jsonb
                    OR source_row->'test_conditions' IS DISTINCT FROM NEW.test_conditions::jsonb
                    OR source_row->>'measurement_time_basis' <> NEW.measurement_time_basis
@@ -236,7 +241,7 @@ def upgrade() -> None:
                 END IF;
             END IF;
 
-            IF import_batch_row.retest_of_record_id IS NULL OR NEW.import_batch_id IS NULL THEN
+            IF NOT is_retest THEN
                 IF EXISTS (
                     SELECT 1 FROM laboratory_optocoupler_test_records
                      WHERE sample_id = NEW.sample_id
