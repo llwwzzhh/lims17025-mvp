@@ -448,6 +448,13 @@ def test_external_report_schema_rejects_naive_report_date_and_deadline():
             due_at=datetime.now() + timedelta(days=2),
             reason="Supplier confirmed revised delivery date",
         )
+    with pytest.raises(ValidationError):
+        ExternalTestResultCreate(
+            report_number="R-FUTURE",
+            report_date=datetime.now(timezone.utc) + timedelta(days=1),
+            archive_reference="archive/ref", file_name="report.pdf",
+            file_sha256="a" * 64, result_summary="Verified outsourced report",
+        )
 
 
 def test_external_provider_nonconformity_due_date_must_be_timezone_aware_and_future():
