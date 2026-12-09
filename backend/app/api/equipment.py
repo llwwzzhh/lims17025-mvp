@@ -23,6 +23,12 @@ from app.models.laboratory_reliability import LaboratoryReliabilityStudy, Labora
 
 router = APIRouter(prefix="/api/equipment", tags=["equipment lifecycle"])
 
+
+def _require_aware_timestamp(value: datetime, field_name: str) -> datetime:
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError(f"{field_name} must include an explicit timezone")
+    return value
+
 def _locked_calibration_report_restriction_query(restriction_id: int):
     return select(EquipmentCalibrationReportRestriction).where(
         EquipmentCalibrationReportRestriction.id == restriction_id
@@ -370,6 +376,11 @@ class CalibrationReportRestrictionCreate(BaseModel):
             raise ValueError("Restriction scope and reason are required")
         return value
 
+    @field_validator("effective_at")
+    @classmethod
+    def effective_time_requires_timezone(cls, value: datetime) -> datetime:
+        return _require_aware_timestamp(value, "Restriction effective time")
+
     @field_validator("expires_at")
     @classmethod
     def expiry_after_effective(cls, value: datetime | None, info: ValidationInfo) -> datetime | None:
@@ -411,6 +422,11 @@ class CalibrationReportRestrictionNoticeCreate(BaseModel):
     evidence_reference: str = Field(min_length=3, max_length=1000)
     notes: str | None = Field(default=None, max_length=2000)
 
+    @field_validator("sent_at")
+    @classmethod
+    def sent_time_requires_timezone(cls, value: datetime) -> datetime:
+        return _require_aware_timestamp(value, "Customer notice sent time")
+
     @field_validator("evidence_reference")
     @classmethod
     def trim_notice_evidence(cls, value: str) -> str:
@@ -424,6 +440,11 @@ class CalibrationReportRestrictionAcknowledgement(BaseModel):
     acknowledged_by_name: str = Field(min_length=2, max_length=200)
     acknowledged_at: datetime
     acknowledgement_reference: str = Field(min_length=3, max_length=1000)
+
+    @field_validator("acknowledged_at")
+    @classmethod
+    def acknowledgement_time_requires_timezone(cls, value: datetime) -> datetime:
+        return _require_aware_timestamp(value, "Customer acknowledgement time")
 
     @field_validator("acknowledged_by_name", "acknowledgement_reference")
     @classmethod
