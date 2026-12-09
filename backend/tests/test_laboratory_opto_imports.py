@@ -398,6 +398,19 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
         with self.assertRaises(Exception):
             _map_export_rows(["unit_identifier", "parameter_code"], [["U001", "VCE"]], {})
 
+    def test_duplicate_or_blank_source_headers_are_rejected(self):
+        from fastapi import HTTPException
+
+        for headers in (
+            ["unit_identifier", "parameter_code", "measured_value", "unit", "UNIT"],
+            ["unit_identifier", "parameter_code", "measured_value", ""],
+            ["unit_identifier", "parameter_code", "measured_value", " measured_value "],
+        ):
+            with self.subTest(headers=headers):
+                with self.assertRaises(HTTPException) as raised:
+                    _map_export_rows(headers, [], {})
+                self.assertEqual(raised.exception.status_code, 422)
+
     def test_non_finite_test_conditions_are_rejected(self):
         with self.assertRaises(ValueError):
             _parse_conditions({"ambient_temperature_c": float("nan")}, {})
