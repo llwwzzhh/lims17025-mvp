@@ -7,6 +7,14 @@ def test_document_read_assignment_due_date_requires_timezone():
  with pytest.raises(ValidationError):
   DocumentReadAssignmentCreate(document_version_id=1,user_id=2,due_at="2026-12-31T12:00:00")
 
+def test_document_read_assignment_rejects_boolean_identifiers():
+ for field in ("document_version_id", "user_id"):
+  values={"document_version_id":1,"user_id":2}
+  values[field]=True
+  with pytest.raises(ValidationError):
+   DocumentReadAssignmentCreate(**values)
+
+
 def test_document_acknowledgement_requires_substantive_confirmation():
  DocumentReadAcknowledge(acknowledgement_text="I have read and understood the currently approved controlled procedure.")
  with pytest.raises(ValidationError):
