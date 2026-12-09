@@ -8,6 +8,7 @@ from io import BytesIO
 from xml.sax.saxutils import escape
 from datetime import datetime, timezone
 from pathlib import PurePosixPath
+from urllib.parse import quote
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -51,6 +52,15 @@ router = APIRouter(prefix="/api/laboratory/reliability", tags=["independent labo
 TEST_TYPES = {"high_temperature_storage", "high_temperature_operating", "temperature_cycle", "thermal_shock", "damp_heat", "humidity_bias", "life_test", "other"}
 IMPORT_FIELDS = {"unit_identifier", "observation_time_hours", "result", "measurements", "notes", "observed_at"}
 MAX_ROWS = 5000
+
+
+def _reliability_attachment_content_disposition(filename: str) -> str:
+    """Keep attachment headers ASCII-safe while preserving the original UTF-8 filename."""
+    safe_name = PurePosixPath((filename or "").replace("\\", "/")).name
+    safe_name = safe_name.replace("\\r", "").replace("\\n", "").replace('"', "_")
+    suffix = PurePosixPath(safe_name).suffix.casefold()
+    fallback = f"reliability-export{suffix}" if suffix in {".xls", ".xlsx", ".csv"} else "reliability-export"
+    return f'attachment; filename="{fallback}"; filename*=UTF-8\'\'{quote(safe_name, safe="")}'
 
 
 def _validate_no_pending_sample_custody_transfer(has_pending_transfer: bool) -> None:
@@ -1357,7 +1367,7 @@ async def download_laboratory_reliability_import_source(
     return Response(
         content=batch.raw_file_data,
         media_type=batch.content_type or "application/octet-stream",
-        headers={"Content-Disposition": f'attachment; filename="{batch.original_filename}"', "X-Content-SHA256": batch.sha256},
+        headers={"Content-Disposition": _reliability_attachment_content_disposition(batch.original_filename), "X-Content-SHA256": batch.sha256},
     )
 
 
