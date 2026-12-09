@@ -222,3 +222,92 @@ def test_new_template_must_pin_approved_current_controlled_method_revision():
         with pytest.raises(HTTPException) as exc:
             _validate_template_method_revision_for_creation(**case)
         assert exc.value.status_code == 409
+
+
+def test_method_change_impact_assessment_allows_only_one_complete_independent_review():
+    from datetime import datetime, timezone
+    from sqlalchemy.orm.attributes import set_committed_value
+    from app.models.method_change_impact import (
+        MethodChangeImpactAssessment, _guard_method_change_assessment_update,
+    )
+
+    item = MethodChangeImpactAssessment(
+        id=31, change_code="MCH-GUARD-031", method_document_id=7,
+        from_version="1.0", to_version="2.0",
+        change_summary="Controlled procedure revision.",
+        technical_change_details={"changed_steps": ["measurement"]},
+        impact_evaluation="Evaluate effect on methods, records and reports.",
+        evidence_references=["diff.pdf"], affected_template_ids=[1],
+        affected_task_ids=[2], affected_report_ids=[3],
+        status="pending", created_by=10,
+    )
+    for column in item.__table__.columns:
+        set_committed_value(item, column.key, getattr(item, column.key))
+    item.proposed_disposition = "revalidation_required"
+    item.review_conclusion = "Independent review confirms revalidation is required before use."
+    item.status = "approved"
+    item.reviewed_by = 11
+    item.reviewed_at = datetime(2026, 12, 9, tzinfo=timezone.utc)
+    _guard_method_change_assessment_update(None, None, item)
+
+
+def test_method_change_impact_approved_review_and_snapshot_cannot_be_modified_or_deleted():
+    from datetime import datetime, timezone
+    from sqlalchemy.orm.attributes import set_committed_value
+    from app.models.method_change_impact import (
+        MethodChangeImpactAssessment,
+        _guard_method_change_assessment_update,
+        _block_method_change_assessment_delete,
+    )
+
+    item = MethodChangeImpactAssessment(
+        id=32, change_code="MCH-GUARD-032", method_document_id=7,
+        from_version="1.0", to_version="2.0",
+        change_summary="Controlled procedure revision.",
+        technical_change_details={"changed_steps": ["measurement"]},
+        impact_evaluation="Evaluate effect on methods, records and reports.",
+        evidence_references=["diff.pdf"], affected_template_ids=[1],
+        affected_task_ids=[2], affected_report_ids=[3],
+        proposed_disposition="no_impact",
+        review_conclusion="Independent review concluded no impact.",
+        status="approved", created_by=10, reviewed_by=11,
+        reviewed_at=datetime(2026, 12, 9, tzinfo=timezone.utc),
+    )
+    for column in item.__table__.columns:
+        set_committed_value(item, column.key, getattr(item, column.key))
+    item.review_conclusion = "Altered after approval."
+    with pytest.raises(ValueError, match="complete one-time pending review transition"):
+        _guard_method_change_assessment_update(None, None, item)
+    with pytest.raises(ValueError, match="cannot be deleted"):
+        _block_method_change_assessment_delete(None, None, item)
+
+
+def test_method_change_impact_assessment_rejects_partial_review_and_scope_changes():
+    from datetime import datetime, timezone
+    from sqlalchemy.orm.attributes import set_committed_value
+    from app.models.method_change_impact import (
+        MethodChangeImpactAssessment, _guard_method_change_assessment_update,
+    )
+
+    item = MethodChangeImpactAssessment(
+        id=33, change_code="MCH-GUARD-033", method_document_id=7,
+        from_version="1.0", to_version="2.0",
+        change_summary="Controlled procedure revision.",
+        technical_change_details={"changed_steps": ["measurement"]},
+        impact_evaluation="Evaluate effect on methods, records and reports.",
+        evidence_references=["diff.pdf"], affected_template_ids=[1],
+        affected_task_ids=[2], affected_report_ids=[3],
+        status="pending", created_by=10,
+    )
+    for column in item.__table__.columns:
+        set_committed_value(item, column.key, getattr(item, column.key))
+    item.affected_task_ids = [2, 4]
+    with pytest.raises(ValueError, match="snapshot are immutable"):
+        _guard_method_change_assessment_update(None, None, item)
+
+    set_committed_value(item, "affected_task_ids", [2])
+    item.review_conclusion = "Only a partial review update."
+    item.reviewed_by = 11
+    item.reviewed_at = datetime(2026, 12, 9, tzinfo=timezone.utc)
+    with pytest.raises(ValueError, match="complete one-time pending review transition"):
+        _guard_method_change_assessment_update(None, None, item)
