@@ -40,6 +40,27 @@ from app.models.semiconductor import ICProduct
 router = APIRouter(prefix="/api/laboratory/optocoupler-tests/imports", tags=["independent laboratory test-system file imports"])
 
 
+def _build_import_nonconformity_source_details(*, batch: LaboratoryOptocouplerImportBatch, record: LaboratoryOptocouplerTestRecord, sample: Sample) -> dict[str, Any]:
+    """Capture a stable link from an imported failure to its exact source file and row."""
+    if record.import_batch_id != batch.id or record.sample_id != sample.id:
+        raise HTTPException(409, "Imported failure record does not match its source batch and sample")
+    if not isinstance(record.source_file_row, int) or isinstance(record.source_file_row, bool) or record.source_file_row < 2:
+        raise HTTPException(409, "Imported failure record has no valid original source row")
+    if not isinstance(batch.sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", batch.sha256):
+        raise HTTPException(409, "Imported failure source file has no valid SHA-256 digest")
+    return {
+        "record_id": record.id,
+        "import_batch_id": batch.id,
+        "source_filename": batch.original_filename,
+        "source_file_sha256": batch.sha256,
+        "source_file_row": record.source_file_row,
+        "sample_id": sample.id,
+        "sample_code": sample.sample_code,
+        "parameter_code": record.parameter_code,
+        "unit_identifier": record.unit_identifier,
+    }
+
+
 def _locked_import_sample_query(sample_id: int):
     """Serialize import validation and result insertion for a customer sample."""
     return select(Sample).where(Sample.id == sample_id).with_for_update()
@@ -1003,7 +1024,7 @@ async def commit_import_batch(
             )
             db.add(nc)
             await db.flush()
-            await write_audit(db, actor_user_id=actor.id, action="laboratory.opto_import.nonconformity.create", entity_type="nonconformity", entity_id=str(nc.id), details={"record_id": item.id, "batch_id": batch.id})
+            await write_audit(db, actor_user_id=actor.id, action="laboratory.opto_import.nonconformity.create", entity_type="nonconformity", entity_id=str(nc.id), details=_build_import_nonconformity_source_details(batch=batch, record=item, sample=sample))
     if sample.status == "accepted_for_testing":
         sample.status = "in_testing"
     batch.status = "committed"
