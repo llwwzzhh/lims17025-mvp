@@ -309,3 +309,35 @@ def test_capa_verification_requires_non_whitespace_evidence_and_notes():
             pass
         else:
             raise AssertionError("whitespace-only CAPA verification data must be rejected")
+
+
+def test_capa_action_creation_requires_timezone_aware_due_date():
+    from datetime import timedelta
+    from pydantic import ValidationError
+    from app.schemas_quality import CAPAActionCreate
+
+    CAPAActionCreate(
+        action_type="corrective",
+        description="Revalidate the affected test method and review all impacted results.",
+        owner_id=12,
+        due_at=datetime(2026, 12, 31, tzinfo=timezone.utc),
+    )
+    with pytest.raises(ValidationError):
+        CAPAActionCreate(
+            action_type="corrective",
+            description="Revalidate the affected test method and review all impacted results.",
+            owner_id=12,
+            due_at=datetime(2026, 12, 31),
+        )
+
+
+def test_capa_action_due_date_must_be_future_and_aware():
+    from datetime import timedelta
+    from app.api.quality import _validate_capa_action_due_at
+
+    now = datetime(2026, 12, 9, 12, tzinfo=timezone.utc)
+    assert _validate_capa_action_due_at(now + timedelta(seconds=1), now=now) == now + timedelta(seconds=1)
+    for due_at in (now, now - timedelta(seconds=1), now.replace(tzinfo=None)):
+        with pytest.raises(HTTPException) as exc:
+            _validate_capa_action_due_at(due_at, now=now)
+        assert exc.value.status_code == 422
