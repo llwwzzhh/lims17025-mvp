@@ -161,12 +161,12 @@ def _guard_equipment_usage_update(mapper, connection, target):
         current_end = ended_history.added[0] if ended_history.added else target.ended_at
         if previous_end is not None or current_end is None:
             raise ValueError("Equipment usage can only be closed once")
+        if not ended_history.has_changes() or not status_history.has_changes():
+            raise ValueError("Equipment usage closure requires both end time and terminal status")
         if target.end_status not in {"completed", "cancelled"}:
             raise ValueError("Equipment usage closure requires a valid terminal status")
         if target.ended_at < target.started_at:
             raise ValueError("Equipment usage cannot end before it starts")
-        if not status_history.has_changes():
-            raise ValueError("Equipment usage closure status must be recorded with its end time")
 
 
 def _block_equipment_usage_delete(mapper, connection, target):
