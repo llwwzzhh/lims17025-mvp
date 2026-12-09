@@ -86,8 +86,9 @@ def upgrade() -> None:
         $$;
     """)
     op.execute("""
-        CREATE TRIGGER trg_lab_reliability_notice_linkage_guard
-        BEFORE INSERT OR UPDATE ON laboratory_reliability_report_notices
+        CREATE CONSTRAINT TRIGGER trg_lab_reliability_notice_linkage_guard
+        AFTER INSERT OR UPDATE ON laboratory_reliability_report_notices
+        DEFERRABLE INITIALLY DEFERRED
         FOR EACH ROW
         EXECUTE FUNCTION guard_lab_reliability_report_notice_linkage()
     """)
