@@ -2158,6 +2158,16 @@ class CalibrationReportApprovalGateTests(unittest.IsolatedAsyncioTestCase):
 
 
 class CalibrationCandidateReportApprovalTests(unittest.TestCase):
+    def test_boolean_candidate_ids_do_not_match_integer_report_ids(self):
+        assessment = SimpleNamespace(
+            id=35, status="pending", disposition=None,
+            candidate_test_record_ids=[True, False],
+        )
+        _validate_report_calibration_candidate_scope(
+            observation_record_ids={1, 0},
+            assessments=[assessment],
+        )
+
     def test_pending_assessment_blocks_report_using_candidate_measurements(self):
         assessment = SimpleNamespace(
             id=31, status="pending", disposition=None,
