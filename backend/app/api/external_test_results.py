@@ -187,6 +187,13 @@ class ExternalTestResultCreate(BaseModel):
             raise ValueError("file_sha256 must be a 64-character hexadecimal SHA-256 digest")
         return value.lower()
 
+    @field_validator("report_date")
+    @classmethod
+    def require_timezone_aware_report_date(cls, value):
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("report_date must include a timezone")
+        return value
+
 
 class ExternalTestResultReviewCreate(BaseModel):
     decision: str
@@ -240,8 +247,6 @@ async def receive_external_test_result(
     calibration_impact_evidence = await _ensure_external_task_calibration_impact_clear(db, task.id)
     await _current_approved_provider(db, task.external_provider_id)
     report_date = payload.report_date
-    if report_date.tzinfo is None:
-        report_date = report_date.replace(tzinfo=timezone.utc)
     item = ExternalTestResultSubmission(
         task_id=task.id, provider_id=task.external_provider_id,
         **payload.model_dump(exclude={"report_date"}),
@@ -337,6 +342,15 @@ class ExternalTaskDeadlineUpdate(BaseModel):
     due_at: datetime
     reason: str = Field(min_length=5, max_length=2000)
 
+    @field_validator("due_at")
+    @classmethod
+    def require_timezone_aware_future_deadline(cls, value):
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("due_at must include a timezone")
+        if value <= datetime.now(timezone.utc):
+            raise ValueError("due_at must be in the future")
+        return value
+
     @field_validator("reason", mode="before")
     @classmethod
     def trim_reason(cls, value):
@@ -381,8 +395,6 @@ async def set_external_task_deadline(
     if task.status not in {"planned", "in_progress"}:
         raise HTTPException(409, "Delivery deadline can only be changed while the task is planned or in progress")
     due_at = payload.due_at
-    if due_at.tzinfo is None:
-        due_at = due_at.replace(tzinfo=timezone.utc)
     event = ExternalTaskDeliveryDeadlineEvent(
         task_id=task.id,
         previous_due_at=task.external_due_at,
@@ -726,14 +738,20 @@ class ExternalResultNonconformityCreate(BaseModel):
         return value.strip() if isinstance(value, str) else value
 
 
-def validate_external_result_nc_creation(*, review_decision: str | None, risk_level: str, risk_assessment: str | None, due_at: datetime | None) -> None:
+def validate_external_result_nc_creation(*, review_decision: str | None, risk_level: str, risk_assessment: str | None, due_at: datetime | None, now: datetime | None = None) -> None:
     if review_decision != "rejected":
         raise HTTPException(409, "An external report must be rejected by independent review before creating a provider nonconformity")
     if risk_level in {"high", "critical"}:
         if due_at is None or risk_assessment is None or len(risk_assessment.strip()) < 10:
             raise HTTPException(422, "High and critical provider nonconformities require a due date and documented risk assessment")
-    if due_at is not None and due_at.tzinfo is None:
-        raise HTTPException(422, "Nonconformity due date must include a timezone")
+    if due_at is not None:
+        if due_at.tzinfo is None or due_at.utcoffset() is None:
+            raise HTTPException(422, "Nonconformity due date must include a timezone")
+        current_time = now or datetime.now(timezone.utc)
+        if current_time.tzinfo is None or current_time.utcoffset() is None:
+            raise ValueError("now must be timezone-aware")
+        if due_at <= current_time:
+            raise HTTPException(422, "Nonconformity due date must be in the future")
 
 
 @router.post("/external-results/{submission_id}/nonconformity", status_code=201)
