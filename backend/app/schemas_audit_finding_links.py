@@ -8,6 +8,12 @@ class AuditFindingConvert(BaseModel):
  risk_assessment:str=Field(min_length=10,max_length=4000)
  immediate_action:str=Field(min_length=10,max_length=4000)
 
+ @field_validator("owner_id", mode="before")
+ @classmethod
+ def reject_boolean_owner_id(cls,value):
+  if isinstance(value,bool):raise ValueError("owner_id must not be a boolean")
+  return value
+
  @field_validator("nc_code", "risk_assessment", "immediate_action", mode="before")
  @classmethod
  def trim_required_text(cls,value):
