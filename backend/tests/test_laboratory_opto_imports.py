@@ -1,5 +1,6 @@
 import io
 import unittest
+import zipfile
 from types import SimpleNamespace
 
 from openpyxl import Workbook
@@ -18,6 +19,7 @@ from app.api.laboratory_opto_imports import (
     _parse_source_timestamp,
     _normalize_source_verdict,
     _read_export_file,
+    _validate_xlsx_container,
     _validate_import_rows,
     _detect_import_row_warnings,
     _validate_template_mapping,
@@ -555,6 +557,34 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as ctx:
             _read_export_file("tester.pdf", b"%PDF")
         self.assertEqual(ctx.exception.status_code, 415)
+
+
+    def test_xlsx_container_rejects_non_zip_payload(self):
+        with self.assertRaises(ValueError):
+            _validate_xlsx_container(b"not-an-xlsx")
+
+    def test_xlsx_container_rejects_zip_missing_workbook_parts(self):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("readme.txt", "not a workbook")
+        with self.assertRaises(ValueError):
+            _validate_xlsx_container(buffer.getvalue())
+
+    def test_xlsx_container_accepts_minimal_workbook_structure(self):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("[Content_Types].xml", "<Types/>")
+            archive.writestr("xl/workbook.xml", "<workbook/>")
+        _validate_xlsx_container(buffer.getvalue())
+
+    def test_xlsx_container_rejects_excessive_archive_expansion(self):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("[Content_Types].xml", "<Types/>")
+            archive.writestr("xl/workbook.xml", "<workbook/>")
+            archive.writestr("xl/large.xml", "A" * (2 * 1024 * 1024))
+        with self.assertRaises(ValueError):
+            _validate_xlsx_container(buffer.getvalue())
 
 
 if __name__ == "__main__":
