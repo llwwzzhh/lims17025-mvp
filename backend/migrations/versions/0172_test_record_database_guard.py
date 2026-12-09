@@ -21,7 +21,6 @@ def upgrade() -> None:
     """)
     for table, trigger in (
         ("ic_optocoupler_test_records", "trg_ic_optocoupler_test_records_immutable"),
-        ("laboratory_optocoupler_test_records", "trg_laboratory_optocoupler_test_records_immutable"),
     ):
         op.execute(f"""
             CREATE TRIGGER {trigger}
@@ -33,7 +32,6 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     for table, trigger in (
-        ("laboratory_optocoupler_test_records", "trg_laboratory_optocoupler_test_records_immutable"),
         ("ic_optocoupler_test_records", "trg_ic_optocoupler_test_records_immutable"),
     ):
         op.execute(f"DROP TRIGGER IF EXISTS {trigger} ON {table}")
