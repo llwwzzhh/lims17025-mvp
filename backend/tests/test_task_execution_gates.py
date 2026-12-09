@@ -402,3 +402,26 @@ def test_template_equipment_requirement_is_boolean_and_fails_closed():
         with pytest.raises(HTTPException) as exc:
             _template_requires_equipment(_TestTemplate(parameters={"equipment_required": value}))
         assert exc.value.status_code == 409
+
+
+def test_task_and_template_schemas_reject_boolean_identifiers():
+    from pydantic import ValidationError
+    from app.schemas_core import TaskCreate, TemplateCreate
+
+    valid_task = {
+        "task_code": "TASK-BOOL-01", "sample_id": 1, "template_id": 2,
+        "equipment_id": 3, "external_provider_id": 4, "assigned_to": 5,
+    }
+    assert TaskCreate(**valid_task).sample_id == 1
+    for field in ("sample_id", "template_id", "equipment_id", "external_provider_id", "assigned_to"):
+        invalid = valid_task | {field: True}
+        with pytest.raises(ValidationError):
+            TaskCreate(**invalid)
+
+    valid_template = {
+        "template_code": "TPL-BOOL-01", "name": "Boolean guard",
+        "test_type": "final", "method_document_id": 9,
+    }
+    assert TemplateCreate(**valid_template).method_document_id == 9
+    with pytest.raises(ValidationError):
+        TemplateCreate(**(valid_template | {"method_document_id": True}))
