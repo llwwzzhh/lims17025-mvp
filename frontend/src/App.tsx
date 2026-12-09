@@ -13,11 +13,12 @@ import CalibrationImpactWorkspace from './CalibrationImpactWorkspace';
 import EquipmentDueWorkspace from './EquipmentDueWorkspace';
 import UsersWorkspace from './UsersWorkspace';
 import ElectricalMeasurementWorkspace from './ElectricalMeasurementWorkspace';
+import SemiconductorQualityWorkspace from './SemiconductorQualityWorkspace';
 import ExternalProvidersWorkspace from './ExternalProvidersWorkspace';
 import ExternalResultsWorkspace from './ExternalResultsWorkspace';
 import { api, type Contract, type Customer, type Equipment, type Nonconformity, type RawData, type Report, type Sample, type Task, type Template, type User, type ExternalProvider, type SampleCustodyTransfer, type SampleCustodian, type SampleAliquot, type SamplePreparationMethod, type SampleRetentionPlan, type SampleDisposition, type LaboratoryTechnicalScope, type LaboratoryComplaint, type LaboratoryComplaintEvent, type LaboratoryOptocouplerTestRecord, type LabOptoCorrection, label } from './api';
 
-type Section = 'overview' | 'customers' | 'contracts' | 'samples' | 'tasks' | 'equipment' | 'reports' | 'quality' | 'impartiality' | 'confidentiality' | 'scope' | 'complaints' | 'sampleOptoTests' | 'reliability' | 'optocouplers' | 'personnel' | 'qualityManagement' | 'qualityObjectives' | 'laboratoryRisk' | 'methodValidation' | 'measurementUncertainty' | 'environmentalConditions' | 'documentReading' | 'methodChangeImpact' | 'calibrationImpact' | 'electrical' | 'users' | 'externalProviders';
+type Section = 'overview' | 'customers' | 'contracts' | 'samples' | 'tasks' | 'equipment' | 'reports' | 'quality' | 'impartiality' | 'confidentiality' | 'scope' | 'complaints' | 'sampleOptoTests' | 'reliability' | 'optocouplers' | 'personnel' | 'qualityManagement' | 'qualityObjectives' | 'laboratoryRisk' | 'methodValidation' | 'measurementUncertainty' | 'environmentalConditions' | 'documentReading' | 'methodChangeImpact' | 'calibrationImpact' | 'electrical' | 'users' | 'externalProviders' | 'semiconductorQuality';
 type LoginResponse = { access_token: string; token_type: string };
 type NonconformityEventRow = { id: number; event_type: string; details: Record<string, unknown>; actor_id: number; created_at: string };
 type CAPAActionRow = { id:number; nonconformity_id:number; action_type:string; description:string; owner_id:number; due_at:string; status:string; proposed_by:number };
@@ -56,6 +57,7 @@ const sections: { key: Section; title: string; permission?: string }[] = [
   { key: 'sampleOptoTests', title: '客户样品光耦检测', permission: 'laboratory.opto_tests.read' },
   { key: 'reliability', title: '客户样品可靠性试验', permission: 'laboratory.reliability.read' },
   { key: 'electrical', title: '电气检测', permission: 'ic.read' },
+  { key: 'semiconductorQuality', title: '封装检查与失效分析', permission: 'ic.read' },
   { key: 'optocouplers', title: '光耦检测', permission: 'ic.read' },
 ];
 
@@ -363,6 +365,7 @@ function App() {
         {section === 'externalProviders' && <ExternalProvidersWorkspace token={token} canManage={can('laboratory.providers.manage')} canApprove={can('laboratory.providers.approve')} canEvaluate={can('laboratory.providers.evaluate')} />}
         {section === 'complaints' && <LaboratoryComplaintWorkspace token={token} customers={customers} samples={samples} userId={user.id} canManage={can('laboratory.complaints.manage')} canInvestigate={can('laboratory.complaints.investigate')} canReview={can('laboratory.complaints.review')} canClose={can('laboratory.complaints.close')} canReopen={can('laboratory.complaints.reopen')} />}
         {section === 'electrical' && <ElectricalMeasurementWorkspace token={token} canExecute={can('ic.execute')} />}
+        {section === 'semiconductorQuality' && <SemiconductorQualityWorkspace token={token} canExecute={can('ic.execute')} canManage={can('ic.manage')} />}
         {section === 'optocouplers' && <OptocouplerWorkspace token={token} canManage={can('ic.manage')} canExecute={can('ic.execute')} canApproveSpec={can('ic.specifications.approve')} canManageQuality={can('nonconformities.manage')} canCreateReport={can('reports.create')} canReviewReport={can('reports.review')} canApproveReport={can('reports.approve')} />}
         {section === 'quality' && <div className="dashboard-grid">
           <article className="panel">
