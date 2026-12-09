@@ -28,7 +28,11 @@ def upgrade() -> None:
              WHERE id = NEW.lot_id
              FOR UPDATE;
 
-            IF NOT FOUND OR lot_row.product_id <> NEW.product_id
+            IF NOT FOUND THEN
+                RAISE EXCEPTION 'Package inspection lot does not exist';
+            END IF;
+
+            IF lot_row.product_id <> NEW.product_id
                OR lot_row.status IN ('hold', 'released', 'scrapped') THEN
                 RAISE EXCEPTION 'Package inspection requires a matching eligible product lot';
             END IF;
@@ -39,7 +43,11 @@ def upgrade() -> None:
              WHERE id = NEW.profile_id
              FOR UPDATE;
 
-            IF NOT FOUND OR profile_row.status <> 'active'
+            IF NOT FOUND THEN
+                RAISE EXCEPTION 'Package inspection profile does not exist';
+            END IF;
+
+            IF profile_row.status <> 'active'
                OR profile_row.package_type <> NEW.package_type
                OR jsonb_typeof(profile_row.inspection_items::jsonb) <> 'array' THEN
                 RAISE EXCEPTION 'Package inspection requires an active profile for the exact package type';
@@ -62,7 +70,11 @@ def upgrade() -> None:
              WHERE id = NEW.method_document_id
              FOR UPDATE;
 
-            IF NOT FOUND OR method_row.status <> 'active'
+            IF NOT FOUND THEN
+                RAISE EXCEPTION 'Package inspection controlled method does not exist';
+            END IF;
+
+            IF method_row.status <> 'active'
                OR method_row.current_version <> NEW.method_version THEN
                 RAISE EXCEPTION 'Package inspection requires an active method at its exact current version';
             END IF;
@@ -73,7 +85,11 @@ def upgrade() -> None:
              WHERE id = (selected_profile_item->>'criteria_document_id')::integer
              FOR UPDATE;
 
-            IF NOT FOUND OR criteria_method.status <> 'active'
+            IF NOT FOUND THEN
+                RAISE EXCEPTION 'Package profile acceptance criteria document does not exist';
+            END IF;
+
+            IF criteria_method.status <> 'active'
                OR criteria_method.current_version <> selected_profile_item->>'criteria_document_version' THEN
                 RAISE EXCEPTION 'Package profile acceptance criteria must reference an active controlled document version';
             END IF;
@@ -85,7 +101,11 @@ def upgrade() -> None:
                  WHERE id = NEW.equipment_id
                  FOR UPDATE;
 
-                IF NOT FOUND OR equipment_row.status <> 'available'
+                IF NOT FOUND THEN
+                    RAISE EXCEPTION 'Package inspection equipment does not exist';
+                END IF;
+
+                IF equipment_row.status <> 'available'
                    OR equipment_row.calibration_due_at IS NULL
                    OR equipment_row.calibration_due_at < CURRENT_TIMESTAMP
                    OR (equipment_row.maintenance_due_at IS NOT NULL
@@ -154,7 +174,11 @@ def upgrade() -> None:
                   FROM ic_lots
                  WHERE id = current_row.lot_id;
 
-                IF NOT FOUND OR nc_row.source <> 'ic_package_inspection'
+                IF NOT FOUND THEN
+                    RAISE EXCEPTION 'Failed package inspection nonconformity record does not exist';
+                END IF;
+
+                IF nc_row.source <> 'ic_package_inspection'
                    OR nc_row.created_by <> current_row.inspected_by
                    OR lot_status <> 'hold' THEN
                     RAISE EXCEPTION 'Failed package inspection must commit with its matching nonconformity and lot quality hold';
