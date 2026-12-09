@@ -218,7 +218,11 @@ def upgrade() -> None:
                       FROM ic_lots
                      WHERE id = measurement_row.lot_id;
 
-                    IF NOT FOUND OR lot_row.status <> 'hold'
+                    IF NOT FOUND THEN
+                        RAISE EXCEPTION 'IC electrical measurement lot does not exist';
+                    END IF;
+
+                    IF lot_row.status <> 'hold'
                        OR lot_row.hold_nc_id <> nc_row.id THEN
                         RAISE EXCEPTION 'Failed IC electrical measurement for a lot must commit with the exact quality hold';
                     END IF;
