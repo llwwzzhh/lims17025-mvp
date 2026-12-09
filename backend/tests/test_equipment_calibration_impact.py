@@ -418,6 +418,15 @@ class EquipmentCalibrationImpactQueryTests(unittest.TestCase):
         self.assertEqual(matches[0]["linked_test_record_ids"], [101])
         self.assertTrue(matches[0]["review_required"])
 
+    def test_report_trace_does_not_treat_boolean_json_values_as_record_ids(self):
+        reports = [
+            SimpleNamespace(
+                id=21, report_code="OPTO-BOOL", version=1, status="approved", sample_id=3,
+                content={"observations": [{"record_id": True}, {"record_id": False}]},
+            ),
+        ]
+        self.assertEqual(_reports_referencing_test_records(reports, {1, 0}), [])
+
     def test_impact_assessment_review_rejects_changed_locked_evidence_scope(self):
         baseline = dict(
             recorded_test_ids=[1, 2], current_test_ids={1, 2},
