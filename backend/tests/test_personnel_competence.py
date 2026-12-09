@@ -2,7 +2,7 @@
 import unittest
 from datetime import datetime, timedelta, timezone
 from pydantic import ValidationError
-from app.schemas_personnel import CompetenceAssessmentCreate
+from app.schemas_personnel import AuthorizationCreate, CompetenceAssessmentCreate
 
 class PersonnelCompetenceSchemaTests(unittest.TestCase):
     def payload(self, **changes):
@@ -16,6 +16,18 @@ class PersonnelCompetenceSchemaTests(unittest.TestCase):
         }
         values.update(changes)
         return values
+
+    def test_competence_assessment_rejects_boolean_user_id(self):
+        with self.assertRaises(ValidationError):
+            CompetenceAssessmentCreate(**self.payload(user_id=True))
+
+    def test_authorization_rejects_boolean_user_id(self):
+        with self.assertRaises(ValidationError):
+            AuthorizationCreate(
+                user_id=True, test_type="final", method_code="OPTO-FINAL-01",
+                scope_description="Optocoupler final testing",
+                valid_from=datetime.now(timezone.utc),
+            )
 
     def test_requires_traceable_evidence_and_notes(self):
         with self.assertRaises(ValidationError):
