@@ -33,6 +33,32 @@ def test_capa_verification_rejects_effectiveness_link_without_integrity_digest()
     assert exc.value.status_code == 409
 
 
+def test_nc_effectiveness_evidence_must_be_newer_than_latest_reopen():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from app.api.quality import _validate_nonconformity_effectiveness_evidence
+
+    reopened_at = datetime(2026, 12, 9, 12, tzinfo=timezone.utc)
+    old_evidence = SimpleNamespace(
+        id=1, evidence_type="effectiveness", sha256="a" * 64,
+        original_filename="old.pdf", size_bytes=100, uploaded_by=4,
+        uploaded_at=datetime(2026, 12, 9, 11, tzinfo=timezone.utc),
+    )
+    new_evidence = SimpleNamespace(
+        id=2, evidence_type="effectiveness", sha256="b" * 64,
+        original_filename="new.pdf", size_bytes=120, uploaded_by=5,
+        uploaded_at=datetime(2026, 12, 9, 13, tzinfo=timezone.utc),
+    )
+    with pytest.raises(HTTPException) as exc:
+        _validate_nonconformity_effectiveness_evidence([old_evidence], after=reopened_at)
+    assert exc.value.status_code == 409
+    result = _validate_nonconformity_effectiveness_evidence(
+        [old_evidence, new_evidence], after=reopened_at
+    )
+    assert [row["evidence_id"] for row in result] == [2]
+
+
 def test_capa_verification_rejects_missing_evidence_identity():
     with pytest.raises(HTTPException) as exc:
         _validate_capa_effectiveness_evidence_links([
