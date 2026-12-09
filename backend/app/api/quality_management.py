@@ -140,6 +140,9 @@ async def approve_internal_audit(audit_id: int, actor: Annotated[User, Depends(r
         raise HTTPException(409, "Only completed audits can be approved")
     if actor.id in item.auditor_ids or actor.id == item.lead_auditor_id or actor.id == item.created_by:
         raise HTTPException(403, "Auditors and audit planner cannot approve their own audit")
+    # Revalidate the assigned audit team at approval: accounts may have been
+    # disabled after fieldwork was completed but before independent approval.
+    await _validate_internal_audit_team_is_active(db, item.lead_auditor_id, item.auditor_ids or [])
     linked_finding_codes = set((await db.scalars(
         select(AuditFindingNonconformityLink.finding_code).where(
             AuditFindingNonconformityLink.audit_id == item.id,
