@@ -120,8 +120,12 @@ def upgrade() -> None:
                     RAISE EXCEPTION 'FA raw-data evidence source does not exist';
                 END IF;
 
-                SELECT model INTO sample_model FROM samples WHERE id = source_sample_id;
-                SELECT product_name INTO product_name FROM ic_products WHERE id = case_row.product_id;
+                SELECT sample.model, product.product_name
+                  INTO sample_model, product_name
+                  FROM samples sample
+                  CROSS JOIN ic_products product
+                 WHERE sample.id = source_sample_id
+                   AND product.id = case_row.product_id;
 
                 IF NOT FOUND OR sample_model IS DISTINCT FROM product_name THEN
                     RAISE EXCEPTION 'FA raw-data sample must match the failure-analysis product';
