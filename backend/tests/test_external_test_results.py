@@ -427,3 +427,35 @@ def test_external_result_evidence_records_are_append_only_at_orm_level(model_nam
     assert event.contains(model, "before_delete", models._immutable_external_result)
     with pytest.raises(ValueError, match="append-only"):
         models._immutable_external_result(None, None, object())
+
+def test_external_report_schema_rejects_naive_report_date_and_deadline():
+    from pydantic import ValidationError
+    from app.api.external_test_results import ExternalTestResultCreate, ExternalTaskDeadlineUpdate
+
+    with pytest.raises(ValidationError):
+        ExternalTestResultCreate(
+            report_number="R-1", report_date=datetime(2026, 12, 9),
+            archive_reference="archive/ref", file_name="report.pdf",
+            file_sha256="a" * 64, result_summary="Verified outsourced report",
+        )
+    with pytest.raises(ValidationError):
+        ExternalTaskDeadlineUpdate(
+            due_at=datetime.now() + timedelta(days=2),
+            reason="Supplier confirmed revised delivery date",
+        )
+
+
+def test_external_provider_nonconformity_due_date_must_be_timezone_aware_and_future():
+    future = datetime.now(timezone.utc) + timedelta(days=2)
+    validate_external_result_nc_creation(
+        review_decision="rejected", risk_level="high",
+        risk_assessment="Supplier quality risk documented", due_at=future,
+    )
+    for due_at in (datetime.now() + timedelta(days=2), datetime.now(timezone.utc) - timedelta(seconds=1)):
+        with pytest.raises(HTTPException) as exc:
+            validate_external_result_nc_creation(
+                review_decision="rejected", risk_level="high",
+                risk_assessment="Supplier quality risk documented", due_at=due_at,
+            )
+        assert exc.value.status_code == 422
+
