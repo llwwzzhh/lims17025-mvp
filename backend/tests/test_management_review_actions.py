@@ -111,7 +111,7 @@ def test_management_review_action_execution_requires_active_owner():
         def __init__(self, users):
             self.users = users
 
-        async def get(self, model, user_id):
+        async def get(self, model, user_id, **kwargs):
             return self.users.get(user_id)
 
     import asyncio
