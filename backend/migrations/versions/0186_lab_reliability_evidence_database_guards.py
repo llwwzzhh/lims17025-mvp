@@ -10,28 +10,6 @@ depends_on = None
 
 def upgrade() -> None:
     op.execute("""
-        CREATE OR REPLACE FUNCTION reject_lab_reliability_evidence_mutation()
-        RETURNS trigger
-        LANGUAGE plpgsql
-        AS $$
-        BEGIN
-            RAISE EXCEPTION 'Laboratory reliability lifecycle and delivery evidence is append-only';
-        END;
-        $$;
-    """)
-    for table, trigger in (
-        ("laboratory_reliability_events", "trg_lab_reliability_events_immutable"),
-        ("laboratory_reliability_report_deliveries", "trg_lab_reliability_deliveries_immutable"),
-        ("laboratory_reliability_report_artifacts", "trg_lab_reliability_artifacts_immutable"),
-    ):
-        op.execute(f"""
-            CREATE TRIGGER {trigger}
-            BEFORE UPDATE OR DELETE ON {table}
-            FOR EACH ROW
-            EXECUTE FUNCTION reject_lab_reliability_evidence_mutation()
-        """)
-
-    op.execute("""
         CREATE OR REPLACE FUNCTION guard_lab_reliability_import_batch_lifecycle()
         RETURNS trigger
         LANGUAGE plpgsql
@@ -148,10 +126,4 @@ def downgrade() -> None:
     op.execute("DROP FUNCTION IF EXISTS guard_lab_reliability_report_notice_lifecycle()")
     op.execute("DROP TRIGGER IF EXISTS trg_lab_reliability_import_batch_lifecycle_guard ON laboratory_reliability_import_batches")
     op.execute("DROP FUNCTION IF EXISTS guard_lab_reliability_import_batch_lifecycle()")
-    for table, trigger in (
-        ("laboratory_reliability_events", "trg_lab_reliability_events_immutable"),
-        ("laboratory_reliability_report_deliveries", "trg_lab_reliability_deliveries_immutable"),
-        ("laboratory_reliability_report_artifacts", "trg_lab_reliability_artifacts_immutable"),
-    ):
-        op.execute(f"DROP TRIGGER IF EXISTS {trigger} ON {table}")
-    op.execute("DROP FUNCTION IF EXISTS reject_lab_reliability_evidence_mutation()")
+
