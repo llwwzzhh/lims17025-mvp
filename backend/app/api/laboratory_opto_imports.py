@@ -213,7 +213,16 @@ def _validate_xlsx_container(data: bytes) -> None:
                 raise ValueError("XLSX 内部组件压缩膨胀率超过安全限制")
             if expanded_size and expanded_size / max(compressed_size, 1) > max_expansion_ratio:
                 raise ValueError("XLSX 压缩膨胀率超过安全限制")
-            names = {info.filename for info in entries}
+            entry_names = [info.filename for info in entries]
+            if len(entry_names) != len(set(entry_names)):
+                raise ValueError("XLSX 文件包含重复的 ZIP 组件名称")
+            if any(
+                not name or name.startswith("/") or "\\\\" in name
+                or ".." in PurePosixPath(name).parts
+                for name in entry_names
+            ):
+                raise ValueError("XLSX 文件包含不安全的内部组件路径")
+            names = set(entry_names)
             if "[Content_Types].xml" not in names or "xl/workbook.xml" not in names:
                 raise ValueError("文件不是有效的 XLSX 工作簿容器")
     except (zipfile.BadZipFile, OSError) as exc:
