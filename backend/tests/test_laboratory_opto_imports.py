@@ -348,6 +348,24 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
         with self.assertRaises(HTTPException):
             _read_export_file("large-cell.csv", oversized_cell)
 
+    def test_xlsx_container_rejects_duplicate_component_names(self):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("[Content_Types].xml", "<Types/>")
+            archive.writestr("xl/workbook.xml", "<workbook/>")
+            archive.writestr("xl/workbook.xml", "<workbook/>")
+        with self.assertRaises(ValueError):
+            _validate_xlsx_container(buffer.getvalue())
+
+    def test_xlsx_container_rejects_unsafe_component_paths(self):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("[Content_Types].xml", "<Types/>")
+            archive.writestr("xl/workbook.xml", "<workbook/>")
+            archive.writestr("xl/../outside.xml", "unexpected")
+        with self.assertRaises(ValueError):
+            _validate_xlsx_container(buffer.getvalue())
+
     def test_xlsx_export_is_parsed(self):
         workbook = Workbook()
         sheet = workbook.active
