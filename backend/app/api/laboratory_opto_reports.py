@@ -1010,12 +1010,19 @@ def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
     return buffer.getvalue()
 
 
-async def _assert_report_not_restricted(db: AsyncSession, report_id: int, report_content: dict | None = None) -> None:
-    observation_ids = {
+def _report_observation_record_ids(report_content: dict | None) -> set[int]:
+    """Extract genuine integer record IDs without treating JSON booleans as IDs."""
+    return {
         item.get("record_id")
         for item in (report_content or {}).get("observations", [])
-        if isinstance(item, dict) and isinstance(item.get("record_id"), int)
+        if isinstance(item, dict)
+        and isinstance(item.get("record_id"), int)
+        and not isinstance(item.get("record_id"), bool)
     }
+
+
+async def _assert_report_not_restricted(db: AsyncSession, report_id: int, report_content: dict | None = None) -> None:
+    observation_ids = _report_observation_record_ids(report_content)
     if observation_ids:
         assessments = list((await db.scalars(
             select(EquipmentCalibrationImpactAssessment)
