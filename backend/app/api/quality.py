@@ -104,6 +104,15 @@ def _locked_raw_data_query(record_id: int):
     return select(RawDataRecord).where(RawDataRecord.id == record_id).with_for_update()
 
 
+def _raw_values_sha256(values: dict[str, Any]) -> str:
+    """Return a deterministic digest; reject non-JSON numeric values such as NaN/Infinity."""
+    serialized = json.dumps(
+        values, ensure_ascii=False, sort_keys=True,
+        separators=(",", ":"), allow_nan=False,
+    ).encode("utf-8")
+    return hashlib.sha256(serialized).hexdigest()
+
+
 def _locked_report_query(report_id: int):
     return select(Report).where(Report.id == report_id).with_for_update()
 
@@ -658,7 +667,10 @@ async def record_raw_data(payload: RawDataCreate, actor: Annotated[User, Depends
         method_code=method_document.document_code,
     )
     raw_values = payload.values
-    values_digest = hashlib.sha256(json.dumps(raw_values, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")).hexdigest()
+    try:
+        values_digest = _raw_values_sha256(raw_values)
+    except (TypeError, ValueError):
+        raise HTTPException(422, "Raw measurement values must contain finite, JSON-compatible numbers")
     item = RawDataRecord(task_id=task.id, sample_id=task.sample_id, recorded_by=actor.id, values_sha256=values_digest, **payload.model_dump())
     db.add(item)
     await db.flush()
@@ -675,10 +687,10 @@ async def verify_raw_data_integrity(record_id: int, _: Annotated[User, Depends(r
         raise HTTPException(404, "Raw data record not found")
     if not record.values_sha256:
         return {"record_id": record.id, "status": "legacy_unsealed", "stored_sha256": None, "calculated_sha256": None}
-    calculated = hashlib.sha256(json.dumps(
-        record.values or {}, ensure_ascii=False, sort_keys=True,
-        separators=(",", ":"), allow_nan=False,
-    ).encode("utf-8")).hexdigest()
+    try:
+        calculated = _raw_values_sha256(record.values or {})
+    except (TypeError, ValueError):
+        calculated = None
     return {
         "record_id": record.id,
         "status": "verified" if calculated == record.values_sha256 else "mismatch",
