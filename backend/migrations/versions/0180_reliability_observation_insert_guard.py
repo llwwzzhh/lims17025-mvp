@@ -25,9 +25,23 @@ def upgrade() -> None:
              WHERE id = NEW.study_id
              FOR UPDATE;
 
-            IF NOT FOUND OR study_row.status <> 'in_progress'
+            IF NOT FOUND THEN
+                RAISE EXCEPTION 'Reliability observation study does not exist';
+            END IF;
+
+            IF study_row.status <> 'in_progress'
                OR study_row.started_at IS NULL THEN
                 RAISE EXCEPTION 'Reliability observations require an existing in-progress study';
+            END IF;
+
+            IF NULLIF(BTRIM(NEW.unit_identifier), '') IS NULL
+               OR NEW.result NOT IN ('pass', 'fail', 'invalid')
+               OR jsonb_typeof(NEW.measurements::jsonb) <> 'object'
+               OR NEW.observed_at IS NULL
+               OR NEW.recorded_by IS NULL
+               OR NOT (NEW.observation_time_hours > '-Infinity'::double precision
+                       AND NEW.observation_time_hours < 'Infinity'::double precision) THEN
+                RAISE EXCEPTION 'Reliability observation requires a valid unit, result, structured measurements and recording attribution';
             END IF;
 
             IF NEW.observation_time_hours < 0
