@@ -960,6 +960,7 @@ async def commit_import_batch(
     if batch.invalid_count or batch.valid_count != batch.row_count:
         raise HTTPException(409, "批次存在校验失败行，必须先修正源文件并重新预览")
     sample, _, _, _, spec = await _validate_batch_context(db, batch, actor)
+    now = datetime.now(timezone.utc)
     prior_committed_file = await db.scalar(select(LaboratoryOptocouplerImportBatch.id).where(
         LaboratoryOptocouplerImportBatch.sample_id == batch.sample_id,
         LaboratoryOptocouplerImportBatch.sha256 == batch.sha256,
@@ -988,7 +989,12 @@ async def commit_import_batch(
             raise HTTPException(409, "复测批次缺少有效复测原因")
         if len(batch.parsed_rows) != 1 or (batch.parsed_rows[0].get("unit_identifier"), batch.parsed_rows[0].get("parameter_code")) != (retest_target.unit_identifier, retest_target.parameter_code):
             raise HTTPException(409, "复测批次内容与首次失败记录不匹配")
-        _validate_retest_time_order(batch.parsed_rows[0].get("measured_at"), retest_target.measured_at)
+        # When the source export omits a measurement timestamp, the committed
+        # record uses this exact UTC commit time; validate that fallback too.
+        _validate_retest_time_order(
+            batch.parsed_rows[0].get("measured_at") or now.isoformat(),
+            retest_target.measured_at,
+        )
         retest_target_key = (retest_target.unit_identifier, retest_target.parameter_code)
     existing_result = await db.execute(select(
         LaboratoryOptocouplerTestRecord.unit_identifier,
@@ -1002,7 +1008,6 @@ async def commit_import_batch(
         batch.invalid_count = batch.row_count - batch.valid_count
         await db.commit()
         raise HTTPException(409, "预览后数据或样品状态发生变化，批次已重新校验并标记异常，请重新检查")
-    now = datetime.now(timezone.utc)
     imported_record_ids: list[int] = []
     for row in checked:
         item = LaboratoryOptocouplerTestRecord(
