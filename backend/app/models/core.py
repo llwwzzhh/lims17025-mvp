@@ -62,6 +62,20 @@ class Sample(Base):
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
 
 
+def _guard_sample_identity_update(mapper, connection, target) -> None:
+    state = inspect(target)
+    immutable = (
+        "sample_code", "customer_id", "contract_id", "manufacturer", "model",
+        "lot_number", "serial_number", "quantity", "condition_on_receipt",
+        "received_at", "created_by",
+    )
+    if any(state.attrs[name].history.has_changes() for name in immutable):
+        raise ValueError("Sample identity and receipt evidence are immutable; record changes as controlled events")
+
+
+event.listen(Sample, "before_update", _guard_sample_identity_update)
+
+
 class SampleEvent(Base):
     __tablename__ = "sample_events"
 
