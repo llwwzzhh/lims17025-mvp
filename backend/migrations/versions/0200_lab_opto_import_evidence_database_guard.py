@@ -256,7 +256,11 @@ def upgrade() -> None:
                AND version = NEW.method_version
              FOR UPDATE;
 
-            IF NOT FOUND OR method_version_row.status <> 'approved'
+            IF NOT FOUND THEN
+                RAISE EXCEPTION 'Import batch controlled method version does not exist';
+            END IF;
+
+            IF method_version_row.status <> 'approved'
                OR method_version_row.approved_by IS NULL
                OR method_version_row.approved_at IS NULL THEN
                 RAISE EXCEPTION 'Import batch method version must have independent approval evidence';
@@ -268,7 +272,11 @@ def upgrade() -> None:
              WHERE id = NEW.equipment_id
              FOR UPDATE;
 
-            IF NOT FOUND OR equipment_row.status <> 'available'
+            IF NOT FOUND THEN
+                RAISE EXCEPTION 'Import batch equipment does not exist';
+            END IF;
+
+            IF equipment_row.status <> 'available'
                OR equipment_row.calibration_due_at IS NULL
                OR equipment_row.calibration_due_at < CURRENT_TIMESTAMP
                OR (equipment_row.maintenance_due_at IS NOT NULL
