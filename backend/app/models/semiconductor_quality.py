@@ -259,6 +259,21 @@ event.listen(ICReliabilityStudy, "before_update", _guard_reliability_study_updat
 event.listen(ICReliabilityStudy, "before_delete", _block_reliability_study_delete)
 
 
+def _guard_package_inspection_evidence_update(mapper, connection, target):
+    state = inspect(target)
+    changed = {
+        attribute.key for attribute in state.attrs
+        if attribute.history.has_changes()
+    }
+    history = state.attrs.nonconformity_id.history
+    if (
+        changed != {"nonconformity_id"}
+        or history.deleted != [None]
+        or target.nonconformity_id is None
+    ):
+        raise ValueError("ICPackageInspection evidence is append-only; only one initial nonconformity link may be added")
+
+
 def _guard_package_profile_update(mapper, connection, target):
     state = inspect(target)
     immutable = {
@@ -378,7 +393,6 @@ event.listen(ICFailureAnalysisCase, "before_delete", _block_failure_analysis_cas
 for _immutable_semiconductor_model in (
     ICReliabilityObservation,
     ICElectricalMeasurement,
-    ICPackageInspection,
     ICFailureAnalysisEvent,
     ICFailureAnalysisEvidence,
     ICFailureAnalysisAttachment,
@@ -386,6 +400,7 @@ for _immutable_semiconductor_model in (
     event.listen(_immutable_semiconductor_model, "before_update", _block_semiconductor_evidence_mutation)
     event.listen(_immutable_semiconductor_model, "before_delete", _block_semiconductor_evidence_delete)
 
+event.listen(ICPackageInspection, "before_update", _guard_package_inspection_evidence_update)
 event.listen(ICReliabilityReport, "before_update", _guard_reliability_report_update)
 event.listen(ICReliabilityReport, "before_delete", _block_semiconductor_evidence_delete)
 event.listen(ICPackageInspectionReport, "before_update", _guard_package_report_update)
