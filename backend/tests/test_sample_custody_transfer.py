@@ -43,6 +43,13 @@ class SampleCustodyTransferSchemaTests(unittest.TestCase):
                 recipient_user_id=2, dispatch_condition="Sealed ESD bag",
             )
 
+    def test_boolean_recipient_id_is_rejected(self):
+        with self.assertRaises(ValidationError):
+            SampleCustodyTransferCreate(
+                from_location="Cabinet A", to_location="Test Lab",
+                recipient_user_id=True, dispatch_condition="Sealed ESD bag",
+            )
+
     def test_transfer_trims_location_and_condition(self):
         payload = SampleCustodyTransferCreate(
             from_location=" Cabinet A ", to_location=" Test Lab ",
