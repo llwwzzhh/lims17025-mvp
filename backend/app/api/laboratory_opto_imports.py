@@ -206,6 +206,11 @@ def _validate_xlsx_container(data: bytes) -> None:
             compressed_size = sum(info.compress_size for info in entries)
             if expanded_size > max_uncompressed_bytes:
                 raise ValueError("XLSX 解压后体积超过 100 MiB 安全限制")
+            if any(
+                info.file_size and info.file_size / max(info.compress_size, 1) > max_expansion_ratio
+                for info in entries
+            ):
+                raise ValueError("XLSX 内部组件压缩膨胀率超过安全限制")
             if expanded_size and expanded_size / max(compressed_size, 1) > max_expansion_ratio:
                 raise ValueError("XLSX 压缩膨胀率超过安全限制")
             names = {info.filename for info in entries}
