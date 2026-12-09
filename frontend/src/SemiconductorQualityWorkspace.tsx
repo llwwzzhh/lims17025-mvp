@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { api } from './api';
 
-type Product = { id:number; product_code:string; product_name:string; package_type?:string|null };
+type Product = { id:number; product_code:string; product_name:string; package_type?:string|null; lifecycle_status:string; lifecycle_changed_by?:number|null; lifecycle_changed_at?:string|null; lifecycle_change_reason?:string|null };
 type Lot = { id:number; product_id:number; lot_number:string; status:string; quantity:number };
 type Equipment = { id:number; equipment_code:string; name:string; status:string; calibration_due_at?:string|null; maintenance_due_at?:string|null };
 type Method = { id:number; document_code:string; title:string; status:string; current_version:string };
@@ -13,6 +13,7 @@ type FailureCase = { id:number; case_number:string; product_id:number; lot_id:nu
 type Attachment = { id:number; original_filename:string; media_type:string; size_bytes:number; sha256:string; uploaded_at:string };
 type FailureEvent = { id:number; event_type:string; event_data:Record<string,unknown>; actor_user_id:number; created_at:string };
 type FailureEvidence = { id:number; description:string; linked_at:string; document_version_id?:number|null; raw_data_record_id?:number|null; reliability_observation_id?:number|null; electrical_measurement_id?:number|null; package_inspection_id?:number|null };
+type ProductLifecycleEvent = { id:number; previous_status:string; new_status:string; reason:string; actor_user_id:number; created_at:string };
 
 const initialPackage = { productId:'', lotId:'', profileId:'', item:'', unitIdentifier:'', result:'pass', defectCode:'', evidenceReference:'', inspectionData:'{}', methodId:'', methodVersion:'', equipmentId:'' };
 const initialCase = { caseNumber:'', productId:'', lotId:'', unitIdentifier:'', sourceTestRunId:'', symptom:'' };
@@ -27,6 +28,10 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
   const [cases,setCases]=useState<FailureCase[]>([]);
   const [reports,setReports]=useState<PackageReport[]>([]);
   const [reportCode,setReportCode]=useState('');
+  const [selectedProductId,setSelectedProductId]=useState('');
+  const [nextLifecycle,setNextLifecycle]=useState('');
+  const [lifecycleReason,setLifecycleReason]=useState('');
+  const [lifecycleEvents,setLifecycleEvents]=useState<ProductLifecycleEvent[]>([]);
   const [reportLotId,setReportLotId]=useState('');
   const [revisionReason,setRevisionReason]=useState('');
   const [attachments,setAttachments]=useState<Attachment[]>([]);
@@ -75,6 +80,15 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
   },[token,canReadReports]);
 
   useEffect(()=>{
+    if(!selectedProductId){setLifecycleEvents([]);return}
+    let live=true;
+    api<ProductLifecycleEvent[]>(`/api/ic/products/${selectedProductId}/lifecycle`,token)
+      .then(rows=>{if(live)setLifecycleEvents(rows)})
+      .catch(e=>{if(live)setError(e instanceof Error?e.message:'加载产品生命周期历史失败')});
+    return()=>{live=false};
+  },[token,selectedProductId]);
+
+  useEffect(()=>{
     if(!selectedCase){setAttachments([]);setEvents([]);setLinkedEvidence([]);return}
     let live=true;
     Promise.all([
@@ -96,6 +110,21 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
   const availableEquipment=equipment.filter(x=>x.status==='available'&&!!x.calibration_due_at&&Date.parse(x.calibration_due_at)>=Date.now()&&(!x.maintenance_due_at||Date.parse(x.maintenance_due_at)>=Date.now()));
   function setPackage<K extends keyof typeof initialPackage>(key:K,value:string){setPackageForm(old=>({...old,[key]:value}))}
   function setCase<K extends keyof typeof initialCase>(key:K,value:string){setCaseForm(old=>({...old,[key]:value}))}
+
+  async function submitProductLifecycle(event:FormEvent) {
+    event.preventDefault();if(!canManage||!selectedProductId||!nextLifecycle)return;
+    setBusy(true);setError('');
+    try {
+      await api(`/api/ic/products/${selectedProductId}/lifecycle`,token,{method:'POST',body:JSON.stringify({
+        lifecycle_status:nextLifecycle,reason:lifecycleReason.trim(),
+      })});
+      await loadAll();
+      setLifecycleEvents(await api<ProductLifecycleEvent[]>(`/api/ic/products/${selectedProductId}/lifecycle`,token));
+      setNextLifecycle('');setLifecycleReason('');
+      setError('产品生命周期状态已更新，并写入不可修改的历史记录。');
+    } catch(e) {setError(e instanceof Error?e.message:'更新产品生命周期失败')}
+    finally {setBusy(false)}
+  }
 
   async function submitInspection(event:FormEvent) {
     event.preventDefault();if(!canExecute)return;
@@ -233,6 +262,18 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
   return <article className="panel wide">
     <div className="panel-head"><div><h2>半导体封装检查与失效分析</h2><p>封装检查依据受控配置文件执行；失败结果自动关联不符合项和批次隔离。失效分析附件保留原始文件及 SHA-256。</p></div><button className="secondary" disabled={busy} onClick={()=>void loadAll()}>刷新</button></div>
     {error&&<p className="status-chip" role="status">{error}</p>}
+    <h3>IC 产品生命周期</h3>
+    <p className="muted">产品主数据创建后保持身份与技术属性不变；状态仅允许受控推进，且变更必须由独立人员说明原因。</p>
+    {canManage&&<form className="form-grid" onSubmit={submitProductLifecycle}>
+      <label>选择产品<select required value={selectedProductId} onChange={e=>{setSelectedProductId(e.target.value);setNextLifecycle('')}}><option value="">选择产品</option>{products.map(p=><option key={p.id} value={p.id}>{p.product_code} · {p.product_name} · {p.lifecycle_status}</option>)}</select></label>
+      <label>目标状态<select required value={nextLifecycle} onChange={e=>setNextLifecycle(e.target.value)}><option value="">选择下一状态</option>{(products.find(p=>String(p.id)===selectedProductId)?.lifecycle_status==='development'?['qualification','obsolete']:products.find(p=>String(p.id)===selectedProductId)?.lifecycle_status==='qualification'?['production','obsolete']:products.find(p=>String(p.id)===selectedProductId)?.lifecycle_status==='production'?['obsolete']:[]).map(s=><option key={s} value={s}>{s}</option>)}</select></label>
+      <label className="wide">变更原因（至少10字）<input required minLength={10} maxLength={2000} value={lifecycleReason} onChange={e=>setLifecycleReason(e.target.value)}/></label>
+      <button className="primary" disabled={busy||!selectedProductId||!nextLifecycle||lifecycleReason.trim().length<10}>提交生命周期变更</button>
+    </form>}
+    {selectedProductId&&<div className="table-wrap"><table><thead><tr><th>原状态</th><th>新状态</th><th>原因</th><th>操作人 ID</th><th>时间</th></tr></thead><tbody>
+      {lifecycleEvents.map(x=><tr key={x.id}><td>{x.previous_status}</td><td>{x.new_status}</td><td>{x.reason}</td><td>{x.actor_user_id}</td><td>{new Date(x.created_at).toLocaleString()}</td></tr>)}
+      {!lifecycleEvents.length&&<tr><td colSpan={5} className="muted">暂无生命周期变更记录</td></tr>}
+    </tbody></table></div>}
     <h3>封装检查记录</h3>
     {canExecute&&<form className="form-grid" onSubmit={submitInspection}>
       <label>产品<select required value={packageForm.productId} onChange={e=>setPackageForm({...initialPackage,productId:e.target.value})}><option value="">选择产品</option>{products.map(p=><option key={p.id} value={p.id}>{p.product_code} · {p.product_name}</option>)}</select></label>
