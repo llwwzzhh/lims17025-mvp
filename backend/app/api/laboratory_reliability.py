@@ -423,9 +423,12 @@ def _validate_reliability_retention_conflict(
 
 
 def _as_utc(value: datetime | None) -> datetime | None:
-    if value is not None and value.tzinfo is None:
+    if value is None:
+        return None
+    if value.tzinfo is None or value.utcoffset() is None:
+        # Legacy database values are interpreted as UTC, never as server-local time.
         return value.replace(tzinfo=timezone.utc)
-    return value
+    return value.astimezone(timezone.utc)
 
 
 def _validate_reliability_equipment_readiness(
