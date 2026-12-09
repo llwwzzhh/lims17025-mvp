@@ -25,6 +25,7 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
   const [cases,setCases]=useState<FailureCase[]>([]);
   const [reports,setReports]=useState<PackageReport[]>([]);
   const [reportCode,setReportCode]=useState('');
+  const [reportLotId,setReportLotId]=useState('');
   const [attachments,setAttachments]=useState<Attachment[]>([]);
   const [selectedCase,setSelectedCase]=useState('');
   const [packageForm,setPackageForm]=useState(initialPackage);
@@ -109,7 +110,7 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
     event.preventDefault();if(!canCreateReport)return;
     setBusy(true);setError('');
     try {
-      await api('/api/ic/quality/package-inspection-reports',token,{method:'POST',body:JSON.stringify({report_code:reportCode.trim(),lot_id:Number(packageForm.lotId||caseForm.lotId)})});
+      await api('/api/ic/quality/package-inspection-reports',token,{method:'POST',body:JSON.stringify({report_code:reportCode.trim(),lot_id:Number(reportLotId)})});
       setReportCode('');
       const rows=await api<PackageReport[]>('/api/ic/quality/package-inspection-reports',token);setReports(rows);
       setError('封装检查报告快照已创建，等待独立技术审核和批准。');
@@ -216,8 +217,8 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
     {canReadReports&&<><h3>封装检查报告</h3>
       {canCreateReport&&<form className="form-grid" onSubmit={createPackageReport}>
         <label>报告编号<input required minLength={3} maxLength={80} value={reportCode} onChange={e=>setReportCode(e.target.value)}/></label>
-        <label>批次<select required value={packageForm.lotId||caseForm.lotId} onChange={e=>{setPackageForm(x=>({...x,lotId:e.target.value}));setCaseForm(x=>({...x,lotId:e.target.value}))}}><option value="">选择已有检查记录的批次</option>{lots.map(l=><option key={l.id} value={l.id}>{l.lot_number}</option>)}</select></label>
-        <button className="primary" disabled={busy||!reportCode.trim()||!packageForm.lotId&&!caseForm.lotId}>生成报告快照</button>
+        <label>批次<select required value={reportLotId} onChange={e=>setReportLotId(e.target.value)}><option value="">选择已有检查记录的批次</option>{lots.map(l=><option key={l.id} value={l.id}>{l.lot_number}</option>)}</select></label>
+        <button className="primary" disabled={busy||!reportCode.trim()||!reportLotId}>生成报告快照</button>
       </form>}
       <div className="table-wrap"><table><thead><tr><th>报告编号</th><th>版本</th><th>批次</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead><tbody>
         {reports.map(r=><tr key={r.id}><td>{r.report_code}</td><td>v{r.version}</td><td>{lots.find(l=>l.id===r.lot_id)?.lot_number??r.lot_id}</td><td>{r.status}</td><td>{new Date(r.created_at).toLocaleString()}</td><td>
