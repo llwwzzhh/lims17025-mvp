@@ -24,7 +24,7 @@ def upgrade() -> None:
             END IF;
 
             SELECT id, sample_id, template_id, equipment_id, external_provider_id,
-                   method_version, status, assigned_to
+                   method_version, status, assigned_to, started_at
               INTO task_row
               FROM test_tasks
              WHERE id = NEW.task_id
@@ -33,8 +33,9 @@ def upgrade() -> None:
             IF NOT FOUND THEN
                 RAISE EXCEPTION 'Linked test task does not exist';
             END IF;
-            IF task_row.status <> 'in_progress' THEN
-                RAISE EXCEPTION 'A measurement can only be inserted against an in-progress task';
+            IF task_row.status <> 'in_progress' OR task_row.started_at IS NULL
+               OR NEW.measured_at < task_row.started_at THEN
+                RAISE EXCEPTION 'A measurement must be recorded during an in-progress task and not before its start time';
             END IF;
             IF task_row.sample_id <> NEW.sample_id
                OR task_row.equipment_id IS DISTINCT FROM NEW.equipment_id
