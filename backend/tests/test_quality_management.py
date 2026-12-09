@@ -263,3 +263,44 @@ async def test_internal_audit_team_is_revalidated_as_active_at_completion():
         await _validate_internal_audit_team_is_active(FakeDB({41: active}), 41, [43])
     assert exc.value.status_code == 409
     assert "43" in exc.value.detail
+
+
+
+@pytest.mark.asyncio
+async def test_management_review_approval_revalidates_action_owners():
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from app.api.quality_management import _validate_management_review_action_owners
+
+    class FakeDB:
+        def __init__(self, users):
+            self.users = users
+
+        async def get(self, model, user_id):
+            return self.users.get(user_id)
+
+    action_items = [
+        {"action": "Review calibration status", "owner_id": 51},
+        {"action": "Complete method verification", "owner_id": 52},
+    ]
+    await _validate_management_review_action_owners(
+        FakeDB({51: SimpleNamespace(is_active=True), 52: SimpleNamespace(is_active=True)}),
+        action_items,
+        status_code=409,
+    )
+    with pytest.raises(HTTPException) as exc:
+        await _validate_management_review_action_owners(
+            FakeDB({51: SimpleNamespace(is_active=True), 52: SimpleNamespace(is_active=False)}),
+            action_items,
+            status_code=409,
+        )
+    assert exc.value.status_code == 409
+    assert "52" in exc.value.detail
+    with pytest.raises(HTTPException) as exc:
+        await _validate_management_review_action_owners(
+            FakeDB({51: SimpleNamespace(is_active=True)}),
+            action_items,
+            status_code=409,
+        )
+    assert exc.value.status_code == 409
+    assert "52" in exc.value.detail
