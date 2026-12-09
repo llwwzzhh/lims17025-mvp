@@ -168,6 +168,19 @@ def _validate_template_mapping(mapping: dict[str, str], file_format: str) -> dic
     return {key: value.strip() for key, value in mapping.items()}
 
 
+def _validate_preview_column_mapping(mapping: dict[str, str]) -> dict[str, str]:
+    """Reject ambiguous mappings that assign one source column to multiple fields."""
+    if not isinstance(mapping, dict) or any(
+        not isinstance(value, str) or not value.strip() or len(value.strip()) > 128
+        for value in mapping.values()
+    ):
+        raise HTTPException(422, "列映射标题必须是 1～128 个字符的非空文本")
+    normalized_sources = [_normalize_header(value) for value in mapping.values()]
+    if len(normalized_sources) != len(set(normalized_sources)):
+        raise HTTPException(422, "列映射不能将同一个源文件列重复分配给多个检测字段")
+    return {key: value.strip() for key, value in mapping.items()}
+
+
 def _template_view(item: LaboratoryOptocouplerImportTemplate) -> dict[str, Any]:
     return {
         "id": item.id, "template_code": item.template_code, "name": item.name,
@@ -854,10 +867,7 @@ async def preview_test_system_export(
             mapping = _validate_template_mapping(mapping, template.file_format)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
-    effective_mapping = {**DEFAULT_MAPPING, **mapping}
-    normalized_sources = [_normalize_header(value) for value in effective_mapping.values()]
-    if len(normalized_sources) != len(set(normalized_sources)):
-        raise HTTPException(422, "列映射不能将同一个源文件列重复分配给多个检测字段")
+    effective_mapping = _validate_preview_column_mapping({**DEFAULT_MAPPING, **mapping})
     headers, source_rows = _read_export_file(filename, data)
     # Fail fast for missing foreign-key targets; a preview batch must always be traceable to real master data.
     if await db.get(Sample, sample_id) is None or await db.get(ICProduct, product_id) is None:
