@@ -785,11 +785,16 @@ async def create_external_result_nonconformity(
         risk_assessment=payload.risk_assessment,
         due_at=payload.due_at,
     )
-    verified_file = await db.scalar(select(ExternalTestResultFile.id).where(
+    verified_file = await db.scalar(select(ExternalTestResultFile).where(
         ExternalTestResultFile.submission_id == submission.id
-    ).limit(1))
+    ).with_for_update())
     if verified_file is None:
         raise HTTPException(409, "A server-verified original report file is required before opening a provider nonconformity")
+    storage_root = Path(settings.attachment_storage_root).expanduser().resolve() / "external-results"
+    if not verify_external_result_submission_file(
+        submission=submission, file_item=verified_file, storage_root=storage_root
+    ):
+        raise HTTPException(409, "The archived external report failed its integrity check; provider nonconformity creation is blocked")
     existing_link = await db.scalar(select(ExternalTestResultNonconformityLink.id).where(
         ExternalTestResultNonconformityLink.submission_id == submission.id
     ).limit(1))
