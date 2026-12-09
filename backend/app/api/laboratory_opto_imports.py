@@ -615,6 +615,14 @@ def _validate_template_snapshot(batch: LaboratoryOptocouplerImportBatch) -> None
 def _verify_import_batch_integrity(batch: LaboratoryOptocouplerImportBatch) -> None:
     _validate_template_snapshot(batch)
     source = _verified_source_content(batch.raw_file_data, batch.sha256)
+    expected_format = PurePosixPath(batch.original_filename.replace("\\", "/")).suffix.casefold().lstrip(".")
+    if (
+        not isinstance(batch.file_size, int) or isinstance(batch.file_size, bool)
+        or batch.file_size != len(source)
+        or batch.file_format != expected_format
+        or expected_format not in {value.lstrip(".") for value in ALLOWED_FORMATS}
+    ):
+        raise HTTPException(409, "导入批次文件大小或格式元数据与原始文件不一致，已阻止提交")
     rows = batch.parsed_rows
     if not isinstance(rows, list) or batch.row_count != len(rows):
         raise HTTPException(409, "导入批次解析行数与原始预览记录不一致，已阻止提交")
