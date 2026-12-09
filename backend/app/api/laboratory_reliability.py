@@ -57,7 +57,7 @@ MAX_ROWS = 5000
 def _reliability_attachment_content_disposition(filename: str) -> str:
     """Keep attachment headers ASCII-safe while preserving the original UTF-8 filename."""
     safe_name = PurePosixPath((filename or "").replace("\\", "/")).name
-    safe_name = safe_name.replace("\\r", "").replace("\\n", "").replace('"', "_")
+    safe_name = safe_name.replace("\r", "").replace("\n", "").replace('"', "_")
     suffix = PurePosixPath(safe_name).suffix.casefold()
     fallback = f"reliability-export{suffix}" if suffix in {".xls", ".xlsx", ".csv"} else "reliability-export"
     return f'attachment; filename="{fallback}"; filename*=UTF-8\'\'{quote(safe_name, safe="")}'
