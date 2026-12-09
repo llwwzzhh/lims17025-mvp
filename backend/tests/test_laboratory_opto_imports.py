@@ -402,12 +402,25 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
         parsed = _map_export_rows(headers, raw_rows, {})
         parsed[0]["valid"] = True
         batch = SimpleNamespace(
-            original_filename="source.csv", raw_file_data=source, sha256=digest,
+            original_filename="source.csv", file_format="csv", file_size=len(source),
+            raw_file_data=source, sha256=digest,
             source_headers=headers, column_mapping={},
             parsed_rows=parsed, row_count=1, valid_count=1, invalid_count=0,
             template_id=None, template_snapshot={},
         )
         _verify_import_batch_integrity(batch)
+
+        batch.file_size += 1
+        with self.assertRaises(HTTPException) as metadata_mismatch:
+            _verify_import_batch_integrity(batch)
+        self.assertEqual(metadata_mismatch.exception.status_code, 409)
+        batch.file_size = len(source)
+
+        batch.file_format = "xlsx"
+        with self.assertRaises(HTTPException) as format_mismatch:
+            _verify_import_batch_integrity(batch)
+        self.assertEqual(format_mismatch.exception.status_code, 409)
+        batch.file_format = "csv"
 
         batch.raw_file_data = b"tampered export"
         with self.assertRaises(HTTPException) as ctx:
