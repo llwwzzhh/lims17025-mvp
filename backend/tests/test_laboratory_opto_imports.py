@@ -422,6 +422,16 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             _validate_template_mapping(mapping, "csv")
 
+    def test_import_preview_mapping_rejects_duplicate_source_headers_after_defaults(self):
+        from fastapi import HTTPException
+
+        effective = dict(DEFAULT_MAPPING, parameter_code="unit_identifier")
+        normalized = [_normalize_header(value) for value in effective.values()]
+        self.assertNotEqual(len(normalized), len(set(normalized)))
+        with self.assertRaises(HTTPException) as raised:
+            _validate_preview_column_mapping(effective)
+        self.assertEqual(raised.exception.status_code, 422)
+
     def test_source_verdict_normalization(self):
         self.assertEqual(_normalize_source_verdict("PASS"), "pass")
         self.assertEqual(_normalize_source_verdict("NG"), "fail")
