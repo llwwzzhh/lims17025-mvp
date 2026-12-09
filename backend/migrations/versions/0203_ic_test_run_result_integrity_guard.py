@@ -133,7 +133,7 @@ def upgrade() -> None:
                      WHERE e.id IN (NEW.tester_equipment_id, NEW.handler_or_prober_id, NEW.loadboard_or_probecard_id)
                 ) <> (
                     SELECT count(DISTINCT equipment_id)
-                      FROM unnest(ARRAY[NEW.tester_equipment_id, NEW.handler_or_prober_id, NEW.loadboard_or_probecard_id]) AS equipment_id
+                      FROM unnest(ARRAY[NEW.tester_equipment_id, NEW.handler_or_prober_id, NEW.loadboard_or_probecard_id]) AS supplied(equipment_id)
                      WHERE equipment_id IS NOT NULL
                 ) THEN
                     RAISE EXCEPTION 'IC test run equipment must exist, be available, calibrated and within maintenance';
@@ -215,7 +215,7 @@ def upgrade() -> None:
                    OR NEW.tested_quantity < 1
                    OR NEW.pass_quantity + NEW.fail_quantity > NEW.tested_quantity
                    OR NEW.yield_percent IS NULL
-                   OR NEW.yield_percent <> round(NEW.pass_quantity::numeric * 100 / NEW.tested_quantity, 4)::double precision THEN
+                   OR abs(NEW.yield_percent - round(NEW.pass_quantity::numeric * 100 / NEW.tested_quantity, 4)::double precision) > 0.0001 THEN
                     RAISE EXCEPTION 'IC test run completion requires consistent counts, yield and completion timestamp';
                 END IF;
 
@@ -286,7 +286,11 @@ def upgrade() -> None:
              WHERE id = run_row.lot_id
              FOR UPDATE;
 
-            IF NOT FOUND OR lot_row.status = 'hold' OR lot_row.status = 'released' THEN
+            IF NOT FOUND THEN
+                RAISE EXCEPTION 'IC test result lot does not exist';
+            END IF;
+
+            IF lot_row.status = 'hold' OR lot_row.status = 'released' THEN
                 RAISE EXCEPTION 'IC test result cannot be recorded for a held or released lot';
             END IF;
 
