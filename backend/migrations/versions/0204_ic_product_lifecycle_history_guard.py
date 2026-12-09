@@ -32,6 +32,7 @@ def upgrade() -> None:
         sa.Column("actor_user_id", sa.Integer(), sa.ForeignKey("users.id", ondelete="RESTRICT"), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.CheckConstraint("previous_status <> new_status", name="ck_ic_product_lifecycle_status_changed"),
+        sa.UniqueConstraint("product_id", "previous_status", "new_status", name="uq_ic_product_lifecycle_transition"),
     )
 
     op.execute("""
