@@ -47,7 +47,7 @@ def upgrade() -> None:
                 RAISE EXCEPTION 'Only the assigned task executor may record its measurement';
             END IF;
 
-            SELECT id, is_active, method_document_id, method_version, test_type
+            SELECT id, is_active, method_document_id, method_version
               INTO template_row
               FROM test_templates
              WHERE id = (SELECT template_id FROM test_tasks WHERE id = NEW.task_id);
@@ -55,9 +55,8 @@ def upgrade() -> None:
             IF NOT FOUND OR NOT template_row.is_active
                OR template_row.method_document_id IS DISTINCT FROM NEW.method_document_id
                OR (template_row.method_version IS NOT NULL
-                   AND template_row.method_version IS DISTINCT FROM NEW.method_version)
-               OR template_row.test_type IS DISTINCT FROM NEW.test_stage THEN
-                RAISE EXCEPTION 'Measurement method and test category must match the active task template';
+                   AND template_row.method_version IS DISTINCT FROM NEW.method_version) THEN
+                RAISE EXCEPTION 'Measurement method revision must match the active task template';
             END IF;
             RETURN NEW;
         END;
