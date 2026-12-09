@@ -7,6 +7,13 @@ class ManagementReviewActionCreate(BaseModel):
     owner_id: int
     due_at: datetime
 
+    @field_validator("review_id", "owner_id", mode="before")
+    @classmethod
+    def reject_boolean_ids(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("review_id and owner_id must be integers, not booleans")
+        return value
+
     @field_validator("action_code", "description", mode="before")
     @classmethod
     def trim_required_text(cls, value):
