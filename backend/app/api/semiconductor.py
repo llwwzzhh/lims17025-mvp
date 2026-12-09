@@ -166,6 +166,21 @@ async def change_product_lifecycle(
     return product
 
 
+@router.get("/products/{product_id}/lifecycle")
+async def list_product_lifecycle_events(
+    product_id: int,
+    _: Annotated[User, Depends(require_permission("ic.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    if await db.get(ICProduct, product_id) is None:
+        raise HTTPException(404, "IC product not found")
+    return list((await db.scalars(
+        select(ICProductLifecycleEvent)
+        .where(ICProductLifecycleEvent.product_id == product_id)
+        .order_by(ICProductLifecycleEvent.id)
+    )).all())
+
+
 @router.post("/lots", status_code=201)
 async def create_lot(payload: ICLotCreate, actor: Annotated[User, Depends(require_permission("ic.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
     if await db.get(ICProduct, payload.product_id) is None:
