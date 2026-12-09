@@ -342,3 +342,25 @@ def test_capa_action_due_date_must_be_future_and_aware():
         with pytest.raises(HTTPException) as exc:
             _validate_capa_action_due_at(due_at, now=now)
         assert exc.value.status_code == 422
+
+
+def test_capa_action_owner_must_remain_active_at_review_and_implementation():
+    import asyncio
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from app.api.quality import _validate_capa_action_owner_active
+
+    class FakeDB:
+        def __init__(self, users):
+            self.users = users
+
+        async def get(self, model, user_id, **kwargs):
+            return self.users.get(user_id)
+
+    asyncio.run(_validate_capa_action_owner_active(
+        FakeDB({71: SimpleNamespace(is_active=True)}), 71
+    ))
+    for users in ({71: SimpleNamespace(is_active=False)}, {}):
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(_validate_capa_action_owner_active(FakeDB(users), 71))
+        assert exc.value.status_code == 409
