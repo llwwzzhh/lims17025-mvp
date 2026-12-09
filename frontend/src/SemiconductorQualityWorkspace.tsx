@@ -1,0 +1,169 @@
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { api } from './api';
+
+type Product = { id:number; product_code:string; product_name:string; package_type?:string|null };
+type Lot = { id:number; product_id:number; lot_number:string; status:string; quantity:number };
+type Equipment = { id:number; equipment_code:string; name:string; status:string; calibration_due_at?:string|null; maintenance_due_at?:string|null };
+type Method = { id:number; document_code:string; title:string; status:string; current_version:string };
+type ProfileItem = { code:string; name:string; criteria_document_id:number; criteria_document_version:string; acceptance_criteria?:Record<string,unknown> };
+type Profile = { id:number; profile_code:string; revision:string; package_type:string; status:string; inspection_items:ProfileItem[] };
+type Inspection = { id:number; product_id:number; lot_id:number; unit_identifier:string; package_type:string; inspection_item:string; result:string; disposition:string; defect_code?:string|null; inspected_by:number; inspected_at:string; nonconformity_id?:number|null };
+type FailureCase = { id:number; case_number:string; product_id:number; lot_id:number|null; unit_identifier:string; source_test_run_id:number|null; failure_symptom:string; status:string; failure_mode?:string|null; root_cause?:string|null; created_at:string };
+type Attachment = { id:number; original_filename:string; media_type:string; size_bytes:number; sha256:string; uploaded_at:string };
+
+const initialPackage = { productId:'', lotId:'', profileId:'', item:'', unitIdentifier:'', result:'pass', defectCode:'', evidenceReference:'', inspectionData:'{}', methodId:'', methodVersion:'', equipmentId:'' };
+const initialCase = { caseNumber:'', productId:'', lotId:'', unitIdentifier:'', sourceTestRunId:'', symptom:'' };
+
+export default function SemiconductorQualityWorkspace({token,canExecute,canManage}:{token:string;canExecute:boolean;canManage:boolean}) {
+  const [products,setProducts]=useState<Product[]>([]);
+  const [lots,setLots]=useState<Lot[]>([]);
+  const [equipment,setEquipment]=useState<Equipment[]>([]);
+  const [methods,setMethods]=useState<Method[]>([]);
+  const [profiles,setProfiles]=useState<Profile[]>([]);
+  const [inspections,setInspections]=useState<Inspection[]>([]);
+  const [cases,setCases]=useState<FailureCase[]>([]);
+  const [attachments,setAttachments]=useState<Attachment[]>([]);
+  const [selectedCase,setSelectedCase]=useState('');
+  const [packageForm,setPackageForm]=useState(initialPackage);
+  const [caseForm,setCaseForm]=useState(initialCase);
+  const [attachmentFile,setAttachmentFile]=useState<File|null>(null);
+  const [error,setError]=useState('');
+  const [busy,setBusy]=useState(false);
+
+  async function loadAll() {
+    const results=await Promise.allSettled([
+      api<Product[]>('/api/ic/products',token),
+      api<Lot[]>('/api/ic/lots',token),
+      api<Equipment[]>('/api/equipment',token),
+      api<Method[]>('/api/documents',token),
+      api<Profile[]>('/api/ic/quality/package-inspection-profiles',token),
+      api<Inspection[]>('/api/ic/quality/package-inspections',token),
+      api<FailureCase[]>('/api/ic/quality/failure-cases',token),
+    ]);
+    const [p,l,e,m,pr,ins,fa]=results;
+    if(p.status==='fulfilled')setProducts(p.value);
+    if(l.status==='fulfilled')setLots(l.value);
+    if(e.status==='fulfilled')setEquipment(e.value);
+    if(m.status==='fulfilled')setMethods(m.value);
+    if(pr.status==='fulfilled')setProfiles(pr.value);
+    if(ins.status==='fulfilled')setInspections(ins.value);
+    if(fa.status==='fulfilled')setCases(fa.value);
+    const failures=results.filter(x=>x.status==='rejected');
+    if(failures.length===results.length)setError('无法加载半导体质量数据，请检查账户权限或服务连接。');
+  }
+  useEffect(()=>{let live=true;void loadAll().then(()=>{if(!live)return});return()=>{live=false}},[token]);
+  useEffect(()=>{
+    if(!selectedCase){setAttachments([]);return}
+    let live=true;
+    api<Attachment[]>(`/api/ic/quality/failure-cases/${selectedCase}/attachments`,token)
+      .then(rows=>{if(live)setAttachments(rows)})
+      .catch(e=>{if(live)setError(e instanceof Error?e.message:'加载失效分析附件失败')});
+    return()=>{live=false};
+  },[token,selectedCase]);
+
+  const activeProfiles=profiles.filter(p=>p.status==='active');
+  const selectedProfile=activeProfiles.find(p=>String(p.id)===packageForm.profileId);
+  const profileItems=selectedProfile?.inspection_items??[];
+  const selectedItem=profileItems.find(x=>x.code===packageForm.item||x.name===packageForm.item);
+  const productLots=useMemo(()=>lots.filter(x=>x.product_id===Number(packageForm.productId)),[lots,packageForm.productId]);
+  const caseProductLots=useMemo(()=>lots.filter(x=>x.product_id===Number(caseForm.productId)),[lots,caseForm.productId]);
+  const activeMethods=methods.filter(x=>x.status==='active');
+  const availableEquipment=equipment.filter(x=>x.status==='available'&&!!x.calibration_due_at&&Date.parse(x.calibration_due_at)>=Date.now()&&(!x.maintenance_due_at||Date.parse(x.maintenance_due_at)>=Date.now()));
+  function setPackage<K extends keyof typeof initialPackage>(key:K,value:string){setPackageForm(old=>({...old,[key]:value}))}
+  function setCase<K extends keyof typeof initialCase>(key:K,value:string){setCaseForm(old=>({...old,[key]:value}))}
+
+  async function submitInspection(event:FormEvent) {
+    event.preventDefault();if(!canExecute)return;
+    setBusy(true);setError('');
+    try {
+      const inspectionData=JSON.parse(packageForm.inspectionData||'{}');
+      if(!inspectionData||Array.isArray(inspectionData)||typeof inspectionData!=='object')throw new Error('检查数据必须是 JSON 对象');
+      await api('/api/ic/quality/package-inspections',token,{method:'POST',body:JSON.stringify({
+        product_id:Number(packageForm.productId),lot_id:Number(packageForm.lotId),unit_identifier:packageForm.unitIdentifier.trim(),
+        package_type:selectedProfile?.package_type,inspection_item:packageForm.item,result:packageForm.result,
+        defect_code:packageForm.defectCode.trim()||null,evidence_reference:packageForm.evidenceReference.trim()||null,
+        inspection_data:inspectionData,method_document_id:Number(packageForm.methodId),method_version:packageForm.methodVersion,
+        profile_id:Number(packageForm.profileId),equipment_id:packageForm.equipmentId?Number(packageForm.equipmentId):null,
+        disposition:'pending',
+      })});
+      setPackageForm(initialPackage);await loadAll();setError('封装检查记录已保存；FAIL 结果会自动建立不符合项并隔离批次。');
+    } catch(e) {setError(e instanceof Error?e.message:'保存封装检查记录失败')}
+    finally {setBusy(false)}
+  }
+
+  async function submitFailureCase(event:FormEvent) {
+    event.preventDefault();if(!canManage)return;
+    setBusy(true);setError('');
+    try {
+      await api('/api/ic/quality/failure-cases',token,{method:'POST',body:JSON.stringify({
+        case_number:caseForm.caseNumber.trim(),product_id:Number(caseForm.productId),
+        lot_id:caseForm.lotId?Number(caseForm.lotId):null,
+        unit_identifier:caseForm.unitIdentifier.trim(),
+        source_test_run_id:caseForm.sourceTestRunId?Number(caseForm.sourceTestRunId):null,
+        failure_symptom:caseForm.symptom.trim(),
+      })});
+      setCaseForm(initialCase);await loadAll();setError('失效分析案件已创建。');
+    } catch(e) {setError(e instanceof Error?e.message:'创建失效分析案件失败')}
+    finally {setBusy(false)}
+  }
+
+  async function uploadAttachment(event:FormEvent) {
+    event.preventDefault();if(!canManage||!selectedCase||!attachmentFile)return;
+    setBusy(true);setError('');
+    try {
+      const body=new FormData();body.append('upload',attachmentFile);
+      await api(`/api/ic/quality/failure-cases/${selectedCase}/attachments`,token,{method:'POST',body});
+      setAttachmentFile(null);
+      const rows=await api<Attachment[]>(`/api/ic/quality/failure-cases/${selectedCase}/attachments`,token);
+      setAttachments(rows);setError('失效分析证据附件已上传并完成 SHA-256 登记。');
+    } catch(e) {setError(e instanceof Error?e.message:'上传失效分析附件失败')}
+    finally {setBusy(false)}
+  }
+
+  return <article className="panel wide">
+    <div className="panel-head"><div><h2>半导体封装检查与失效分析</h2><p>封装检查依据受控配置文件执行；失败结果自动关联不符合项和批次隔离。失效分析附件保留原始文件及 SHA-256。</p></div><button className="secondary" disabled={busy} onClick={()=>void loadAll()}>刷新</button></div>
+    {error&&<p className="status-chip" role="status">{error}</p>}
+    <h3>封装检查记录</h3>
+    {canExecute&&<form className="form-grid" onSubmit={submitInspection}>
+      <label>产品<select required value={packageForm.productId} onChange={e=>setPackageForm({...initialPackage,productId:e.target.value})}><option value="">选择产品</option>{products.map(p=><option key={p.id} value={p.id}>{p.product_code} · {p.product_name}</option>)}</select></label>
+      <label>批次<select required value={packageForm.lotId} onChange={e=>setPackage('lotId',e.target.value)}><option value="">选择批次</option>{productLots.map(l=><option key={l.id} value={l.id}>{l.lot_number} · {l.status}</option>)}</select></label>
+      <label>检查配置<select required value={packageForm.profileId} onChange={e=>setPackageForm(old=>({...old,profileId:e.target.value,item:''}))}><option value="">选择已启用配置</option>{activeProfiles.map(p=><option key={p.id} value={p.id}>{p.profile_code} · {p.revision} · {p.package_type}</option>)}</select></label>
+      <label>检查项目<select required value={packageForm.item} onChange={e=>setPackage('item',e.target.value)}><option value="">选择配置项目</option>{profileItems.map(x=><option key={x.code} value={x.code}>{x.code} · {x.name}</option>)}</select></label>
+      <label>单颗编号<input required maxLength={120} value={packageForm.unitIdentifier} onChange={e=>setPackage('unitIdentifier',e.target.value)}/></label>
+      <label>检查结果<select value={packageForm.result} onChange={e=>setPackage('result',e.target.value)}><option value="pass">PASS</option><option value="fail">FAIL</option><option value="conditional">有条件</option><option value="not_applicable">不适用</option></select></label>
+      <label>缺陷代码<input maxLength={60} value={packageForm.defectCode} onChange={e=>setPackage('defectCode',e.target.value)} placeholder="FAIL 必填"/></label>
+      <label>证据引用<input maxLength={500} value={packageForm.evidenceReference} onChange={e=>setPackage('evidenceReference',e.target.value)}/></label>
+      <label>检测方法<select required value={packageForm.methodId} onChange={e=>{const m=activeMethods.find(x=>String(x.id)===e.target.value);setPackageForm(old=>({...old,methodId:e.target.value,methodVersion:m?.current_version??''}))}}><option value="">选择有效方法</option>{activeMethods.map(m=><option key={m.id} value={m.id}>{m.document_code} · {m.title} · {m.current_version}</option>)}</select></label>
+      <label>方法版本<input required value={packageForm.methodVersion} onChange={e=>setPackage('methodVersion',e.target.value)}/></label>
+      <label>设备（可选）<select value={packageForm.equipmentId} onChange={e=>setPackage('equipmentId',e.target.value)}><option value="">手工检查/不指定</option>{availableEquipment.map(x=><option key={x.id} value={x.id}>{x.equipment_code} · {x.name}</option>)}</select></label>
+      <label className="wide">检查数据 JSON<textarea rows={2} value={packageForm.inspectionData} onChange={e=>setPackage('inspectionData',e.target.value)}/></label>
+      <button className="primary" disabled={busy||!selectedItem||!packageForm.productId||!packageForm.lotId||!packageForm.methodId}>保存封装检查</button>
+    </form>}
+    {!canExecute&&<p className="muted">当前账号没有封装检查执行权限。</p>}
+    <div className="table-wrap"><table><thead><tr><th>时间</th><th>产品/批次</th><th>单颗编号</th><th>项目</th><th>结果</th><th>处置</th><th>不符合项</th></tr></thead><tbody>
+      {inspections.map(x=><tr key={x.id}><td>{new Date(x.inspected_at).toLocaleString()}</td><td>{products.find(p=>p.id===x.product_id)?.product_code??x.product_id} / {lots.find(l=>l.id===x.lot_id)?.lot_number??x.lot_id}</td><td>{x.unit_identifier}</td><td>{x.inspection_item}</td><td>{x.result}</td><td>{x.disposition}</td><td>{x.nonconformity_id??'—'}</td></tr>)}
+      {!inspections.length&&<tr><td colSpan={7} className="muted">暂无封装检查记录</td></tr>}
+    </tbody></table></div>
+    <h3>失效分析案件</h3>
+    {canManage&&<form className="form-grid" onSubmit={submitFailureCase}>
+      <label>案件编号<input required maxLength={100} value={caseForm.caseNumber} onChange={e=>setCase('caseNumber',e.target.value)}/></label>
+      <label>产品<select required value={caseForm.productId} onChange={e=>setCaseForm(old=>({...old,productId:e.target.value,lotId:''}))}><option value="">选择产品</option>{products.map(p=><option key={p.id} value={p.id}>{p.product_code} · {p.product_name}</option>)}</select></label>
+      <label>批次（可选）<select value={caseForm.lotId} onChange={e=>setCase('lotId',e.target.value)}><option value="">不关联批次</option>{caseProductLots.map(l=><option key={l.id} value={l.id}>{l.lot_number}</option>)}</select></label>
+      <label>单颗编号<input required maxLength={120} value={caseForm.unitIdentifier} onChange={e=>setCase('unitIdentifier',e.target.value)}/></label>
+      <label>来源测试运行 ID（可选）<input type="number" min="1" value={caseForm.sourceTestRunId} onChange={e=>setCase('sourceTestRunId',e.target.value)}/></label>
+      <label className="wide">失效现象<textarea required minLength={5} maxLength={4000} rows={2} value={caseForm.symptom} onChange={e=>setCase('symptom',e.target.value)}/></label>
+      <button className="primary" disabled={busy||!caseForm.productId||!caseForm.caseNumber.trim()}>创建失效分析案件</button>
+    </form>}
+    <div className="table-wrap"><table><thead><tr><th>案件编号</th><th>产品</th><th>批次</th><th>单颗编号</th><th>失效现象</th><th>状态</th><th>附件</th></tr></thead><tbody>
+      {cases.map(x=><tr key={x.id} onClick={()=>setSelectedCase(String(x.id))} className={selectedCase===String(x.id)?'selected-row':''}><td>{x.case_number}</td><td>{products.find(p=>p.id===x.product_id)?.product_code??x.product_id}</td><td>{lots.find(l=>l.id===x.lot_id)?.lot_number??'—'}</td><td>{x.unit_identifier}</td><td>{x.failure_symptom}</td><td>{x.status}</td><td>{selectedCase===String(x.id)?attachments.length:'点击查看'}</td></tr>)}
+      {!cases.length&&<tr><td colSpan={7} className="muted">暂无失效分析案件</td></tr>}
+    </tbody></table></div>
+    {selectedCase&&<section className="panel"><div className="panel-head"><div><h3>案件 #{selectedCase} 的证据附件</h3><p>原始文件不可覆盖；每个附件均有独立 SHA-256。</p></div><button className="secondary" onClick={()=>setSelectedCase('')}>关闭</button></div>
+      {canManage&&cases.find(x=>String(x.id)===selectedCase)?.status==='open'&&<form className="form-grid" onSubmit={uploadAttachment}><label className="wide">上传 PDF / PNG / JPEG 证据<input type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" onChange={e=>setAttachmentFile(e.target.files?.[0]??null)}/></label><button className="primary" disabled={busy||!attachmentFile}>上传证据附件</button></form>}
+      <div className="table-wrap"><table><thead><tr><th>文件名</th><th>类型</th><th>大小</th><th>SHA-256</th><th>上传时间</th><th>下载</th></tr></thead><tbody>
+        {attachments.map(a=><tr key={a.id}><td>{a.original_filename}</td><td>{a.media_type}</td><td>{a.size_bytes.toLocaleString()} bytes</td><td><code>{a.sha256}</code></td><td>{new Date(a.uploaded_at).toLocaleString()}</td><td><a href={`/api/ic/quality/failure-cases/${selectedCase}/attachments/${a.id}/download`} onClick={async e=>{e.preventDefault();try{const response=await fetch(`/api/ic/quality/failure-cases/${selectedCase}/attachments/${a.id}/download`,{headers:{Authorization:`Bearer ${token}`}});if(!response.ok)throw new Error('附件下载失败');const blob=await response.blob();const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download=a.original_filename;link.click();URL.revokeObjectURL(url)}catch(err){setError(err instanceof Error?err.message:'附件下载失败')}}}>下载</a></td></tr>)}
+        {!attachments.length&&<tr><td colSpan={6} className="muted">暂无证据附件</td></tr>}
+      </tbody></table></div>
+    </section>}
+  </article>;
+}
