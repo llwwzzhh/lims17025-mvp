@@ -11,6 +11,7 @@ type Inspection = { id:number; product_id:number; lot_id:number; unit_identifier
 type PackageReport = { id:number; report_code:string; version:number; lot_id:number; status:string; created_at:string; revision_reason?:string|null };
 type FailureCase = { id:number; case_number:string; product_id:number; lot_id:number|null; unit_identifier:string; source_test_run_id:number|null; failure_symptom:string; status:string; failure_mode?:string|null; analysis_method?:string|null; root_cause?:string|null; corrective_action?:string|null; effectiveness_verification?:string|null; created_at:string };
 type Attachment = { id:number; original_filename:string; media_type:string; size_bytes:number; sha256:string; uploaded_at:string };
+type FailureEvent = { id:number; event_type:string; event_data:Record<string,unknown>; actor_user_id:number; created_at:string };
 
 const initialPackage = { productId:'', lotId:'', profileId:'', item:'', unitIdentifier:'', result:'pass', defectCode:'', evidenceReference:'', inspectionData:'{}', methodId:'', methodVersion:'', equipmentId:'' };
 const initialCase = { caseNumber:'', productId:'', lotId:'', unitIdentifier:'', sourceTestRunId:'', symptom:'' };
@@ -28,6 +29,7 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
   const [reportLotId,setReportLotId]=useState('');
   const [revisionReason,setRevisionReason]=useState('');
   const [attachments,setAttachments]=useState<Attachment[]>([]);
+  const [events,setEvents]=useState<FailureEvent[]>([]);
   const [selectedCase,setSelectedCase]=useState('');
   const [packageForm,setPackageForm]=useState(initialPackage);
   const [caseForm,setCaseForm]=useState(initialCase);
@@ -68,11 +70,13 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
   },[token,canReadReports]);
 
   useEffect(()=>{
-    if(!selectedCase){setAttachments([]);return}
+    if(!selectedCase){setAttachments([]);setEvents([]);return}
     let live=true;
-    api<Attachment[]>(`/api/ic/quality/failure-cases/${selectedCase}/attachments`,token)
-      .then(rows=>{if(live)setAttachments(rows)})
-      .catch(e=>{if(live)setError(e instanceof Error?e.message:'加载失效分析附件失败')});
+    Promise.all([
+      api<Attachment[]>(`/api/ic/quality/failure-cases/${selectedCase}/attachments`,token),
+      api<FailureEvent[]>(`/api/ic/quality/failure-cases/${selectedCase}/events`,token),
+    ]).then(([files,history])=>{if(live){setAttachments(files);setEvents(history)}})
+      .catch(e=>{if(live)setError(e instanceof Error?e.message:'加载失效分析证据或时间线失败')});
     return()=>{live=false};
   },[token,selectedCase]);
 
@@ -272,6 +276,11 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
       <div className="table-wrap"><table><thead><tr><th>文件名</th><th>类型</th><th>大小</th><th>SHA-256</th><th>上传时间</th><th>下载</th></tr></thead><tbody>
         {attachments.map(a=><tr key={a.id}><td>{a.original_filename}</td><td>{a.media_type}</td><td>{a.size_bytes.toLocaleString()} bytes</td><td><code>{a.sha256}</code></td><td>{new Date(a.uploaded_at).toLocaleString()}</td><td><a href={`/api/ic/quality/failure-cases/${selectedCase}/attachments/${a.id}/download`} onClick={async e=>{e.preventDefault();try{const response=await fetch(`${import.meta.env.VITE_API_BASE??''}/api/ic/quality/failure-cases/${selectedCase}/attachments/${a.id}/download`,{headers:{Authorization:`Bearer ${token}`}});if(!response.ok)throw new Error('附件下载失败');const blob=await response.blob();const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download=a.original_filename;link.click();window.setTimeout(()=>URL.revokeObjectURL(url),1000)}catch(err){setError(err instanceof Error?err.message:'附件下载失败')}}}>下载</a></td></tr>)}
         {!attachments.length&&<tr><td colSpan={6} className="muted">暂无证据附件</td></tr>}
+      </tbody></table></div>
+      <h3>案件操作时间线</h3>
+      <div className="table-wrap"><table><thead><tr><th>时间</th><th>事件</th><th>操作人 ID</th><th>记录详情</th></tr></thead><tbody>
+        {events.map(event=><tr key={event.id}><td>{new Date(event.created_at).toLocaleString()}</td><td>{event.event_type}</td><td>{event.actor_user_id}</td><td><code>{JSON.stringify(event.event_data)}</code></td></tr>)}
+        {!events.length&&<tr><td colSpan={4} className="muted">暂无案件事件</td></tr>}
       </tbody></table></div>
     </section>}
   </article>;
