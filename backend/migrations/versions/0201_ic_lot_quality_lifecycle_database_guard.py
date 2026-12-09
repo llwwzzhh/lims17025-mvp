@@ -55,6 +55,8 @@ def upgrade() -> None:
         AS $$
         DECLARE
             linked_nc RECORD;
+            spec_row RECORD;
+            complete_unit_count BIGINT;
             has_open_nc BOOLEAN;
         BEGIN
             IF (to_jsonb(OLD) - ARRAY[
@@ -208,6 +210,51 @@ def upgrade() -> None:
 
                 IF NOT EXISTS (SELECT 1 FROM ic_optocoupler_test_records WHERE lot_id = NEW.id) THEN
                     RAISE EXCEPTION 'IC lot cannot be quality released without test records';
+                END IF;
+
+                SELECT id, specification_revision, required_sample_quantity, required_test_parameters
+                  INTO spec_row
+                  FROM ic_optocoupler_specifications
+                 WHERE product_id = NEW.product_id
+                   AND status = 'approved'
+                 ORDER BY approved_at DESC, id DESC
+                 LIMIT 1
+                 FOR UPDATE;
+
+                IF NOT FOUND THEN
+                    RAISE EXCEPTION 'IC lot final release requires a current approved optocoupler specification';
+                END IF;
+
+                IF spec_row.required_sample_quantity < 1
+                   OR spec_row.required_sample_quantity > NEW.quantity
+                   OR jsonb_typeof(spec_row.required_test_parameters::jsonb) <> 'array'
+                   OR jsonb_array_length(spec_row.required_test_parameters::jsonb) < 1 THEN
+                    RAISE EXCEPTION 'Approved IC optocoupler sampling plan is incomplete or exceeds the lot quantity';
+                END IF;
+
+                SELECT count(*) INTO complete_unit_count
+                  FROM (
+                        SELECT record.unit_identifier
+                          FROM ic_optocoupler_test_records record
+                         WHERE record.lot_id = NEW.id
+                           AND record.specification_revision = spec_row.specification_revision
+                         GROUP BY record.unit_identifier
+                        HAVING NOT EXISTS (
+                            SELECT 1
+                              FROM jsonb_array_elements_text(spec_row.required_test_parameters::jsonb) AS required(parameter_code)
+                             WHERE NOT EXISTS (
+                                SELECT 1
+                                  FROM ic_optocoupler_test_records unit_record
+                                 WHERE unit_record.lot_id = NEW.id
+                                   AND unit_record.specification_revision = spec_row.specification_revision
+                                   AND unit_record.unit_identifier = record.unit_identifier
+                                   AND upper(btrim(unit_record.parameter_code)) = upper(btrim(required.parameter_code))
+                             )
+                        )
+                  ) complete_units;
+
+                IF complete_unit_count < spec_row.required_sample_quantity THEN
+                    RAISE EXCEPTION 'IC lot final release does not meet the approved unit and parameter sampling coverage';
                 END IF;
 
                 IF EXISTS (
