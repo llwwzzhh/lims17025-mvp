@@ -1,6 +1,6 @@
 import pytest
 from pydantic import ValidationError
-from app.schemas_environmental_conditions import EnvironmentalLimitCreate,EnvironmentalReadingCreate
+from app.schemas_environmental_conditions import EnvironmentalLimitCreate,EnvironmentalReadingCreate,EnvironmentalImpactAssessmentReview
 
 def test_environmental_limit_requires_valid_bounds_and_timezone():
  payload=EnvironmentalLimitCreate(limit_code="ENV-TEMP-001",location="Reliability lab",parameter="temperature",unit="C",minimum_value=18,maximum_value=28,effective_from="2026-12-01T00:00:00Z",method_reference="Controlled laboratory environmental monitoring procedure rev 2")
@@ -278,3 +278,34 @@ def test_environmental_reading_model_rejects_mutation_and_deletion():
   _block_environment_reading_mutation(None, None, reading)
  with pytest.raises(ValueError, match="append-only"):
   _block_environment_reading_delete(None, None, reading)
+
+
+
+def test_environmental_numeric_inputs_reject_booleans():
+    base_limit = dict(
+        limit_code="ENV-TEMP-BOOL", location="Reliability lab",
+        parameter="temperature", unit="C", minimum_value=18, maximum_value=28,
+        effective_from="2026-12-01T00:00:00Z",
+        method_reference="Controlled laboratory environmental monitoring procedure rev 2",
+    )
+    for field in ("minimum_value", "maximum_value"):
+        with pytest.raises(ValidationError):
+            EnvironmentalLimitCreate(**{**base_limit, field: True})
+    with pytest.raises(ValidationError):
+        EnvironmentalReadingCreate(
+            limit_id=1, measured_value=True, measured_at="2026-12-01T10:00:00Z",
+            instrument_reference="ENV-METER-01",
+        )
+    with pytest.raises(ValidationError):
+        EnvironmentalReadingCreate(
+            limit_id=True, measured_value=23, measured_at="2026-12-01T10:00:00Z",
+            instrument_reference="ENV-METER-01",
+        )
+
+
+def test_environmental_impact_review_rejects_boolean_record_ids():
+    with pytest.raises(ValidationError):
+        EnvironmentalImpactAssessmentReview(
+            outcome="impact_confirmed", rationale="Affected test records were reviewed and linked.",
+            reviewed_task_ids=[True], evidence_reference="ENV-IMPACT-001",
+        )
