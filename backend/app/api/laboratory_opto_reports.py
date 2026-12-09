@@ -421,8 +421,18 @@ def _build_report_quality_checklist(*, sample: dict[str, Any], specification_rev
     imported = [row for row in observations if row.get("import_batch_id") is not None]
     missing_import_evidence = [
         row.get("record_id") for row in imported
-        if not row.get("source_file_sha256") or not row.get("source_filename")
-        or row.get("source_file_row") is None
+        if (
+            isinstance(row.get("import_batch_id"), bool)
+            or not isinstance(row.get("import_batch_id"), int)
+            or row.get("import_batch_id") <= 0
+            or not isinstance(row.get("source_filename"), str)
+            or not row.get("source_filename").strip()
+            or not isinstance(row.get("source_file_sha256"), str)
+            or re.fullmatch(r"[0-9a-f]{64}", row.get("source_file_sha256")) is None
+            or isinstance(row.get("source_file_row"), bool)
+            or not isinstance(row.get("source_file_row"), int)
+            or row.get("source_file_row") < 2
+        )
     ]
     if imported:
         checks.append({
