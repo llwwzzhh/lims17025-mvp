@@ -278,6 +278,13 @@ def _method_validation_requirement(template: TestTemplate) -> str | None:
         raise HTTPException(409, "A template requiring method validation must declare method_validation_product_family")
     return product_family.strip()
 
+def _template_requires_equipment(template: TestTemplate) -> bool:
+    """Fail closed when the controlled template's equipment gate is malformed."""
+    required = (template.parameters or {}).get("equipment_required", False)
+    if not isinstance(required, bool):
+        raise HTTPException(409, "Template equipment_required must be a boolean")
+    return required
+
 
 def _approved_method_validation_query(*, method_document_id: int, method_version: str, test_stage: str, product_family: str):
     """Lock an approved verification/validation record matching the exact task scope."""
@@ -1920,7 +1927,7 @@ async def start_task(task_id: int, actor: Annotated[User, Depends(require_permis
         method_code=method_document.document_code,
     )
     now = datetime.now(timezone.utc)
-    if (template.parameters or {}).get("equipment_required") is True and item.equipment_id is None:
+    if _template_requires_equipment(template) and item.equipment_id is None:
         raise HTTPException(409, "This test template requires an assigned, in-calibration equipment item")
     if item.equipment_id:
         equipment = await db.scalar(_locked_equipment_query(item.equipment_id))
