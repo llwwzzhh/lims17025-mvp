@@ -2807,7 +2807,7 @@ def _validate_report_calibration_candidate_scope(*, observation_record_ids: set[
     for assessment in assessments:
         overlap = observation_record_ids.intersection(
             item_id for item_id in (assessment.candidate_test_record_ids or [])
-            if isinstance(item_id, int)
+            if isinstance(item_id, int) and not isinstance(item_id, bool)
         )
         if not overlap:
             continue
@@ -2844,11 +2844,7 @@ async def _validate_report_calibration_quality_gate(db: AsyncSession, report_id:
             + ", ".join(str(item_id) for item_id in pending_assessment_ids),
         )
     if report_content is not None:
-        observation_ids = {
-            item.get("record_id")
-            for item in (report_content or {}).get("observations", [])
-            if isinstance(item, dict) and isinstance(item.get("record_id"), int)
-        }
+        observation_ids = _report_observation_record_ids(report_content)
         _validate_report_calibration_candidate_scope(
             observation_record_ids=observation_ids,
             assessments=assessments,
