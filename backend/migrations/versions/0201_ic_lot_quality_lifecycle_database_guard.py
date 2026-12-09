@@ -243,15 +243,17 @@ def upgrade() -> None:
                 ) OR EXISTS (
                     SELECT 1
                       FROM nonconformities nc
-                     WHERE nc.optocoupler_test_record_id IN (
+                     WHERE (
+                           nc.optocoupler_test_record_id IN (
                                SELECT id FROM ic_optocoupler_test_records WHERE lot_id = NEW.id
                            )
-                        OR nc.reliability_observation_id IN (
+                           OR nc.reliability_observation_id IN (
                                SELECT observation.id
                                  FROM ic_reliability_observations observation
                                  JOIN ic_reliability_studies study ON study.id = observation.study_id
                                 WHERE study.lot_id = NEW.id
                            )
+                       )
                        AND (
                            nc.created_by = NEW.quality_released_by
                            OR nc.closed_by = NEW.quality_released_by
