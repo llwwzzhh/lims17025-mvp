@@ -10,6 +10,26 @@ depends_on = None
 
 def upgrade() -> None:
     op.execute("""
+        DO $
+        BEGIN
+            IF EXISTS (
+                SELECT supersedes_report_id
+                  FROM ic_package_inspection_reports
+                 WHERE supersedes_report_id IS NOT NULL
+                 GROUP BY supersedes_report_id
+                HAVING COUNT(*) > 1
+            ) THEN
+                RAISE EXCEPTION 'Package inspection report history contains competing direct successors';
+            END IF;
+        END;
+        $;
+    """)
+    op.create_unique_constraint(
+        "uq_ic_package_report_single_successor",
+        "ic_package_inspection_reports",
+        ["supersedes_report_id"],
+    )
+    op.execute("""
         CREATE OR REPLACE FUNCTION guard_ic_package_report_insert()
         RETURNS trigger
         LANGUAGE plpgsql
@@ -101,7 +121,7 @@ def upgrade() -> None:
                OR predecessor.report_code <> NEW.report_code
                OR predecessor.version + 1 <> NEW.version
                OR predecessor.lot_id <> NEW.lot_id
-               OR length(btrim(NEW.revision_reason)) < 3
+               OR NULLIF(BTRIM(NEW.revision_reason), '') IS NULL\n               OR length(btrim(NEW.revision_reason)) < 3
                OR NEW.content::jsonb->'revision'->>'reason' <> NEW.revision_reason
                OR NEW.content::jsonb->'revision'->>'supersedes_report_id' <> predecessor.id::text
                OR NEW.content::jsonb->'revision'->>'supersedes_version' <> predecessor.version::text THEN
@@ -137,5 +157,10 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.drop_constraint(
+        "uq_ic_package_report_single_successor",
+        "ic_package_inspection_reports",
+        type_="unique",
+    )
     op.execute("DROP TRIGGER IF EXISTS trg_ic_package_report_insert_guard ON ic_package_inspection_reports")
     op.execute("DROP FUNCTION IF EXISTS guard_ic_package_report_insert()")
