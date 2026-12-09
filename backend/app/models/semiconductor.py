@@ -23,9 +23,24 @@ class ICProduct(Base):
     package_type: Mapped[str | None] = mapped_column(String(100))
     datasheet_revision: Mapped[str | None] = mapped_column(String(40))
     lifecycle_status: Mapped[str] = mapped_column(String(30), default="development", index=True)
+    lifecycle_changed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    lifecycle_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    lifecycle_change_reason: Mapped[str | None] = mapped_column(Text)
     description: Mapped[str | None] = mapped_column(Text)
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ICProductLifecycleEvent(Base):
+    __tablename__ = "ic_product_lifecycle_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("ic_products.id", ondelete="RESTRICT"), index=True)
+    previous_status: Mapped[str] = mapped_column(String(30))
+    new_status: Mapped[str] = mapped_column(String(30))
+    reason: Mapped[str] = mapped_column(Text)
+    actor_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class ICLot(Base):
