@@ -17,7 +17,7 @@ class ICProductCreate(BaseModel):
     wafer_size_mm: int | None = Field(default=None, gt=0)
     package_type: str | None = None
     datasheet_revision: str | None = None
-    lifecycle_status: str = Field(default="development", pattern="^(development|qualification|production|obsolete)$")
+    lifecycle_status: str = Field(default="development", pattern="^development$")
     description: str | None = None
 
 
