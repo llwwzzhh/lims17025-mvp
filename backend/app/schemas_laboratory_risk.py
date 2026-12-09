@@ -16,6 +16,13 @@ class RiskOpportunityCreate(BaseModel):
     owner_id: int = Field(gt=0)
     due_at: datetime | None = None
 
+    @field_validator("likelihood", "impact", "owner_id", mode="before")
+    @classmethod
+    def reject_boolean_numeric_inputs(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("risk scores and owner_id must not be booleans")
+        return value
+
     @field_validator("due_at")
     @classmethod
     def require_timezone_aware_due_at(cls, value):
@@ -38,6 +45,13 @@ class RiskOpportunityReview(BaseModel):
     residual_likelihood: int = Field(ge=1, le=5)
     residual_impact: int = Field(ge=1, le=5)
     effectiveness_evidence: str = Field(min_length=10, max_length=4000)
+
+    @field_validator("residual_likelihood", "residual_impact", mode="before")
+    @classmethod
+    def reject_boolean_residual_scores(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("residual risk scores must not be booleans")
+        return value
 
     @field_validator("effectiveness_evidence", mode="before")
     @classmethod
