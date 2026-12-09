@@ -413,10 +413,25 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
         with self.assertRaises(HTTPException):
             _validate_retest_time_order("not-a-timestamp", original)
 
-    def test_source_timestamp_requires_explicit_timezone(self):
-        self.assertEqual(_parse_source_timestamp("2026-12-01T14:30:00+08:00"), "2026-12-01T14:30:00+08:00")
-        with self.assertRaises(ValueError):
-            _parse_source_timestamp("2026-12-01 14:30:00")
+    def test_source_timestamp_requires_explicit_timezone_and_preserves_offset(self):
+        from datetime import datetime, timezone, timedelta
+
+        self.assertEqual(
+            _parse_source_timestamp("2026-12-01T14:30:00+08:00"),
+            "2026-12-01T14:30:00+08:00",
+        )
+        self.assertEqual(
+            _parse_source_timestamp("2026-12-01T06:30:00Z"),
+            "2026-12-01T06:30:00+00:00",
+        )
+        self.assertEqual(
+            _parse_source_timestamp(datetime(2026, 12, 1, 14, 30, tzinfo=timezone(timedelta(hours=8)))),
+            "2026-12-01T14:30:00+08:00",
+        )
+        for invalid in ("2026-12-01 14:30:00", "2026-12-01T14:30:00", "not-a-timestamp"):
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(ValueError):
+                    _parse_source_timestamp(invalid)
 
     def test_invalid_raw_reading_is_rejected(self):
         with self.assertRaises(ValueError):
