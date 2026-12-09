@@ -223,25 +223,16 @@ def upgrade() -> None:
             END IF;
 
             IF EXISTS (
-                (SELECT (value->>'record_id')::bigint
-                   FROM jsonb_array_elements(NEW.content::jsonb->'observations') AS current_rows(value)
-                 EXCEPT
-                 SELECT (value->>'record_id')::bigint
-                   FROM jsonb_array_elements(
+                SELECT (value->>'record_id')::bigint
+                  FROM jsonb_array_elements(
                        (SELECT content::jsonb->'observations'
                           FROM ic_optocoupler_reports WHERE id = predecessor.id)
-                   ) AS prior_rows(value))
-                UNION ALL
-                (SELECT (value->>'record_id')::bigint
-                   FROM jsonb_array_elements(
-                       (SELECT content::jsonb->'observations'
-                          FROM ic_optocoupler_reports WHERE id = predecessor.id)
-                   ) AS prior_rows(value)
-                 EXCEPT
-                 SELECT (value->>'record_id')::bigint
-                   FROM jsonb_array_elements(NEW.content::jsonb->'observations') AS current_rows(value))
+                  ) AS prior_rows(value)
+                EXCEPT
+                SELECT (value->>'record_id')::bigint
+                  FROM jsonb_array_elements(NEW.content::jsonb->'observations') AS current_rows(value)
             ) THEN
-                RAISE EXCEPTION 'IC optocoupler report revision cannot silently add or remove source test records';
+                RAISE EXCEPTION 'IC optocoupler report revision cannot remove source test records from its predecessor snapshot';
             END IF;
 
             RETURN NEW;
