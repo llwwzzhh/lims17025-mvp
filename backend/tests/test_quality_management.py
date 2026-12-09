@@ -23,6 +23,31 @@ class QualityManagementSchemaTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             AuditCreate(**{**base, "planned_end": start - timedelta(hours=1)})
 
+    def test_audit_and_management_review_reject_boolean_user_ids(self):
+        now = datetime.now(timezone.utc)
+        audit = {
+            "audit_code": "IA-BOOL-01", "title": "Independent laboratory audit",
+            "scope": "Review of laboratory technical records and test activities",
+            "criteria": "ISO/IEC 17025:2017", "audit_type": "system",
+            "planned_start": now, "planned_end": now + timedelta(days=1),
+            "lead_auditor_id": 10, "auditor_ids": [11],
+            "checklist": [{"clause": "7.5", "topic": "Technical records"}],
+        }
+        for field, value in (("lead_auditor_id", True), ("auditor_ids", [True])):
+            with self.subTest(field=field), self.assertRaises(ValidationError):
+                AuditCreate(**(audit | {field: value}))
+        review = {
+            "review_code": "MR-BOOL-01", "review_date": now,
+            "period_start": now - timedelta(days=30), "period_end": now,
+            "participants": [10, 11], "inputs": {"audit": "completed"},
+            "outputs": {"resources": "approved"},
+            "action_items": [{"action": "Review calibration status", "owner_id": 11}],
+            "conclusion": "The management system remains suitable and effective.",
+        }
+        for field, value in (("participants", [True]), ("action_items", [{"action": "Review calibration status", "owner_id": True}])):
+            with self.subTest(field=field), self.assertRaises(ValidationError):
+                ManagementReviewCreate(**(review | {field: value}))
+
     def test_audit_and_management_review_reject_naive_datetimes(self):
         now = datetime(2026, 12, 8, 9, tzinfo=timezone.utc)
         audit = {
