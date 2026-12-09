@@ -365,7 +365,7 @@ function App() {
         {section === 'externalProviders' && <ExternalProvidersWorkspace token={token} canManage={can('laboratory.providers.manage')} canApprove={can('laboratory.providers.approve')} canEvaluate={can('laboratory.providers.evaluate')} />}
         {section === 'complaints' && <LaboratoryComplaintWorkspace token={token} customers={customers} samples={samples} userId={user.id} canManage={can('laboratory.complaints.manage')} canInvestigate={can('laboratory.complaints.investigate')} canReview={can('laboratory.complaints.review')} canClose={can('laboratory.complaints.close')} canReopen={can('laboratory.complaints.reopen')} />}
         {section === 'electrical' && <ElectricalMeasurementWorkspace token={token} canExecute={can('ic.execute')} />}
-        {section === 'semiconductorQuality' && <SemiconductorQualityWorkspace token={token} canExecute={can('ic.execute')} canManage={can('ic.manage')} />}
+        {section === 'semiconductorQuality' && <SemiconductorQualityWorkspace token={token} canExecute={can('ic.execute')} canManage={can('ic.manage')} canReadReports={can('reports.read')} canCreateReport={can('reports.create')} canReviewReport={can('reports.review')} canApproveReport={can('reports.approve')} />}
         {section === 'optocouplers' && <OptocouplerWorkspace token={token} canManage={can('ic.manage')} canExecute={can('ic.execute')} canApproveSpec={can('ic.specifications.approve')} canManageQuality={can('nonconformities.manage')} canCreateReport={can('reports.create')} canReviewReport={can('reports.review')} canApproveReport={can('reports.approve')} />}
         {section === 'quality' && <div className="dashboard-grid">
           <article className="panel">
