@@ -879,10 +879,10 @@ async def preview_test_system_export(
             row["errors"].append(str(exc.detail))
             row["valid"] = False
     batch.parsed_rows = rows
-    db.add(batch)
-    await db.flush()
     batch.valid_count = sum(1 for row in rows if row.get("valid"))
     batch.invalid_count = batch.row_count - batch.valid_count
+    db.add(batch)
+    await db.flush()
     await write_audit(db, actor_user_id=actor.id, action="laboratory.opto_import.preview", entity_type="laboratory_opto_import_batch", entity_id=str(batch.id), details={
         "filename": filename, "sha256": batch.sha256, "rows": batch.row_count,
         "valid": batch.valid_count, "invalid": batch.invalid_count,
@@ -1003,11 +1003,21 @@ async def commit_import_batch(
     existing = {(record[0], record[1]) for record in existing_result.all()}
     checked = _validate_import_rows(batch.parsed_rows, spec, sample, existing, retest_target_key)
     if any(not row.get("valid") for row in checked):
-        batch.parsed_rows = checked
-        batch.valid_count = sum(1 for row in checked if row.get("valid"))
-        batch.invalid_count = batch.row_count - batch.valid_count
+        await write_audit(
+            db, actor_user_id=actor.id, action="laboratory.opto_import.preview_revalidation_failed",
+            entity_type="laboratory_opto_import_batch", entity_id=str(batch.id),
+            details={
+                "sha256": batch.sha256,
+                "row_count": batch.row_count,
+                "invalid_source_rows": [
+                    {"source_row": row.get("source_row"), "errors": row.get("errors", [])}
+                    for row in checked if not row.get("valid")
+                ],
+                "note": "Original preview evidence was preserved; a new preview is required.",
+            },
+        )
         await db.commit()
-        raise HTTPException(409, "预览后数据或样品状态发生变化，批次已重新校验并标记异常，请重新检查")
+        raise HTTPException(409, "预览后样品或检测依据发生变化；原始预览证据已保留，请重新上传并预览后再提交")
     imported_record_ids: list[int] = []
     for row in checked:
         item = LaboratoryOptocouplerTestRecord(
