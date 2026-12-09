@@ -35,8 +35,11 @@ def upgrade() -> None:
                  WHERE o.id = NEW.original_report_id
                  FOR UPDATE OF o, r, d;
 
-                IF NOT FOUND
-                   OR linkage.original_status <> 'superseded'
+                IF NOT FOUND THEN
+                    RAISE EXCEPTION 'Reliability report notice references missing report or delivery records';
+                END IF;
+
+                IF linkage.original_status <> 'superseded'
                    OR linkage.replacement_status <> 'approved'
                    OR linkage.supersedes_report_id <> linkage.original_id
                    OR linkage.replacement_code <> linkage.original_code
@@ -66,8 +69,11 @@ def upgrade() -> None:
                  WHERE id = NEW.replacement_delivery_id
                  FOR UPDATE;
 
-                IF NOT FOUND
-                   OR replacement_delivery.report_id <> NEW.replacement_report_id
+                IF NOT FOUND THEN
+                    RAISE EXCEPTION 'Replacement delivery record does not exist';
+                END IF;
+
+                IF replacement_delivery.report_id <> NEW.replacement_report_id
                    OR replacement_delivery.channel IS DISTINCT FROM NEW.channel
                    OR replacement_delivery.recipient_name IS DISTINCT FROM NEW.recipient_name
                    OR replacement_delivery.recipient_email IS DISTINCT FROM NEW.recipient_email THEN
