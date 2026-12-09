@@ -32,6 +32,13 @@ class CorrectionCreate(BaseModel):
     reason: str = Field(min_length=5, max_length=2000)
     evidence_reference: str = Field(min_length=3, max_length=1000)
 
+    @field_validator("corrected_measured_value", mode="before")
+    @classmethod
+    def reject_boolean_value(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("Corrected measurement must be numeric, not a boolean")
+        return value
+
     @field_validator("corrected_measured_value")
     @classmethod
     def finite_value(cls, value: float) -> float:
