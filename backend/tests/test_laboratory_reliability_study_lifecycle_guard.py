@@ -1,0 +1,77 @@
+"""Regression tests for independent-laboratory reliability study lifecycle protection."""
+
+import unittest
+from datetime import datetime, timezone
+
+from sqlalchemy.orm.attributes import set_committed_value
+
+from app.models.laboratory_reliability import (
+    LaboratoryReliabilityStudy,
+    _block_laboratory_reliability_study_delete,
+    _guard_laboratory_reliability_study_update,
+)
+
+
+class LaboratoryReliabilityStudyGuardTests(unittest.TestCase):
+    def make_study(self, status="planned"):
+        item = LaboratoryReliabilityStudy(
+            id=51, study_number="LAB-REL-051", sample_id=3, aliquot_id=4,
+            product_id=5, sample_quantity=10, test_standard="JESD22-A108",
+            test_type="HTOL", stress_conditions={"temperature_c": 125},
+            planned_duration_hours=1000, planned_observation_hours=[0, 168, 500, 1000],
+            specification_revision="A", equipment_id=6, method_document_id=7,
+            method_version="C", status=status,
+            started_at=datetime(2026, 12, 1, tzinfo=timezone.utc) if status in {"in_progress", "paused", "completed"} else None,
+            completed_at=datetime(2026, 12, 8, tzinfo=timezone.utc) if status == "completed" else None,
+            created_by=8, created_at=datetime(2026, 11, 30, tzinfo=timezone.utc),
+        )
+        for column in item.__table__.columns:
+            set_committed_value(item, column.key, getattr(item, column.key))
+        return item
+
+    def test_approved_study_plan_and_identity_are_immutable(self):
+        for field, value in (
+            ("study_number", "LAB-REL-OTHER"), ("sample_id", 99),
+            ("aliquot_id", 99), ("sample_quantity", 20),
+            ("stress_conditions", {"temperature_c": 150}),
+            ("planned_duration_hours", 2000), ("planned_observation_hours", [0, 2000]),
+            ("equipment_id", 99), ("method_version", "D"), ("created_by", 99),
+        ):
+            with self.subTest(field=field):
+                item = self.make_study()
+                setattr(item, field, value)
+                with self.assertRaisesRegex(ValueError, "approved plan and identity are immutable"):
+                    _guard_laboratory_reliability_study_update(None, None, item)
+
+    def test_planned_study_can_start_once(self):
+        item = self.make_study()
+        item.status = "in_progress"
+        item.started_at = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        _guard_laboratory_reliability_study_update(None, None, item)
+
+    def test_running_study_can_pause_and_resume_without_timestamp_rewrite(self):
+        item = self.make_study(status="in_progress")
+        item.status = "paused"
+        _guard_laboratory_reliability_study_update(None, None, item)
+
+        item = self.make_study(status="paused")
+        item.status = "in_progress"
+        _guard_laboratory_reliability_study_update(None, None, item)
+
+    def test_running_study_can_complete_once(self):
+        item = self.make_study(status="in_progress")
+        item.status = "completed"
+        item.completed_at = datetime(2026, 12, 8, tzinfo=timezone.utc)
+        _guard_laboratory_reliability_study_update(None, None, item)
+
+    def test_completed_study_cannot_be_reopened_or_deleted(self):
+        item = self.make_study(status="completed")
+        item.status = "in_progress"
+        with self.assertRaisesRegex(ValueError, "lifecycle transition is not permitted"):
+            _guard_laboratory_reliability_study_update(None, None, item)
+        with self.assertRaisesRegex(ValueError, "history cannot be deleted"):
+            _block_laboratory_reliability_study_delete(None, None, self.make_study(status="completed"))
+
+
+if __name__ == "__main__":
+    unittest.main()
