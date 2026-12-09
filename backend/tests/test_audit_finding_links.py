@@ -54,7 +54,7 @@ def test_audit_finding_conversion_rejects_whitespace_only_required_text():
 
 
 def test_audit_finding_nc_due_date_must_be_in_future():
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta, timezone, tzinfo
     from fastapi import HTTPException
     from app.api.audit_finding_links import _validate_audit_finding_due_at
 
@@ -65,7 +65,7 @@ def test_audit_finding_nc_due_date_must_be_in_future():
             _validate_audit_finding_due_at(due_at, now=now)
         assert exc.value.status_code == 422
 
-    class InvalidTimezone(datetime.tzinfo):
+    class InvalidTimezone(tzinfo):
         def utcoffset(self, dt):
             return None
 
