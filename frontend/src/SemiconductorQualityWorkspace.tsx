@@ -51,7 +51,7 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
     const failures=results.filter(x=>x.status==='rejected');
     if(failures.length===results.length)setError('无法加载半导体质量数据，请检查账户权限或服务连接。');
   }
-  useEffect(()=>{let live=true;void loadAll().then(()=>{if(!live)return});return()=>{live=false}},[token]);
+  useEffect(()=>{void loadAll()},[token]);
   useEffect(()=>{
     if(!selectedCase){setAttachments([]);return}
     let live=true;
@@ -161,7 +161,7 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
     {selectedCase&&<section className="panel"><div className="panel-head"><div><h3>案件 #{selectedCase} 的证据附件</h3><p>原始文件不可覆盖；每个附件均有独立 SHA-256。</p></div><button className="secondary" onClick={()=>setSelectedCase('')}>关闭</button></div>
       {canManage&&cases.find(x=>String(x.id)===selectedCase)?.status==='open'&&<form className="form-grid" onSubmit={uploadAttachment}><label className="wide">上传 PDF / PNG / JPEG 证据<input type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" onChange={e=>setAttachmentFile(e.target.files?.[0]??null)}/></label><button className="primary" disabled={busy||!attachmentFile}>上传证据附件</button></form>}
       <div className="table-wrap"><table><thead><tr><th>文件名</th><th>类型</th><th>大小</th><th>SHA-256</th><th>上传时间</th><th>下载</th></tr></thead><tbody>
-        {attachments.map(a=><tr key={a.id}><td>{a.original_filename}</td><td>{a.media_type}</td><td>{a.size_bytes.toLocaleString()} bytes</td><td><code>{a.sha256}</code></td><td>{new Date(a.uploaded_at).toLocaleString()}</td><td><a href={`/api/ic/quality/failure-cases/${selectedCase}/attachments/${a.id}/download`} onClick={async e=>{e.preventDefault();try{const response=await fetch(`/api/ic/quality/failure-cases/${selectedCase}/attachments/${a.id}/download`,{headers:{Authorization:`Bearer ${token}`}});if(!response.ok)throw new Error('附件下载失败');const blob=await response.blob();const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download=a.original_filename;link.click();URL.revokeObjectURL(url)}catch(err){setError(err instanceof Error?err.message:'附件下载失败')}}}>下载</a></td></tr>)}
+        {attachments.map(a=><tr key={a.id}><td>{a.original_filename}</td><td>{a.media_type}</td><td>{a.size_bytes.toLocaleString()} bytes</td><td><code>{a.sha256}</code></td><td>{new Date(a.uploaded_at).toLocaleString()}</td><td><a href={`/api/ic/quality/failure-cases/${selectedCase}/attachments/${a.id}/download`} onClick={async e=>{e.preventDefault();try{const response=await fetch(`${import.meta.env.VITE_API_BASE??''}/api/ic/quality/failure-cases/${selectedCase}/attachments/${a.id}/download`,{headers:{Authorization:`Bearer ${token}`}});if(!response.ok)throw new Error('附件下载失败');const blob=await response.blob();const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download=a.original_filename;link.click();window.setTimeout(()=>URL.revokeObjectURL(url),1000)}catch(err){setError(err instanceof Error?err.message:'附件下载失败')}}}>下载</a></td></tr>)}
         {!attachments.length&&<tr><td colSpan={6} className="muted">暂无证据附件</td></tr>}
       </tbody></table></div>
     </section>}
