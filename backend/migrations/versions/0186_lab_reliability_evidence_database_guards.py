@@ -96,7 +96,9 @@ def upgrade() -> None:
                    OR NEW.acknowledged_at IS DISTINCT FROM OLD.acknowledged_at
                    OR NEW.acknowledgement_reference IS DISTINCT FROM OLD.acknowledgement_reference
                    OR NEW.acknowledgement_notes IS DISTINCT FROM OLD.acknowledgement_notes
-                   OR NEW.acknowledged_by IS DISTINCT FROM OLD.acknowledged_by THEN
+                   OR NEW.acknowledged_by IS DISTINCT FROM OLD.acknowledged_by
+                   OR (OLD.replacement_delivery_id IS NOT NULL
+                       AND NEW.replacement_delivery_id IS DISTINCT FROM OLD.replacement_delivery_id) THEN
                     RAISE EXCEPTION 'Reliability report notification requires evidence, actor and timestamp';
                 END IF;
                 RETURN NEW;
@@ -112,7 +114,9 @@ def upgrade() -> None:
                    OR OLD.acknowledged_by IS NOT NULL
                    OR NEW.acknowledged_at IS NULL
                    OR NULLIF(BTRIM(NEW.acknowledgement_reference), '') IS NULL
-                   OR NEW.acknowledged_by IS NULL THEN
+                   OR NEW.acknowledged_by IS NULL
+                   OR (OLD.replacement_delivery_id IS NOT NULL
+                       AND NEW.replacement_delivery_id IS DISTINCT FROM OLD.replacement_delivery_id) THEN
                     RAISE EXCEPTION 'Reliability report acknowledgement requires evidence, actor and timestamp';
                 END IF;
                 RETURN NEW;
