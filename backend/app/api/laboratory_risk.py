@@ -116,6 +116,11 @@ async def review_record(record_id: int, payload: RiskOpportunityReview, actor: A
     item = await db.scalar(_locked_risk_opportunity_query(record_id))
     if item is None: raise HTTPException(404, "记录不存在")
     if item.created_by == actor.id: raise HTTPException(403, "创建人不能独立审核本人记录")
+    if item.owner_id == actor.id:
+        raise HTTPException(403, "措施责任人不能独立审核本人措施")
+    owner = await db.get(User, item.owner_id, with_for_update=True)
+    if owner is None or not owner.is_active:
+        raise HTTPException(409, "措施责任人已失效，须先重新指定有效责任人")
     if item.status in {"effective", "accepted"}: raise HTTPException(409, "已完成的记录不可覆盖，请新建复评记录")
     _validate_risk_opportunity_review(
         record_type=item.record_type, current_status=item.status,
