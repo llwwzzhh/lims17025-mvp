@@ -521,11 +521,22 @@ def _verify_delivery_artifact_integrity(
     report: LaboratoryOptocouplerReport,
 ) -> LaboratoryOptocouplerReportArtifact:
     snapshot_digest = _verify_report_snapshot(report)
-    actual_pdf_digest = hashlib.sha256(artifact.pdf_content).hexdigest()
+    pdf_content = artifact.pdf_content
+    stored_snapshot_digest = artifact.snapshot_sha256
+    stored_pdf_digest = artifact.pdf_sha256
+    if (
+        not isinstance(pdf_content, bytes) or not pdf_content
+        or not isinstance(stored_snapshot_digest, str)
+        or not re.fullmatch(r"[0-9a-f]{64}", stored_snapshot_digest)
+        or not isinstance(stored_pdf_digest, str)
+        or not re.fullmatch(r"[0-9a-f]{64}", stored_pdf_digest)
+    ):
+        raise HTTPException(409, "The retained delivery PDF has malformed integrity metadata or content")
+    actual_pdf_digest = hashlib.sha256(pdf_content).hexdigest()
     if (
         artifact.report_id != report.id
-        or not hmac.compare_digest(artifact.snapshot_sha256, snapshot_digest)
-        or not hmac.compare_digest(artifact.pdf_sha256, actual_pdf_digest)
+        or not hmac.compare_digest(stored_snapshot_digest, snapshot_digest)
+        or not hmac.compare_digest(stored_pdf_digest, actual_pdf_digest)
     ):
         raise HTTPException(409, "The retained delivery PDF failed snapshot or file-integrity verification")
     return artifact
@@ -549,7 +560,16 @@ async def _verified_delivery_artifact(
     if legacy is None:
         raise HTTPException(409, "The historical delivery has no original PDF or independently verified legacy PDF archive")
     snapshot_digest = _verify_report_snapshot(report)
-    actual_pdf_digest = hashlib.sha256(legacy.pdf_content).hexdigest()
+    legacy_pdf_content = legacy.pdf_content
+    if (
+        not isinstance(legacy_pdf_content, bytes) or not legacy_pdf_content
+        or not isinstance(legacy.snapshot_sha256, str)
+        or not re.fullmatch(r"[0-9a-f]{64}", legacy.snapshot_sha256)
+        or not isinstance(legacy.pdf_sha256, str)
+        or not re.fullmatch(r"[0-9a-f]{64}", legacy.pdf_sha256)
+    ):
+        raise HTTPException(409, "The legacy delivery PDF has malformed integrity metadata or content")
+    actual_pdf_digest = hashlib.sha256(legacy_pdf_content).hexdigest()
     if legacy.report_id != report.id or not hmac.compare_digest(legacy.snapshot_sha256, snapshot_digest) or not hmac.compare_digest(legacy.pdf_sha256, actual_pdf_digest):
         raise HTTPException(409, "The legacy delivery PDF failed snapshot or file-integrity verification")
     return legacy
