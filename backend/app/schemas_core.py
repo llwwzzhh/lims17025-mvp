@@ -537,6 +537,11 @@ class EquipmentStatusUpdate(BaseModel):
 
 
 class TemplateCreate(BaseModel):
+    @field_validator("method_document_id", mode="before")
+    @classmethod
+    def reject_boolean_method_document_id(cls, value):
+        return _reject_boolean_integer(value)
+
     template_code: str = Field(min_length=1, max_length=60)
     name: str = Field(min_length=1, max_length=200)
     test_type: str = Field(min_length=1, max_length=100)
@@ -561,6 +566,11 @@ class TemplateView(ORMModel):
 
 
 class TaskCreate(BaseModel):
+    @field_validator("sample_id", "template_id", "equipment_id", "external_provider_id", "assigned_to", mode="before")
+    @classmethod
+    def reject_boolean_task_identifiers(cls, value):
+        return _reject_boolean_integer(value)
+
     task_code: str = Field(min_length=1, max_length=60)
     sample_id: int
     template_id: int
