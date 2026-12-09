@@ -232,6 +232,13 @@ class TestTask(Base):
 
 def _guard_test_task_lifecycle(mapper, connection, target):
     state = inspect(target)
+    immutable = (
+        "task_code", "sample_id", "template_id", "equipment_id",
+        "external_provider_id", "external_due_at", "method_version",
+        "created_by", "created_at",
+    )
+    if any(state.attrs[name].history.has_changes() for name in immutable):
+        raise ValueError("TestTask identity and approved execution scope are immutable")
     status_history = state.attrs.status.history
     if status_history.has_changes():
         previous = status_history.deleted[0] if status_history.deleted else None
