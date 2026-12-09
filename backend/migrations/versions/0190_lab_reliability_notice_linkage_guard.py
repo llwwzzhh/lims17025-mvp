@@ -15,40 +15,36 @@ def upgrade() -> None:
         LANGUAGE plpgsql
         AS $$
         DECLARE
-            original_report RECORD;
-            replacement_report RECORD;
-            original_delivery RECORD;
+            linkage RECORD;
             replacement_delivery RECORD;
         BEGIN
             IF TG_OP = 'INSERT' THEN
-                SELECT id, report_code, version, status
-                  INTO original_report
-                  FROM laboratory_reliability_reports
-                 WHERE id = NEW.original_report_id
-                 FOR UPDATE;
-
-                SELECT id, report_code, version, status, supersedes_report_id
-                  INTO replacement_report
-                  FROM laboratory_reliability_reports
-                 WHERE id = NEW.replacement_report_id
-                 FOR UPDATE;
-
-                SELECT id, report_id, channel, recipient_name, recipient_email
-                  INTO original_delivery
-                  FROM laboratory_reliability_report_deliveries
-                 WHERE id = NEW.original_delivery_id
-                 FOR UPDATE;
+                SELECT
+                    o.id AS original_id, o.report_code AS original_code,
+                    o.version AS original_version, o.status AS original_status,
+                    r.id AS replacement_id, r.report_code AS replacement_code,
+                    r.version AS replacement_version, r.status AS replacement_status,
+                    r.supersedes_report_id,
+                    d.report_id AS delivery_report_id, d.channel AS delivery_channel,
+                    d.recipient_name AS delivery_recipient_name,
+                    d.recipient_email AS delivery_recipient_email
+                  INTO linkage
+                  FROM laboratory_reliability_reports o
+                  JOIN laboratory_reliability_reports r ON r.id = NEW.replacement_report_id
+                  JOIN laboratory_reliability_report_deliveries d ON d.id = NEW.original_delivery_id
+                 WHERE o.id = NEW.original_report_id
+                 FOR UPDATE OF o, r, d;
 
                 IF NOT FOUND
-                   OR original_report.status <> 'superseded'
-                   OR replacement_report.status <> 'approved'
-                   OR replacement_report.supersedes_report_id <> original_report.id
-                   OR replacement_report.report_code <> original_report.report_code
-                   OR replacement_report.version <> original_report.version + 1
-                   OR original_delivery.report_id <> original_report.id
-                   OR NEW.recipient_name IS DISTINCT FROM original_delivery.recipient_name
-                   OR NEW.recipient_email IS DISTINCT FROM original_delivery.recipient_email
-                   OR NEW.channel IS DISTINCT FROM original_delivery.channel
+                   OR linkage.original_status <> 'superseded'
+                   OR linkage.replacement_status <> 'approved'
+                   OR linkage.supersedes_report_id <> linkage.original_id
+                   OR linkage.replacement_code <> linkage.original_code
+                   OR linkage.replacement_version <> linkage.original_version + 1
+                   OR linkage.delivery_report_id <> linkage.original_id
+                   OR NEW.recipient_name IS DISTINCT FROM linkage.delivery_recipient_name
+                   OR NEW.recipient_email IS DISTINCT FROM linkage.delivery_recipient_email
+                   OR NEW.channel IS DISTINCT FROM linkage.delivery_channel
                    OR NEW.status <> 'pending_notification'
                    OR NEW.notified_at IS NOT NULL
                    OR NEW.notification_evidence_reference IS NOT NULL
