@@ -39,6 +39,14 @@ class OptocouplerDataCorrectionTests(unittest.TestCase):
             corrected_measured_value=128.5, reason="Transcription error confirmed from raw instrument log", evidence_reference="RAWLOG-2026-001",
         )
         self.assertEqual(item.corrected_measured_value, 128.5)
+        for value in (True, False):
+            with self.subTest(value=value):
+                with self.assertRaises(ValidationError):
+                    CorrectionCreate(
+                        report_id=1, complaint_id=2, test_record_id=3,
+                        corrected_measured_value=value, reason="Invalid numeric result",
+                        evidence_reference="RAWLOG-001",
+                    )
         with self.assertRaises(ValidationError):
             CorrectionCreate(
                 report_id=1, complaint_id=2, test_record_id=3,
