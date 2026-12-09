@@ -87,6 +87,7 @@ POST_BASELINE_TABLES = {
     "equipment_checks",
     "equipment_maintenance",
     "ic_products",
+    "ic_product_lifecycle_events",
     "ic_lots",
     "ic_test_programs",
     "ic_test_runs",
