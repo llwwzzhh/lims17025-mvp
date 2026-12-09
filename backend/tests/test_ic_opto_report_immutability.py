@@ -34,6 +34,7 @@ class ICOptocouplerReportGuardTests(unittest.TestCase):
             ("product_id", 99),
             ("lot_id", 99),
             ("specification_revision", "B"),
+            ("supersedes_report_id", 99),
             ("content", {"observations": []}),
             ("created_by", 99),
         ):
@@ -49,6 +50,16 @@ class ICOptocouplerReportGuardTests(unittest.TestCase):
         report.technical_reviewed_by = 5
         report.technical_reviewed_at = datetime(2026, 12, 2, tzinfo=timezone.utc)
         _guard_ic_opto_report_update(None, None, report)
+
+    def test_report_revision_lineage_is_persisted_and_unique(self):
+        columns = ICOptocouplerReport.__table__.columns
+        self.assertIn("supersedes_report_id", columns)
+        unique_columns = {
+            tuple(column.name for column in constraint.columns)
+            for constraint in ICOptocouplerReport.__table__.constraints
+            if getattr(constraint, "unique", False)
+        }
+        self.assertIn(("supersedes_report_id",), unique_columns)
 
     def test_report_history_cannot_be_deleted(self):
         with self.assertRaisesRegex(ValueError, "cannot be deleted"):
