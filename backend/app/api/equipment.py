@@ -1110,7 +1110,7 @@ def _reports_referencing_test_records(reports, test_record_ids: set[int]) -> lis
         }
         overlap = sorted(
             test_record_ids.intersection(
-                record_id for record_id in linked_ids if isinstance(record_id, int)
+                record_id for record_id in linked_ids if isinstance(record_id, int) and not isinstance(record_id, bool)
             )
         )
         if overlap:
