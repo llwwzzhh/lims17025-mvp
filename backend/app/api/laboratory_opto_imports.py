@@ -554,13 +554,12 @@ def _validate_import_rows(rows: list[dict[str, Any]], spec: ICOptocouplerSpecifi
                 errors.append("批准规格上下限必须是有限数值")
             elif lower is not None and upper is not None and lower > upper:
                 errors.append("批准规格下限不能大于上限")
-            elif isinstance(item.get("measured_value"), (int, float)):
-                if lower is not None and item["measured_value"] < lower:
-                    item["verdict"] = "fail"
-                if upper is not None and item["measured_value"] > upper:
-                    item["verdict"] = "fail"
-                if item.get("verdict") is None:
-                    item["verdict"] = "pass"
+            elif isinstance(item.get("measured_value"), (int, float)) and not isinstance(item.get("measured_value"), bool) and math.isfinite(item["measured_value"]):
+                # Never trust a verdict carried in the editable preview JSON. Derive
+                # it afresh from the approved specification on both preview and commit.
+                outside_lower = lower is not None and item["measured_value"] < lower
+                outside_upper = upper is not None and item["measured_value"] > upper
+                item["verdict"] = "fail" if outside_lower or outside_upper else "pass"
                 item["lower_limit"], item["upper_limit"] = lower, upper
                 item["failure_category"] = _classify_opto_failure(item["parameter_code"]) if item["verdict"] == "fail" else "none"
                 if item.get("source_verdict") is not None and item["source_verdict"] != item["verdict"]:
