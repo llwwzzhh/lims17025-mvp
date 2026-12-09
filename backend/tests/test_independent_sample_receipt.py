@@ -7,6 +7,15 @@ from app.api.core import _validate_sample_receipt_decision, add_sample_event
 from app.schemas_core import SampleReceiptInspectionCreate, SampleEventCreate
 
 
+class IndependentLaboratorySampleReceiptSchemaTests(unittest.TestCase):
+    def test_boolean_received_quantity_is_rejected(self):
+        with self.assertRaises(ValidationError):
+            SampleReceiptInspectionCreate(
+                quantity_received=True, packaging_condition="intact",
+                identification_match=True, decision="accepted",
+            )
+
+
 class IndependentLaboratorySampleReceiptTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_timeline_event_does_not_change_sample_lifecycle_status(self):
