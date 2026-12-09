@@ -9,6 +9,7 @@ import math
 from datetime import datetime, timezone
 from pathlib import PurePosixPath
 import re
+import zipfile
 from typing import Annotated, Any
 
 from pydantic import BaseModel, Field
@@ -189,6 +190,31 @@ def _validate_export_row_shape(row: list[Any]) -> None:
         raise ValueError(f"单元格文本最多允许 {MAX_CELL_LENGTH} 个字符")
 
 
+def _validate_xlsx_container(data: bytes) -> None:
+    """Reject malformed, encrypted and excessively expanded XLSX ZIP containers before parsing."""
+    max_entries = 2_000
+    max_uncompressed_bytes = 100 * 1024 * 1024
+    max_expansion_ratio = 200
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            entries = archive.infolist()
+            if len(entries) > max_entries:
+                raise ValueError("XLSX 文件包含过多内部组件")
+            if any(info.flag_bits & 0x1 for info in entries):
+                raise ValueError("不支持加密的 XLSX 文件")
+            expanded_size = sum(info.file_size for info in entries)
+            compressed_size = sum(info.compress_size for info in entries)
+            if expanded_size > max_uncompressed_bytes:
+                raise ValueError("XLSX 解压后体积超过 100 MiB 安全限制")
+            if expanded_size and expanded_size / max(compressed_size, 1) > max_expansion_ratio:
+                raise ValueError("XLSX 压缩膨胀率超过安全限制")
+            names = {info.filename for info in entries}
+            if "[Content_Types].xml" not in names or "xl/workbook.xml" not in names:
+                raise ValueError("文件不是有效的 XLSX 工作簿容器")
+    except (zipfile.BadZipFile, OSError) as exc:
+        raise ValueError("XLSX 文件容器损坏") from exc
+
+
 def _read_export_file(filename: str, data: bytes) -> tuple[list[str], list[list[Any]]]:
     suffix = PurePosixPath(filename.replace("\\", "/")).suffix.casefold()
     if suffix not in ALLOWED_FORMATS:
@@ -210,6 +236,7 @@ def _read_export_file(filename: str, data: bytes) -> tuple[list[str], list[list[
                 _validate_export_row_shape(row)
                 rows.append(row)
         elif suffix == ".xlsx":
+            _validate_xlsx_container(data)
             workbook = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
             sheet = workbook.active
             if sheet.max_column and sheet.max_column > MAX_COLUMNS:
