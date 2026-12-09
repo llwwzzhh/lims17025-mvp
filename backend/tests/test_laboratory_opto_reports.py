@@ -647,6 +647,24 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
             _verify_report_snapshot(report)
         self.assertEqual(ctx.exception.status_code, 409)
 
+    def test_report_snapshot_rejects_non_object_content(self):
+        report = SimpleNamespace(content=["unexpected", "array"])
+        with self.assertRaises(HTTPException) as ctx:
+            _verify_report_snapshot(report)
+        self.assertEqual(ctx.exception.status_code, 409)
+
+    def test_report_snapshot_rejects_non_finite_json_values_as_conflict(self):
+        report = SimpleNamespace(content={"observations": [{"measured_value": float("nan")}], "snapshot_sha256": "0" * 64})
+        with self.assertRaises(HTTPException) as ctx:
+            _verify_report_snapshot(report)
+        self.assertEqual(ctx.exception.status_code, 409)
+
+    def test_report_snapshot_rejects_malformed_digest_encoding(self):
+        report = SimpleNamespace(content={"observations": [], "snapshot_sha256": "not-a-sha256"})
+        with self.assertRaises(HTTPException) as ctx:
+            _verify_report_snapshot(report)
+        self.assertEqual(ctx.exception.status_code, 409)
+
     def test_author_cannot_technically_review(self):
         with self.assertRaises(HTTPException) as ctx:
             check_technical_review(status="technical_review", created_by=10, actor_id=10)
