@@ -17,12 +17,13 @@ def upgrade() -> None:
         DECLARE
             task_row RECORD;
             template_row RECORD;
+            equipment_row RECORD;
         BEGIN
             IF NEW.task_id IS NULL THEN
                 RETURN NEW;
             END IF;
 
-            SELECT id, sample_id, equipment_id, external_provider_id,
+            SELECT id, sample_id, template_id, equipment_id, external_provider_id,
                    method_version, status, assigned_to
               INTO task_row
               FROM test_tasks
@@ -50,13 +51,27 @@ def upgrade() -> None:
             SELECT id, is_active, method_document_id, method_version
               INTO template_row
               FROM test_templates
-             WHERE id = (SELECT template_id FROM test_tasks WHERE id = NEW.task_id);
+             WHERE id = task_row.template_id
+             FOR SHARE;
 
             IF NOT FOUND OR NOT template_row.is_active
                OR template_row.method_document_id IS DISTINCT FROM NEW.method_document_id
                OR (template_row.method_version IS NOT NULL
                    AND template_row.method_version IS DISTINCT FROM NEW.method_version) THEN
                 RAISE EXCEPTION 'Measurement method revision must match the active task template';
+            END IF;
+
+            SELECT id, status, calibration_due_at, maintenance_due_at
+              INTO equipment_row
+              FROM equipment
+             WHERE id = NEW.equipment_id
+             FOR SHARE;
+            IF NOT FOUND OR equipment_row.status <> 'available'
+               OR equipment_row.calibration_due_at IS NULL
+               OR equipment_row.calibration_due_at <= NEW.measured_at
+               OR (equipment_row.maintenance_due_at IS NOT NULL
+                   AND equipment_row.maintenance_due_at <= NEW.measured_at) THEN
+                RAISE EXCEPTION 'Measurement equipment must be available, calibrated and maintained at the measurement time';
             END IF;
             RETURN NEW;
         END;
