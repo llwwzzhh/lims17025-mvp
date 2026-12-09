@@ -1304,7 +1304,7 @@ class ReliabilityImportPreviewIntegrityTests(unittest.TestCase):
         self.assertNotIn(chr(13), header)
         self.assertNotIn(chr(10), header)
         self.assertEqual(
-            _reliability_attachment_content_disposition('../../evil\\r\\n".csv'),
+            _reliability_attachment_content_disposition('../../evil' + chr(13) + chr(10) + '".csv'),
             'attachment; filename="reliability-export.csv"; filename*=UTF-8\'\'evil.csv',
         )
 
