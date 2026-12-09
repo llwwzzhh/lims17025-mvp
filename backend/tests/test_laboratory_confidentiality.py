@@ -134,6 +134,7 @@ class ConfidentialityRecordLifecycleGuardTests(unittest.TestCase):
             _guard_confidentiality_record_update(None, None, item)
         item = self._record()
         item.status = "approved"
+        item.review_notes = "Review attempted without reviewer provenance"
         with self.assertRaisesRegex(ValueError, "requires reviewer"):
             _guard_confidentiality_record_update(None, None, item)
 
