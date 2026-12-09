@@ -173,6 +173,7 @@ def test_capa_implementation_evidence_returns_linked_snapshot():
     link = {
         "link_id": 4, "evidence_id": 12, "link_type": "implementation",
         "sha256": "A" * 64, "filename": "corrective-action.pdf",
+        "evidence_type": "corrective_action",
     }
     assert _validate_capa_implementation_evidence_links([link]) == [link]
 
