@@ -16,6 +16,20 @@ class AuditCreate(BaseModel):
     auditor_ids: list[int] = Field(min_length=1)
     checklist: list[dict[str, Any]] = Field(min_length=1)
 
+    @field_validator("lead_auditor_id", mode="before")
+    @classmethod
+    def reject_boolean_lead_auditor(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("lead_auditor_id must not be a boolean")
+        return value
+
+    @field_validator("auditor_ids", mode="before")
+    @classmethod
+    def reject_boolean_auditor_ids(cls, value):
+        if isinstance(value, list) and any(isinstance(item, bool) for item in value):
+            raise ValueError("auditor_ids must contain integers, not booleans")
+        return value
+
     @field_validator("planned_start", "planned_end")
     @classmethod
     def require_timezone_for_audit_dates(cls, value: datetime) -> datetime:
@@ -110,6 +124,13 @@ class ManagementReviewCreate(BaseModel):
     action_items: list[dict[str, Any]] = Field(min_length=1)
     conclusion: str = Field(min_length=20, max_length=4000)
 
+    @field_validator("participants", mode="before")
+    @classmethod
+    def reject_boolean_participants(cls, value):
+        if isinstance(value, list) and any(isinstance(item, bool) for item in value):
+            raise ValueError("participants must contain integer user IDs, not booleans")
+        return value
+
     @field_validator("review_date", "period_start", "period_end")
     @classmethod
     def require_timezone_for_review_dates(cls, value: datetime) -> datetime:
@@ -130,7 +151,7 @@ class ManagementReviewCreate(BaseModel):
         for item in self.action_items:
             if not isinstance(item.get("action"), str) or not item["action"].strip():
                 raise ValueError("Every management review action item requires a non-empty action")
-            if not isinstance(item.get("owner_id"), int) or item["owner_id"] <= 0:
+            if isinstance(item.get("owner_id"), bool) or not isinstance(item.get("owner_id"), int) or item["owner_id"] <= 0:
                 raise ValueError("Every management review action item requires a positive owner_id")
         return self
 
