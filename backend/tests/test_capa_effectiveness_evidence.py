@@ -39,3 +39,23 @@ def test_capa_verification_rejects_missing_evidence_identity():
             {"link_type": "effectiveness", "evidence_id": None, "sha256": "a" * 64},
         ])
     assert exc.value.status_code == 409
+
+@pytest.mark.parametrize("digest", [
+    "g" + "a" * 63,
+    "a" * 63 + " ",
+    "a" * 63 + "G",
+])
+def test_capa_verification_rejects_malformed_64_character_sha256(digest):
+    with pytest.raises(HTTPException) as exc:
+        _validate_capa_effectiveness_evidence_links([
+            {"link_type": "effectiveness", "evidence_id": 7, "sha256": digest},
+        ])
+    assert exc.value.status_code == 409
+
+
+def test_capa_verification_rejects_non_string_sha256():
+    with pytest.raises(HTTPException) as exc:
+        _validate_capa_effectiveness_evidence_links([
+            {"link_type": "effectiveness", "evidence_id": 7, "sha256": 123},
+        ])
+    assert exc.value.status_code == 409
