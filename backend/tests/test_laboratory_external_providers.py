@@ -1,4 +1,5 @@
 import unittest
+import pytest
 from datetime import datetime, timezone, date
 from fastapi import HTTPException
 
@@ -298,3 +299,18 @@ class ExternalProviderOrmLifecycleGuardTests(unittest.TestCase):
             _guard_external_provider_update(None, None, provider)
         with self.assertRaisesRegex(ValueError, "cannot be deleted"):
             _block_external_provider_delete(None, None, provider)
+
+def test_provider_approval_requires_reviewer_independent_of_evaluation_author():
+    from app.api.laboratory_external_providers import _validate_provider_approval
+
+    common = dict(
+        status="pending", created_by=10, latest_result="acceptable",
+        latest_evaluation_date=datetime(2026, 12, 8, tzinfo=timezone.utc),
+        next_review_date=date(2027, 1, 1), evaluator_id=20,
+        today=date(2026, 12, 9),
+    )
+    with pytest.raises(HTTPException) as exc:
+        _validate_provider_approval(actor_id=20, **common)
+    assert exc.value.status_code == 403
+    _validate_provider_approval(actor_id=21, **common)
+
