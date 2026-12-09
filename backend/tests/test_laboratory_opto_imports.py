@@ -13,6 +13,7 @@ from app.api.laboratory_opto_imports import (
     _locked_import_method_query,
     _locked_import_specification_query,
     _parse_conditions,
+    _parse_numeric_cell,
     _parse_raw_readings,
     _parse_source_timestamp,
     _normalize_source_verdict,
@@ -33,6 +34,14 @@ from app.api.laboratory_opto_imports import (
 
 
 class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
+    def test_boolean_spreadsheet_cells_are_not_accepted_as_measurements(self):
+        for value in (True, False):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    _parse_numeric_cell(value)
+        self.assertEqual(_parse_numeric_cell(1), 1.0)
+        self.assertEqual(_parse_numeric_cell("1,25"), 1.25)
+
     def test_auto_created_nonconformity_captures_exact_import_source_evidence(self):
         from fastapi import HTTPException
 
