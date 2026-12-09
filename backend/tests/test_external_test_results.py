@@ -357,6 +357,11 @@ def test_submission_archive_verification_binds_file_to_immutable_metadata(tmp_pa
     assert verify_external_result_submission_file(
         submission=submission, file_item=file_item, storage_root=root
     )
+    (root / "stored-report").write_bytes(b"tampered supplier report bytes")
+    assert not verify_external_result_submission_file(
+        submission=submission, file_item=file_item, storage_root=root
+    )
+    (root / "stored-report").write_bytes(content)
     file_item.file_name = "different-report.pdf"
     assert not verify_external_result_submission_file(
         submission=submission, file_item=file_item, storage_root=root
