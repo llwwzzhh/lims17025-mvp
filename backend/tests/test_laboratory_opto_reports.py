@@ -1925,6 +1925,52 @@ class ReportQualityChecklistTests(unittest.TestCase):
         self.assertEqual(checklist["overall_status"], "attention_required")
         self.assertEqual([row["verdict"] for row in observations], ["fail", "pass"])
 
+    def test_quality_checklist_rejects_malformed_import_source_provenance(self):
+        from app.api.laboratory_opto_reports import _build_report_quality_checklist
+
+        base = {
+            "record_id": 201, "method_document_id": 8, "method_code": "WI-1",
+            "method_version": "A", "equipment_id": 9, "equipment_code": "EQ-9",
+            "import_batch_id": 5, "source_filename": "export.csv",
+            "source_file_sha256": "a" * 64, "source_file_row": 2,
+            "raw_readings": [], "data_quality_warnings": [],
+        }
+        invalid_overrides = (
+            {"import_batch_id": True},
+            {"import_batch_id": 0},
+            {"source_filename": "   "},
+            {"source_file_sha256": "a" * 63},
+            {"source_file_sha256": "g" * 64},
+            {"source_file_row": True},
+            {"source_file_row": 1},
+            {"source_file_row": "2"},
+        )
+        for override in invalid_overrides:
+            with self.subTest(override=override):
+                observation = {**base, **override}
+                checklist = _build_report_quality_checklist(
+                    sample={"id": 7, "code": "S-7", "model": "OPTO"},
+                    specification_revision="R1",
+                    observations=[observation],
+                    technical_scope_assessment=None,
+                )
+                check = next(
+                    row for row in checklist["checks"]
+                    if row["code"] == "import_source_evidence"
+                )
+                self.assertEqual(check["status"], "warning")
+
+        valid = _build_report_quality_checklist(
+            sample={"id": 7, "code": "S-7", "model": "OPTO"},
+            specification_revision="R1",
+            observations=[base],
+            technical_scope_assessment=None,
+        )
+        valid_check = next(
+            row for row in valid["checks"] if row["code"] == "import_source_evidence"
+        )
+        self.assertEqual(valid_check["status"], "pass")
+
     def test_quality_checklist_marks_manual_import_evidence_not_applicable(self):
         from app.api.laboratory_opto_reports import _build_report_quality_checklist
 
