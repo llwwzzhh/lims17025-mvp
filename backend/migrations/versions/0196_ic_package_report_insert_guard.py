@@ -114,7 +114,11 @@ def upgrade() -> None:
              WHERE id = NEW.supersedes_report_id
              FOR UPDATE;
 
-            IF NOT FOUND OR predecessor.status <> 'approved'
+            IF NOT FOUND THEN
+                RAISE EXCEPTION 'Package report predecessor does not exist';
+            END IF;
+
+            IF predecessor.status <> 'approved'
                OR predecessor.report_code <> NEW.report_code
                OR predecessor.version + 1 <> NEW.version
                OR predecessor.lot_id <> NEW.lot_id
