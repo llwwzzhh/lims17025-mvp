@@ -105,7 +105,6 @@ def upgrade() -> None:
 
             IF OLD.status = 'inactive' AND NEW.status = 'active' THEN
                 IF NEW.activated_by IS NULL OR NEW.activated_at IS NULL
-                   OR NEW.activated_by = OLD.activated_by
                    OR NEW.activated_at <= OLD.activated_at THEN
                     RAISE EXCEPTION 'Reactivating an import template requires fresh actor and timestamp attribution';
                 END IF;
@@ -161,7 +160,19 @@ def upgrade() -> None:
 
             parsed_count := jsonb_array_length(NEW.parsed_rows::jsonb);
             IF parsed_count <> NEW.row_count
-               OR NEW.valid_count + NEW.invalid_count <> NEW.row_count THEN
+               OR NEW.valid_count + NEW.invalid_count <> NEW.row_count
+               OR NEW.valid_count <> (
+                    SELECT count(*) FROM jsonb_array_elements(NEW.parsed_rows::jsonb) AS rows(value)
+                     WHERE value->>'valid' = 'true'
+               )
+               OR NEW.invalid_count <> (
+                    SELECT count(*) FROM jsonb_array_elements(NEW.parsed_rows::jsonb) AS rows(value)
+                     WHERE value->>'valid' = 'false'
+               )
+               OR (
+                    SELECT count(DISTINCT (value->>'source_row')::integer)
+                      FROM jsonb_array_elements(NEW.parsed_rows::jsonb) AS rows(value)
+               ) <> NEW.row_count THEN
                 RAISE EXCEPTION 'Import batch row and validation counts must match the stored parsed preview';
             END IF;
 
@@ -276,14 +287,72 @@ def upgrade() -> None:
 
                 IF NOT FOUND OR template_row.status <> 'active'
                    OR template_row.file_format NOT IN ('any', NEW.file_format)
-                   OR NEW.template_snapshot::jsonb->>'id' <> template_row.id::text
-                   OR NEW.template_snapshot::jsonb->>'template_code' <> template_row.template_code
-                   OR NEW.template_snapshot::jsonb->>'version' <> template_row.version::text
-                   OR NEW.template_snapshot::jsonb->>'name' <> template_row.name
-                   OR NEW.template_snapshot::jsonb->>'source_system' <> template_row.source_system
-                   OR NEW.template_snapshot::jsonb->>'file_format' <> template_row.file_format
-                   OR NEW.template_snapshot::jsonb->>'activated_by' <> template_row.activated_by::text
-                   OR (NEW.template_snapshot::jsonb->>'column_mapping_sha256') !~ '^[0-9a-f]{64}$' THEN
+                   OR COALESCE(NEW.template_snapshot::jsonb->>'id', '') <> template_row.id::text
+                   OR COALESCE(NEW.template_snapshot::jsonb->>'template_code', '') <> template_row.template_code
+                   OR COALESCE(NEW.template_snapshot::jsonb->>'version', '') <> template_row.version::text
+                   OR COALESCE(NEW.template_snapshot::jsonb->>'name', '') <> template_row.name
+                   OR COALESCE(NEW.template_snapshot::jsonb->>'source_system', '') <> template_row.source_system
+                   OR COALESCE(NEW.template_snapshot::jsonb->>'file_format', '') <> template_row.file_format
+                   OR COALESCE(NEW.template_snapshot::jsonb->>'activated_by', '') <> template_row.activated_by::text
+                   OR COALESCE(NEW.template_snapshot::jsonb->>'column_mapping_sha256', '') !~ '^[0-9a-f]{64}
+                    RAISE EXCEPTION 'Import batch template snapshot must match the exact active template version';
+                END IF;
+            END IF;
+
+            IF NEW.retest_of_record_id IS NULL THEN
+                IF NEW.retest_reason IS NOT NULL THEN
+                    RAISE EXCEPTION 'A retest reason requires a linked original failed record';
+                END IF;
+            ELSE
+                SELECT id, sample_id, product_id, specification_revision,
+                       unit_identifier, parameter_code, verdict
+                  INTO retest_row
+                  FROM laboratory_optocoupler_test_records
+                 WHERE id = NEW.retest_of_record_id
+                 FOR UPDATE;
+
+                IF NOT FOUND OR retest_row.sample_id <> NEW.sample_id
+                   OR retest_row.product_id <> NEW.product_id
+                   OR retest_row.specification_revision <> NEW.specification_revision
+                   OR retest_row.verdict <> 'fail'
+                   OR EXISTS (
+                        SELECT 1 FROM laboratory_optocoupler_retests
+                         WHERE original_test_record_id = retest_row.id
+                   )
+                   OR NULLIF(BTRIM(NEW.retest_reason), '') IS NULL
+                   OR length(btrim(NEW.retest_reason)) < 10
+                   OR jsonb_array_length(NEW.parsed_rows::jsonb) <> 1
+                   OR NEW.parsed_rows::jsonb->0->>'unit_identifier' <> retest_row.unit_identifier
+                   OR NEW.parsed_rows::jsonb->0->>'parameter_code' <> retest_row.parameter_code THEN
+                    RAISE EXCEPTION 'Retest import batch must contain exactly one matching result for an original failed measurement';
+                END IF;
+            END IF;
+
+            RETURN NEW;
+        END;
+        $$;
+    """)
+    op.execute("""
+        CREATE TRIGGER trg_lab_opto_import_batch_insert_guard
+        BEFORE INSERT ON laboratory_optocoupler_import_batches
+        FOR EACH ROW
+        EXECUTE FUNCTION guard_lab_opto_import_batch_insert()
+    """)
+
+
+def downgrade() -> None:
+    op.execute("DROP TRIGGER IF EXISTS trg_lab_opto_import_batch_insert_guard ON laboratory_optocoupler_import_batches")
+    op.execute("DROP FUNCTION IF EXISTS guard_lab_opto_import_batch_insert()")
+    op.execute("DROP TRIGGER IF EXISTS trg_lab_opto_import_template_lifecycle_guard ON laboratory_optocoupler_import_templates")
+    op.execute("DROP FUNCTION IF EXISTS guard_lab_opto_import_template_lifecycle()")
+    op.execute("DROP TRIGGER IF EXISTS trg_lab_opto_import_template_insert_guard ON laboratory_optocoupler_import_templates")
+    op.execute("DROP FUNCTION IF EXISTS guard_lab_opto_import_template_insert()")
+    op.drop_index("uq_lab_opto_import_template_single_active", table_name="laboratory_optocoupler_import_templates")
+
+                   OR NEW.template_snapshot::jsonb->'column_mapping'
+                        IS DISTINCT FROM template_row.column_mapping::jsonb
+                   OR (NEW.template_snapshot::jsonb->>'activated_at')::timestamptz
+                        IS DISTINCT FROM template_row.activated_at THEN
                     RAISE EXCEPTION 'Import batch template snapshot must match the exact active template version';
                 END IF;
             END IF;
