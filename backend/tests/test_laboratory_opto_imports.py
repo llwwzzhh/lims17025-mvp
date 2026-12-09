@@ -403,7 +403,7 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
         fallback_commit_time = datetime(2026, 12, 1, 1, 59, tzinfo=timezone.utc)
         with self.assertRaises(HTTPException) as raised:
             _validate_retest_time_order(fallback_commit_time.isoformat(), original)
-        self.assertEqual(raised.exception.status_code, 422)
+        self.assertEqual(raised.exception.status_code, 409)
 
     def test_retest_timestamp_order_is_revalidated_using_utc_instants(self):
         from datetime import datetime, timezone, timedelta
