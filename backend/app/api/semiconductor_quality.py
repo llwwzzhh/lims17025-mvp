@@ -1266,6 +1266,7 @@ async def upload_failure_case_attachment(
     digest = hashlib.sha256()
     size = 0
     prefix = b""
+    committed = False
     try:
         with temporary.open("xb") as output:
             while True:
@@ -1305,11 +1306,12 @@ async def upload_failure_case_attachment(
             details={"case_id": case.id, "sha256": item.sha256, "size_bytes": size},
         )
         await db.commit()
+        committed = True
         await db.refresh(item)
         return item
     except Exception:
         await db.rollback()
-        if destination.exists():
+        if not committed and destination.exists():
             destination.unlink()
         raise
     finally:
