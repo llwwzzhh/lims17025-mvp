@@ -225,6 +225,45 @@ class ICPackageInspectionReport(Base):
     supersedes_report_id: Mapped[int | None] = mapped_column(ForeignKey("ic_package_inspection_reports.id", ondelete="RESTRICT"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
+def _guard_package_profile_update(mapper, connection, target):
+    state = inspect(target)
+    immutable = {
+        "profile_code", "revision", "package_type", "inspection_items",
+        "change_reason", "created_by", "created_at",
+    }
+    if any(state.attrs[name].history.has_changes() for name in immutable):
+        raise ValueError("ICPackageInspectionProfile controlled content is immutable")
+    status_history = state.attrs.status.history
+    changed = {
+        attribute.key for attribute in state.attrs
+        if attribute.history.has_changes()
+    }
+    if not status_history.has_changes():
+        if changed:
+            raise ValueError("Package profile approval metadata can only change with a valid status transition")
+        return
+    old_status = status_history.deleted[0] if status_history.deleted else None
+    if old_status == "draft" and target.status == "active":
+        if changed != {"status", "approved_by", "approved_at"}:
+            raise ValueError("Package profile activation requires a complete one-time approval")
+        if target.approved_by is None or target.approved_by == target.created_by or target.approved_at is None:
+            raise ValueError("Package profile activation requires an independent approver and timestamp")
+        return
+    if old_status == "active" and target.status == "superseded":
+        if changed != {"status"} or target.approved_by is None or target.approved_at is None:
+            raise ValueError("Only an approved package profile can be superseded without changing its approval")
+        return
+    raise ValueError("Package profile status transition is not permitted")
+
+
+def _block_package_profile_delete(mapper, connection, target):
+    raise ValueError("ICPackageInspectionProfile revision history cannot be deleted")
+
+
+event.listen(ICPackageInspectionProfile, "before_update", _guard_package_profile_update)
+event.listen(ICPackageInspectionProfile, "before_delete", _block_package_profile_delete)
+
+
 def _block_semiconductor_evidence_mutation(mapper, connection, target):
     raise ValueError(f"{type(target).__name__} is append-only and cannot be updated")
 
