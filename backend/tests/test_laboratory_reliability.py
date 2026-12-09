@@ -1,6 +1,6 @@
 import unittest
 import pytest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 from fastapi import HTTPException
@@ -34,6 +34,7 @@ from app.api.laboratory_reliability import (
     _validate_reliability_completion_observations,
     _validate_reliability_sample_allocation,
     _validate_reliability_equipment_readiness,
+    _as_utc,
     _validate_reliability_aliquot_allocation,
     _validate_reliability_unaliquoted_allocation,
     _validate_reliability_retention_conflict,
@@ -168,6 +169,10 @@ class ReliabilityEquipmentReadinessBoundaryTests(unittest.TestCase):
             status="available", calibration_due_at=now.replace(day=8),
             maintenance_due_at=now.replace(day=9), now=now,
         )
+
+    def test_offset_aware_timestamps_are_normalized_to_utc(self):
+        local_time = datetime(2026, 12, 7, 18, 0, tzinfo=timezone(timedelta(hours=8)))
+        self.assertEqual(_as_utc(local_time), datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc))
 
     def test_naive_legacy_expiry_timestamps_are_interpreted_as_utc(self):
         now = datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc)
