@@ -129,7 +129,9 @@ async def hold_lot(
     actor: Annotated[User, Depends(require_permission("nonconformities.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    lot = await db.get(ICLot, lot_id)
+    lot = await db.scalar(
+        select(ICLot).where(ICLot.id == lot_id).with_for_update()
+    )
     if lot is None:
         raise HTTPException(404, "IC lot not found")
     if lot.status == "hold":
@@ -172,7 +174,9 @@ async def release_lot_hold(
     actor: Annotated[User, Depends(require_permission("nonconformities.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    lot = await db.get(ICLot, lot_id)
+    lot = await db.scalar(
+        select(ICLot).where(ICLot.id == lot_id).with_for_update()
+    )
     if lot is None:
         raise HTTPException(404, "IC lot not found")
     nc = await db.get(Nonconformity, lot.hold_nc_id) if lot.hold_nc_id is not None else None
@@ -227,7 +231,9 @@ async def quality_release_lot(
     actor: Annotated[User, Depends(require_permission("nonconformities.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    lot = await db.get(ICLot, lot_id)
+    lot = await db.scalar(
+        select(ICLot).where(ICLot.id == lot_id).with_for_update()
+    )
     if lot is None:
         raise HTTPException(404, "IC lot not found")
     approved_spec = await db.scalar(
