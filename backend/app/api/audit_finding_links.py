@@ -30,6 +30,8 @@ def _validate_audit_finding_due_at(due_at:datetime, *, now:datetime|None=None)->
   raise HTTPException(422,"NC corrective-action due date must be in the future")
 @router.post("/{audit_id}/findings/{finding_code}/convert",response_model=AuditFindingLinkView,status_code=201)
 async def convert_finding(audit_id:int,finding_code:str,payload:AuditFindingConvert,actor:Annotated[User,Depends(require_permission("nonconformities.manage"))],db:Annotated[AsyncSession,Depends(get_db)]):
+ finding_code=finding_code.strip()
+ if not finding_code:raise HTTPException(422,"Finding code cannot be blank")
  audit=await db.scalar(_locked_internal_audit_query(audit_id))
  if audit is None:raise HTTPException(404,"Internal audit not found")
  if audit.status not in {"completed","approved"}:raise HTTPException(409,"Audit must be completed before a finding can become an NC")
