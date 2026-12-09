@@ -98,6 +98,11 @@ class ICOptocouplerReport(Base):
     __tablename__ = "ic_optocoupler_reports"
     __table_args__ = (
         UniqueConstraint("report_code", "version", name="uq_ic_opto_report_code_version"),
+        UniqueConstraint("supersedes_report_id", name="uq_ic_opto_report_single_successor"),
+        CheckConstraint(
+            "supersedes_report_id IS NULL OR supersedes_report_id <> id",
+            name="ck_ic_opto_report_not_own_predecessor",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -109,6 +114,7 @@ class ICOptocouplerReport(Base):
     status: Mapped[str] = mapped_column(String(30), default="draft", index=True)
     content: Mapped[dict] = mapped_column(NestedMutableDict.as_mutable(JSON), nullable=False)
     revision_reason: Mapped[str | None] = mapped_column(Text)
+    supersedes_report_id: Mapped[int | None] = mapped_column(ForeignKey("ic_optocoupler_reports.id", ondelete="RESTRICT"), nullable=True)
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     technical_reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     technical_reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
