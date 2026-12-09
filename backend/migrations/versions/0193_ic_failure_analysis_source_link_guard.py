@@ -35,7 +35,11 @@ def upgrade() -> None:
                  WHERE id = NEW.lot_id
                  FOR UPDATE;
 
-                IF NOT FOUND OR lot_product_id <> NEW.product_id THEN
+                IF NOT FOUND THEN
+                    RAISE EXCEPTION 'FA case lot does not exist';
+                END IF;
+
+                IF lot_product_id <> NEW.product_id THEN
                     RAISE EXCEPTION 'FA case lot must belong to the selected IC product';
                 END IF;
             END IF;
@@ -48,7 +52,11 @@ def upgrade() -> None:
                  WHERE run.id = NEW.source_test_run_id
                  FOR UPDATE OF run, lot;
 
-                IF NOT FOUND OR run_product_id <> NEW.product_id
+                IF NOT FOUND THEN
+                    RAISE EXCEPTION 'FA source test run does not exist';
+                END IF;
+
+                IF run_product_id <> NEW.product_id
                    OR (NEW.lot_id IS NOT NULL AND run_lot_id <> NEW.lot_id) THEN
                     RAISE EXCEPTION 'FA source test run must match the case product and, when specified, exact lot';
                 END IF;
@@ -107,7 +115,11 @@ def upgrade() -> None:
                  WHERE id = NEW.document_version_id
                  FOR UPDATE;
 
-                IF NOT FOUND OR source_status <> 'approved' THEN
+                IF NOT FOUND THEN
+                    RAISE EXCEPTION 'FA controlled document version does not exist';
+                END IF;
+
+                IF source_status <> 'approved' THEN
                     RAISE EXCEPTION 'FA document evidence must reference an approved controlled document version';
                 END IF;
             ELSIF NEW.raw_data_record_id IS NOT NULL THEN
@@ -127,7 +139,11 @@ def upgrade() -> None:
                  WHERE sample.id = source_sample_id
                    AND product.id = case_row.product_id;
 
-                IF NOT FOUND OR sample_model IS DISTINCT FROM product_name THEN
+                IF NOT FOUND THEN
+                    RAISE EXCEPTION 'FA raw-data sample or IC product does not exist';
+                END IF;
+
+                IF sample_model IS DISTINCT FROM product_name THEN
                     RAISE EXCEPTION 'FA raw-data sample must match the failure-analysis product';
                 END IF;
             ELSIF NEW.reliability_observation_id IS NOT NULL THEN
@@ -138,7 +154,11 @@ def upgrade() -> None:
                  WHERE observation.id = NEW.reliability_observation_id
                  FOR UPDATE OF observation, study;
 
-                IF NOT FOUND OR source_product_id <> case_row.product_id
+                IF NOT FOUND THEN
+                    RAISE EXCEPTION 'FA source reliability observation does not exist';
+                END IF;
+
+                IF source_product_id <> case_row.product_id
                    OR (case_row.lot_id IS NOT NULL AND source_lot_id <> case_row.lot_id)
                    OR source_unit_identifier <> case_row.unit_identifier THEN
                     RAISE EXCEPTION 'FA reliability observation must match the case product, lot and unit';
@@ -150,7 +170,11 @@ def upgrade() -> None:
                  WHERE id = NEW.electrical_measurement_id
                  FOR UPDATE;
 
-                IF NOT FOUND OR source_product_id <> case_row.product_id
+                IF NOT FOUND THEN
+                    RAISE EXCEPTION 'FA source electrical measurement does not exist';
+                END IF;
+
+                IF source_product_id <> case_row.product_id
                    OR (case_row.lot_id IS NOT NULL AND source_lot_id IS DISTINCT FROM case_row.lot_id)
                    OR source_unit_identifier <> case_row.unit_identifier THEN
                     RAISE EXCEPTION 'FA electrical measurement must match the case product, lot and unit';
@@ -162,7 +186,11 @@ def upgrade() -> None:
                  WHERE id = NEW.package_inspection_id
                  FOR UPDATE;
 
-                IF NOT FOUND OR source_product_id <> case_row.product_id
+                IF NOT FOUND THEN
+                    RAISE EXCEPTION 'FA source package inspection does not exist';
+                END IF;
+
+                IF source_product_id <> case_row.product_id
                    OR (case_row.lot_id IS NOT NULL AND source_lot_id <> case_row.lot_id)
                    OR source_unit_identifier <> case_row.unit_identifier THEN
                     RAISE EXCEPTION 'FA package inspection must match the case product, lot and unit';
