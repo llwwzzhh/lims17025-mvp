@@ -1,5 +1,6 @@
 """Sample identity and receipt evidence mutation guards."""
 import unittest
+from pydantic import ValidationError
 from datetime import datetime, timezone
 
 from sqlalchemy.orm.attributes import set_committed_value
@@ -45,3 +46,26 @@ class SampleIdentityGuardTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class SampleAndContractNumericSchemaTests(unittest.TestCase):
+    def test_sample_rejects_boolean_ids_and_quantity(self):
+        from app.schemas_core import SampleCreate
+        base = dict(
+            sample_code="S-2026-BOOL", customer_id=1, contract_id=2,
+            model="OPTO-001", quantity=10,
+        )
+        for field in ("customer_id", "contract_id", "quantity"):
+            values = dict(base)
+            values[field] = True
+            with self.subTest(field=field), self.assertRaises(ValidationError):
+                SampleCreate(**values)
+
+    def test_contract_rejects_boolean_customer_id(self):
+        from app.schemas_core import ContractCreate
+        with self.assertRaises(ValidationError):
+            ContractCreate(
+                contract_code="C-BOOL-001", customer_id=True,
+                scope="Optocoupler reliability testing",
+            )
