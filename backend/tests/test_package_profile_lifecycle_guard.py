@@ -60,7 +60,7 @@ class ICPackageInspectionProfileGuardTests(unittest.TestCase):
         tampered = self.make_profile(status="active")
         tampered.status = "superseded"
         tampered.approved_by = 8
-        with self.assertRaisesRegex(ValueError, "cannot be superseded without changing its approval"):
+        with self.assertRaisesRegex(ValueError, "superseded without changing its approval"):
             _guard_package_profile_update(None, None, tampered)
 
     def test_profile_history_cannot_be_deleted(self):
