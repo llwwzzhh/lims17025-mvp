@@ -398,3 +398,31 @@ def test_capa_due_date_extension_helper_rejects_naive_datetime():
             now=now,
         )
     assert exc.value.status_code == 422
+
+
+
+def test_capa_escalation_target_resolution_requires_timezone_aware_future_date():
+    from datetime import datetime, timedelta, timezone
+    from pydantic import ValidationError
+    from app.schemas_quality import CAPAEscalationReviewCreate
+    from app.api.quality import _validate_capa_escalation_target_resolution_at
+
+    now = datetime(2026, 12, 9, tzinfo=timezone.utc)
+    CAPAEscalationReviewCreate(
+        risk_level="high",
+        assessment="The overdue corrective action may affect previously released results.",
+        action_plan="Complete impact review and retain the decision evidence.",
+        target_resolution_at=now + timedelta(days=2),
+    )
+    with pytest.raises(ValidationError):
+        CAPAEscalationReviewCreate(
+            risk_level="high",
+            assessment="The overdue corrective action may affect previously released results.",
+            action_plan="Complete impact review and retain the decision evidence.",
+            target_resolution_at=now.replace(tzinfo=None),
+        )
+    _validate_capa_escalation_target_resolution_at(now + timedelta(days=2), now=now)
+    for target in (now, now - timedelta(seconds=1), now.replace(tzinfo=None)):
+        with pytest.raises(HTTPException) as exc:
+            _validate_capa_escalation_target_resolution_at(target, now=now)
+        assert exc.value.status_code == 422
