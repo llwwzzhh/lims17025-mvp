@@ -78,6 +78,11 @@ class SampleRetentionPlanSchemaTests(unittest.TestCase):
             now=now,
         ))
 
+    def test_boolean_retention_identifiers_are_rejected(self):
+        for field in ("aliquot_id", "responsible_user_id"):
+            with self.subTest(field=field), self.assertRaises(ValidationError):
+                SampleRetentionPlanCreate(**self.valid(**{field: True}))
+
     def test_retention_deadline_requires_timezone(self):
         with self.assertRaises(ValidationError):
             SampleRetentionPlanCreate(**self.valid(retention_until=datetime.now()))
