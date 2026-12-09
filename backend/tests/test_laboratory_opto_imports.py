@@ -395,6 +395,16 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
         self.assertEqual(raised.exception.status_code, 409)
         self.assertIn("最近一次复测失败记录", str(raised.exception.detail))
 
+    def test_retest_import_time_fallback_must_not_precede_original_failure(self):
+        from datetime import datetime, timezone, timedelta
+        from fastapi import HTTPException
+
+        original = datetime(2026, 12, 1, 10, 0, tzinfo=timezone(timedelta(hours=8)))
+        fallback_commit_time = datetime(2026, 12, 1, 1, 59, tzinfo=timezone.utc)
+        with self.assertRaises(HTTPException) as raised:
+            _validate_retest_time_order(fallback_commit_time.isoformat(), original)
+        self.assertEqual(raised.exception.status_code, 422)
+
     def test_retest_timestamp_order_is_revalidated_using_utc_instants(self):
         from datetime import datetime, timezone, timedelta
         from fastapi import HTTPException
