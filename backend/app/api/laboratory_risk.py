@@ -18,6 +18,34 @@ router = APIRouter(prefix="/api/laboratory-risk-opportunities", tags=["laborator
 def _locked_risk_opportunity_query(record_id: int):
     return select(LaboratoryRiskOpportunity).where(LaboratoryRiskOpportunity.id == record_id).with_for_update()
 
+def _validate_risk_opportunity_due_at(*, due_at: datetime | None, now: datetime) -> None:
+    """Require planned action deadlines to be explicit future instants."""
+    if due_at is None:
+        return
+    if due_at.tzinfo is None or due_at.utcoffset() is None:
+        raise HTTPException(422, "风险/机遇措施期限必须包含时区")
+    if due_at.astimezone(timezone.utc) <= now.astimezone(timezone.utc):
+        raise HTTPException(422, "风险/机遇措施期限必须晚于当前时间")
+
+
+def _validate_risk_opportunity_review(*, record_type: str, current_status: str,
+                                      target_status: str, likelihood: int,
+                                      impact: int, residual_likelihood: int,
+                                      residual_impact: int) -> None:
+    """Enforce lifecycle transitions and valid closure decisions."""
+    allowed = {
+        "identified": {"in_progress"},
+        "in_progress": {"in_progress", "effective", "accepted", "ineffective"},
+        "ineffective": {"in_progress"},
+    }
+    if target_status not in allowed.get(current_status, set()):
+        raise HTTPException(409, "风险/机遇记录状态转换无效，请先完成当前措施阶段")
+    if target_status == "accepted" and record_type != "opportunity":
+        raise HTTPException(422, "只有机遇记录可以标记为已接受")
+    if target_status == "effective" and residual_likelihood * residual_impact > likelihood * impact:
+        raise HTTPException(422, "措施有效时残余风险分值不得高于初始分值")
+
+
 def _overdue_risk_opportunities_query(at: datetime):
     """Find unresolved risk/opportunity actions whose target date has elapsed."""
     return (
@@ -36,6 +64,7 @@ def _overdue_risk_opportunities_query(at: datetime):
 
 @router.post("", response_model=RiskOpportunityView, status_code=201)
 async def create_record(payload: RiskOpportunityCreate, actor: Annotated[User, Depends(require_permission("laboratory.risk.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    _validate_risk_opportunity_due_at(due_at=payload.due_at, now=datetime.now(timezone.utc))
     owner = await db.get(User, payload.owner_id, with_for_update=True)
     if owner is None or not owner.is_active:
         raise HTTPException(422, "责任人必须是有效的实验室用户")
@@ -88,8 +117,12 @@ async def review_record(record_id: int, payload: RiskOpportunityReview, actor: A
     if item is None: raise HTTPException(404, "记录不存在")
     if item.created_by == actor.id: raise HTTPException(403, "创建人不能独立审核本人记录")
     if item.status in {"effective", "accepted"}: raise HTTPException(409, "已完成的记录不可覆盖，请新建复评记录")
-    if payload.status == "effective" and payload.residual_likelihood * payload.residual_impact > item.likelihood * item.impact:
-        raise HTTPException(422, "措施有效时残余风险分值不得高于初始分值")
+    _validate_risk_opportunity_review(
+        record_type=item.record_type, current_status=item.status,
+        target_status=payload.status, likelihood=item.likelihood, impact=item.impact,
+        residual_likelihood=payload.residual_likelihood,
+        residual_impact=payload.residual_impact,
+    )
     previous_status = item.status
     item.status = payload.status
     item.residual_likelihood = payload.residual_likelihood
