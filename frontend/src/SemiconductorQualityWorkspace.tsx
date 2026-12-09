@@ -12,6 +12,7 @@ type PackageReport = { id:number; report_code:string; version:number; lot_id:num
 type FailureCase = { id:number; case_number:string; product_id:number; lot_id:number|null; unit_identifier:string; source_test_run_id:number|null; failure_symptom:string; status:string; failure_mode?:string|null; analysis_method?:string|null; root_cause?:string|null; corrective_action?:string|null; effectiveness_verification?:string|null; created_at:string };
 type Attachment = { id:number; original_filename:string; media_type:string; size_bytes:number; sha256:string; uploaded_at:string };
 type FailureEvent = { id:number; event_type:string; event_data:Record<string,unknown>; actor_user_id:number; created_at:string };
+type FailureEvidence = { id:number; description:string; linked_at:string; document_version_id?:number|null; raw_data_record_id?:number|null; reliability_observation_id?:number|null; electrical_measurement_id?:number|null; package_inspection_id?:number|null };
 
 const initialPackage = { productId:'', lotId:'', profileId:'', item:'', unitIdentifier:'', result:'pass', defectCode:'', evidenceReference:'', inspectionData:'{}', methodId:'', methodVersion:'', equipmentId:'' };
 const initialCase = { caseNumber:'', productId:'', lotId:'', unitIdentifier:'', sourceTestRunId:'', symptom:'' };
@@ -30,6 +31,10 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
   const [revisionReason,setRevisionReason]=useState('');
   const [attachments,setAttachments]=useState<Attachment[]>([]);
   const [events,setEvents]=useState<FailureEvent[]>([]);
+  const [linkedEvidence,setLinkedEvidence]=useState<FailureEvidence[]>([]);
+  const [evidenceType,setEvidenceType]=useState('electrical_measurement_id');
+  const [evidenceId,setEvidenceId]=useState('');
+  const [evidenceDescription,setEvidenceDescription]=useState('');
   const [selectedCase,setSelectedCase]=useState('');
   const [packageForm,setPackageForm]=useState(initialPackage);
   const [caseForm,setCaseForm]=useState(initialCase);
@@ -70,12 +75,13 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
   },[token,canReadReports]);
 
   useEffect(()=>{
-    if(!selectedCase){setAttachments([]);setEvents([]);return}
+    if(!selectedCase){setAttachments([]);setEvents([]);setLinkedEvidence([]);return}
     let live=true;
     Promise.all([
       api<Attachment[]>(`/api/ic/quality/failure-cases/${selectedCase}/attachments`,token),
       api<FailureEvent[]>(`/api/ic/quality/failure-cases/${selectedCase}/events`,token),
-    ]).then(([files,history])=>{if(live){setAttachments(files);setEvents(history)}})
+      api<FailureEvidence[]>(`/api/ic/quality/failure-cases/${selectedCase}/evidence`,token),
+    ]).then(([files,history,links])=>{if(live){setAttachments(files);setEvents(history);setLinkedEvidence(links)}})
       .catch(e=>{if(live)setError(e instanceof Error?e.message:'加载失效分析证据或时间线失败')});
     return()=>{live=false};
   },[token,selectedCase]);
@@ -194,6 +200,23 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
     finally {setBusy(false)}
   }
 
+  async function linkSourceEvidence(event:FormEvent) {
+    event.preventDefault();if(!canManage||!selectedCase||!evidenceId.trim())return;
+    setBusy(true);setError('');
+    try {
+      await api(`/api/ic/quality/failure-cases/${selectedCase}/evidence`,token,{method:'POST',body:JSON.stringify({
+        [evidenceType]:Number(evidenceId),description:evidenceDescription.trim(),
+      })});
+      const [links,history]=await Promise.all([
+        api<FailureEvidence[]>(`/api/ic/quality/failure-cases/${selectedCase}/evidence`,token),
+        api<FailureEvent[]>(`/api/ic/quality/failure-cases/${selectedCase}/events`,token),
+      ]);
+      setLinkedEvidence(links);setEvents(history);setEvidenceId('');setEvidenceDescription('');
+      setError('受控来源证据已关联至失效分析案件。');
+    } catch(e) {setError(e instanceof Error?e.message:'关联来源证据失败')}
+    finally {setBusy(false)}
+  }
+
   async function uploadAttachment(event:FormEvent) {
     event.preventDefault();if(!canManage||!selectedCase||!attachmentFile)return;
     setBusy(true);setError('');
@@ -262,6 +285,12 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
     </tbody></table></div>
     {selectedCase&&<section className="panel"><div className="panel-head"><div><h3>案件 #{selectedCase} 的调查与证据</h3><p>原始文件不可覆盖；每个附件均有独立 SHA-256。</p></div><button className="secondary" onClick={()=>setSelectedCase('')}>关闭</button></div>
       {canManage&&cases.find(x=>String(x.id)===selectedCase)?.status==='open'&&<>
+        <form className="form-grid" onSubmit={linkSourceEvidence}>
+          <label>来源类型<select value={evidenceType} onChange={e=>setEvidenceType(e.target.value)}><option value="document_version_id">受控文件版本 ID</option><option value="raw_data_record_id">原始数据记录 ID</option><option value="reliability_observation_id">可靠性观察记录 ID</option><option value="electrical_measurement_id">电气测量记录 ID</option><option value="package_inspection_id">封装检查记录 ID</option></select></label>
+          <label>来源记录 ID<input required type="number" min="1" value={evidenceId} onChange={e=>setEvidenceId(e.target.value)}/></label>
+          <label className="wide">关联说明<input required minLength={3} maxLength={500} value={evidenceDescription} onChange={e=>setEvidenceDescription(e.target.value)}/></label>
+          <button className="secondary" disabled={busy||!evidenceId||evidenceDescription.trim().length<3}>关联来源证据</button>
+        </form>
         <form className="form-grid" onSubmit={saveInvestigation}>
           <label>失效模式<input required maxLength={160} value={investigation.failureMode} onChange={e=>setInvestigation(x=>({...x,failureMode:e.target.value}))}/></label>
           <label>分析方法<input required maxLength={160} value={investigation.analysisMethod} onChange={e=>setInvestigation(x=>({...x,analysisMethod:e.target.value}))}/></label>
@@ -276,6 +305,11 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
       <div className="table-wrap"><table><thead><tr><th>文件名</th><th>类型</th><th>大小</th><th>SHA-256</th><th>上传时间</th><th>下载</th></tr></thead><tbody>
         {attachments.map(a=><tr key={a.id}><td>{a.original_filename}</td><td>{a.media_type}</td><td>{a.size_bytes.toLocaleString()} bytes</td><td><code>{a.sha256}</code></td><td>{new Date(a.uploaded_at).toLocaleString()}</td><td><a href={`/api/ic/quality/failure-cases/${selectedCase}/attachments/${a.id}/download`} onClick={async e=>{e.preventDefault();try{const response=await fetch(`${import.meta.env.VITE_API_BASE??''}/api/ic/quality/failure-cases/${selectedCase}/attachments/${a.id}/download`,{headers:{Authorization:`Bearer ${token}`}});if(!response.ok)throw new Error('附件下载失败');const blob=await response.blob();const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download=a.original_filename;link.click();window.setTimeout(()=>URL.revokeObjectURL(url),1000)}catch(err){setError(err instanceof Error?err.message:'附件下载失败')}}}>下载</a></td></tr>)}
         {!attachments.length&&<tr><td colSpan={6} className="muted">暂无证据附件</td></tr>}
+      </tbody></table></div>
+      <h3>已关联的受控来源证据</h3>
+      <div className="table-wrap"><table><thead><tr><th>来源类型</th><th>来源 ID</th><th>关联说明</th><th>关联时间</th></tr></thead><tbody>
+        {linkedEvidence.map(link=>{const entry=Object.entries(link).find(([key,value])=>key.endsWith('_id')&&value!==null&&value!==undefined);return <tr key={link.id}><td>{entry?.[0]??'来源'}</td><td>{entry?.[1]??'—'}</td><td>{link.description}</td><td>{new Date(link.linked_at).toLocaleString()}</td></tr>})}
+        {!linkedEvidence.length&&<tr><td colSpan={4} className="muted">暂无关联来源证据</td></tr>}
       </tbody></table></div>
       <h3>案件操作时间线</h3>
       <div className="table-wrap"><table><thead><tr><th>时间</th><th>事件</th><th>操作人 ID</th><th>记录详情</th></tr></thead><tbody>
