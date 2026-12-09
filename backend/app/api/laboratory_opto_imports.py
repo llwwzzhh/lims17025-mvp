@@ -312,10 +312,21 @@ def _parse_conditions(value: Any, row: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("test_conditions 必须是 JSON 对象或 JSON 文本")
     for key in CONDITION_FIELDS:
         if row.get(key) not in (None, ""):
+            if isinstance(row[key], bool):
+                raise ValueError(f"{key} 不能是布尔值，必须提供实际数值")
             try:
                 conditions[key] = float(row[key])
             except (TypeError, ValueError) as exc:
                 raise ValueError(f"{key} 必须是数字") from exc
+    # Known physical test-condition fields are numeric even when supplied inside
+    # the JSON test_conditions column; never let JSON true/false become 1/0.
+    for key in CONDITION_FIELDS.intersection(conditions):
+        if isinstance(conditions[key], bool):
+            raise ValueError(f"test_conditions.{key} 不能是布尔值，必须提供实际数值")
+        try:
+            conditions[key] = float(conditions[key])
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"test_conditions.{key} 必须是数字") from exc
     def check_finite(value: Any, path: str = "test_conditions") -> None:
         if isinstance(value, float) and not math.isfinite(value):
             raise ValueError(f"{path} 中不能包含 NaN 或无穷大")
