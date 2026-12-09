@@ -236,6 +236,8 @@ class OptocouplerCorrectionOrmGuardTests(unittest.TestCase):
         item.reviewed_at = datetime(2026, 12, 9, tzinfo=timezone.utc)
         item.review_notes = "Reviewed against source"
         _guard_data_correction_update(None, None, item)
+        from sqlalchemy.orm.attributes import set_committed_value
+        set_committed_value(item, "status", "approved")
         item.status = "rejected"
         with self.assertRaisesRegex(ValueError, "pending -> approved/rejected"):
             _guard_data_correction_update(None, None, item)
