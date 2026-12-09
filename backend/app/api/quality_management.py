@@ -57,7 +57,7 @@ async def _validate_management_review_action_owners(
 ) -> None:
     """Ensure every assigned management-review action owner is still active."""
     for uid in {entry["owner_id"] for entry in action_items}:
-        person = await db.get(User, uid)
+        person = await db.get(User, uid, with_for_update=True)
         if person is None or not person.is_active:
             raise HTTPException(status_code, f"Management review action owner {uid} is not an active user")
 
@@ -67,7 +67,7 @@ async def _validate_management_review_participants_active(
 ) -> None:
     """Require every management-review participant to remain an active user."""
     for uid in set(participant_ids):
-        person = await db.get(User, uid)
+        person = await db.get(User, uid, with_for_update=True)
         if person is None or not person.is_active:
             raise HTTPException(status_code, f"Management review participant {uid} is not an active user")
 
@@ -75,7 +75,7 @@ async def _validate_management_review_participants_active(
 async def _validate_internal_audit_team_is_active(db: AsyncSession, lead_auditor_id: int, auditor_ids: list[int]) -> None:
     """Revalidate the assigned audit team at completion and approval."""
     for uid in set(auditor_ids + [lead_auditor_id]):
-        person = await db.get(User, uid)
+        person = await db.get(User, uid, with_for_update=True)
         if person is None or not person.is_active:
             raise HTTPException(409, f"Assigned auditor {uid} is no longer an active user")
 
