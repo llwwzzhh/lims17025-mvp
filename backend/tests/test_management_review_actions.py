@@ -68,3 +68,57 @@ def test_overdue_management_review_action_query_excludes_closed_actions_and_orde
     assert "management_review_actions.due_at <" in sql
     assert "order by management_review_actions.due_at asc, management_review_actions.id asc" in sql
     assert "limit" in sql
+
+
+def test_management_review_action_lifecycle_rejects_skipped_or_reopened_states():
+    from fastapi import HTTPException
+    from app.api.management_review_actions import _validate_management_review_action_transition
+
+    _validate_management_review_action_transition("open", "in_progress")
+    _validate_management_review_action_transition("open", "cancelled")
+    _validate_management_review_action_transition("in_progress", "completed")
+    _validate_management_review_action_transition("in_progress", "cancelled")
+    for current, requested in (
+        ("open", "completed"),
+        ("completed", "in_progress"),
+        ("completed", "cancelled"),
+        ("cancelled", "in_progress"),
+    ):
+        with pytest.raises(HTTPException) as exc:
+            _validate_management_review_action_transition(current, requested)
+        assert exc.value.status_code == 409
+
+
+def test_management_review_action_due_date_must_be_future_and_timezone_aware():
+    from datetime import timedelta
+    from fastapi import HTTPException
+    from app.api.management_review_actions import _validate_management_review_action_due_at
+
+    now = datetime(2026, 12, 9, 12, tzinfo=timezone.utc)
+    _validate_management_review_action_due_at(now + timedelta(seconds=1), now=now)
+    for due_at in (now, now - timedelta(seconds=1), now.replace(tzinfo=None)):
+        with pytest.raises(HTTPException) as exc:
+            _validate_management_review_action_due_at(due_at, now=now)
+        assert exc.value.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_management_review_action_execution_requires_active_owner():
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from app.api.management_review_actions import _validate_management_review_action_owner_active
+
+    class FakeDB:
+        def __init__(self, users):
+            self.users = users
+
+        async def get(self, model, user_id):
+            return self.users.get(user_id)
+
+    await _validate_management_review_action_owner_active(
+        FakeDB({61: SimpleNamespace(is_active=True)}), 61
+    )
+    for users in ({61: SimpleNamespace(is_active=False)}, {}):
+        with pytest.raises(HTTPException) as exc:
+            await _validate_management_review_action_owner_active(FakeDB(users), 61)
+        assert exc.value.status_code == 409
