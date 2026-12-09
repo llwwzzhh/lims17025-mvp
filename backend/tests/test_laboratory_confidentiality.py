@@ -60,3 +60,33 @@ class LaboratoryConfidentialityTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_confidentiality_record_rejects_naive_effective_and_expiry_timestamps(self):
+        base = dict(
+            record_code="CONF-TZ", record_type="personnel_undertaking",
+            subject_name="Lab analyst", information_scope="Customer and test data",
+            evidence_reference="Signed undertaking",
+        )
+        with self.assertRaises(Exception):
+            ConfidentialityRecordCreate(**base, effective_at=datetime(2026, 12, 9))
+        with self.assertRaises(Exception):
+            ConfidentialityRecordCreate(
+                **base, effective_at=datetime(2026, 12, 9, tzinfo=timezone.utc),
+                expires_at=datetime(2027, 1, 1),
+            )
+
+    def test_confidentiality_review_rejects_naive_timestamps_and_invalid_period(self):
+        now = datetime(2026, 12, 9, tzinfo=timezone.utc)
+        with self.assertRaises(HTTPException) as naive:
+            _validate_confidentiality_review_period(
+                decision="approved", effective_at=now, expires_at=None,
+                now=datetime(2026, 12, 9),
+            )
+        self.assertEqual(naive.exception.status_code, 422)
+        with self.assertRaises(HTTPException) as invalid:
+            _validate_confidentiality_review_period(
+                decision="approved", effective_at=now,
+                expires_at=now - timedelta(seconds=1), now=now,
+            )
+        self.assertEqual(invalid.exception.status_code, 422)
+
