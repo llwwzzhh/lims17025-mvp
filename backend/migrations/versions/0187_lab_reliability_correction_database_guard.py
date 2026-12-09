@@ -62,6 +62,11 @@ def upgrade() -> None:
                    OR NEW.approved_by IN (NEW.requested_by, NEW.reviewed_by)
                    OR NEW.approved_at IS NULL
                    OR OLD.approved_by IS NOT NULL OR OLD.approved_at IS NOT NULL
+                   OR NEW.review_notes IS DISTINCT FROM OLD.review_notes
+                   OR OLD.impact_assessment_status <> 'awaiting_approval'
+                   OR OLD.impact_assessment_decision IS NOT NULL
+                   OR OLD.impact_assessed_by IS NOT NULL
+                   OR OLD.impact_assessed_at IS NOT NULL
                    OR NEW.impact_assessment_status IS DISTINCT FROM
                       (CASE WHEN NEW.field_name = 'notes' THEN 'not_required' ELSE 'pending_assessment' END)
                    OR NEW.impact_assessment_decision IS DISTINCT FROM OLD.impact_assessment_decision
@@ -87,6 +92,15 @@ def upgrade() -> None:
                    OR NEW.approved_by IS DISTINCT FROM OLD.approved_by
                    OR NEW.approved_at IS DISTINCT FROM OLD.approved_at
                    OR NEW.approval_notes IS DISTINCT FROM OLD.approval_notes
+                   OR OLD.impact_assessment_decision IS NOT NULL
+                   OR OLD.impact_assessment_notes IS NOT NULL
+                   OR OLD.impact_assessment_evidence_reference IS NOT NULL
+                   OR OLD.impact_assessed_by IS NOT NULL
+                   OR OLD.impact_assessed_at IS NOT NULL
+                   OR NEW.impact_assessment_decision NOT IN (
+                        'no_additional_nc', 'existing_nc_sufficient',
+                        'follow_up_required', 'new_nc_required'
+                   )
                    OR NEW.impact_assessment_decision IS NULL
                    OR NEW.impact_assessment_notes IS NULL
                    OR NULLIF(BTRIM(NEW.impact_assessment_evidence_reference), '') IS NULL
