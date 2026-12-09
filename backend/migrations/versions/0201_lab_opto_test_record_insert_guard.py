@@ -362,7 +362,8 @@ def upgrade() -> None:
                 RAISE EXCEPTION 'Retest measurement must retain its original import batch';
             END IF;
 
-            IF original_row.verdict <> 'fail'
+            IF NEW.retest_test_record_id = NEW.original_test_record_id
+               OR original_row.verdict <> 'fail'
                OR batch_row.retest_of_record_id <> original_row.id
                OR retest_row.sample_id <> original_row.sample_id
                OR retest_row.product_id <> original_row.product_id
