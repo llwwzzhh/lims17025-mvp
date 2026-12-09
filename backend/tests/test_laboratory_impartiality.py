@@ -19,6 +19,17 @@ class IndependentLaboratoryImpartialityTests(unittest.TestCase):
         )
         self.assertEqual(payload.risk_code, "IMP-001")
         self.assertEqual(payload.category, "financial")
+        for field in ("inherent_likelihood", "inherent_impact", "owner_user_id"):
+            with self.subTest(field=field):
+                with self.assertRaises(ValueError):
+                    ImpartialityRiskCreate(
+                        risk_code="IMP-003", category="other", activity_scope="scope",
+                        risk_source="source", risk_description="risk",
+                        inherent_likelihood=True if field == "inherent_likelihood" else 2,
+                        inherent_impact=True if field == "inherent_impact" else 2,
+                        existing_controls="controls",
+                        owner_user_id=True if field == "owner_user_id" else None,
+                    )
         with self.assertRaises(Exception):
             ImpartialityRiskCreate(
                 risk_code="IMP-002", category="other", activity_scope="scope",
@@ -49,6 +60,17 @@ class IndependentLaboratoryImpartialityTests(unittest.TestCase):
             inherent_likelihood=4, inherent_impact=4,
             residual_likelihood=2, residual_impact=3,
         )
+
+    def test_review_rejects_boolean_residual_scores(self):
+        for field in ("residual_likelihood", "residual_impact"):
+            with self.subTest(field=field):
+                with self.assertRaises(ValueError):
+                    ImpartialityRiskReview(
+                        decision="controlled",
+                        residual_likelihood=True if field == "residual_likelihood" else 1,
+                        residual_impact=True if field == "residual_impact" else 1,
+                        review_notes="Independent review completed",
+                    )
 
     def test_review_decision_validation(self):
         with self.assertRaises(Exception):
