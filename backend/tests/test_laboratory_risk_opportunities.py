@@ -79,3 +79,68 @@ def test_risk_review_rejects_whitespace_only_effectiveness_evidence():
             status="effective", residual_likelihood=1, residual_impact=1,
             effectiveness_evidence="          ",
         )
+
+def test_risk_opportunity_due_date_must_be_timezone_aware():
+    base = dict(
+        record_code="RISK-002", record_type="risk", process_area="final",
+        source="source", description="A sufficiently long risk description.",
+        potential_effect="A possible adverse impact.", likelihood=3, impact=2,
+        existing_controls="Existing controls", planned_action="Planned actions", owner_id=1,
+    )
+    with pytest.raises(ValidationError):
+        RiskOpportunityCreate(**{**base, "due_at": datetime(2026, 12, 31)})
+
+
+def test_risk_opportunity_review_enforces_lifecycle_and_closure_type():
+    from fastapi import HTTPException
+    from app.api.laboratory_risk import _validate_risk_opportunity_review
+
+    common = dict(likelihood=4, impact=4, residual_likelihood=2, residual_impact=2)
+    with pytest.raises(HTTPException) as direct_close:
+        _validate_risk_opportunity_review(
+            record_type="risk", current_status="identified",
+            target_status="effective", **common,
+        )
+    assert direct_close.value.status_code == 409
+
+    with pytest.raises(HTTPException) as accept_risk:
+        _validate_risk_opportunity_review(
+            record_type="risk", current_status="in_progress",
+            target_status="accepted", **common,
+        )
+    assert accept_risk.value.status_code == 422
+
+    with pytest.raises(HTTPException) as increased_residual:
+        _validate_risk_opportunity_review(
+            record_type="risk", current_status="in_progress",
+            target_status="effective",
+            likelihood=2, impact=2, residual_likelihood=4, residual_impact=4,
+        )
+    assert increased_residual.value.status_code == 422
+
+    _validate_risk_opportunity_review(
+        record_type="opportunity", current_status="in_progress",
+        target_status="accepted", **common,
+    )
+
+
+def test_risk_opportunity_due_date_requires_future_timezone_aware_instant():
+    from fastapi import HTTPException
+    from app.api.laboratory_risk import _validate_risk_opportunity_due_at
+
+    now = datetime(2026, 12, 9, 12, tzinfo=timezone.utc)
+    with pytest.raises(HTTPException) as naive:
+        _validate_risk_opportunity_due_at(
+            due_at=datetime(2026, 12, 10, 12), now=now,
+        )
+    assert naive.value.status_code == 422
+
+    with pytest.raises(HTTPException) as past:
+        _validate_risk_opportunity_due_at(
+            due_at=datetime(2026, 12, 9, 11, tzinfo=timezone.utc), now=now,
+        )
+    assert past.value.status_code == 422
+
+    _validate_risk_opportunity_due_at(
+        due_at=datetime(2026, 12, 10, 12, tzinfo=timezone.utc), now=now,
+    )
