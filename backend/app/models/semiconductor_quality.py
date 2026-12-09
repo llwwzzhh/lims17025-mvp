@@ -225,6 +225,40 @@ class ICPackageInspectionReport(Base):
     supersedes_report_id: Mapped[int | None] = mapped_column(ForeignKey("ic_package_inspection_reports.id", ondelete="RESTRICT"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
+def _guard_reliability_study_update(mapper, connection, target):
+    state = inspect(target)
+    changed = {
+        attribute.key for attribute in state.attrs
+        if attribute.history.has_changes()
+    }
+    immutable = changed - {"status", "started_at", "completed_at"}
+    if immutable:
+        raise ValueError("ICReliabilityStudy approved plan and identity are immutable")
+    status_history = state.attrs.status.history
+    if not status_history.has_changes():
+        if changed:
+            raise ValueError("Reliability study timestamps can only change with a valid lifecycle transition")
+        return
+    old_status = status_history.deleted[0] if status_history.deleted else None
+    if old_status == "planned" and target.status == "in_progress":
+        if changed != {"status", "started_at"} or target.started_at is None or target.completed_at is not None:
+            raise ValueError("Starting a reliability study requires a one-time start timestamp")
+        return
+    if old_status == "in_progress" and target.status == "completed":
+        if changed != {"status", "completed_at"} or target.started_at is None or target.completed_at is None:
+            raise ValueError("Completing a reliability study requires its original start and a completion timestamp")
+        return
+    raise ValueError("Reliability study lifecycle permits only planned -> in_progress -> completed")
+
+
+def _block_reliability_study_delete(mapper, connection, target):
+    raise ValueError("ICReliabilityStudy history cannot be deleted")
+
+
+event.listen(ICReliabilityStudy, "before_update", _guard_reliability_study_update)
+event.listen(ICReliabilityStudy, "before_delete", _block_reliability_study_delete)
+
+
 def _guard_package_profile_update(mapper, connection, target):
     state = inspect(target)
     immutable = {
