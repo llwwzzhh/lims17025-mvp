@@ -35,3 +35,30 @@ def _block_document_read_event_delete(mapper, connection, target):
 
 event.listen(DocumentReadAssignmentEvent, "before_update", _block_document_read_event_mutation)
 event.listen(DocumentReadAssignmentEvent, "before_delete", _block_document_read_event_delete)
+
+
+def _guard_document_read_assignment_update(mapper, connection, target):
+    from sqlalchemy import inspect
+    state = inspect(target)
+    changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
+    allowed = {"status", "acknowledged_at", "acknowledgement_text"}
+    status_history = state.attrs.status.history
+    if (
+        changed
+        and changed.issubset(allowed)
+        and status_history.deleted == ["assigned"]
+        and status_history.added == ["acknowledged"]
+        and target.acknowledged_at is not None
+        and isinstance(target.acknowledgement_text, str)
+        and bool(target.acknowledgement_text.strip())
+    ):
+        return
+    raise ValueError("DocumentReadAssignment is immutable except for one complete assigned-to-acknowledged transition")
+
+
+def _block_document_read_assignment_delete(mapper, connection, target):
+    raise ValueError("DocumentReadAssignment cannot be deleted; preserve reading history")
+
+
+event.listen(DocumentReadAssignment, "before_update", _guard_document_read_assignment_update)
+event.listen(DocumentReadAssignment, "before_delete", _block_document_read_assignment_delete)
