@@ -207,6 +207,7 @@ def test_management_review_approval_snapshot_preserves_inputs_outputs_and_action
     assert details["approved_at"] == reviewed.isoformat()
 
 def test_management_review_action_owners_must_be_active_users():
+    import asyncio
     from types import SimpleNamespace
     from fastapi import HTTPException
     from app.api.quality_management import _validate_management_review_action_owners
@@ -220,7 +221,6 @@ def test_management_review_action_owners_must_be_active_users():
 
     active = SimpleNamespace(is_active=True)
     inactive = SimpleNamespace(is_active=False)
-    import asyncio
     asyncio.run(_validate_management_review_action_owners(
         FakeDB({31: active, 32: active}),
         [{"action": "Review method", "owner_id": 31}, {"action": "Review training", "owner_id": 31}, {"action": "Check equipment", "owner_id": 32}],
@@ -233,13 +233,15 @@ def test_management_review_action_owners_must_be_active_users():
     assert exc.value.status_code == 422
     assert "32" in exc.value.detail
     with pytest.raises(HTTPException) as exc:
-        await _validate_management_review_action_owners(
+        asyncio.run(_validate_management_review_action_owners(
             FakeDB({31: active}),
             [{"action": "Review method", "owner_id": 31}, {"action": "Check equipment", "owner_id": 33}],
         ))
     assert exc.value.status_code == 422
 
+
 def test_internal_audit_team_is_revalidated_as_active_at_completion():
+    import asyncio
     from types import SimpleNamespace
     from fastapi import HTTPException
     from app.api.quality_management import _validate_internal_audit_team_is_active
@@ -253,7 +255,6 @@ def test_internal_audit_team_is_revalidated_as_active_at_completion():
 
     active = SimpleNamespace(is_active=True)
     inactive = SimpleNamespace(is_active=False)
-    import asyncio
     asyncio.run(_validate_internal_audit_team_is_active(FakeDB({41: active, 42: active}), 41, [42]))
     with pytest.raises(HTTPException) as exc:
         asyncio.run(_validate_internal_audit_team_is_active(FakeDB({41: active, 42: inactive}), 41, [42]))
@@ -265,8 +266,8 @@ def test_internal_audit_team_is_revalidated_as_active_at_completion():
     assert "43" in exc.value.detail
 
 
-
 def test_management_review_approval_revalidates_action_owners():
+    import asyncio
     from types import SimpleNamespace
     from fastapi import HTTPException
     from app.api.quality_management import _validate_management_review_action_owners
@@ -282,7 +283,6 @@ def test_management_review_approval_revalidates_action_owners():
         {"action": "Review calibration status", "owner_id": 51},
         {"action": "Complete method verification", "owner_id": 52},
     ]
-    import asyncio
     asyncio.run(_validate_management_review_action_owners(
         FakeDB({51: SimpleNamespace(is_active=True), 52: SimpleNamespace(is_active=True)}),
         action_items,
@@ -293,7 +293,7 @@ def test_management_review_approval_revalidates_action_owners():
             FakeDB({51: SimpleNamespace(is_active=True), 52: SimpleNamespace(is_active=False)}),
             action_items,
             status_code=409,
-        )))
+        ))
     assert exc.value.status_code == 409
     assert "52" in exc.value.detail
     with pytest.raises(HTTPException) as exc:
@@ -301,6 +301,6 @@ def test_management_review_approval_revalidates_action_owners():
             FakeDB({51: SimpleNamespace(is_active=True)}),
             action_items,
             status_code=409,
-        )
+        ))
     assert exc.value.status_code == 409
     assert "52" in exc.value.detail
