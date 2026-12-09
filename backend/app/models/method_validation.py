@@ -14,18 +14,23 @@ def _guard_method_validation_update(mapper, connection, target):
     )
     if any(state.attrs[name].history.has_changes() for name in immutable_fields):
         raise ValueError("Method validation protocol and evidence are immutable")
-    changed = {name for name in ("status", "conclusion", "reviewed_by", "reviewed_at") if state.attrs[name].history.has_changes()}
-    if not changed:
-        return
-    if target.status not in {"approved", "rejected", "needs_action"}:
-        raise ValueError("Method validation permits only a one-time draft review transition")
-    if state.attrs.status.history.deleted and state.attrs.status.history.deleted[0] != "draft":
-        raise ValueError("Method validation review transition must start from draft")
-    if not target.conclusion or not target.reviewed_by or not target.reviewed_at:
-        raise ValueError("Method validation review requires conclusion, reviewer and timestamp")
+
+    review_fields = ("status", "conclusion", "reviewed_by", "reviewed_at")
+    changed = {name for name in review_fields if state.attrs[name].history.has_changes()}
+    status_history = state.attrs.status.history
+    if (
+        changed != set(review_fields)
+        or status_history.deleted != ["draft"]
+        or len(status_history.added) != 1
+        or status_history.added[0] not in {"approved", "rejected", "needs_action"}
+    ):
+        raise ValueError("Method validation permits only a complete one-time draft review transition")
+    if not isinstance(target.conclusion, str) or not target.conclusion.strip():
+        raise ValueError("Method validation review requires a non-empty conclusion")
+    if not target.reviewed_by or not target.reviewed_at:
+        raise ValueError("Method validation review requires reviewer and timestamp")
     if target.reviewed_by == target.created_by:
         raise ValueError("Method validation author cannot review their own record")
-
 
 def _block_method_validation_delete(mapper, connection, target):
     raise ValueError("Method validation records are controlled evidence and cannot be deleted")
