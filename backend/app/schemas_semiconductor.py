@@ -40,7 +40,7 @@ class ICTestProgramCreate(BaseModel):
     method_document_id: int
     method_version: str = Field(min_length=1, max_length=40)
     test_conditions: dict[str, Any] = Field(default_factory=dict)
-    test_limits: dict[str, Any] = Field(default_factory=dict)
+    test_limits: dict[str, Any] = Field(min_length=1)
 
 
 class ICTestRunCreate(BaseModel):
