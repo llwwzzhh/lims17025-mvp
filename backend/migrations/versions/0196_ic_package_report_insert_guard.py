@@ -1,6 +1,7 @@
 """Validate package inspection report snapshots against complete lot inspection evidence."""
 
 from alembic import op
+import sqlalchemy as sa
 
 revision = "0196_ic_package_report_insert_guard"
 down_revision = "0195_ic_package_inspection_insert_guard"
@@ -9,21 +10,17 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.execute("""
-        DO $
-        BEGIN
-            IF EXISTS (
-                SELECT supersedes_report_id
-                  FROM ic_package_inspection_reports
-                 WHERE supersedes_report_id IS NOT NULL
-                 GROUP BY supersedes_report_id
-                HAVING COUNT(*) > 1
-            ) THEN
-                RAISE EXCEPTION 'Package inspection report history contains competing direct successors';
-            END IF;
-        END;
-        $;
-    """)
+    has_competing_successors = op.get_bind().execute(sa.text("""
+        SELECT EXISTS (
+            SELECT 1
+              FROM ic_package_inspection_reports
+             WHERE supersedes_report_id IS NOT NULL
+             GROUP BY supersedes_report_id
+            HAVING COUNT(*) > 1
+        )
+    """)).scalar()
+    if has_competing_successors:
+        raise RuntimeError("Package inspection report history contains competing direct successors")
     op.create_unique_constraint(
         "uq_ic_package_report_single_successor",
         "ic_package_inspection_reports",
