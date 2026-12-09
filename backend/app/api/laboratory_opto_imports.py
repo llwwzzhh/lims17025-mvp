@@ -854,6 +854,10 @@ async def preview_test_system_export(
             mapping = _validate_template_mapping(mapping, template.file_format)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
+    effective_mapping = {**DEFAULT_MAPPING, **mapping}
+    normalized_sources = [_normalize_header(value) for value in effective_mapping.values()]
+    if len(normalized_sources) != len(set(normalized_sources)):
+        raise HTTPException(422, "列映射不能将同一个源文件列重复分配给多个检测字段")
     headers, source_rows = _read_export_file(filename, data)
     # Fail fast for missing foreign-key targets; a preview batch must always be traceable to real master data.
     if await db.get(Sample, sample_id) is None or await db.get(ICProduct, product_id) is None:
@@ -865,7 +869,7 @@ async def preview_test_system_export(
         ICOptocouplerSpecification.specification_revision == specification_revision.strip(),
     )) is None:
         raise HTTPException(404, "指定产品规格版本不存在")
-    rows = _map_export_rows(headers, source_rows, {**DEFAULT_MAPPING, **mapping})
+    rows = _map_export_rows(headers, source_rows, effective_mapping)
     retest_target = None
     if retest_of_record_id is not None:
         retest_target = await db.scalar(select(LaboratoryOptocouplerTestRecord).where(
