@@ -1232,8 +1232,13 @@ _ALLOWED_FA_UPLOADS = {
 
 
 def _safe_attachment_name(filename: str | None) -> str:
-    name = Path(filename or "attachment").name.replace(chr(13), "").replace(chr(10), "").strip()
-    if not name or len(name) > 255 or name in {".", ".."}:
+    raw_name = (filename or "attachment").replace("\\", "/")
+    name = Path(raw_name).name.replace(chr(13), "").replace(chr(10), "").strip()
+    if (
+        not name or len(name) > 255 or name in {".", ".."}
+        or chr(0) in name
+        or any(ord(character) < 32 or ord(character) == 127 for character in name)
+    ):
         raise HTTPException(422, "Invalid attachment filename")
     return name
 
