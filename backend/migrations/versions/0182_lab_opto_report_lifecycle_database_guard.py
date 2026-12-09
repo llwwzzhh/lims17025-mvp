@@ -111,7 +111,11 @@ def upgrade() -> None:
                    OR NEW.approved_by IS DISTINCT FROM OLD.approved_by
                    OR NEW.approved_at IS DISTINCT FROM OLD.approved_at
                    OR NEW.recall_reason IS NULL
-                   OR length(btrim(NEW.recall_reason)) < 10 THEN
+                   OR length(btrim(NEW.recall_reason)) < 10
+                   OR NOT EXISTS (
+                        SELECT 1 FROM laboratory_optocoupler_report_deliveries
+                         WHERE report_id = OLD.id
+                   ) THEN
                     RAISE EXCEPTION 'Report recall requires a specific reason and must preserve review and approval evidence';
                 END IF;
                 RETURN NEW;
