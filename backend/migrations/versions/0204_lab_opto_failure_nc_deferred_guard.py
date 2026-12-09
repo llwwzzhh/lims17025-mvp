@@ -3,7 +3,7 @@
 from alembic import op
 
 revision = "0204_lab_opto_failure_nc_deferred_guard"
-down_revision = "0203_ic_test_run_result_integrity_guard"
+down_revision = "0204_ic_product_lifecycle_history_guard"
 branch_labels = None
 depends_on = None
 
