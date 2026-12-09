@@ -571,6 +571,13 @@ class TaskCreate(BaseModel):
     def reject_boolean_task_identifiers(cls, value):
         return _reject_boolean_integer(value)
 
+    @field_validator("external_due_at")
+    @classmethod
+    def require_timezone_aware_external_deadline(cls, value):
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+            raise ValueError("External delivery deadline must include an explicit timezone")
+        return value
+
     task_code: str = Field(min_length=1, max_length=60)
     sample_id: int
     template_id: int
