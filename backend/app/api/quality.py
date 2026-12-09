@@ -113,6 +113,25 @@ def _raw_values_sha256(values: dict[str, Any]) -> str:
     return hashlib.sha256(serialized).hexdigest()
 
 
+def _raw_data_integrity_result(record: RawDataRecord) -> dict[str, Any]:
+    """Classify one immutable raw-data record without modifying its evidence."""
+    if not record.values_sha256:
+        return {
+            "record_id": record.id, "status": "legacy_unsealed",
+            "stored_sha256": None, "calculated_sha256": None,
+        }
+    try:
+        calculated = _raw_values_sha256(record.values or {})
+    except (TypeError, ValueError):
+        calculated = None
+    return {
+        "record_id": record.id,
+        "status": "verified" if calculated == record.values_sha256 else "mismatch",
+        "stored_sha256": record.values_sha256,
+        "calculated_sha256": calculated,
+    }
+
+
 def _locked_report_query(report_id: int):
     return select(Report).where(Report.id == report_id).with_for_update()
 
@@ -685,17 +704,33 @@ async def verify_raw_data_integrity(record_id: int, _: Annotated[User, Depends(r
     record = await db.get(RawDataRecord, record_id)
     if record is None:
         raise HTTPException(404, "Raw data record not found")
-    if not record.values_sha256:
-        return {"record_id": record.id, "status": "legacy_unsealed", "stored_sha256": None, "calculated_sha256": None}
-    try:
-        calculated = _raw_values_sha256(record.values or {})
-    except (TypeError, ValueError):
-        calculated = None
+    return _raw_data_integrity_result(record)
+
+
+@router.get("/raw-data/integrity-audit")
+async def audit_raw_data_integrity(
+    after_id: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    _: Annotated[User, Depends(require_permission("data.read"))] = None,
+    db: Annotated[AsyncSession, Depends(get_db)] = None,
+):
+    """Page through raw records for a read-only integrity audit; use next_after_id until null."""
+    records = list((await db.scalars(
+        select(RawDataRecord)
+        .where(RawDataRecord.id > after_id)
+        .order_by(RawDataRecord.id)
+        .limit(limit)
+    )).all())
+    results = [_raw_data_integrity_result(record) for record in records]
+    counts = {
+        status: sum(1 for result in results if result["status"] == status)
+        for status in ("verified", "mismatch", "legacy_unsealed")
+    }
     return {
-        "record_id": record.id,
-        "status": "verified" if calculated == record.values_sha256 else "mismatch",
-        "stored_sha256": record.values_sha256,
-        "calculated_sha256": calculated,
+        "scanned": len(results),
+        "counts": counts,
+        "results": results,
+        "next_after_id": records[-1].id if len(records) == limit else None,
     }
 
 
