@@ -121,12 +121,6 @@ def upgrade() -> None:
                           JOIN nonconformities nc ON nc.reliability_observation_id = observation.id
                          WHERE study.lot_id = NEW.id AND nc.id = NEW.hold_nc_id
                     )
-                    OR EXISTS (
-                        SELECT 1
-                          FROM ic_failure_analysis_cases fa
-                          JOIN nonconformities nc ON nc.id = fa.nonconformity_id
-                         WHERE fa.lot_id = NEW.id AND nc.id = NEW.hold_nc_id
-                    )
                 ) THEN
                     RAISE EXCEPTION 'IC lot hold nonconformity must be traceable to evidence from the same lot';
                 END IF;
