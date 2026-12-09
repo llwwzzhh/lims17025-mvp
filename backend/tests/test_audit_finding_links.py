@@ -11,6 +11,16 @@ def test_audit_finding_conversion_requires_owner_due_date_and_risk():
         AuditFindingConvert(nc_code="NC-IA-003",owner_id=2,due_at="2026-12-20T12:00:00Z",risk_level="high",risk_assessment="short",immediate_action="short")
 
 
+def test_audit_finding_conversion_rejects_boolean_owner_id():
+    with pytest.raises(ValidationError):
+        AuditFindingConvert(
+            nc_code="NC-IA-BOOL", owner_id=True, due_at="2026-12-20T12:00:00Z",
+            risk_level="high",
+            risk_assessment="Potential impact on test result validity and method execution.",
+            immediate_action="Quarantine affected records and review impacted optocoupler tests.",
+        )
+
+
 def test_audit_finding_conversion_serializes_on_internal_audit_row():
     from sqlalchemy.dialects import postgresql
     from app.api.audit_finding_links import _locked_internal_audit_query
