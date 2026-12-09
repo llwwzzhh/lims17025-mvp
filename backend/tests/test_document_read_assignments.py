@@ -24,3 +24,34 @@ def test_required_reading_due_date_must_be_future():
  assert exc.value.status_code == 422
  with pytest.raises(HTTPException):
   _validate_document_read_due_at(now - timedelta(days=1), now=now)
+
+
+def test_document_read_assignment_only_allows_one_complete_acknowledgement():
+ from datetime import datetime, timezone
+ from app.models.document_read_assignments import (
+  DocumentReadAssignment,
+  _guard_document_read_assignment_update,
+  _block_document_read_assignment_delete,
+ )
+ item = DocumentReadAssignment(
+  id=1, document_version_id=2, user_id=3, assigned_by=4,
+  status="acknowledged", acknowledged_at=datetime.now(timezone.utc),
+  acknowledgement_text="I have read and understood the controlled procedure.",
+ )
+ with pytest.raises(ValueError, match="immutable"):
+  _guard_document_read_assignment_update(None, None, item)
+ with pytest.raises(ValueError, match="cannot be deleted"):
+  _block_document_read_assignment_delete(None, None, item)
+
+
+def test_document_read_assignment_event_is_append_only():
+ from app.models.document_read_assignments import (
+  DocumentReadAssignmentEvent,
+  _block_document_read_event_mutation,
+  _block_document_read_event_delete,
+ )
+ event = DocumentReadAssignmentEvent(id=1, assignment_id=2, event_type="assigned")
+ with pytest.raises(ValueError, match="append-only"):
+  _block_document_read_event_mutation(None, None, event)
+ with pytest.raises(ValueError, match="append-only"):
+  _block_document_read_event_delete(None, None, event)
