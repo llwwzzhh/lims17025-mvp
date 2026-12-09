@@ -205,3 +205,36 @@ def test_management_review_approval_snapshot_preserves_inputs_outputs_and_action
     assert details["prepared_by"] == 20
     assert details["approved_by"] == 23
     assert details["approved_at"] == reviewed.isoformat()
+
+@pytest.mark.asyncio
+async def test_management_review_action_owners_must_be_active_users():
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from app.api.quality_management import _validate_management_review_action_owners
+
+    class FakeDB:
+        def __init__(self, users):
+            self.users = users
+
+        async def get(self, model, user_id):
+            return self.users.get(user_id)
+
+    active = SimpleNamespace(is_active=True)
+    inactive = SimpleNamespace(is_active=False)
+    await _validate_management_review_action_owners(
+        FakeDB({31: active, 32: active}),
+        [{"action": "Review method", "owner_id": 31}, {"action": "Review training", "owner_id": 31}, {"action": "Check equipment", "owner_id": 32}],
+    )
+    with pytest.raises(HTTPException) as exc:
+        await _validate_management_review_action_owners(
+            FakeDB({31: active, 32: inactive}),
+            [{"action": "Review method", "owner_id": 31}, {"action": "Check equipment", "owner_id": 32}],
+        )
+    assert exc.value.status_code == 422
+    assert "32" in exc.value.detail
+    with pytest.raises(HTTPException) as exc:
+        await _validate_management_review_action_owners(
+            FakeDB({31: active}),
+            [{"action": "Review method", "owner_id": 31}, {"action": "Check equipment", "owner_id": 33}],
+        )
+    assert exc.value.status_code == 422
