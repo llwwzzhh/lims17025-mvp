@@ -33,6 +33,31 @@ def _overdue_management_review_actions_query(at: datetime):
         .limit(500)
     )
 
+def _validate_management_review_action_transition(current_status: str, requested_status: str) -> None:
+    """Enforce the action lifecycle; closed actions cannot be reopened or skipped."""
+    allowed = {
+        "open": {"in_progress", "cancelled"},
+        "in_progress": {"completed", "cancelled"},
+    }
+    if requested_status not in allowed.get(current_status, set()):
+        raise HTTPException(409, f"Invalid management review action transition: {current_status} -> {requested_status}")
+
+
+async def _validate_management_review_action_owner_active(db: AsyncSession, owner_id: int) -> None:
+    """Require an active assigned owner while an action is being executed."""
+    owner = await db.get(User, owner_id)
+    if owner is None or not owner.is_active:
+        raise HTTPException(409, f"Management review action owner {owner_id} is no longer active")
+
+
+def _validate_management_review_action_due_at(due_at: datetime, *, now: datetime | None = None) -> None:
+    if due_at.tzinfo is None or due_at.utcoffset() is None:
+        raise HTTPException(422, "Management review action due_at must include a valid timezone")
+    current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    if due_at.astimezone(timezone.utc) <= current:
+        raise HTTPException(422, "Management review action due_at must be in the future")
+
+
 @router.post("",response_model=ManagementReviewActionView,status_code=201)
 async def create_action(payload:ManagementReviewActionCreate,actor:Annotated[User,Depends(require_permission("laboratory.management_review.manage"))],db:Annotated[AsyncSession,Depends(get_db)]):
     review=await db.scalar(_locked_management_review_query(payload.review_id))
@@ -40,7 +65,7 @@ async def create_action(payload:ManagementReviewActionCreate,actor:Annotated[Use
         raise HTTPException(409,"Action must belong to an approved management review")
     owner=await db.get(User,payload.owner_id,with_for_update=True)
     if owner is None or not owner.is_active: raise HTTPException(422,"Action owner must be an active user")
-    if payload.due_at.tzinfo is None: raise HTTPException(422,"due_at must include timezone")
+    _validate_management_review_action_due_at(payload.due_at)
     if await db.scalar(select(ManagementReviewAction.id).where(ManagementReviewAction.action_code==payload.action_code)):
         raise HTTPException(409,"Action code already exists")
     item=ManagementReviewAction(**payload.model_dump(),created_by=actor.id)
@@ -81,7 +106,9 @@ async def update_action(action_id:int,payload:ManagementReviewActionUpdate,actor
     item=await db.scalar(_locked_management_review_action_query(action_id))
     if item is None or item.review_id!=review.id:
         raise HTTPException(409,"Management review action relationship changed during update")
-    if item.status in {"completed","cancelled"}: raise HTTPException(409,"Closed actions cannot be overwritten")
+    _validate_management_review_action_transition(item.status, payload.status)
+    if payload.status != "cancelled":
+        await _validate_management_review_action_owner_active(db, item.owner_id)
     if actor.id!=item.owner_id and not any("*" in (r.permissions or []) for r in actor.roles): raise HTTPException(403,"Only the assigned owner or system administrator may update this action")
     if payload.status=="completed" and not payload.completion_evidence.strip(): raise HTTPException(422,"Completion evidence is required")
     previous=item.status
