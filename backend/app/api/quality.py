@@ -1846,10 +1846,22 @@ async def verify_capa_action(action_id: int, payload: CAPAActionVerification, ac
 
 @router.post("/system-validations", response_model=ValidationView, status_code=201)
 async def create_validation(payload: ValidationCreate, actor: Annotated[User, Depends(require_permission("system_validation.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
+    if payload.outcome != "planned" and not (payload.evidence_reference or "").strip():
+        raise HTTPException(422, "Executed validation requires a traceable evidence reference")
     item = SystemValidationRecord(**payload.model_dump(), performed_by=actor.id)
     db.add(item)
     await db.flush()
-    await write_audit(db, actor_user_id=actor.id, action="system_validation.create", entity_type="system_validation", entity_id=str(item.id))
+    await write_audit(
+        db, actor_user_id=actor.id, action="system_validation.create",
+        entity_type="system_validation", entity_id=str(item.id),
+        details={
+            "validation_code": item.validation_code,
+            "system_version": item.system_version,
+            "scope": item.scope,
+            "outcome": item.outcome,
+            "evidence_reference": item.evidence_reference,
+        },
+    )
     await db.commit()
     await db.refresh(item)
     return item
@@ -1857,7 +1869,7 @@ async def create_validation(payload: ValidationCreate, actor: Annotated[User, De
 
 @router.get("/system-validations", response_model=list[ValidationView])
 async def list_validations(_: Annotated[User, Depends(require_permission("system_validation.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    return list((await db.scalars(select(SystemValidationRecord).order_by(SystemValidationRecord.performed_at.desc()))).all())
+    return list((await db.scalars(select(SystemValidationRecord).order_by(SystemValidationRecord.performed_at.desc(), SystemValidationRecord.id.desc()).limit(500))).all())
 
 
 @router.post("/system-validations/{record_id}/approve", response_model=ValidationView)
@@ -1867,11 +1879,32 @@ async def approve_validation(record_id: int, actor: Annotated[User, Depends(requ
         raise HTTPException(404, "Validation record not found")
     if item.performed_by == actor.id:
         raise HTTPException(403, "Validation performer cannot approve their own record")
-    if item.outcome == "planned":
-        raise HTTPException(409, "Validation must have an outcome before approval")
+    if item.approved_by is not None or item.approved_at is not None:
+        raise HTTPException(409, "Validation record has already been approved")
+    if item.outcome not in {"passed", "conditionally_accepted"}:
+        raise HTTPException(409, "Only passed or formally conditionally accepted validation can be approved")
+    if not (item.evidence_reference or "").strip():
+        raise HTTPException(409, "Validation approval requires a traceable evidence reference")
+    if not (item.test_summary or "").strip() or not (item.scope or "").strip():
+        raise HTTPException(409, "Validation scope and execution summary must be complete before approval")
+    if item.outcome == "conditionally_accepted" and len(item.test_summary.strip()) < 30:
+        raise HTTPException(409, "Conditional acceptance requires a detailed rationale, restrictions and follow-up plan in the execution summary")
     item.approved_by = actor.id
     item.approved_at = datetime.now(timezone.utc)
-    await write_audit(db, actor_user_id=actor.id, action="system_validation.approve", entity_type="system_validation", entity_id=str(item.id))
+    await write_audit(
+        db, actor_user_id=actor.id, action="system_validation.approve",
+        entity_type="system_validation", entity_id=str(item.id),
+        details={
+            "validation_code": item.validation_code,
+            "system_version": item.system_version,
+            "scope": item.scope,
+            "outcome": item.outcome,
+            "evidence_reference": item.evidence_reference,
+            "performed_by": item.performed_by,
+            "approved_by": actor.id,
+            "approved_at": item.approved_at.isoformat(),
+        },
+    )
     await db.commit()
     await db.refresh(item)
     return item
