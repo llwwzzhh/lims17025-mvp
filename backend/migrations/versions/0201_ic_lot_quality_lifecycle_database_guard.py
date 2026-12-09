@@ -3,7 +3,7 @@
 from alembic import op
 
 revision = "0201_ic_lot_quality_lifecycle_database_guard"
-down_revision = "0200_lab_opto_import_evidence_database_guard"
+down_revision = "0201_lab_opto_test_record_insert_guard"
 branch_labels = None
 depends_on = None
 
