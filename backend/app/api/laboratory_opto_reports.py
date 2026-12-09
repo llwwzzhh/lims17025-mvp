@@ -3890,12 +3890,19 @@ def check_dispute_quality_link(*, event_type: str, complaint_status: str, compla
 
 def check_notice_follow_up_transition(*, current_status: str, event_type: str,
                                       response_due_at: datetime | None,
-                                      evidence_reference: str | None, notes: str) -> None:
+                                      evidence_reference: str | None, notes: str,
+                                      now: datetime | None = None) -> None:
     if len((notes or "").strip()) < 10:
         raise HTTPException(422, "Substantive follow-up notes of at least 10 characters are required")
     if event_type == "opened":
-        if current_status != "not_opened" or response_due_at is None or response_due_at.tzinfo is None:
+        current_time = now or datetime.now(timezone.utc)
+        if current_time.tzinfo is None or current_time.utcoffset() is None:
+            raise HTTPException(422, "The follow-up opening time must be timezone-aware")
+        if (current_status != "not_opened" or response_due_at is None
+                or response_due_at.tzinfo is None or response_due_at.utcoffset() is None):
             raise HTTPException(409, "Follow-up can be opened once with a timezone-aware response deadline")
+        if response_due_at <= current_time:
+            raise HTTPException(422, "The customer response deadline must be in the future")
         if evidence_reference:
             raise HTTPException(422, "Opening follow-up cannot claim customer response evidence")
         return
