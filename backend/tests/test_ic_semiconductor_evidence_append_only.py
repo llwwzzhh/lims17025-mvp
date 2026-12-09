@@ -1,6 +1,7 @@
 """Regression tests for append-only IC semiconductor evidence models."""
 
 import unittest
+from datetime import datetime, timezone
 
 from app.models.semiconductor_quality import (
     ICReliabilityObservation,
@@ -25,7 +26,7 @@ class ICSemiconductorEvidenceAppendOnlyTests(unittest.TestCase):
             defect_code="DIM_OUT", evidence_reference="photo-2",
             inspection_data={"measured_mm": 4.2}, method_document_id=5,
             method_version="A", equipment_id=6, inspected_by=7,
-            inspected_at=__import__("datetime").datetime(2026, 12, 1, tzinfo=__import__("datetime").timezone.utc),
+            inspected_at=datetime(2026, 12, 1, tzinfo=timezone.utc),
             disposition="pending", nonconformity_id=None, profile_id=8,
         )
         for column in item.__table__.columns:
