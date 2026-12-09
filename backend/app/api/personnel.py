@@ -124,6 +124,11 @@ def _as_utc(value: datetime) -> datetime:
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
 
 
+def _normalized_authorization_period(valid_from: datetime, valid_until: datetime | None) -> tuple[datetime, datetime | None]:
+    """Normalize persisted authorization boundaries, not just comparison copies."""
+    return _as_utc(valid_from), _as_utc(valid_until) if valid_until is not None else None
+
+
 def _authorization_and_assessment_are_current(
     *, authorization: PersonnelAuthorization,
     assessment: PersonnelCompetenceAssessment | None,
@@ -210,10 +215,7 @@ async def create_authorization(
         raise HTTPException(409, "Cannot authorize an inactive user")
     if target.id == actor.id:
         raise HTTPException(403, "A person cannot issue their own method authorization")
-    valid_from = payload.valid_from if payload.valid_from.tzinfo else payload.valid_from.replace(tzinfo=timezone.utc)
-    valid_until = payload.valid_until
-    if valid_until is not None and valid_until.tzinfo is None:
-        valid_until = valid_until.replace(tzinfo=timezone.utc)
+    valid_from, valid_until = _normalized_authorization_period(payload.valid_from, payload.valid_until)
     overlapping = await db.scalar(_overlapping_active_authorization_query(
         user_id=payload.user_id, test_type=payload.test_type, method_code=payload.method_code,
         valid_from=valid_from, valid_until=valid_until,
