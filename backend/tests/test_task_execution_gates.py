@@ -373,3 +373,19 @@ def test_test_task_orm_guard_rejects_completion_without_evidence_and_terminal_ed
     terminal.cancellation_reason = "Edited after cancellation"
     with pytest.raises(ValueError, match="evidence is immutable"):
         _guard_test_task_lifecycle(None, None, terminal)
+
+
+def test_test_task_orm_guard_rejects_identity_and_execution_scope_changes():
+    from app.models.core import TestTask, _guard_test_task_lifecycle
+    from sqlalchemy.orm.attributes import set_committed_value
+
+    item = TestTask(
+        id=74, task_code="TASK-74", sample_id=5, template_id=8,
+        equipment_id=9, method_version="REV-02", created_by=17,
+        status="planned",
+    )
+    for column in item.__table__.columns:
+        set_committed_value(item, column.key, getattr(item, column.key))
+    item.sample_id = 6
+    with pytest.raises(ValueError, match="identity and approved execution scope are immutable"):
+        _guard_test_task_lifecycle(None, None, item)
