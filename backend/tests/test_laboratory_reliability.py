@@ -1823,6 +1823,48 @@ class ReliabilityCorrectionOrmGuardTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             _guard_reliability_correction_update(None, None, repeated)
 
+    def test_correction_review_approval_and_impact_roles_must_be_independent(self):
+        from app.models.laboratory_reliability import _guard_reliability_correction_update
+
+        self_reviewed = self._correction()
+        self_reviewed.status = "reviewed"
+        self_reviewed.reviewed_by = self_reviewed.requested_by
+        self_reviewed.reviewed_at = datetime(2026, 12, 7, tzinfo=timezone.utc)
+        with self.assertRaisesRegex(ValueError, "independent reviewer"):
+            _guard_reliability_correction_update(None, None, self_reviewed)
+
+        self_approved = self._correction(status="reviewed")
+        self_approved.status = "approved"
+        self_approved.approved_by = self_approved.requested_by
+        self_approved.approved_at = datetime(2026, 12, 7, tzinfo=timezone.utc)
+        self_approved.impact_assessment_status = "pending_assessment"
+        with self.assertRaisesRegex(ValueError, "distinct approver"):
+            _guard_reliability_correction_update(None, None, self_approved)
+
+        reviewer_approved = self._correction(status="reviewed")
+        reviewer_approved.reviewed_by = 20
+        set_committed_value(reviewer_approved, "reviewed_by", 20)
+        reviewer_approved.status = "approved"
+        reviewer_approved.approved_by = 20
+        reviewer_approved.approved_at = datetime(2026, 12, 7, tzinfo=timezone.utc)
+        reviewer_approved.impact_assessment_status = "pending_assessment"
+        with self.assertRaisesRegex(ValueError, "distinct approver"):
+            _guard_reliability_correction_update(None, None, reviewer_approved)
+
+        self_assessed = self._correction(status="approved", impact="pending_assessment")
+        self_assessed.reviewed_by = 20
+        self_assessed.approved_by = 30
+        self_assessed.impact_assessment_status = "assessed_existing_nc"
+        self_assessed.impact_assessment_decision = "existing_nc_sufficient"
+        self_assessed.impact_assessment_notes = "现有不符合项已覆盖风险"
+        self_assessed.impact_assessment_evidence_reference = "NC-001"
+        self_assessed.impact_assessed_by = 30
+        self_assessed.impact_assessed_at = datetime(2026, 12, 7, tzinfo=timezone.utc)
+        for field in ("reviewed_by", "approved_by"):
+            set_committed_value(self_assessed, field, getattr(self_assessed, field))
+        with self.assertRaisesRegex(ValueError, "distinct assessor"):
+            _guard_reliability_correction_update(None, None, self_assessed)
+
     def test_rejected_correction_cannot_be_reopened_or_deleted(self):
         from app.models.laboratory_reliability import (
             _block_reliability_correction_delete,
