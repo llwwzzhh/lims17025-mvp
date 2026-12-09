@@ -144,6 +144,11 @@ async def create_management_review(payload: ManagementReviewCreate, actor: Annot
         person = await db.get(User, uid)
         if person is None or not person.is_active:
             raise HTTPException(422, f"Participant {uid} is not an active user")
+    action_owner_ids = {entry["owner_id"] for entry in payload.action_items}
+    for uid in action_owner_ids:
+        person = await db.get(User, uid)
+        if person is None or not person.is_active:
+            raise HTTPException(422, f"Management review action owner {uid} is not an active user")
     item = ManagementReview(**payload.model_dump(), prepared_by=actor.id)
     db.add(item)
     await db.flush()
