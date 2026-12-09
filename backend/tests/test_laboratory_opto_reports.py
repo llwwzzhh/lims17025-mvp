@@ -8,6 +8,23 @@ from app.api.laboratory_opto_reports import (_retest_report_time_label, check_re
 
 
 class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
+    def test_report_restriction_record_ids_exclude_boolean_values(self):
+        from app.api.laboratory_opto_reports import _report_observation_record_ids
+
+        self.assertEqual(
+            _report_observation_record_ids({
+                "observations": [
+                    {"record_id": 1},
+                    {"record_id": True},
+                    {"record_id": False},
+                    {"record_id": "1"},
+                    {"record_id": 2},
+                ]
+            }),
+            {1, 2},
+        )
+        self.assertEqual(_report_observation_record_ids(None), set())
+
     def test_unified_customer_notice_history_route_is_registered(self):
         from app.api.laboratory_opto_reports import router
         route = next(
