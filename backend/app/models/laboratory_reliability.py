@@ -251,6 +251,48 @@ class LaboratoryReliabilityReportNotice(Base):
 from sqlalchemy import event
 
 
+def _guard_laboratory_reliability_study_update(mapper, connection, target):
+    state = inspect(target)
+    changed = {
+        attribute.key for attribute in state.attrs
+        if attribute.history.has_changes()
+    }
+    immutable = changed - {"status", "started_at", "completed_at"}
+    if immutable:
+        raise ValueError("LaboratoryReliabilityStudy approved plan and identity are immutable")
+    status_history = state.attrs.status.history
+    if not status_history.has_changes():
+        if changed:
+            raise ValueError("Reliability study timestamps can only change with a valid lifecycle transition")
+        return
+    old_status = status_history.deleted[0] if status_history.deleted else None
+    if old_status == "planned" and target.status == "in_progress":
+        if changed != {"status", "started_at"} or target.started_at is None or target.completed_at is not None:
+            raise ValueError("Starting a reliability study requires a one-time start timestamp")
+        return
+    if old_status == "in_progress" and target.status == "paused":
+        if changed != {"status"} or target.started_at is None or target.completed_at is not None:
+            raise ValueError("Pausing a reliability study cannot alter its execution timestamps")
+        return
+    if old_status == "paused" and target.status == "in_progress":
+        if changed != {"status"} or target.started_at is None or target.completed_at is not None:
+            raise ValueError("Resuming a reliability study cannot alter its execution timestamps")
+        return
+    if old_status == "in_progress" and target.status == "completed":
+        if changed != {"status", "completed_at"} or target.started_at is None or target.completed_at is None:
+            raise ValueError("Completing a reliability study requires its original start and a completion timestamp")
+        return
+    raise ValueError("Laboratory reliability study lifecycle transition is not permitted")
+
+
+def _block_laboratory_reliability_study_delete(mapper, connection, target):
+    raise ValueError("LaboratoryReliabilityStudy history cannot be deleted")
+
+
+event.listen(LaboratoryReliabilityStudy, "before_update", _guard_laboratory_reliability_study_update)
+event.listen(LaboratoryReliabilityStudy, "before_delete", _block_laboratory_reliability_study_delete)
+
+
 def _block_reliability_observation_mutation(mapper, connection, target):
     raise ValueError("Original reliability observations are immutable; use the controlled correction workflow")
 
