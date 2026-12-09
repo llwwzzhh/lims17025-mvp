@@ -145,13 +145,16 @@ def test_risk_opportunity_due_date_requires_future_timezone_aware_instant():
         due_at=datetime(2026, 12, 10, 12, tzinfo=timezone.utc), now=now,
     )
 
-def test_risk_opportunity_review_requires_independent_active_owner():
+def test_risk_opportunity_review_rejects_creator_and_owner_as_reviewer():
     from fastapi import HTTPException
-    from app.api.laboratory_risk import _validate_risk_opportunity_review
+    from app.api.laboratory_risk import _validate_risk_opportunity_reviewer
 
-    # Reviewer independence is enforced at the endpoint before this
-    # transition helper is called; the route-level policy is asserted here
-    # through the explicit guard conditions used by the handler.
-    source = __import__("pathlib").Path("app/api/laboratory_risk.py").read_text()
-    assert 'if item.owner_id == actor.id:' in source
-    assert 'if owner is None or not owner.is_active:' in source
+    with pytest.raises(HTTPException) as creator:
+        _validate_risk_opportunity_reviewer(created_by=1, owner_id=2, actor_id=1)
+    assert creator.value.status_code == 403
+
+    with pytest.raises(HTTPException) as owner:
+        _validate_risk_opportunity_reviewer(created_by=1, owner_id=2, actor_id=2)
+    assert owner.value.status_code == 403
+
+    _validate_risk_opportunity_reviewer(created_by=1, owner_id=2, actor_id=3)
