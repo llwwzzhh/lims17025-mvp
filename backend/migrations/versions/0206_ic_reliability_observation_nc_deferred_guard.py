@@ -60,7 +60,11 @@ def upgrade() -> None:
                   FROM ic_lots
                  WHERE id = study_row.lot_id;
 
-                IF NOT FOUND OR lot_row.status <> 'hold'
+                IF NOT FOUND THEN
+                    RAISE EXCEPTION 'IC reliability observation lot does not exist';
+                END IF;
+
+                IF lot_row.status <> 'hold'
                    OR lot_row.hold_nc_id <> nc_row.id THEN
                     RAISE EXCEPTION 'Failed IC reliability observation must commit with its exact lot quality hold';
                 END IF;
