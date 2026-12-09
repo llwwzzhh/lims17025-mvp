@@ -52,6 +52,14 @@ def _management_review_approval_audit_details(item: ManagementReview) -> dict:
     }
 
 
+async def _validate_management_review_action_owners(db: AsyncSession, action_items: list[dict]) -> None:
+    """Ensure every assigned management-review action owner is an active user."""
+    for uid in {entry["owner_id"] for entry in action_items}:
+        person = await db.get(User, uid)
+        if person is None or not person.is_active:
+            raise HTTPException(422, f"Management review action owner {uid} is not an active user")
+
+
 def _validate_audit_findings_have_nc_links(findings: list[dict], linked_finding_codes: set[str]) -> None:
     """Require every classified audit NC to enter the controlled NC/CAPA workflow before approval."""
     required_codes = {
@@ -144,11 +152,7 @@ async def create_management_review(payload: ManagementReviewCreate, actor: Annot
         person = await db.get(User, uid)
         if person is None or not person.is_active:
             raise HTTPException(422, f"Participant {uid} is not an active user")
-    action_owner_ids = {entry["owner_id"] for entry in payload.action_items}
-    for uid in action_owner_ids:
-        person = await db.get(User, uid)
-        if person is None or not person.is_active:
-            raise HTTPException(422, f"Management review action owner {uid} is not an active user")
+    await _validate_management_review_action_owners(db, payload.action_items)
     item = ManagementReview(**payload.model_dump(), prepared_by=actor.id)
     db.add(item)
     await db.flush()
