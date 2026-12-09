@@ -458,6 +458,16 @@ def _check_capa_extension_reviewer(*, requested_by: int, action_owner_id: int, a
         raise HTTPException(403, "Extension requester, CAPA owner, and CAPA proposer cannot review the extension")
 
 
+def _validate_capa_escalation_target_resolution_at(target_resolution_at: datetime | None, *, now: datetime | None = None) -> None:
+    """Require any escalation target date to be timezone-aware and in the future."""
+    if target_resolution_at is None:
+        return
+    if target_resolution_at.tzinfo is None or target_resolution_at.utcoffset() is None:
+        raise HTTPException(422, "CAPA escalation target resolution must include a valid timezone")
+    if _normalize_capa_datetime(target_resolution_at) <= _normalize_capa_datetime(now or datetime.now(timezone.utc)):
+        raise HTTPException(422, "CAPA escalation target resolution must be in the future")
+
+
 def _validate_capa_due_date_extension(*, status_value: str, current_due_at: datetime, requested_due_at: datetime, now: datetime) -> tuple[datetime, datetime]:
     if status_value not in {"approved", "implemented"}:
         raise HTTPException(409, "Only active approved CAPA actions may request a due-date extension")
@@ -2236,6 +2246,7 @@ async def review_capa_escalation(
         raise HTTPException(409, "CAPA action relationship changed during escalation review")
     if action.status not in {"approved", "implemented"}:
         raise HTTPException(409, "Only active CAPA actions can receive escalation review")
+    _validate_capa_escalation_target_resolution_at(payload.target_resolution_at)
     cutoff = datetime.now(timezone.utc) - timedelta(days=3)
     if _normalize_capa_datetime(action.due_at) > cutoff:
         raise HTTPException(409, "CAPA has not yet reached the 3-day escalation threshold")
