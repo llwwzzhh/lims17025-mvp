@@ -542,6 +542,25 @@ def _validate_optocoupler_nc_transition(
             raise HTTPException(403, "The person who opened the optocoupler nonconformity cannot close it")
 
 
+def _validate_nonconformity_closure_verification(
+    *,
+    actor_id: int,
+    created_by: int,
+    owner_id: int | None,
+    verified_by: int | None,
+    verified_at: datetime | None,
+    outcome: str | None,
+    evidence_reference: str | None,
+) -> None:
+    """Require passed, recorded, independent effectiveness verification before any NC closure."""
+    if outcome != "passed" or verified_by is None or verified_at is None or not evidence_reference or not evidence_reference.strip():
+        raise HTTPException(409, "A recorded, passed effectiveness verification with evidence is required before nonconformity closure")
+    if verified_by in {created_by, owner_id}:
+        raise HTTPException(409, "Effectiveness verification must be independent of the NC creator and owner")
+    if actor_id in {created_by, owner_id, verified_by}:
+        raise HTTPException(403, "NC closure must be performed by someone other than the creator, owner, and effectiveness verifier")
+
+
 def _validate_failure_analysis_acceptance_gate(events: list[NonconformityEvent]) -> None:
     """Require independent acceptance of the latest structured FA before progression."""
     submissions = [event for event in events if event.event_type == "structured_failure_analysis_submitted"]
@@ -1416,6 +1435,15 @@ async def update_nonconformity(nc_id: int, payload: NonconformityUpdate, actor: 
     closure_calibration_impact_evidence = []
     closure_calibration_study_id = None
     if item.status == "closed":
+        _validate_nonconformity_closure_verification(
+            actor_id=actor.id,
+            created_by=item.created_by,
+            owner_id=item.owner_id,
+            verified_by=item.effectiveness_verified_by,
+            verified_at=item.effectiveness_verified_at,
+            outcome=item.effectiveness_outcome,
+            evidence_reference=item.effectiveness_evidence_reference,
+        )
         evidence_rows = list((await db.scalars(
             select(NonconformityEvidence).where(
                 NonconformityEvidence.nonconformity_id == item.id,
