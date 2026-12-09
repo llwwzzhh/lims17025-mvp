@@ -304,3 +304,33 @@ def test_management_review_approval_revalidates_action_owners():
         ))
     assert exc.value.status_code == 409
     assert "52" in exc.value.detail
+
+
+def test_management_review_participants_must_remain_active_through_approval():
+    import asyncio
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from app.api.quality_management import _validate_management_review_participants_active
+
+    class FakeDB:
+        def __init__(self, users):
+            self.users = users
+
+        async def get(self, model, user_id):
+            return self.users.get(user_id)
+
+    asyncio.run(_validate_management_review_participants_active(
+        FakeDB({81: SimpleNamespace(is_active=True), 82: SimpleNamespace(is_active=True)}),
+        [81, 82],
+        status_code=409,
+    ))
+    for users in (
+        {81: SimpleNamespace(is_active=True), 82: SimpleNamespace(is_active=False)},
+        {81: SimpleNamespace(is_active=True)},
+    ):
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(_validate_management_review_participants_active(
+                FakeDB(users), [81, 82], status_code=409
+            ))
+        assert exc.value.status_code == 409
+        assert "82" in exc.value.detail
