@@ -1908,6 +1908,76 @@ class ReliabilityImportBatchOrmGuardTests(unittest.TestCase):
             _block_reliability_import_batch_delete(None, None, self._batch())
 
 
+class ReliabilityNoticeOrmGuardTests(unittest.TestCase):
+    def _notice(self, status="pending_notification"):
+        notice = LaboratoryReliabilityReportNotice(
+            id=41, original_report_id=11, replacement_report_id=12,
+            original_delivery_id=31, replacement_delivery_id=None,
+            recipient_name="Customer QA", recipient_email="qa@example.test",
+            channel="email", status=status,
+            notified_at=datetime(2026, 12, 6, tzinfo=timezone.utc) if status in {"notified", "acknowledged"} else None,
+            notification_evidence_reference="NOTICE-41" if status in {"notified", "acknowledged"} else None,
+            notification_notes="Replacement notice sent" if status in {"notified", "acknowledged"} else None,
+            notified_by=6 if status in {"notified", "acknowledged"} else None,
+            acknowledged_at=datetime(2026, 12, 7, tzinfo=timezone.utc) if status == "acknowledged" else None,
+            acknowledgement_reference="ACK-41" if status == "acknowledged" else None,
+            acknowledgement_notes="Customer confirmed receipt" if status == "acknowledged" else None,
+            acknowledged_by=7 if status == "acknowledged" else None,
+            created_at=datetime(2026, 12, 1, tzinfo=timezone.utc),
+        )
+        for column in notice.__table__.columns:
+            set_committed_value(notice, column.key, getattr(notice, column.key))
+        return notice
+
+    def test_notice_notification_and_acknowledgement_are_one_way(self):
+        notice = self._notice()
+        notice.status = "notified"
+        notice.notified_at = datetime(2026, 12, 6, tzinfo=timezone.utc)
+        notice.notification_evidence_reference = "NOTICE-41"
+        notice.notified_by = 6
+        _guard_reliability_notice_update(None, None, notice)
+
+        notice = self._notice("notified")
+        notice.status = "acknowledged"
+        notice.acknowledged_at = datetime(2026, 12, 7, tzinfo=timezone.utc)
+        notice.acknowledgement_reference = "ACK-41"
+        notice.acknowledged_by = 7
+        _guard_reliability_notice_update(None, None, notice)
+
+    def test_notice_identity_and_recorded_evidence_cannot_be_rewritten(self):
+        notice = self._notice("notified")
+        notice.recipient_email = "attacker@example.test"
+        with self.assertRaisesRegex(ValueError, "identity is immutable"):
+            _guard_reliability_notice_update(None, None, notice)
+
+        notice = self._notice("notified")
+        notice.notification_evidence_reference = "CHANGED"
+        with self.assertRaisesRegex(ValueError, "only be recorded during"):
+            _guard_reliability_notice_update(None, None, notice)
+
+    def test_replacement_delivery_can_be_linked_once_after_notification(self):
+        notice = self._notice("notified")
+        notice.replacement_delivery_id = 32
+        _guard_reliability_notice_update(None, None, notice)
+
+        notice = self._notice("notified")
+        set_committed_value(notice, "replacement_delivery_id", 32)
+        notice.replacement_delivery_id = 33
+        with self.assertRaisesRegex(ValueError, "linked once"):
+            _guard_reliability_notice_update(None, None, notice)
+
+    def test_notice_cannot_skip_lifecycle_or_be_deleted(self):
+        notice = self._notice()
+        notice.status = "acknowledged"
+        notice.acknowledged_at = datetime(2026, 12, 7, tzinfo=timezone.utc)
+        notice.acknowledgement_reference = "ACK-41"
+        notice.acknowledged_by = 7
+        with self.assertRaisesRegex(ValueError, "invalid lifecycle"):
+            _guard_reliability_notice_update(None, None, notice)
+        with self.assertRaisesRegex(ValueError, "cannot be deleted"):
+            _block_reliability_notice_delete(None, None, self._notice())
+
+
 class ReliabilityNoticeAuditSnapshotTests(unittest.TestCase):
     def test_notice_audit_snapshot_preserves_both_report_versions_and_delivery_evidence(self):
         notified_at = datetime(2026, 12, 6, 9, 0, tzinfo=timezone.utc)
