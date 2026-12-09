@@ -52,12 +52,14 @@ def _management_review_approval_audit_details(item: ManagementReview) -> dict:
     }
 
 
-async def _validate_management_review_action_owners(db: AsyncSession, action_items: list[dict]) -> None:
-    """Ensure every assigned management-review action owner is an active user."""
+async def _validate_management_review_action_owners(
+    db: AsyncSession, action_items: list[dict], *, status_code: int = 422
+) -> None:
+    """Ensure every assigned management-review action owner is still active."""
     for uid in {entry["owner_id"] for entry in action_items}:
         person = await db.get(User, uid)
         if person is None or not person.is_active:
-            raise HTTPException(422, f"Management review action owner {uid} is not an active user")
+            raise HTTPException(status_code, f"Management review action owner {uid} is not an active user")
 
 
 async def _validate_internal_audit_team_is_active(db: AsyncSession, lead_auditor_id: int, auditor_ids: list[int]) -> None:
@@ -185,6 +187,7 @@ async def approve_management_review(review_id: int, actor: Annotated[User, Depen
         raise HTTPException(409, "Only draft management reviews can be approved")
     if actor.id == item.prepared_by or actor.id in item.participants:
         raise HTTPException(403, "Preparer and listed participants cannot approve the same management review")
+    await _validate_management_review_action_owners(db, item.action_items or [], status_code=409)
     item.status = "approved"
     item.approved_by = actor.id
     item.approved_at = datetime.now(timezone.utc)
