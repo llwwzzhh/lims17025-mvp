@@ -6,7 +6,7 @@ type Lot = { id:number; product_id:number; lot_number:string; status:string; qua
 type Equipment = { id:number; equipment_code:string; name:string; status:string; calibration_due_at?:string|null; maintenance_due_at?:string|null };
 type Method = { id:number; document_code:string; title:string; status:string; current_version:string };
 type ProfileItem = { code:string; name:string; criteria_document_id:number; criteria_document_version:string; acceptance_criteria?:Record<string,unknown> };
-type Profile = { id:number; profile_code:string; revision:string; package_type:string; status:string; inspection_items:ProfileItem[] };
+type Profile = { id:number; profile_code:string; revision:string; package_type:string; status:string; inspection_items:ProfileItem[]; approved_by?:number|null; approved_at?:string|null };
 type Inspection = { id:number; product_id:number; lot_id:number; unit_identifier:string; package_type:string; inspection_item:string; result:string; disposition:string; defect_code?:string|null; inspected_by:number; inspected_at:string; nonconformity_id?:number|null };
 type PackageReport = { id:number; report_code:string; version:number; lot_id:number; status:string; created_at:string; revision_reason?:string|null };
 type FailureCase = { id:number; case_number:string; product_id:number; lot_id:number|null; unit_identifier:string; source_test_run_id:number|null; failure_symptom:string; status:string; failure_mode?:string|null; analysis_method?:string|null; root_cause?:string|null; corrective_action?:string|null; effectiveness_verification?:string|null; created_at:string };
@@ -18,7 +18,7 @@ type ProductLifecycleEvent = { id:number; previous_status:string; new_status:str
 const initialPackage = { productId:'', lotId:'', profileId:'', item:'', unitIdentifier:'', result:'pass', defectCode:'', evidenceReference:'', inspectionData:'{}', methodId:'', methodVersion:'', equipmentId:'' };
 const initialCase = { caseNumber:'', productId:'', lotId:'', unitIdentifier:'', sourceTestRunId:'', symptom:'' };
 
-export default function SemiconductorQualityWorkspace({token,canExecute,canManage,canReadReports,canCreateReport,canReviewReport,canApproveReport}:{token:string;canExecute:boolean;canManage:boolean;canReadReports:boolean;canCreateReport:boolean;canReviewReport:boolean;canApproveReport:boolean}) {
+export default function SemiconductorQualityWorkspace({token,canExecute,canManage,canApproveProfile,canReadReports,canCreateReport,canReviewReport,canApproveReport}:{token:string;canExecute:boolean;canManage:boolean;canApproveProfile:boolean;canReadReports:boolean;canCreateReport:boolean;canReviewReport:boolean;canApproveReport:boolean}) {
   const [products,setProducts]=useState<Product[]>([]);
   const [lots,setLots]=useState<Lot[]>([]);
   const [equipment,setEquipment]=useState<Equipment[]>([]);
@@ -32,6 +32,11 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
   const [nextLifecycle,setNextLifecycle]=useState('');
   const [lifecycleReason,setLifecycleReason]=useState('');
   const [lifecycleEvents,setLifecycleEvents]=useState<ProductLifecycleEvent[]>([]);
+  const [profileCode,setProfileCode]=useState('');
+  const [profileRevision,setProfileRevision]=useState('A');
+  const [profilePackageType,setProfilePackageType]=useState('DIP');
+  const [profileReason,setProfileReason]=useState('');
+  const [profileItemsJson,setProfileItemsJson]=useState('[{\"code\":\"VISUAL\",\"name\":\"外观检查\",\"unit\":\"项\",\"acceptance_criteria\":{\"criteria\":\"无裂纹、缺角、污染\"},\"criteria_document_id\":1,\"criteria_document_version\":\"A\",\"required\":true}]');
   const [reportLotId,setReportLotId]=useState('');
   const [revisionReason,setRevisionReason]=useState('');
   const [attachments,setAttachments]=useState<Attachment[]>([]);
@@ -110,6 +115,33 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
   const availableEquipment=equipment.filter(x=>x.status==='available'&&!!x.calibration_due_at&&Date.parse(x.calibration_due_at)>=Date.now()&&(!x.maintenance_due_at||Date.parse(x.maintenance_due_at)>=Date.now()));
   function setPackage<K extends keyof typeof initialPackage>(key:K,value:string){setPackageForm(old=>({...old,[key]:value}))}
   function setCase<K extends keyof typeof initialCase>(key:K,value:string){setCaseForm(old=>({...old,[key]:value}))}
+
+  async function createInspectionProfile(event:FormEvent) {
+    event.preventDefault();if(!canManage)return;
+    setBusy(true);setError('');
+    try {
+      const inspectionItems=JSON.parse(profileItemsJson);
+      if(!Array.isArray(inspectionItems)||inspectionItems.length===0)throw new Error('检查项目必须是非空 JSON 数组');
+      await api('/api/ic/quality/package-inspection-profiles',token,{method:'POST',body:JSON.stringify({
+        profile_code:profileCode.trim(),revision:profileRevision.trim(),package_type:profilePackageType.trim(),
+        change_reason:profileReason.trim(),inspection_items:inspectionItems,
+      })});
+      setProfiles(await api<Profile[]>('/api/ic/quality/package-inspection-profiles',token));
+      setProfileReason('');setError('封装检查配置草稿已创建，需独立批准后才能用于检测。');
+    } catch(e) {setError(e instanceof Error?e.message:'创建封装检查配置失败')}
+    finally {setBusy(false)}
+  }
+
+  async function approveInspectionProfile(profileId:number) {
+    if(!canApproveProfile)return;
+    setBusy(true);setError('');
+    try {
+      await api(`/api/ic/quality/package-inspection-profiles/${profileId}/approve`,token,{method:'POST'});
+      setProfiles(await api<Profile[]>('/api/ic/quality/package-inspection-profiles',token));
+      setError('封装检查配置已批准并启用。');
+    } catch(e) {setError(e instanceof Error?e.message:'批准封装检查配置失败')}
+    finally {setBusy(false)}
+  }
 
   async function submitProductLifecycle(event:FormEvent) {
     event.preventDefault();if(!canManage||!selectedProductId||!nextLifecycle)return;
@@ -273,6 +305,19 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
       {lifecycleEvents.map(x=><tr key={x.id}><td>{x.previous_status}</td><td>{x.new_status}</td><td>{x.reason}</td><td>{x.actor_user_id}</td><td>{new Date(x.created_at).toLocaleString()}</td></tr>)}
       {!lifecycleEvents.length&&<tr><td colSpan={5} className="muted">暂无生命周期变更记录</td></tr>}
     </tbody></table></div>}
+    <h3>封装检查配置</h3>
+    {canManage&&<form className="form-grid" onSubmit={createInspectionProfile}>
+      <label>配置代码<input required maxLength={80} value={profileCode} onChange={e=>setProfileCode(e.target.value)}/></label>
+      <label>版本<input required maxLength={40} value={profileRevision} onChange={e=>setProfileRevision(e.target.value)}/></label>
+      <label>封装类型<input required maxLength={100} value={profilePackageType} onChange={e=>setProfilePackageType(e.target.value)}/></label>
+      <label>变更原因<input required minLength={5} maxLength={1000} value={profileReason} onChange={e=>setProfileReason(e.target.value)}/></label>
+      <label className="wide">检查项目 JSON（每项必须引用受控验收依据）<textarea rows={4} value={profileItemsJson} onChange={e=>setProfileItemsJson(e.target.value)}/></label>
+      <button className="primary" disabled={busy||!profileCode.trim()||!profileReason.trim()}>创建配置草稿</button>
+    </form>}
+    <div className="table-wrap"><table><thead><tr><th>配置代码</th><th>版本</th><th>封装类型</th><th>状态</th><th>批准人</th><th>操作</th></tr></thead><tbody>
+      {profiles.map(p=><tr key={p.id}><td>{p.profile_code}</td><td>{p.revision}</td><td>{p.package_type}</td><td>{p.status}</td><td>{p.approved_by??'—'}</td><td>{p.status==='draft'&&canApproveProfile&&<button className="secondary" disabled={busy} onClick={()=>void approveInspectionProfile(p.id)}>独立批准</button>}</td></tr>)}
+      {!profiles.length&&<tr><td colSpan={6} className="muted">暂无封装检查配置</td></tr>}
+    </tbody></table></div>
     <h3>封装检查记录</h3>
     {canExecute&&<form className="form-grid" onSubmit={submitInspection}>
       <label>产品<select required value={packageForm.productId} onChange={e=>setPackageForm({...initialPackage,productId:e.target.value})}><option value="">选择产品</option>{products.map(p=><option key={p.id} value={p.id}>{p.product_code} · {p.product_name}</option>)}</select></label>
