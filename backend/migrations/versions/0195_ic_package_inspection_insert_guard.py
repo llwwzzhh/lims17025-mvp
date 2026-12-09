@@ -138,17 +138,23 @@ def upgrade() -> None:
             END IF;
 
             IF current_row.result = 'fail' THEN
+                IF current_row.nonconformity_id IS NULL THEN
+                    RAISE EXCEPTION 'Failed package inspection must commit with its matching nonconformity and lot quality hold';
+                END IF;
+
                 SELECT id, source, created_by INTO nc_row
                   FROM nonconformities
                  WHERE id = current_row.nonconformity_id;
+
+                IF NOT FOUND THEN
+                    RAISE EXCEPTION 'Failed package inspection nonconformity record does not exist';
+                END IF;
 
                 SELECT status INTO lot_status
                   FROM ic_lots
                  WHERE id = current_row.lot_id;
 
-                IF current_row.nonconformity_id IS NULL
-                   OR NOT FOUND
-                   OR nc_row.source <> 'ic_package_inspection'
+                IF NOT FOUND OR nc_row.source <> 'ic_package_inspection'
                    OR nc_row.created_by <> current_row.inspected_by
                    OR lot_status <> 'hold' THEN
                     RAISE EXCEPTION 'Failed package inspection must commit with its matching nonconformity and lot quality hold';
