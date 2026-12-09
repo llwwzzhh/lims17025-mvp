@@ -2596,6 +2596,50 @@ class ReportLiveSourceProvenanceTests(unittest.TestCase):
         self.assertEqual(raised.exception.status_code, 409)
         self.assertIn("missing", raised.exception.detail)
 
+    def test_live_imported_record_must_match_retained_source_row(self):
+        from unittest.mock import patch
+
+        measured_at = datetime(2026, 12, 8, 9, 30, tzinfo=timezone.utc)
+        observation = self._observation(
+            import_batch_id=22, source_file_row=4,
+            source_file_sha256="a" * 64, source_filename="export.csv",
+            measurement_time_basis="source_export",
+            measured_at=measured_at.isoformat(),
+        )
+        record = self._record(
+            import_batch_id=22, source_file_row=4,
+            measurement_time_basis="source_export", measured_at=measured_at,
+        )
+        source_row = {
+            "source_row": 4, "valid": True, "unit_identifier": "U1",
+            "parameter_code": "VF", "measured_value": 1.15, "unit": "V",
+            "raw_readings": [1.1, 1.2], "test_conditions": {"temperature": 25},
+            "source_verdict": "pass", "measurement_time_basis": "source_export",
+            "measured_at": measured_at.isoformat(),
+        }
+        batch = SimpleNamespace(
+            id=22, status="committed", sample_id=5, product_id=9,
+            sha256="a" * 64, original_filename="export.csv",
+            parsed_rows=[source_row], committed_at=measured_at,
+        )
+        with patch("app.api.laboratory_opto_reports._verify_report_import_batch_integrity"):
+            _validate_report_live_source_links(
+                report=self._report(observation), records=[record], batches=[batch],
+            )
+            source_row["measured_value"] = 1.16
+            with self.assertRaises(HTTPException) as changed_value:
+                _validate_report_live_source_links(
+                    report=self._report(observation), records=[record], batches=[batch],
+                )
+            self.assertEqual(changed_value.exception.status_code, 409)
+            source_row["measured_value"] = 1.15
+            source_row["measured_at"] = "2026-12-08T09:31:00+00:00"
+            with self.assertRaises(HTTPException) as changed_time:
+                _validate_report_live_source_links(
+                    report=self._report(observation), records=[record], batches=[batch],
+                )
+            self.assertEqual(changed_time.exception.status_code, 409)
+
     def test_corrected_measurement_uses_retained_correction_evidence(self):
         observation = self._observation(
             correction={"correction_request_id": 12},
