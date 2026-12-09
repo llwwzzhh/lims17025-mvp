@@ -389,3 +389,16 @@ def test_test_task_orm_guard_rejects_identity_and_execution_scope_changes():
     item.sample_id = 6
     with pytest.raises(ValueError, match="identity and approved execution scope are immutable"):
         _guard_test_task_lifecycle(None, None, item)
+
+
+def test_template_equipment_requirement_is_boolean_and_fails_closed():
+    from app.api.core import _template_requires_equipment
+
+    assert _template_requires_equipment(_TestTemplate(parameters={})) is False
+    assert _template_requires_equipment(_TestTemplate(parameters={"equipment_required": False})) is False
+    assert _template_requires_equipment(_TestTemplate(parameters={"equipment_required": True})) is True
+
+    for value in ("true", 1, [], None):
+        with pytest.raises(HTTPException) as exc:
+            _template_requires_equipment(_TestTemplate(parameters={"equipment_required": value}))
+        assert exc.value.status_code == 409
