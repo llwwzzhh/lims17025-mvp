@@ -8,7 +8,7 @@ type Method = { id:number; document_code:string; title:string; status:string; cu
 type ProfileItem = { code:string; name:string; criteria_document_id:number; criteria_document_version:string; acceptance_criteria?:Record<string,unknown> };
 type Profile = { id:number; profile_code:string; revision:string; package_type:string; status:string; inspection_items:ProfileItem[] };
 type Inspection = { id:number; product_id:number; lot_id:number; unit_identifier:string; package_type:string; inspection_item:string; result:string; disposition:string; defect_code?:string|null; inspected_by:number; inspected_at:string; nonconformity_id?:number|null };
-type FailureCase = { id:number; case_number:string; product_id:number; lot_id:number|null; unit_identifier:string; source_test_run_id:number|null; failure_symptom:string; status:string; failure_mode?:string|null; root_cause?:string|null; created_at:string };
+type FailureCase = { id:number; case_number:string; product_id:number; lot_id:number|null; unit_identifier:string; source_test_run_id:number|null; failure_symptom:string; status:string; failure_mode?:string|null; analysis_method?:string|null; root_cause?:string|null; corrective_action?:string|null; effectiveness_verification?:string|null; created_at:string };
 type Attachment = { id:number; original_filename:string; media_type:string; size_bytes:number; sha256:string; uploaded_at:string };
 
 const initialPackage = { productId:'', lotId:'', profileId:'', item:'', unitIdentifier:'', result:'pass', defectCode:'', evidenceReference:'', inspectionData:'{}', methodId:'', methodVersion:'', equipmentId:'' };
@@ -27,6 +27,7 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
   const [packageForm,setPackageForm]=useState(initialPackage);
   const [caseForm,setCaseForm]=useState(initialCase);
   const [attachmentFile,setAttachmentFile]=useState<File|null>(null);
+  const [investigation,setInvestigation]=useState({failureMode:'',analysisMethod:'',rootCause:'',correctiveAction:'',effectivenessVerification:''});
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
 
@@ -107,6 +108,30 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
     finally {setBusy(false)}
   }
 
+  async function saveInvestigation(event:FormEvent) {
+    event.preventDefault();if(!canManage||!selectedCase)return;
+    setBusy(true);setError('');
+    try {
+      await api(`/api/ic/quality/failure-cases/${selectedCase}`,token,{method:'PATCH',body:JSON.stringify({
+        failure_mode:investigation.failureMode.trim(),analysis_method:investigation.analysisMethod.trim(),
+        root_cause:investigation.rootCause.trim(),corrective_action:investigation.correctiveAction.trim(),
+        effectiveness_verification:investigation.effectivenessVerification.trim(),
+      })});
+      await loadAll();setError('失效分析调查与纠正措施已保存。');
+    } catch(e) {setError(e instanceof Error?e.message:'保存失效分析调查失败')}
+    finally {setBusy(false)}
+  }
+
+  async function closeFailureCase() {
+    if(!canManage||!selectedCase)return;
+    setBusy(true);setError('');
+    try {
+      await api(`/api/ic/quality/failure-cases/${selectedCase}/close`,token,{method:'POST'});
+      await loadAll();setError('失效分析案件已关闭，原始调查记录已锁定。');
+    } catch(e) {setError(e instanceof Error?e.message:'关闭失效分析案件失败')}
+    finally {setBusy(false)}
+  }
+
   async function uploadAttachment(event:FormEvent) {
     event.preventDefault();if(!canManage||!selectedCase||!attachmentFile)return;
     setBusy(true);setError('');
@@ -155,11 +180,22 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
       <button className="primary" disabled={busy||!caseForm.productId||!caseForm.caseNumber.trim()}>创建失效分析案件</button>
     </form>}
     <div className="table-wrap"><table><thead><tr><th>案件编号</th><th>产品</th><th>批次</th><th>单颗编号</th><th>失效现象</th><th>状态</th><th>附件</th></tr></thead><tbody>
-      {cases.map(x=><tr key={x.id} onClick={()=>setSelectedCase(String(x.id))} className={selectedCase===String(x.id)?'selected-row':''}><td>{x.case_number}</td><td>{products.find(p=>p.id===x.product_id)?.product_code??x.product_id}</td><td>{lots.find(l=>l.id===x.lot_id)?.lot_number??'—'}</td><td>{x.unit_identifier}</td><td>{x.failure_symptom}</td><td>{x.status}</td><td>{selectedCase===String(x.id)?attachments.length:'点击查看'}</td></tr>)}
+      {cases.map(x=><tr key={x.id} onClick={()=>{setSelectedCase(String(x.id));setInvestigation({failureMode:x.failure_mode??'',analysisMethod:x.analysis_method??'',rootCause:x.root_cause??'',correctiveAction:x.corrective_action??'',effectivenessVerification:x.effectiveness_verification??''})}} className={selectedCase===String(x.id)?'selected-row':''}><td>{x.case_number}</td><td>{products.find(p=>p.id===x.product_id)?.product_code??x.product_id}</td><td>{lots.find(l=>l.id===x.lot_id)?.lot_number??'—'}</td><td>{x.unit_identifier}</td><td>{x.failure_symptom}</td><td>{x.status}</td><td>{selectedCase===String(x.id)?attachments.length:'点击查看'}</td></tr>)}
       {!cases.length&&<tr><td colSpan={7} className="muted">暂无失效分析案件</td></tr>}
     </tbody></table></div>
-    {selectedCase&&<section className="panel"><div className="panel-head"><div><h3>案件 #{selectedCase} 的证据附件</h3><p>原始文件不可覆盖；每个附件均有独立 SHA-256。</p></div><button className="secondary" onClick={()=>setSelectedCase('')}>关闭</button></div>
-      {canManage&&cases.find(x=>String(x.id)===selectedCase)?.status==='open'&&<form className="form-grid" onSubmit={uploadAttachment}><label className="wide">上传 PDF / PNG / JPEG 证据<input type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" onChange={e=>setAttachmentFile(e.target.files?.[0]??null)}/></label><button className="primary" disabled={busy||!attachmentFile}>上传证据附件</button></form>}
+    {selectedCase&&<section className="panel"><div className="panel-head"><div><h3>案件 #{selectedCase} 的调查与证据</h3><p>原始文件不可覆盖；每个附件均有独立 SHA-256。</p></div><button className="secondary" onClick={()=>setSelectedCase('')}>关闭</button></div>
+      {canManage&&cases.find(x=>String(x.id)===selectedCase)?.status==='open'&&<>
+        <form className="form-grid" onSubmit={saveInvestigation}>
+          <label>失效模式<input required maxLength={160} value={investigation.failureMode} onChange={e=>setInvestigation(x=>({...x,failureMode:e.target.value}))}/></label>
+          <label>分析方法<input required maxLength={160} value={investigation.analysisMethod} onChange={e=>setInvestigation(x=>({...x,analysisMethod:e.target.value}))}/></label>
+          <label className="wide">根本原因<textarea required rows={2} maxLength={4000} value={investigation.rootCause} onChange={e=>setInvestigation(x=>({...x,rootCause:e.target.value}))}/></label>
+          <label className="wide">纠正措施<textarea required rows={2} maxLength={4000} value={investigation.correctiveAction} onChange={e=>setInvestigation(x=>({...x,correctiveAction:e.target.value}))}/></label>
+          <label className="wide">有效性验证<textarea required rows={2} maxLength={4000} value={investigation.effectivenessVerification} onChange={e=>setInvestigation(x=>({...x,effectivenessVerification:e.target.value}))}/></label>
+          <button className="primary" disabled={busy}>保存调查与纠正措施</button>
+        </form>
+        <button className="secondary" disabled={busy||!attachments.length} onClick={()=>void closeFailureCase()}>关闭案件（需完整调查与证据）</button>
+        <form className="form-grid" onSubmit={uploadAttachment}><label className="wide">上传 PDF / PNG / JPEG 证据<input type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" onChange={e=>setAttachmentFile(e.target.files?.[0]??null)}/></label><button className="primary" disabled={busy||!attachmentFile}>上传证据附件</button></form>
+      </>}
       <div className="table-wrap"><table><thead><tr><th>文件名</th><th>类型</th><th>大小</th><th>SHA-256</th><th>上传时间</th><th>下载</th></tr></thead><tbody>
         {attachments.map(a=><tr key={a.id}><td>{a.original_filename}</td><td>{a.media_type}</td><td>{a.size_bytes.toLocaleString()} bytes</td><td><code>{a.sha256}</code></td><td>{new Date(a.uploaded_at).toLocaleString()}</td><td><a href={`/api/ic/quality/failure-cases/${selectedCase}/attachments/${a.id}/download`} onClick={async e=>{e.preventDefault();try{const response=await fetch(`${import.meta.env.VITE_API_BASE??''}/api/ic/quality/failure-cases/${selectedCase}/attachments/${a.id}/download`,{headers:{Authorization:`Bearer ${token}`}});if(!response.ok)throw new Error('附件下载失败');const blob=await response.blob();const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download=a.original_filename;link.click();window.setTimeout(()=>URL.revokeObjectURL(url),1000)}catch(err){setError(err instanceof Error?err.message:'附件下载失败')}}}>下载</a></td></tr>)}
         {!attachments.length&&<tr><td colSpan={6} className="muted">暂无证据附件</td></tr>}
