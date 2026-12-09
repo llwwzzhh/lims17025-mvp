@@ -67,6 +67,30 @@ class QualityManagementSchemaTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             AuditCreate(**{**base, "checklist": [{"clause": "7.5", "topic": ""}]})
 
+    def test_audit_findings_trim_codes_and_evidence_before_persisting(self):
+        finding = {
+            "finding_code": "  IA-TRIM-01  ",
+            "classification": " minor_nc ",
+            "requirement": "  ISO/IEC 17025 clause 7.5  ",
+            "objective_evidence": "  Original record index is missing  ",
+            "description": "  Technical record cannot trace source data  ",
+        }
+        normalized = AuditComplete(
+            findings=[finding],
+            conclusion="The audit is complete and findings have been recorded for follow-up.",
+        )
+        assert normalized.findings[0]["finding_code"] == "IA-TRIM-01"
+        assert normalized.findings[0]["classification"] == "minor_nc"
+        assert normalized.findings[0]["requirement"] == "ISO/IEC 17025 clause 7.5"
+        assert normalized.findings[0]["objective_evidence"] == "Original record index is missing"
+
+        duplicate = {**finding, "finding_code": "ia-trim-01"}
+        with self.assertRaises(ValidationError):
+            AuditComplete(
+                findings=[finding, duplicate],
+                conclusion="The audit is complete and findings have been recorded for follow-up.",
+            )
+
     def test_audit_findings_require_unique_codes_and_objective_evidence(self):
         valid = {
             "finding_code": "IA-01", "classification": "minor_nc",
