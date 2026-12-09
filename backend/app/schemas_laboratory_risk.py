@@ -16,6 +16,13 @@ class RiskOpportunityCreate(BaseModel):
     owner_id: int = Field(gt=0)
     due_at: datetime | None = None
 
+    @field_validator("due_at")
+    @classmethod
+    def require_timezone_aware_due_at(cls, value):
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+            raise ValueError("due_at must include a timezone")
+        return value
+
     @field_validator("record_code", "process_area", "source", "description", "potential_effect", "existing_controls", "planned_action", mode="before")
     @classmethod
     def trim(cls, value):
