@@ -141,6 +141,14 @@ class LaboratoryOptocouplerTestCreate(BaseModel):
     def trim_text(cls, value):
         return value.strip() if isinstance(value, str) else value
 
+    @field_validator("measured_value", mode="before")
+    @classmethod
+    def reject_boolean_measurement(cls, value):
+        # bool is a Python int subtype; never reinterpret spreadsheet/UI true/false as 1/0.
+        if isinstance(value, bool):
+            raise ValueError("Measured value must be numeric, not a boolean")
+        return value
+
     @field_validator("raw_readings", mode="before")
     @classmethod
     def validate_raw_readings(cls, value):
