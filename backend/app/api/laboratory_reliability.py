@@ -670,7 +670,15 @@ def _parse_measurements(value: Any) -> dict[str, Any]:
 
 
 def _parse_reliability_rows(headers: list[str], rows: list[list[Any]], mapping: dict[str, str]) -> list[dict[str, Any]]:
-    header_indexes = {_normalize_header(header): index for index, header in enumerate(headers)}
+    normalized_headers = [_normalize_header(header) for header in headers]
+    if any(not header for header in normalized_headers):
+        raise HTTPException(422, "可靠性导出文件包含空白列名，请先修正原始文件")
+    if len(normalized_headers) != len(set(normalized_headers)):
+        raise HTTPException(422, "可靠性导出文件包含重复列名，无法安全确定数据来源")
+    mapped_headers = [_normalize_header(value) for value in mapping.values()]
+    if len(mapped_headers) != len(set(mapped_headers)):
+        raise HTTPException(422, "可靠性导入列映射存在重复源列，请为每个字段指定唯一列名")
+    header_indexes = {header: index for index, header in enumerate(normalized_headers)}
     indexes: dict[str, int] = {}
     for field in ("unit_identifier", "observation_time_hours", "result"):
         header = mapping.get(field, field)
