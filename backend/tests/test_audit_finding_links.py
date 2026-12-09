@@ -73,3 +73,25 @@ def test_audit_finding_nc_due_date_must_be_in_future():
     with pytest.raises(HTTPException) as exc:
         _validate_audit_finding_due_at(invalid_timezone_due, now=now)
     assert exc.value.status_code == 422
+
+
+def test_audit_finding_resolution_is_trimmed_and_case_insensitive():
+    from app.api.audit_finding_links import _resolve_audit_finding
+
+    findings = [
+        {"finding_code": " NC-2026-07 ", "classification": "minor_nc"},
+        {"finding_code": "OBS-2026-02", "classification": "observation"},
+    ]
+    finding, canonical_code = _resolve_audit_finding(findings, " nc-2026-07 ")
+    assert finding is findings[0]
+    assert canonical_code == "NC-2026-07"
+
+
+def test_audit_finding_resolution_rejects_non_string_codes_and_unknown_codes():
+    from app.api.audit_finding_links import _resolve_audit_finding
+
+    finding, canonical_code = _resolve_audit_finding(
+        [{"finding_code": 123}], "123"
+    )
+    assert finding is None
+    assert canonical_code is None
