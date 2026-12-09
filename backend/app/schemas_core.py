@@ -288,6 +288,10 @@ class SampleDispositionView(ORMModel):
 
 class SampleRetentionPlanCreate(BaseModel):
     aliquot_id: int | None = Field(default=None, gt=0)
+    @field_validator("aliquot_id", "responsible_user_id", mode="before")
+    @classmethod
+    def reject_boolean_retention_ids(cls, value):
+        return _reject_boolean_integer(value)
     retention_until: datetime
     storage_location: str = Field(min_length=1, max_length=200)
     storage_conditions: str = Field(min_length=1, max_length=2000)
@@ -361,6 +365,10 @@ class SampleRetentionReleaseApproval(BaseModel):
 
 class SampleAliquotCreate(BaseModel):
     aliquot_code: str = Field(min_length=1, max_length=100)
+    @field_validator("quantity", "preparation_method_document_id", mode="before")
+    @classmethod
+    def reject_boolean_aliquot_numbers(cls, value):
+        return _reject_boolean_integer(value)
     quantity: int = Field(gt=0)
     unit: str = Field(default="pcs", pattern="^pcs$")
     purpose: str = Field(min_length=1, max_length=240)
