@@ -45,7 +45,7 @@ def _validate_management_review_action_transition(current_status: str, requested
 
 async def _validate_management_review_action_owner_active(db: AsyncSession, owner_id: int) -> None:
     """Require an active assigned owner while an action is being executed."""
-    owner = await db.get(User, owner_id)
+    owner = await db.get(User, owner_id, with_for_update=True)
     if owner is None or not owner.is_active:
         raise HTTPException(409, f"Management review action owner {owner_id} is no longer active")
 
