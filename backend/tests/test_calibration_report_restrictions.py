@@ -4,6 +4,9 @@ from datetime import datetime, timedelta, timezone
 from fastapi import HTTPException
 
 from app.api.equipment import (
+    CalibrationReportRestrictionCreate,
+    CalibrationReportRestrictionNoticeCreate,
+    CalibrationReportRestrictionAcknowledgement,
     _expected_report_action,
     _validate_calibration_report_action,
     _validate_report_restriction_approval,
@@ -15,6 +18,44 @@ from app.api.equipment import (
 
 
 class CalibrationReportRestrictionWorkflowTests(unittest.TestCase):
+
+    def test_restriction_event_timestamps_require_explicit_timezone(self):
+        from pydantic import ValidationError
+
+        with self.assertRaises(ValidationError):
+            CalibrationReportRestrictionCreate(
+                restriction_scope="Affected optical isolation reports",
+                reason="Calibration result requires retrospective review",
+                effective_at=datetime(2026, 12, 1, 9, 0),
+            )
+        with self.assertRaises(ValidationError):
+            CalibrationReportRestrictionNoticeCreate(
+                original_delivery_id=1, channel="portal",
+                sent_at=datetime(2026, 12, 1, 9, 0),
+                evidence_reference="PORTAL-TRACE-1",
+            )
+        with self.assertRaises(ValidationError):
+            CalibrationReportRestrictionAcknowledgement(
+                acknowledged_by_name="Customer QA",
+                acknowledged_at=datetime(2026, 12, 1, 10, 0),
+                acknowledgement_reference="ACK-TRACE-1",
+            )
+
+        aware = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
+        CalibrationReportRestrictionCreate(
+            restriction_scope="Affected optical isolation reports",
+            reason="Calibration result requires retrospective review",
+            effective_at=aware,
+        )
+        CalibrationReportRestrictionNoticeCreate(
+            original_delivery_id=1, channel="portal",
+            sent_at=aware, evidence_reference="PORTAL-TRACE-1",
+        )
+        CalibrationReportRestrictionAcknowledgement(
+            acknowledged_by_name="Customer QA",
+            acknowledged_at=aware,
+            acknowledgement_reference="ACK-TRACE-1",
+        )
 
     def test_customer_notice_audit_details_capture_delivery_evidence(self):
         from types import SimpleNamespace
