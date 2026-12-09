@@ -183,5 +183,68 @@ class OptocouplerDataCorrectionTests(unittest.TestCase):
         )
 
 
+class OptocouplerCorrectionOrmGuardTests(unittest.TestCase):
+    def _correction(self):
+        from datetime import datetime, timezone
+        from app.models.optocoupler import LaboratoryOptocouplerDataCorrection
+        from sqlalchemy.orm.attributes import set_committed_value
+
+        item = LaboratoryOptocouplerDataCorrection(
+            id=91, report_id=7, complaint_id=8, test_record_id=9,
+            previous_values={"measured_value": 125.0, "verdict": "pass"},
+            corrected_values={"measured_value": 126.0},
+            reason="Verified transcription error from original instrument log",
+            evidence_reference="RAW-LOG-91", status="pending",
+            requested_by=10, requested_at=datetime(2026, 12, 8, tzinfo=timezone.utc),
+            reviewed_by=None, reviewed_at=None, review_notes=None,
+        )
+        for column in item.__table__.columns:
+            set_committed_value(item, column.key, getattr(item, column.key))
+        return item
+
+    def test_correction_requires_single_independent_review_decision(self):
+        from datetime import datetime, timezone
+        from app.models.optocoupler import _guard_data_correction_update
+
+        item = self._correction()
+        item.status = "approved"
+        item.reviewed_by = 11
+        item.reviewed_at = datetime(2026, 12, 9, tzinfo=timezone.utc)
+        item.review_notes = "Compared with the signed instrument record"
+        _guard_data_correction_update(None, None, item)
+
+        item = self._correction()
+        item.status = "approved"
+        item.reviewed_by = item.requested_by
+        item.reviewed_at = datetime(2026, 12, 9, tzinfo=timezone.utc)
+        item.review_notes = "Reviewed"
+        with self.assertRaisesRegex(ValueError, "independent reviewer"):
+            _guard_data_correction_update(None, None, item)
+
+    def test_correction_source_proposal_and_decision_are_immutable(self):
+        from datetime import datetime, timezone
+        from app.models.optocoupler import _guard_data_correction_update
+
+        item = self._correction()
+        item.reason = "Rewritten after review"
+        with self.assertRaisesRegex(ValueError, "source evidence is immutable"):
+            _guard_data_correction_update(None, None, item)
+
+        item = self._correction()
+        item.status = "approved"
+        item.reviewed_by = 11
+        item.reviewed_at = datetime(2026, 12, 9, tzinfo=timezone.utc)
+        item.review_notes = "Reviewed against source"
+        _guard_data_correction_update(None, None, item)
+        item.status = "rejected"
+        with self.assertRaisesRegex(ValueError, "pending -> approved/rejected"):
+            _guard_data_correction_update(None, None, item)
+
+    def test_correction_evidence_cannot_be_deleted(self):
+        from app.models.optocoupler import _block_opto_history_delete
+        with self.assertRaisesRegex(ValueError, "append-only"):
+            _block_opto_history_delete(None, None, self._correction())
+
+
 if __name__ == "__main__":
     unittest.main()
