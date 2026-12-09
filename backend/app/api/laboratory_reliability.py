@@ -702,7 +702,10 @@ def _parse_reliability_rows(headers: list[str], rows: list[list[Any]], mapping: 
                 raise ValueError("单颗编号不能为空")
             if len(unit) > 120:
                 raise ValueError("单颗编号不能超过 120 个字符")
-            timepoint = float(raw.get("observation_time_hours"))
+            raw_timepoint = raw.get("observation_time_hours")
+            if isinstance(raw_timepoint, bool):
+                raise ValueError("观察时间点必须是数值，不能使用布尔值")
+            timepoint = float(raw_timepoint)
             if not math.isfinite(timepoint) or timepoint < 0:
                 raise ValueError("观察时间点必须是有限非负数")
             result = str(raw.get("result") or "").strip().casefold()
