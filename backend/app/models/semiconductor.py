@@ -33,6 +33,9 @@ class ICProduct(Base):
 
 class ICProductLifecycleEvent(Base):
     __tablename__ = "ic_product_lifecycle_events"
+    __table_args__ = (
+        UniqueConstraint("product_id", "previous_status", "new_status", name="uq_ic_product_lifecycle_transition"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     product_id: Mapped[int] = mapped_column(ForeignKey("ic_products.id", ondelete="RESTRICT"), index=True)
