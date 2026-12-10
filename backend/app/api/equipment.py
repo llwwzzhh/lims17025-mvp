@@ -2352,7 +2352,7 @@ async def review_calibration_retest_result(
     )
     await db.commit()
     await db.refresh(work)
-    return {"work_item": work, "nonconformity": linked_nonconformity}
+    return work
 
 
 @router.get("/calibration-impact-assessments/{assessment_id}/retest-work-items")
