@@ -226,8 +226,8 @@ class AppendOnlyModelGuardTests(unittest.TestCase):
         from datetime import datetime, timezone
 
         valid = LaboratoryOptocouplerReportDisputeQualityLink(
-            follow_up_event_id=1, complaint_id=2, nonconformity_id=3,
-            capa_action_id=4, linkage_reason="Verified matching complaint and quality records",
+            follow_up_event_id=1, complaint_id=2, nonconformity_id=None,
+            capa_action_id=None, linkage_reason="Verified matching complaint and quality records",
             linked_by=7, linked_at=datetime.now(timezone.utc),
         )
         class Result:
