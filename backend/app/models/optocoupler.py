@@ -1050,6 +1050,66 @@ def _validate_opto_report_dispute_quality_link_insert(mapper, connection, target
     if target.linked_at is None or target.linked_at.tzinfo is None or target.linked_at.utcoffset() is None:
         raise ValueError("Customer dispute quality link timestamp must be timezone-aware")
 
+    # The API performs the same checks, but the ORM guard must also prevent a
+    # direct insert from attaching an unrelated complaint to a non-dispute event.
+    lineage = connection.execute(
+        text(
+            "SELECT e.event_type, n.notice_type, c.status AS complaint_status, "
+            "c.customer_id, c.sample_id AS complaint_sample_id, "
+            "cr.report_code AS complaint_report_code, tr.report_code AS target_report_code, "
+            "tr.sample_id AS target_sample_id, tr.content AS target_report_content "
+            "FROM laboratory_optocoupler_report_notice_follow_up_events e "
+            "JOIN laboratory_optocoupler_report_notices n ON n.id = e.notice_id "
+            "JOIN laboratory_complaints c ON c.id = :complaint_id "
+            "JOIN laboratory_optocoupler_reports cr ON cr.id = c.laboratory_report_id "
+            "JOIN laboratory_optocoupler_reports tr ON tr.id = CASE "
+            "WHEN n.notice_type = 'superseded' THEN n.replacement_report_id "
+            "ELSE n.original_report_id END "
+            "WHERE e.id = :event_id"
+        ),
+        {"event_id": target.follow_up_event_id, "complaint_id": target.complaint_id},
+    ).mappings().first()
+    if lineage is None or lineage["event_type"] != "disputed":
+        raise ValueError("Customer quality link must reference an existing disputed follow-up event and complaint")
+    if lineage["complaint_status"] == "closed":
+        raise ValueError("Customer dispute cannot be linked to an already closed complaint")
+    if lineage["complaint_report_code"] != lineage["target_report_code"]:
+        raise ValueError("Customer dispute complaint must belong to the same report version series")
+    report_content = lineage["target_report_content"]
+    customer_snapshot = report_content.get("customer") if isinstance(report_content, dict) else None
+    report_customer_id = customer_snapshot.get("id") if isinstance(customer_snapshot, dict) else None
+    if (
+        type(report_customer_id) is not int
+        or report_customer_id != lineage["customer_id"]
+    ):
+        raise ValueError("Customer dispute complaint must match the report customer snapshot")
+    if (
+        lineage["complaint_sample_id"] is not None
+        and lineage["complaint_sample_id"] != lineage["target_sample_id"]
+    ):
+        raise ValueError("Customer dispute complaint sample must match the disputed report")
+
+    if target.nonconformity_id is not None:
+        nonconformity = connection.execute(
+            text(
+                "SELECT sample_id, status FROM nonconformities WHERE id = :nonconformity_id"
+            ),
+            {"nonconformity_id": target.nonconformity_id},
+        ).mappings().first()
+        if (
+            nonconformity is None
+            or nonconformity["sample_id"] != lineage["target_sample_id"]
+            or nonconformity["status"] == "closed"
+        ):
+            raise ValueError("Customer dispute nonconformity must be open and concern the disputed report sample")
+    if target.capa_action_id is not None:
+        capa = connection.execute(
+            text("SELECT nonconformity_id FROM capa_actions WHERE id = :capa_action_id"),
+            {"capa_action_id": target.capa_action_id},
+        ).mappings().first()
+        if capa is None or capa["nonconformity_id"] != target.nonconformity_id:
+            raise ValueError("Customer dispute CAPA action must belong to the linked nonconformity")
+
 
 def _guard_ic_opto_report_update(mapper, connection, target):
     allowed = {"status", "technical_reviewed_by", "technical_reviewed_at", "approved_by", "approved_at"}
