@@ -27,8 +27,15 @@ def _guard_method_validation_update(mapper, connection, target):
         raise ValueError("Method validation permits only a complete one-time draft review transition")
     if not isinstance(target.conclusion, str) or not target.conclusion.strip():
         raise ValueError("Method validation review requires a non-empty conclusion")
-    if not target.reviewed_by or not target.reviewed_at:
-        raise ValueError("Method validation review requires reviewer and timestamp")
+    if (
+        isinstance(target.reviewed_by, bool)
+        or not isinstance(target.reviewed_by, int)
+        or target.reviewed_by <= 0
+        or target.reviewed_at is None
+        or target.reviewed_at.tzinfo is None
+        or target.reviewed_at.utcoffset() is None
+    ):
+        raise ValueError("Method validation review requires a positive reviewer ID and timezone-aware timestamp")
     if target.reviewed_by == target.created_by:
         raise ValueError("Method validation author cannot review their own record")
 
