@@ -113,6 +113,8 @@ def _validate_laboratory_complaint_insert(mapper, connection, target):
         target.created_at = utcnow()
     if target.created_at.tzinfo is None or target.created_at.utcoffset() is None:
         raise ValueError("Complaint creation timestamp must be timezone-aware")
+    if target.created_at > utcnow():
+        raise ValueError("Complaint creation timestamp cannot be in the future")
 
 
 def _validate_complaint_closure_evidence(connection, target):
@@ -442,6 +444,8 @@ def _validate_complaint_event_insert(mapper, connection, target):
         target.occurred_at = utcnow()
     if target.occurred_at.tzinfo is None or target.occurred_at.utcoffset() is None:
         raise ValueError("Complaint event timestamp must be timezone-aware")
+    if target.occurred_at > utcnow():
+        raise ValueError("Complaint event timestamp cannot be in the future")
 
     transitions = {
         "received": ("", "received"),
@@ -520,6 +524,8 @@ def _validate_complaint_nonconformity_link_insert(mapper, connection, target):
         target.linked_at = utcnow()
     if target.linked_at.tzinfo is None or target.linked_at.utcoffset() is None:
         raise ValueError("Complaint nonconformity link timestamp must be timezone-aware")
+    if target.linked_at > utcnow():
+        raise ValueError("Complaint nonconformity link timestamp cannot be in the future")
     lineage = connection.execute(
         text(
             "SELECT c.status AS complaint_status, c.sample_id AS complaint_sample_id, "
