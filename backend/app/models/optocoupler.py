@@ -702,7 +702,7 @@ event.listen(LaboratoryOptocouplerImportTemplate, "before_delete", _block_import
 
 def _validate_calibration_retest_work_item_insert(mapper, connection, target):
     """Prevent direct ORM creation of a retest task with mismatched source records."""
-    if target.status != "assigned":
+    if target.status not in (None, "assigned"):
         raise ValueError("Calibration retest work items must be created in assigned status")
     identifiers = (
         target.report_action_id, target.assessment_id, target.report_id,
