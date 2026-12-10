@@ -220,7 +220,7 @@ def test_management_review_action_events_validate_transition_and_are_append_only
     event.details = {"from": "open", "to": "completed", "evidence": "Skipped"}
     with pytest.raises(ValueError, match="invalid lifecycle"):
         _validate_action_event_insert(None, None, event)
-    event.details = {"from": "in_progress", "to": "cancelled", "cancellation_reason": "No longer applicable"}
+    event.details = {"from": "in_progress", "to": "cancelled", "cancellation_reason": "No"}
     with pytest.raises(ValueError, match="cancellation reason"):
         _validate_action_event_insert(None, None, event)
     with pytest.raises(ValueError, match="append-only"):
