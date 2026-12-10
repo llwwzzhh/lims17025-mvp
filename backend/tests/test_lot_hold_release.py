@@ -1,5 +1,6 @@
 """Lot quality-hold release authorization rules."""
 import unittest
+import pytest
 
 from fastapi import HTTPException
 
