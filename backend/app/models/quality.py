@@ -282,6 +282,11 @@ def _guard_nonconformity_update(mapper, connection, target) -> None:
             return
         raise ValueError("Effectiveness-check status requires a complete passed independent verification")
 
+    if new_status == "action_pending" and changed.issubset({"status", *verification_fields}):
+        if valid_verification() and target.effectiveness_outcome == "failed":
+            return
+        raise ValueError("A failed effectiveness verification must be complete and independently recorded")
+
     if changed.issubset({"status", *safe_edit_fields}):
         return
     raise ValueError("Nonconformity transition contains unrelated or uncontrolled field changes")
