@@ -4365,7 +4365,9 @@ async def record_report_notice_follow_up_event(
     actor: Annotated[User, Depends(require_permission("reports.deliver"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    notice = await db.get(LaboratoryOptocouplerReportNotice, notice_id, with_for_update=True)
+    # Pre-read immutable notice identity, then acquire locks in complaint -> NCR
+    # -> notice order, matching the complaint closure path.
+    notice = await db.get(LaboratoryOptocouplerReportNotice, notice_id)
     if notice is None or notice.notice_type not in {"superseded", "recalled"}:
         raise HTTPException(404, "Customer report notice not found")
     events = list((await db.scalars(
@@ -4452,6 +4454,36 @@ async def link_report_dispute_to_quality_workflow(
     nc = await db.scalar(_locked_dispute_nonconformity_query(quality_nc_id)) if quality_nc_id is not None else None
     if quality_nc_id is not None and nc is None:
         raise HTTPException(404, "Linked nonconformity not found")
+    locked_notice = await db.scalar(
+        select(LaboratoryOptocouplerReportNotice)
+        .where(LaboratoryOptocouplerReportNotice.id == notice_id)
+        .with_for_update()
+    )
+    if (
+        locked_notice is None
+        or locked_notice.notice_type not in {"superseded", "recalled"}
+        or (
+            locked_notice.replacement_report_id
+            if locked_notice.notice_type == "superseded"
+            else locked_notice.original_report_id
+        ) != target_report_id
+    ):
+        raise HTTPException(409, "Customer report notice lineage changed while the quality link was being prepared")
+    notice = locked_notice
+    follow_up = await db.scalar(
+        select(LaboratoryOptocouplerReportNoticeFollowUpEvent)
+        .where(
+            LaboratoryOptocouplerReportNoticeFollowUpEvent.id == event_id,
+            LaboratoryOptocouplerReportNoticeFollowUpEvent.notice_id == notice.id,
+        )
+        .with_for_update()
+    )
+    if follow_up is None or follow_up.event_type != "disputed":
+        raise HTTPException(409, "Only an existing disputed customer response can be linked to the quality workflow")
+    if await db.scalar(select(LaboratoryOptocouplerReportDisputeQualityLink.id).where(
+        LaboratoryOptocouplerReportDisputeQualityLink.follow_up_event_id == follow_up.id
+    )):
+        raise HTTPException(409, "This customer dispute already has a quality workflow link")
     capa = await db.scalar(_locked_dispute_capa_action_query(payload.capa_action_id)) if payload.capa_action_id else None
     if payload.capa_action_id and (
         capa is None or nc is None or capa.nonconformity_id != nc.id
