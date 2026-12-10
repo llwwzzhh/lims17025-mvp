@@ -853,11 +853,15 @@ class SampleAndCalibrationWorkflowProtectionTests(unittest.TestCase):
             _guard_calibration_impact_assessment_update,
             _guard_calibration_impact_report_action_update,
         )
+        from datetime import datetime, timezone
         assessment = EquipmentCalibrationImpactAssessment()
         set_committed_value(assessment, "status", "pending")
+        assessment.created_by = 7
         assessment.status = "reviewed"
         assessment.disposition = "no_impact"
+        assessment.review_notes = "Reviewed the affected records and calibration certificate evidence"
         assessment.reviewed_by = 8
+        assessment.reviewed_at = datetime.now(timezone.utc)
         _guard_calibration_impact_assessment_update(None, None, assessment)
 
         assessment.candidate_test_record_ids = [999]
