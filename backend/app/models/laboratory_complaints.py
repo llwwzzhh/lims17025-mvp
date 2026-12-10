@@ -95,6 +95,8 @@ def _validate_laboratory_complaint_insert(mapper, connection, target):
         raise ValueError("Complaint description requires at least five meaningful characters")
     if target.received_at is None or target.received_at.tzinfo is None or target.received_at.utcoffset() is None:
         raise ValueError("Complaint received timestamp must be timezone-aware")
+    if target.received_at > utcnow():
+        raise ValueError("Complaint received timestamp cannot be in the future")
     if target.status not in (None, "received"):
         raise ValueError("New complaints must enter the workflow in received status")
     target.status = "received"
@@ -389,6 +391,9 @@ def _guard_laboratory_complaint_status_transition(mapper, connection, target):
             type(target.response_sent_by) is not int
             or target.response_sent_by <= 0
             or not aware(target.response_sent_at)
+            or target.response_sent_at > utcnow()
+            or target.response_reviewed_at is None
+            or target.response_reviewed_at > target.response_sent_at
             or target.response_delivery_method not in {"email", "customer_portal", "letter", "other"}
             or not required_text(target.response_evidence_reference)
         ):
@@ -402,6 +407,11 @@ def _guard_laboratory_complaint_status_transition(mapper, connection, target):
                 target.response_reviewed_by, target.response_sent_by,
             }
             or not aware(target.closed_at)
+            or target.closed_at > utcnow()
+            or target.response_sent_at is None
+            or target.response_reviewed_at is None
+            or target.response_reviewed_at > target.response_sent_at
+            or target.response_sent_at > target.closed_at
             or not required_text(target.closure_notes)
         ):
             raise ValueError("Complaint closure requires an independent actor, timestamp and substantive notes")
