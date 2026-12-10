@@ -2029,6 +2029,7 @@ class NonconformityLifecycleModelGuardTests(unittest.TestCase):
         from app.models.quality import _guard_nonconformity_update
         item = self._item("effectiveness_check")
         set_committed_value(item, "effectiveness_verified_at", datetime.now(timezone.utc))
+        set_committed_value(item, "effectiveness_outcome", "passed")
         item.corrective_action = "Changed after verification"
         with self.assertRaisesRegex(ValueError, "cannot change after effectiveness verification"):
             _guard_nonconformity_update(None, None, item)
