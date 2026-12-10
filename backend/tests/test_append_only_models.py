@@ -319,6 +319,40 @@ class AppendOnlyModelGuardTests(unittest.TestCase):
                     )
 
 
+        class QualityConnection:
+            def __init__(self, nc_row, capa_row):
+                self.nc_row = nc_row
+                self.capa_row = capa_row
+            def execute(self, statement, params):
+                if "nonconformity_id" in params:
+                    return Result(self.nc_row)
+                if "capa_action_id" in params:
+                    return Result(self.capa_row)
+                return Result(baseline)
+
+        linked = link(nonconformity_id=3, capa_action_id=4)
+        _validate_opto_report_dispute_quality_link_insert(
+            None,
+            QualityConnection(
+                {"sample_id": 88, "status": "open"},
+                {"nonconformity_id": 3},
+            ),
+            linked,
+        )
+        for nc_row, capa_row in (
+            ({"sample_id": 99, "status": "open"}, {"nonconformity_id": 3}),
+            ({"sample_id": 88, "status": "closed"}, {"nonconformity_id": 3}),
+            ({"sample_id": 88, "status": "open"}, {"nonconformity_id": 9}),
+            ({"sample_id": 88, "status": "open"}, None),
+            (None, {"nonconformity_id": 3}),
+        ):
+            with self.subTest(nc_row=nc_row, capa_row=capa_row):
+                with self.assertRaises(ValueError):
+                    _validate_opto_report_dispute_quality_link_insert(
+                        None, QualityConnection(nc_row, capa_row), linked,
+                    )
+
+
     def test_laboratory_data_correction_requires_one_independent_review_transition(self):
         from datetime import datetime, timezone
 
