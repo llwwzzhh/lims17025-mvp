@@ -2226,6 +2226,66 @@ class NonconformityLifecycleModelGuardTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "complete independent effectiveness"):
             _validate_calibration_retest_capa_closure(Connection([future_verification]), 501, closed_at)
 
+    def test_calibration_retest_nc_status_update_invokes_capa_closure_guard(self):
+        from datetime import datetime, timedelta, timezone
+        from app.models.quality import _guard_nonconformity_update
+
+        class Result:
+            def mappings(self):
+                return self
+            def all(self):
+                return [{
+                    "id": 1, "status": "verified", "supersedes_action_id": None,
+                    "verification_outcome": "effective",
+                    "verification_evidence": "Independent repeat test evidence",
+                    "verification_notes": "Effectiveness confirmed against criteria",
+                    "verified_by": 90, "verified_at": verified_at,
+                    "proposed_by": 70, "owner_id": 80, "implemented_by": 85,
+                }]
+
+        class Connection:
+            def execute(self, statement, params):
+                self.params = params
+                return Result()
+
+        verified_at = datetime.now(timezone.utc)
+        item = self._item("effectiveness_check")
+        set_committed_value(item, "source", "calibration_retest")
+        set_committed_value(item, "effectiveness_check", "Independent retest confirms effectiveness")
+        set_committed_value(item, "effectiveness_verified_by", 30)
+        set_committed_value(item, "effectiveness_verified_at", verified_at)
+        set_committed_value(item, "effectiveness_outcome", "passed")
+        set_committed_value(item, "effectiveness_evidence_reference", "EV-RETEST-501")
+        item.status = "closed"
+        item.closed_by = 40
+        item.closed_at = verified_at + timedelta(minutes=1)
+        connection = Connection()
+        _guard_nonconformity_update(None, connection, item)
+        self.assertEqual(connection.params, {"nonconformity_id": 501})
+
+        missing_capa = self._item("effectiveness_check")
+        set_committed_value(missing_capa, "source", "calibration_retest")
+        set_committed_value(missing_capa, "effectiveness_check", "Independent retest confirms effectiveness")
+        set_committed_value(missing_capa, "effectiveness_verified_by", 30)
+        set_committed_value(missing_capa, "effectiveness_verified_at", verified_at)
+        set_committed_value(missing_capa, "effectiveness_outcome", "passed")
+        set_committed_value(missing_capa, "effectiveness_evidence_reference", "EV-RETEST-501")
+        missing_capa.status = "closed"
+        missing_capa.closed_by = 40
+        missing_capa.closed_at = verified_at + timedelta(minutes=1)
+
+        class EmptyResult:
+            def mappings(self):
+                return self
+            def all(self):
+                return []
+        class EmptyConnection:
+            def execute(self, statement, params):
+                return EmptyResult()
+        with self.assertRaisesRegex(ValueError, "at least one CAPA"):
+            _guard_nonconformity_update(None, EmptyConnection(), missing_capa)
+
+
     def test_nonconformity_records_cannot_be_deleted(self):
         from app.models.quality import _block_nonconformity_delete
         with self.assertRaisesRegex(ValueError, "cannot be deleted"):
