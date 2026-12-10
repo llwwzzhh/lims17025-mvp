@@ -56,7 +56,8 @@ def _block_risk_opportunity_event_delete(mapper, connection, target):
 
 
 event.listen(LaboratoryRiskOpportunityEvent, "before_update", _block_risk_opportunity_event_mutation)
-event.listen(LaboratoryRiskOpportunityEvent, "before_delete", _block_risk_opportunity_event_delete)\nevent.listen(LaboratoryRiskOpportunity, "before_delete", _block_risk_opportunity_mutation)
+event.listen(LaboratoryRiskOpportunityEvent, "before_delete", _block_risk_opportunity_event_delete)
+event.listen(LaboratoryRiskOpportunity, "before_delete", _block_risk_opportunity_mutation)
 
 
 def _risk_positive_id(value):
