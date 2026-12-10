@@ -435,4 +435,4 @@ def test_capa_and_failure_analysis_schemas_reject_boolean_linked_ids():
     with pytest.raises(ValidationError):
         FailureAnalysisRecordCreate(**(analysis | {"evidence_ids": [81, True]}))
     with pytest.raises(ValidationError):
-        FailureAnalysisCapaLinkCreate(source_event_id=True, capa_action_id=91)
+        FailureAnalysisCapaLinkCreate(source_event_id=True, note="Link the failure event to a corrective action.")
