@@ -229,18 +229,26 @@ class AppendOnlyModelGuardTests(unittest.TestCase):
         deadline = now + timedelta(days=2)
 
         class Result:
-            def __init__(self, rows):
+            def __init__(self, rows, parent=True):
                 self._rows = rows
+                self.parent = parent
             def mappings(self):
                 return self
             def all(self):
                 return self._rows
+            def first(self):
+                return {"id": 9} if self.parent else None
 
         class Connection:
-            def __init__(self, rows):
+            def __init__(self, rows, parent=True):
                 self.rows = rows
+                self.parent = parent
+                self.statements = []
             def execute(self, statement, params):
                 self.asserted_notice_id = params["notice_id"]
+                self.statements.append(str(statement).lower())
+                if "from laboratory_optocoupler_report_notices" in str(statement).lower():
+                    return Result([], self.parent)
                 return Result(self.rows)
 
         def event(kind, at, due=None):
@@ -252,9 +260,15 @@ class AppendOnlyModelGuardTests(unittest.TestCase):
             )
 
         opened = {"event_type": "opened", "response_due_at": deadline, "recorded_at": now}
+        valid_connection = Connection([])
         _validate_opto_report_notice_follow_up_sequence_insert(
-            None, Connection([]), event("opened", now, deadline),
+            None, valid_connection, event("opened", now, deadline),
         )
+        self.assertIn("for update", valid_connection.statements[0])
+        with self.assertRaisesRegex(ValueError, "existing notice"):
+            _validate_opto_report_notice_follow_up_sequence_insert(
+                None, Connection([], parent=False), event("opened", now, deadline),
+            )
         for kind in ("acknowledged", "disputed", "escalated"):
             with self.subTest(kind=kind), self.assertRaises(ValueError):
                 _validate_opto_report_notice_follow_up_sequence_insert(
