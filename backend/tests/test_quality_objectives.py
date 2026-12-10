@@ -144,3 +144,38 @@ def test_quality_objective_measurement_audit_preserves_metric_source_and_target_
     assert details["corrective_action_required"] is True
     assert details["objective_snapshot"] == {"target_value": 95, "target_met": False}
 
+def test_quality_objective_model_insert_rejects_invalid_direct_database_records():
+    from types import SimpleNamespace
+    from app.models.quality_objectives import _validate_quality_objective_insert
+
+    now = datetime(2026, 12, 10, tzinfo=timezone.utc)
+    valid = SimpleNamespace(
+        status="active", owner_id=1, created_by=2, target_value=95.0,
+        target_operator="gte", measurement_frequency="monthly",
+        objective_code="QO-MODEL-01", title="Optocoupler report on-time rate",
+        description="Monitor timely completion and delivery of optocoupler reports.",
+        metric_name="On-time delivery rate", unit="%", data_source="Report delivery ledger",
+        period_start=now, period_end=now + timedelta(days=365), created_at=None,
+    )
+    _validate_quality_objective_insert(None, None, valid)
+    assert valid.created_at.tzinfo is not None
+    for changes in (
+        {"status": "closed"}, {"owner_id": True}, {"created_by": 0},
+        {"target_value": True}, {"target_value": float("inf")},
+        {"target_operator": "approx"}, {"measurement_frequency": "daily"},
+        {"period_start": now.replace(tzinfo=None)},
+        {"period_end": now},
+        {"description": " "},
+    ):
+        candidate = SimpleNamespace(**(valid.__dict__ | changes))
+        with pytest.raises(ValueError):
+            _validate_quality_objective_insert(None, None, candidate)
+
+
+def test_quality_objective_definition_cannot_be_updated_or_deleted_directly():
+    from app.models.quality_objectives import _block_quality_objective_mutation
+
+    objective = object()
+    with pytest.raises(ValueError, match="immutable"):
+        _block_quality_objective_mutation(None, None, objective)
+
