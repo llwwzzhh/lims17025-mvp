@@ -97,7 +97,7 @@ def _guard_laboratory_complaint_status_transition(mapper, connection, target):
     def aware(value):
         return value is not None and value.tzinfo is not None and value.utcoffset() is not None
 
-    if current == "investigating":
+    if previous == "received" and current == "investigating":
         if type(target.assigned_to) is not int or target.assigned_to <= 0 or target.assigned_to == target.created_by:
             raise ValueError("Complaint assignment requires an active investigator distinct from its registrar")
     elif current == "response_review":
