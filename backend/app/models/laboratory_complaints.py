@@ -262,8 +262,45 @@ def _block_complaint_event_delete(mapper, connection, target):
 
 event.listen(LaboratoryComplaint, "before_update", _guard_laboratory_complaint_status_transition)
 event.listen(LaboratoryComplaintEvent, "before_insert", _validate_complaint_event_insert)
+event.listen(LaboratoryComplaintNonconformity, "before_insert", _validate_complaint_nonconformity_link_insert)
 event.listen(LaboratoryComplaintEvent, "before_update", _block_complaint_event_mutation)
 event.listen(LaboratoryComplaintEvent, "before_delete", _block_complaint_event_delete)
+
+
+def _validate_complaint_nonconformity_link_insert(mapper, connection, target):
+    """Validate complaint/NCR linkage even when a caller bypasses the API route."""
+    for field in ("complaint_id", "nonconformity_id", "linked_by"):
+        value = getattr(target, field)
+        if type(value) is not int or value <= 0:
+            raise ValueError("Complaint nonconformity link identifiers must be positive integers")
+    if len((target.linkage_reason or "").strip()) < 5:
+        raise ValueError("Complaint nonconformity link requires a traceable reason")
+    if target.linked_at is None:
+        target.linked_at = utcnow()
+    if target.linked_at.tzinfo is None or target.linked_at.utcoffset() is None:
+        raise ValueError("Complaint nonconformity link timestamp must be timezone-aware")
+    lineage = connection.execute(
+        text(
+            "SELECT c.status AS complaint_status, c.sample_id AS complaint_sample_id, "
+            "n.sample_id AS nonconformity_sample_id "
+            "FROM laboratory_complaints c "
+            "JOIN nonconformities n ON n.id = :nonconformity_id "
+            "WHERE c.id = :complaint_id"
+        ),
+        {
+            "complaint_id": target.complaint_id,
+            "nonconformity_id": target.nonconformity_id,
+        },
+    ).mappings().first()
+    if lineage is None:
+        raise ValueError("Complaint and nonconformity must both exist before they can be linked")
+    if lineage["complaint_status"] == "closed":
+        raise ValueError("A closed complaint cannot be linked to another nonconformity")
+    if (
+        lineage["complaint_sample_id"] is not None
+        and lineage["complaint_sample_id"] != lineage["nonconformity_sample_id"]
+    ):
+        raise ValueError("Complaint and nonconformity sample identities must match")
 
 
 def _block_complaint_nonconformity_link_mutation(mapper, connection, target):
