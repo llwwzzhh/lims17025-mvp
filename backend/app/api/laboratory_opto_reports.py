@@ -3595,7 +3595,7 @@ class ReportRecallNoticeCreate(BaseModel):
 
 
 class ReportSupersessionNoticeCreate(BaseModel):
-    @field_validator("replacement_report_id", "original_delivery_id", mode="before")
+    @field_validator("replacement_report_id", "original_delivery_id", "replacement_delivery_id", mode="before")
     @classmethod
     def reject_boolean_supersession_ids(cls, value):
         if isinstance(value, bool):
@@ -3604,6 +3604,7 @@ class ReportSupersessionNoticeCreate(BaseModel):
 
     replacement_report_id: int = Field(gt=0)
     original_delivery_id: int = Field(gt=0)
+    replacement_delivery_id: int = Field(gt=0)
     notice_type: str = "superseded"
     channel: str
     evidence_reference: str = Field(min_length=3, max_length=1000)
