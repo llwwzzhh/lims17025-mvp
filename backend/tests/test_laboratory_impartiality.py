@@ -179,8 +179,16 @@ class ImpartialityRiskOrmLifecycleGuardTests(unittest.TestCase):
         risk.reviewed_at = datetime(2026, 12, 10, 9, tzinfo=timezone.utc)
         risk.review_notes = "Independent review completed"
         _guard_impartiality_risk_update(None, None, risk)
+        finalized = self._risk(status="controlled")
+        finalized.residual_likelihood = 2
+        finalized.residual_impact = 2
+        finalized.review_decision = "controlled"
+        finalized.reviewed_by = 11
+        finalized.reviewed_at = datetime(2026, 12, 10, 9, tzinfo=timezone.utc)
+        finalized.review_notes = "Prior independent review"
+        finalized.reviewed_by = 12
         with self.assertRaisesRegex(ValueError, "cannot be overwritten"):
-            _guard_impartiality_risk_update(None, None, risk)
+            _guard_impartiality_risk_update(None, None, finalized)
         with self.assertRaisesRegex(ValueError, "cannot be deleted"):
             _block_impartiality_risk_delete(None, None, risk)
 
