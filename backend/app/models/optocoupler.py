@@ -919,6 +919,44 @@ def _validate_opto_report_notice_follow_up_event_insert(mapper, connection, targ
         raise ValueError("Customer response/escalation requires evidence and cannot change the original deadline")
 
 
+def _validate_opto_report_notice_follow_up_sequence_insert(mapper, connection, target):
+    """Enforce the customer-response event lifecycle even for direct ORM inserts."""
+    if type(target.notice_id) is not int or target.notice_id <= 0:
+        raise ValueError("Customer notice follow-up requires a positive notice identifier")
+    rows = connection.execute(
+        text(
+            "SELECT event_type, response_due_at, recorded_at "
+            "FROM laboratory_optocoupler_report_notice_follow_up_events "
+            "WHERE notice_id = :notice_id ORDER BY recorded_at, id"
+        ),
+        {"notice_id": target.notice_id},
+    ).mappings().all()
+    if not rows:
+        if target.event_type != "opened":
+            raise ValueError("Customer follow-up must be opened before a response or escalation is recorded")
+        return
+    if target.event_type == "opened":
+        raise ValueError("Customer follow-up deadline can only be opened once")
+    latest = rows[-1]
+    latest_type = latest["event_type"]
+    if latest_type in {"acknowledged", "disputed"}:
+        raise ValueError("Customer follow-up cannot continue after a terminal customer response")
+    previous_at = latest["recorded_at"]
+    current_at = target.recorded_at
+    if previous_at is not None and previous_at.tzinfo is None:
+        previous_at = previous_at.replace(tzinfo=timezone.utc)
+    if current_at < previous_at:
+        raise ValueError("Customer follow-up events must follow their recorded timeline")
+    if target.event_type == "escalated":
+        deadline = next((row["response_due_at"] for row in rows if row["event_type"] == "opened"), None)
+        if deadline is not None and deadline.tzinfo is None:
+            deadline = deadline.replace(tzinfo=timezone.utc)
+        if latest_type == "escalated" or deadline is None or current_at < deadline:
+            raise ValueError("Customer follow-up can only be escalated once after its original deadline")
+    elif target.event_type not in {"acknowledged", "disputed"}:
+        raise ValueError("Unsupported customer follow-up lifecycle transition")
+
+
 def _validate_opto_report_dispute_quality_link_insert(mapper, connection, target):
     for field in ("follow_up_event_id", "complaint_id", "linked_by"):
         value = getattr(target, field)
@@ -949,6 +987,7 @@ def _guard_ic_opto_report_update(mapper, connection, target):
 
 event.listen(ICOptocouplerReport, "before_update", _guard_ic_opto_report_update)
 event.listen(LaboratoryOptocouplerReportNoticeFollowUpEvent, "before_insert", _validate_opto_report_notice_follow_up_event_insert)
+event.listen(LaboratoryOptocouplerReportNoticeFollowUpEvent, "before_insert", _validate_opto_report_notice_follow_up_sequence_insert)
 event.listen(LaboratoryOptocouplerReportDisputeQualityLink, "before_insert", _validate_opto_report_dispute_quality_link_insert)
 event.listen(LaboratoryOptocouplerReport, "before_update", _guard_laboratory_opto_report_update)
 event.listen(LaboratoryOptocouplerReport, "before_delete", _block_opto_history_delete)
