@@ -31,6 +31,57 @@ class QualityObjective(Base):
 
 
 
+def _validate_quality_objective_measurement_insert(mapper, connection, target):
+    if type(target.objective_id) is not int or target.objective_id <= 0:
+        raise ValueError("Quality objective measurement objective_id must be a positive integer")
+    if type(target.recorded_by) is not int or target.recorded_by <= 0:
+        raise ValueError("Quality objective measurement recorder must be a positive integer")
+    if not isinstance(target.period_label, str) or not target.period_label.strip():
+        raise ValueError("Quality objective measurement period label is required")
+    if isinstance(target.measured_value, bool) or not isinstance(target.measured_value, (int, float)) or not isfinite(target.measured_value):
+        raise ValueError("Quality objective measured value must be finite numeric data")
+    if not _objective_aware(target.measured_at):
+        raise ValueError("Quality objective measurement timestamp must be timezone-aware")
+    if target.measured_at.astimezone(timezone.utc) > utcnow():
+        raise ValueError("Quality objective measurement cannot be future-dated")
+    if not isinstance(target.data_reference, str) or not target.data_reference.strip():
+        raise ValueError("Quality objective measurement requires a traceable data reference")
+    if not isinstance(target.analysis, str) or not target.analysis.strip():
+        raise ValueError("Quality objective measurement requires an analysis")
+    if not isinstance(target.snapshot, dict):
+        raise ValueError("Quality objective measurement snapshot must be an object")
+    row = connection.execute(text(
+        "SELECT objective_code, metric_name, unit, target_operator, target_value, period_start, period_end, status "
+        "FROM quality_objectives WHERE id = :objective_id"
+    ), {"objective_id": target.objective_id}).mappings().one_or_none()
+    if row is None or row["status"] != "active":
+        raise ValueError("Quality objective measurement must reference an existing active objective")
+    start, end = row["period_start"], row["period_end"]
+    measured_at = target.measured_at
+    if start.tzinfo is None:
+        start = start.replace(tzinfo=timezone.utc)
+    if end.tzinfo is None:
+        end = end.replace(tzinfo=timezone.utc)
+    if measured_at.astimezone(timezone.utc) < start.astimezone(timezone.utc) or measured_at.astimezone(timezone.utc) > end.astimezone(timezone.utc):
+        raise ValueError("Quality objective measurement timestamp must be within the objective period")
+    operator, target_value = row["target_operator"], row["target_value"]
+    if operator not in {"gte", "lte", "eq"} or isinstance(target_value, bool) or not isinstance(target_value, (int, float)) or not isfinite(target_value):
+        raise ValueError("Referenced quality objective has an invalid target definition")
+    met = target.measured_value >= target_value if operator == "gte" else target.measured_value <= target_value if operator == "lte" else target.measured_value == target_value
+    expected = {
+        "objective_code": row["objective_code"], "metric_name": row["metric_name"],
+        "unit": row["unit"], "target_operator": operator,
+        "target_value": target_value, "target_met": met,
+    }
+    if target.snapshot != expected:
+        raise ValueError("Quality objective measurement snapshot must exactly match the frozen objective definition and result")
+    duplicate = connection.execute(text(
+        "SELECT id FROM quality_objective_measurements WHERE objective_id = :objective_id AND period_label = :period_label"
+    ), {"objective_id": target.objective_id, "period_label": target.period_label}).scalar_one_or_none()
+    if duplicate is not None:
+        raise ValueError("A measurement for this objective and period already exists")
+
+
 def _block_quality_objective_measurement_mutation(mapper, connection, target):
     raise ValueError("QualityObjectiveMeasurement is append-only; record a new controlled measurement")
 
@@ -55,11 +106,12 @@ class QualityObjectiveMeasurement(Base):
 
 from sqlalchemy import event
 
+event.listen(QualityObjectiveMeasurement, "before_insert", _validate_quality_objective_measurement_insert)
 event.listen(QualityObjectiveMeasurement, "before_update", _block_quality_objective_measurement_mutation)
 event.listen(QualityObjectiveMeasurement, "before_delete", _block_quality_objective_measurement_delete)
 
 from math import isfinite
-from sqlalchemy import event, inspect, text
+from sqlalchemy import event, text
 
 
 def _objective_valid_id(value):
