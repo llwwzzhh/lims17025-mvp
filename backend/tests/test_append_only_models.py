@@ -197,6 +197,8 @@ class AppendOnlyModelGuardTests(unittest.TestCase):
             ({"channel": "email", "recipient_email": None}, {20: original, 21: replacement}),
             ({"notified_at": datetime.now()}, {20: original, 21: replacement}),
             ({"notified_at": datetime.now(timezone.utc) + timedelta(days=1)}, {20: original, 21: replacement}),
+            ({"created_at": datetime.now()}, {20: original, 21: replacement}),
+            ({"created_at": datetime.now(timezone.utc) + timedelta(days=1)}, {20: original, 21: replacement}),
             ({"evidence_reference": "  "}, {20: original, 21: replacement}),
             ({}, {20: original, 21: {**replacement, "status": "draft"}}),
             ({}, {20: original, 21: {**replacement, "replaces_delivery_id": 99}}),
@@ -1936,6 +1938,7 @@ class LaboratoryComplaintEventModelGuardTests(unittest.TestCase):
 
         invalid = (
             ([], make("assigned", "received", "investigating", now)),
+            ([], make("received", "", "received", now + timedelta(days=1))),
             (history, make("received", "", "received", now + timedelta(minutes=1))),
             (history, make("assigned", "investigating", "response_review", now + timedelta(minutes=1))),
             (history, make("assigned", "received", "investigating", now - timedelta(minutes=1))),
@@ -1953,7 +1956,7 @@ class LaboratoryComplaintEventModelGuardTests(unittest.TestCase):
 
 class ComplaintNonconformityLinkInsertGuardTests(unittest.TestCase):
     def test_complaint_ncr_link_requires_matching_open_complaint_and_sample(self):
-        from datetime import datetime, timezone
+        from datetime import datetime, timedelta, timezone
         from app.models.laboratory_complaints import (
             LaboratoryComplaintNonconformity,
             _validate_complaint_nonconformity_link_insert,
@@ -2000,6 +2003,7 @@ class ComplaintNonconformityLinkInsertGuardTests(unittest.TestCase):
             ({**row, "complaint_status": "closed"}, {}),
             ({**row, "nonconformity_sample_id": 99}, {}),
             (row, {"linked_at": datetime.now()}),
+            (row, {"linked_at": datetime.now(timezone.utc) + timedelta(days=1)}),
         )
         for result_row, changes in invalid:
             with self.subTest(changes=changes, result_row=result_row):
