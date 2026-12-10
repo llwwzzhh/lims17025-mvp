@@ -185,6 +185,52 @@ class SystemValidationRecord(Base):
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+def _guard_system_validation_approval(mapper, connection, target) -> None:
+    state = inspect(target)
+    changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
+    approved_by_history = state.attrs.approved_by.history
+    approved_at_history = state.attrs.approved_at.history
+    if (
+        changed != {"approved_by", "approved_at"}
+        or approved_by_history.deleted != [None]
+        or len(approved_by_history.added) != 1
+        or approved_by_history.added[0] is None
+        or approved_at_history.deleted != [None]
+        or len(approved_at_history.added) != 1
+        or approved_at_history.added[0] is None
+    ):
+        raise ValueError("System validation evidence is immutable except for one complete approval")
+
+    if (
+        isinstance(target.approved_by, bool)
+        or not isinstance(target.approved_by, int)
+        or target.approved_by <= 0
+        or target.approved_by == target.performed_by
+    ):
+        raise ValueError("System validation approval requires a positive independent approver")
+    if (
+        target.approved_at.tzinfo is None
+        or target.approved_at.utcoffset() is None
+    ):
+        raise ValueError("System validation approval requires a timezone-aware timestamp")
+    if target.outcome not in {"passed", "conditionally_accepted"}:
+        raise ValueError("Only passed or conditionally accepted system validation can be approved")
+    if not (target.evidence_reference or "").strip():
+        raise ValueError("System validation approval requires traceable evidence")
+    if not (target.scope or "").strip() or not (target.test_summary or "").strip():
+        raise ValueError("System validation approval requires complete scope and execution summary")
+    if target.outcome == "conditionally_accepted" and len(target.test_summary.strip()) < 30:
+        raise ValueError("Conditional system validation acceptance requires a detailed rationale and follow-up plan")
+
+
+def _block_system_validation_delete(mapper, connection, target) -> None:
+    raise ValueError("System validation records are controlled evidence and cannot be deleted")
+
+
+event.listen(SystemValidationRecord, "before_update", _guard_system_validation_approval)
+event.listen(SystemValidationRecord, "before_delete", _block_system_validation_delete)
+
+
 class CAPAAction(Base):
     """Controlled corrective/preventive action with independent approval and verification."""
     __tablename__ = "capa_actions"
