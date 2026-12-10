@@ -1461,6 +1461,15 @@ async def update_nonconformity(nc_id: int, payload: NonconformityUpdate, actor: 
     if item.status == "closed":
         raise HTTPException(409, "Closed records cannot be edited")
     changes = payload.model_dump(exclude_unset=True)
+    if (
+        item.effectiveness_outcome == "passed"
+        and item.effectiveness_verified_at is not None
+        and set(changes).intersection({"immediate_action", "root_cause", "corrective_action"})
+    ):
+        raise HTTPException(
+            409,
+            "Containment, root cause and corrective action cannot change after passed effectiveness verification; reopen the NC first",
+        )
     _validate_nonconformity_risk(
         risk_level=changes.get("risk_level", item.risk_level),
         risk_assessment=changes.get("risk_assessment", item.risk_assessment),
