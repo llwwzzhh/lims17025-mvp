@@ -370,6 +370,34 @@ def _check_customer_dispute_quality_closure(
 
 
 
+def _locked_report_series_notices_query(report_code: str):
+    """Lock every supersession/recall notice in a report-code series before dispute closure."""
+    return (
+        select(LaboratoryOptocouplerReportNotice)
+        .join(
+            LaboratoryOptocouplerReport,
+            or_(
+                and_(
+                    LaboratoryOptocouplerReportNotice.notice_type == "superseded",
+                    LaboratoryOptocouplerReport.id
+                    == LaboratoryOptocouplerReportNotice.replacement_report_id,
+                ),
+                and_(
+                    LaboratoryOptocouplerReportNotice.notice_type == "recalled",
+                    LaboratoryOptocouplerReport.id
+                    == LaboratoryOptocouplerReportNotice.original_report_id,
+                ),
+            ),
+        )
+        .where(
+            LaboratoryOptocouplerReportNotice.notice_type.in_(("superseded", "recalled")),
+            LaboratoryOptocouplerReport.report_code == report_code,
+        )
+        .order_by(LaboratoryOptocouplerReportNotice.id)
+        .with_for_update(of=LaboratoryOptocouplerReportNotice)
+    )
+
+
 def _disputed_report_series_events_statement(*, report_code: str):
     """Load disputes for every version in the complaint's report-code lineage."""
     return (
@@ -919,6 +947,11 @@ async def close_complaint(
         ).with_for_update())
         if linked_report is None:
             raise HTTPException(409, "Linked optocoupler report is missing; complaint closure is blocked")
+        # Follow-up inserts lock their notice row. Lock the complete report
+        # series first so a new customer dispute cannot race this closure snapshot.
+        await db.scalars(
+            _locked_report_series_notices_query(linked_report.report_code)
+        )
         disputed_events = list((await db.scalars(
             _disputed_report_series_events_statement(report_code=linked_report.report_code)
         )).all())
