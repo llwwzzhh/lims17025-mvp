@@ -16,6 +16,7 @@ from app.models.optocoupler import (
     LaboratoryOptocouplerReportNoticeFollowUpEvent, LaboratoryOptocouplerReportDisputeQualityLink,
     _guard_data_correction_update, _block_opto_history_mutation, _block_opto_history_delete,
     _validate_opto_report_notice_follow_up_event_insert,
+    _validate_opto_report_notice_follow_up_sequence_insert,
     _validate_opto_report_dispute_quality_link_insert,
 )
 
@@ -79,6 +80,71 @@ class AppendOnlyModelGuardTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             _validate_opto_report_notice_follow_up_event_insert(None, None, acknowledged)
 
+
+    def test_customer_notice_follow_up_sequence_is_enforced_at_model_layer(self):
+        from datetime import datetime, timedelta, timezone
+
+        now = datetime.now(timezone.utc)
+        deadline = now + timedelta(days=2)
+
+        class Result:
+            def __init__(self, rows):
+                self._rows = rows
+            def mappings(self):
+                return self
+            def all(self):
+                return self._rows
+
+        class Connection:
+            def __init__(self, rows):
+                self.rows = rows
+            def execute(self, statement, params):
+                self.asserted_notice_id = params["notice_id"]
+                return Result(self.rows)
+
+        def event(kind, at, due=None):
+            return LaboratoryOptocouplerReportNoticeFollowUpEvent(
+                notice_id=9, event_type=kind, recorded_by=7, recorded_at=at,
+                response_due_at=due,
+                evidence_reference=None if kind == "opened" else "CUSTOMER-EVIDENCE-001",
+                notes="Customer follow-up lifecycle evidence",
+            )
+
+        opened = {"event_type": "opened", "response_due_at": deadline, "recorded_at": now}
+        _validate_opto_report_notice_follow_up_sequence_insert(
+            None, Connection([]), event("opened", now, deadline),
+        )
+        for kind in ("acknowledged", "disputed", "escalated"):
+            with self.subTest(kind=kind), self.assertRaises(ValueError):
+                _validate_opto_report_notice_follow_up_sequence_insert(
+                    None, Connection([]), event(kind, now),
+                )
+
+        _validate_opto_report_notice_follow_up_sequence_insert(
+            None, Connection([opened]), event("acknowledged", now + timedelta(hours=1)),
+        )
+        _validate_opto_report_notice_follow_up_sequence_insert(
+            None, Connection([opened]), event("escalated", deadline),
+        )
+        with self.assertRaisesRegex(ValueError, "only be opened once"):
+            _validate_opto_report_notice_follow_up_sequence_insert(
+                None, Connection([opened]), event("opened", now + timedelta(hours=1), deadline),
+            )
+        with self.assertRaisesRegex(ValueError, "after its original deadline"):
+            _validate_opto_report_notice_follow_up_sequence_insert(
+                None, Connection([opened]), event("escalated", now + timedelta(hours=1)),
+            )
+        with self.assertRaisesRegex(ValueError, "terminal customer response"):
+            _validate_opto_report_notice_follow_up_sequence_insert(
+                None, Connection([opened, {
+                    "event_type": "disputed", "response_due_at": None,
+                    "recorded_at": now + timedelta(hours=1),
+                }]), event("acknowledged", now + timedelta(hours=2)),
+            )
+        with self.assertRaisesRegex(ValueError, "recorded timeline"):
+            _validate_opto_report_notice_follow_up_sequence_insert(
+                None, Connection([opened]), event("acknowledged", now - timedelta(hours=1)),
+            )
 
     def test_customer_dispute_quality_link_model_insert_requires_traceable_fields(self):
         from datetime import datetime, timezone
