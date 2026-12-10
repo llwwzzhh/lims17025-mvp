@@ -314,20 +314,20 @@ def test_provider_approval_requires_reviewer_independent_of_evaluation_author():
     assert exc.value.status_code == 403
     _validate_provider_approval(actor_id=21, **common)
 
-    def test_provider_evaluation_result_is_restricted_to_controlled_outcomes(self):
-        for result in ("acceptable", "conditional", "unacceptable"):
-            payload = ExternalProviderEvaluationCreate(
+def test_provider_evaluation_result_is_restricted_to_controlled_outcomes():
+    for result in ("acceptable", "conditional", "unacceptable"):
+        payload = ExternalProviderEvaluationCreate(
+            result=result,
+            evaluation_date=datetime(2026, 12, 4, tzinfo=timezone.utc),
+            next_review_date=date(2027, 1, 1),
+            criteria_summary="Scope and traceability reviewed",
+        )
+        assert payload.result == result
+    for result in ("pass", "fail", "pending", "unknown", ""):
+        with pytest.raises(Exception):
+            ExternalProviderEvaluationCreate(
                 result=result,
                 evaluation_date=datetime(2026, 12, 4, tzinfo=timezone.utc),
                 next_review_date=date(2027, 1, 1),
                 criteria_summary="Scope and traceability reviewed",
             )
-            self.assertEqual(payload.result, result)
-        for result in ("pass", "fail", "pending", "unknown", ""):
-            with self.subTest(result=result), self.assertRaises(Exception):
-                ExternalProviderEvaluationCreate(
-                    result=result,
-                    evaluation_date=datetime(2026, 12, 4, tzinfo=timezone.utc),
-                    next_review_date=date(2027, 1, 1),
-                    criteria_summary="Scope and traceability reviewed",
-                )
