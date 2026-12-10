@@ -71,10 +71,11 @@ class LaboratoryComplaintInsertGuardTests(unittest.TestCase):
                     _validate_laboratory_complaint_insert(None, None, candidate)
 
     def test_complaint_insert_rejects_ambiguous_report_lineage_and_naive_time(self):
-        from datetime import datetime
+        from datetime import datetime, timedelta, timezone
         for changes in (
             {"report_id": 56},
             {"received_at": datetime(2026, 12, 9, 10)},
+            {"received_at": datetime.now(timezone.utc) + timedelta(days=1)},
         ):
             candidate = LaboratoryComplaint(**{**self._values(), **changes})
             with self.subTest(changes=changes):
@@ -1851,9 +1852,14 @@ class LaboratoryComplaintStatusModelGuardTests(unittest.TestCase):
         from datetime import datetime
         from app.models.laboratory_complaints import _guard_laboratory_complaint_status_transition
 
+        from datetime import timedelta, timezone
         invalid = (
             self._transition("received", "closed", closed_by=9, closed_at=datetime.now(),
                              closure_notes="Attempted direct closure"),
+            self._transition("response_sent", "closed", assigned_to=2,
+                             response_reviewed_by=3, response_sent_by=4, closed_by=5,
+                             closed_at=datetime.now(timezone.utc) + timedelta(days=1),
+                             closure_notes="Future-dated complaint closure"),
             self._transition("received", "investigating", assigned_to=1),
             self._transition("investigating", "response_review", assigned_to=2),
             self._transition("response_review", "response_approved", assigned_to=2,
