@@ -2979,8 +2979,9 @@ class ReportLiveRetestProvenanceTests(unittest.TestCase):
             )
         with self.assertRaises(ValidationError):
             ReportSupersessionNoticeCreate(
-                replacement_report_id=10, original_delivery_id=False,
-                channel="portal", evidence_reference="SUPERSEDE-001",
+                replacement_report_id=10, original_delivery_id=20,
+                replacement_delivery_id=False, channel="portal",
+                evidence_reference="SUPERSEDE-001",
             )
         for field in ("complaint_id", "nonconformity_id", "capa_action_id"):
             with self.subTest(field=field):
