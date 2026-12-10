@@ -1,4 +1,5 @@
 import unittest
+from sqlalchemy import inspect
 from sqlalchemy.orm.attributes import set_committed_value
 
 from app.models.core import DocumentVersion, SampleEvent, EquipmentCalibration, EquipmentCheck, EquipmentMaintenance, _block_sample_event_delete, _block_sample_event_update, _block_equipment_evidence_update, _block_equipment_evidence_delete
@@ -1677,6 +1678,80 @@ class DocumentReadHistoryProtectionTests(unittest.TestCase):
         for model, column_name in checks:
             foreign_key = next(fk for fk in model.__table__.foreign_keys if fk.parent.name == column_name)
             self.assertEqual(foreign_key.ondelete, "RESTRICT")
+
+
+class LaboratoryComplaintStatusModelGuardTests(unittest.TestCase):
+    def _transition(self, previous, current, **fields):
+        from app.models.laboratory_complaints import LaboratoryComplaint
+        item = LaboratoryComplaint(created_by=1, status=previous)
+        set_committed_value(item, "status", previous)
+        item.status = current
+        for name, value in fields.items():
+            setattr(item, name, value)
+        return item
+
+    def test_complaint_state_machine_accepts_complete_controlled_transitions(self):
+        from datetime import datetime, timezone
+        from app.models.laboratory_complaints import _guard_laboratory_complaint_status_transition
+
+        cases = (
+            self._transition("received", "investigating", assigned_to=2),
+            self._transition(
+                "investigating", "response_review", assigned_to=2,
+                investigation_summary="Investigation completed",
+                root_cause="Verified root cause", corrective_action="Corrective action defined",
+                proposed_response="Customer response prepared",
+            ),
+            self._transition(
+                "response_review", "response_approved", assigned_to=2,
+                response_reviewed_by=3, response_reviewed_at=datetime.now(timezone.utc),
+                response_review_notes="Independently reviewed and approved",
+            ),
+            self._transition(
+                "response_review", "investigating", assigned_to=2,
+                response_reviewed_by=3, response_reviewed_at=datetime.now(timezone.utc),
+                response_review_notes="Response rejected; revise the investigation",
+            ),
+            self._transition(
+                "response_approved", "response_sent",
+                response_sent_by=4, response_sent_at=datetime.now(timezone.utc),
+                response_delivery_method="email", response_evidence_reference="MAIL-TRACE-001",
+            ),
+            self._transition(
+                "response_sent", "closed", assigned_to=2, response_reviewed_by=3,
+                response_sent_by=4, closed_by=5, closed_at=datetime.now(timezone.utc),
+                closure_notes="Customer response delivered and quality review completed",
+            ),
+            self._transition("closed", "received"),
+        )
+        for item in cases:
+            with self.subTest(previous=inspect(item).attrs.status.history.deleted,
+                              current=item.status):
+                _guard_laboratory_complaint_status_transition(None, None, item)
+
+    def test_complaint_state_machine_rejects_bypassed_or_incomplete_transitions(self):
+        from datetime import datetime
+        from app.models.laboratory_complaints import _guard_laboratory_complaint_status_transition
+
+        invalid = (
+            self._transition("received", "closed", closed_by=9, closed_at=datetime.now(),
+                             closure_notes="Attempted direct closure"),
+            self._transition("received", "investigating", assigned_to=1),
+            self._transition("investigating", "response_review", assigned_to=2),
+            self._transition("response_review", "response_approved", assigned_to=2,
+                             response_reviewed_by=2, response_reviewed_at=datetime.now(),
+                             response_review_notes="Self-reviewed"),
+            self._transition("response_approved", "response_sent"),
+            self._transition("response_sent", "closed", assigned_to=2,
+                             response_reviewed_by=3, response_sent_by=4,
+                             closed_by=4, closed_at=datetime.now(),
+                             closure_notes="Same sender closed complaint"),
+            self._transition("closed", "received", assigned_to=2),
+        )
+        for item in invalid:
+            with self.subTest(current=item.status):
+                with self.assertRaises(ValueError):
+                    _guard_laboratory_complaint_status_transition(None, None, item)
 
 
 class ComplaintLinkHistoryProtectionTests(unittest.TestCase):
