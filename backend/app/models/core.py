@@ -808,6 +808,24 @@ def _guard_calibration_restriction_notice_acknowledgement(mapper, connection, ta
             raise ValueError("Calibration restriction notice acknowledgement cannot be overwritten")
     if any(getattr(target, field) is None for field in allowed):
         raise ValueError("Calibration restriction notice acknowledgement must be recorded as a complete set")
+    if (
+        target.acknowledged_at.tzinfo is None
+        or target.acknowledged_at.utcoffset() is None
+    ):
+        raise ValueError("Calibration restriction acknowledgement requires a timezone-aware timestamp")
+    if (
+        not isinstance(target.acknowledged_by_name, str)
+        or not target.acknowledged_by_name.strip()
+        or not isinstance(target.acknowledgement_reference, str)
+        or not target.acknowledgement_reference.strip()
+    ):
+        raise ValueError("Calibration restriction acknowledgement requires a named contact and evidence reference")
+    if (
+        isinstance(target.acknowledgement_recorded_by, bool)
+        or not isinstance(target.acknowledgement_recorded_by, int)
+        or target.acknowledgement_recorded_by <= 0
+    ):
+        raise ValueError("Calibration restriction acknowledgement requires a valid recording actor")
 
 
 def _block_calibration_impact_link_mutation(mapper, connection, target):
