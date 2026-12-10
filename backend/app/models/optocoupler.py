@@ -918,6 +918,8 @@ def _validate_opto_report_notice_insert(mapper, connection, target):
         raise ValueError("Customer report notice requires traceable delivery evidence")
     if target.notified_at is None or target.notified_at.tzinfo is None or target.notified_at.utcoffset() is None:
         raise ValueError("Customer report notice timestamp must be timezone-aware")
+    if target.notified_at > utcnow():
+        raise ValueError("Customer report notice timestamp cannot be in the future")
 
     original = connection.execute(
         text(
@@ -983,6 +985,8 @@ def _validate_opto_report_notice_follow_up_event_insert(mapper, connection, targ
         raise ValueError("Customer report notice follow-up actor must be a positive integer")
     if target.recorded_at is None or target.recorded_at.tzinfo is None or target.recorded_at.utcoffset() is None:
         raise ValueError("Customer report notice follow-up timestamp must be timezone-aware")
+    if target.recorded_at > utcnow():
+        raise ValueError("Customer report notice follow-up timestamp cannot be in the future")
     if target.event_type == "opened":
         deadline = target.response_due_at
         if (deadline is None or deadline.tzinfo is None or deadline.utcoffset() is None
@@ -1058,6 +1062,8 @@ def _validate_opto_report_dispute_quality_link_insert(mapper, connection, target
         raise ValueError("Customer dispute quality link requires a substantive reason")
     if target.linked_at is None or target.linked_at.tzinfo is None or target.linked_at.utcoffset() is None:
         raise ValueError("Customer dispute quality link timestamp must be timezone-aware")
+    if target.linked_at > utcnow():
+        raise ValueError("Customer dispute quality link timestamp cannot be in the future")
 
     # The API performs the same checks, but the ORM guard must also prevent a
     # direct insert from attaching an unrelated complaint to a non-dispute event.
