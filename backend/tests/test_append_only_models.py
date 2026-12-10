@@ -1950,6 +1950,40 @@ class NonconformityLifecycleModelGuardTests(unittest.TestCase):
             set_committed_value(item, name, value)
         return item
 
+    def test_new_nonconformity_must_start_open_without_closure_or_verification(self):
+        from datetime import datetime, timezone
+        from app.models.quality import Nonconformity, _validate_nonconformity_insert
+        values = dict(
+            nc_code="NC-NEW-501", title="Optocoupler CTR deviation",
+            description="Measured CTR below the approved acceptance limit",
+            source="laboratory_optocoupler", task_id=11, sample_id=22,
+            report_id=33, laboratory_optocoupler_test_record_id=44,
+            immediate_action="Affected sample held", due_at=datetime(2026, 12, 20, tzinfo=timezone.utc),
+            risk_level="high", risk_assessment="Potential impact to released customer results",
+            status="open", owner_id=20, created_by=10,
+        )
+        item = Nonconformity(**values)
+        _validate_nonconformity_insert(None, None, item)
+        self.assertEqual(item.status, "open")
+        self.assertIsNotNone(item.created_at.tzinfo)
+
+        invalid = (
+            {"status": "closed"},
+            {"created_by": True},
+            {"owner_id": False},
+            {"sample_id": True},
+            {"due_at": datetime(2026, 12, 20)},
+            {"risk_level": "critical", "risk_assessment": None},
+            {"effectiveness_outcome": "passed"},
+            {"closed_by": 40},
+        )
+        for changes in invalid:
+            candidate = Nonconformity(**{**values, **changes})
+            with self.subTest(changes=changes):
+                with self.assertRaises(ValueError):
+                    _validate_nonconformity_insert(None, None, candidate)
+
+
     def test_nonconformity_allows_controlled_investigation_and_passed_verification(self):
         from datetime import datetime, timezone
         from app.models.quality import _guard_nonconformity_update
