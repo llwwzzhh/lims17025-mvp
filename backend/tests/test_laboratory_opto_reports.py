@@ -1071,6 +1071,7 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
             original_report_id=10, replacement_predecessor_id=10,
             original_report_code="R-001", replacement_report_code="R-001",
             original_delivery_report_id=10, replacement_delivery_exists=True,
+            replacement_delivery_predecessor_id=20, original_delivery_id=20,
             notice_exists=False,
         )
         check_supersession_notice(**valid)
@@ -1080,6 +1081,8 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
             ({"replacement_report_code": "R-002"}, 422),
             ({"original_delivery_report_id": 11}, 422),
             ({"replacement_delivery_exists": False}, 409),
+            ({"replacement_delivery_predecessor_id": 21}, 422),
+            ({"replacement_delivery_predecessor_id": None}, 422),
             ({"notice_exists": True}, 409),
         ):
             with self.subTest(changed=changed):
