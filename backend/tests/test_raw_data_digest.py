@@ -71,3 +71,42 @@ def test_raw_data_integrity_result_verifies_matching_record():
         )
     )
     assert result["status"] == "verified"
+
+
+def test_data_correction_orm_review_requires_independent_reviewer_and_timezone():
+    from datetime import datetime, timezone
+    from sqlalchemy.orm.attributes import set_committed_value
+    from app.models.quality import DataCorrection, _protect_data_correction_review
+
+    def reviewed_correction(*, reviewer_id, reviewed_at):
+        item = DataCorrection(
+            id=31, raw_data_id=7, previous_values={"voltage": 1.1},
+            corrected_values={"voltage": 1.2}, reason="Correct transcription error",
+            corrected_by=10, status="pending", reviewed_by=None,
+            reviewed_at=None, review_notes=None,
+        )
+        for column in item.__table__.columns:
+            set_committed_value(item, column.key, getattr(item, column.key))
+        item.status = "approved"
+        item.reviewed_by = reviewer_id
+        item.reviewed_at = reviewed_at
+        item.review_notes = "Independent review confirmed source evidence"
+        return item
+
+    _protect_data_correction_review(
+        None, None,
+        reviewed_correction(
+            reviewer_id=11,
+            reviewed_at=datetime(2026, 12, 10, 10, tzinfo=timezone.utc),
+        ),
+    )
+    for reviewer_id, reviewed_at in (
+        (10, datetime(2026, 12, 10, 10, tzinfo=timezone.utc)),
+        (True, datetime(2026, 12, 10, 10, tzinfo=timezone.utc)),
+        (11, datetime(2026, 12, 10, 10)),
+    ):
+        with pytest.raises(ValueError, match="independent review"):
+            _protect_data_correction_review(
+                None, None,
+                reviewed_correction(reviewer_id=reviewer_id, reviewed_at=reviewed_at),
+            )
