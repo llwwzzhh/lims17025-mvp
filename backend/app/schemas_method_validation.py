@@ -2,7 +2,14 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 class MethodValidationCreate(BaseModel):
     validation_code:str=Field(min_length=3,max_length=80)
-    method_document_id:int
+    method_document_id:int=Field(gt=0)
+
+    @field_validator("method_document_id", mode="before")
+    @classmethod
+    def reject_boolean_method_document_id(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("method_document_id must be an integer, not a boolean")
+        return value
     method_version:str=Field(min_length=1,max_length=40)
     activity_type:str=Field(pattern="^(verification|validation)$")
     intended_use:str=Field(min_length=10,max_length=3000)
