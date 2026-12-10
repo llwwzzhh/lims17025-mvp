@@ -4,6 +4,8 @@ from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.dialects import postgresql
 
+from app.models.laboratory_complaints import _validate_complaint_closure_evidence
+
 from app.api.laboratory_complaints import (
     ComplaintCreate, ComplaintInvestigation, ComplaintResponseReview,
     _check_investigation_assignment, _check_response_review, _check_linked_nonconformities_closed, _check_nonconformity_sample_consistency,
@@ -22,7 +24,6 @@ from app.api.laboratory_complaints import (
     _complaint_closure_audit_details,
     _customer_dispute_closure_audit_snapshot,
     _complaint_reopen_audit_details,
-    _validate_complaint_closure_evidence,
 )
 
 
