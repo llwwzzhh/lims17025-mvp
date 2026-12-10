@@ -59,6 +59,18 @@ class IndependentLaboratoryComplaintTests(unittest.TestCase):
                 received_at=datetime.now(timezone.utc) + timedelta(minutes=1),
             )
 
+    def test_complaint_received_time_requires_explicit_timezone(self):
+        from datetime import datetime
+
+        with self.assertRaises(ValidationError):
+            ComplaintCreate(
+                complaint_code="CMP-NAIVE", customer_id=2, source="customer",
+                subject="Ambiguous complaint time",
+                description="A complaint timestamp without timezone information.",
+                received_at=datetime(2026, 12, 8, 9, 30),
+            )
+
+
     def test_optocoupler_report_customer_snapshot_must_be_well_formed_and_match(self):
         _check_optocoupler_report_customer(content={"customer": {"id": 2}}, customer_id=2)
         for content in (None, [], {}, {"customer": None}, {"customer": []}, {"customer": {"id": True}}, {"customer": {"id": "2"}}, {"customer": {"id": 3}}):
