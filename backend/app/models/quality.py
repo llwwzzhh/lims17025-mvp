@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, event, inspect
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, event, inspect, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -431,6 +431,61 @@ def _guard_capa_action_update(mapper, connection, target) -> None:
         raise ValueError("CAPAAction permits only complete, provenance-validated lifecycle transitions")
 
 
+def _validate_capa_action_insert(mapper, connection, target) -> None:
+    """Only permit a complete, proposed CAPA action to enter the controlled workflow."""
+    for field in ("nonconformity_id", "owner_id", "proposed_by"):
+        value = getattr(target, field)
+        if type(value) is not int or value <= 0:
+            raise ValueError("CAPA action identifiers must be positive integers")
+    if target.owner_id == target.proposed_by:
+        raise ValueError("CAPA action proposer cannot be its assigned owner")
+    if target.action_type not in {"correction", "corrective", "preventive"}:
+        raise ValueError("CAPA action type is invalid")
+    if not isinstance(target.description, str) or len(target.description.strip()) < 10:
+        raise ValueError("CAPA action requires a substantive description")
+    if target.due_at is None or target.due_at.tzinfo is None or target.due_at.utcoffset() is None:
+        raise ValueError("CAPA action due date must be timezone-aware")
+    if target.proposed_at is None:
+        target.proposed_at = utcnow()
+    if target.proposed_at.tzinfo is None or target.proposed_at.utcoffset() is None:
+        raise ValueError("CAPA action proposal timestamp must be timezone-aware")
+    if target.status not in (None, "proposed"):
+        raise ValueError("CAPA actions must be inserted in proposed status")
+    target.status = "proposed"
+    lifecycle_fields = (
+        "approved_by", "approved_at", "approval_notes",
+        "implementation_summary", "implementation_evidence",
+        "implemented_by", "implemented_at", "verification_outcome",
+        "verification_evidence", "verification_notes", "verified_by", "verified_at",
+    )
+    if any(getattr(target, field) is not None for field in lifecycle_fields):
+        raise ValueError("A new CAPA action cannot contain approval, implementation or verification results")
+
+    nc = connection.execute(
+        text("SELECT status FROM nonconformities WHERE id = :nonconformity_id"),
+        {"nonconformity_id": target.nonconformity_id},
+    ).mappings().first()
+    if nc is None or nc["status"] == "closed":
+        raise ValueError("CAPA action must belong to an existing open nonconformity")
+
+    if target.supersedes_action_id is not None:
+        if type(target.supersedes_action_id) is not int or target.supersedes_action_id <= 0:
+            raise ValueError("Superseded CAPA action identifier must be a positive integer")
+        previous = connection.execute(
+            text(
+                "SELECT nonconformity_id, status FROM capa_actions "
+                "WHERE id = :action_id"
+            ),
+            {"action_id": target.supersedes_action_id},
+        ).mappings().first()
+        if (
+            previous is None
+            or previous["nonconformity_id"] != target.nonconformity_id
+            or previous["status"] != "ineffective"
+        ):
+            raise ValueError("A replacement CAPA must supersede an ineffective action from the same nonconformity")
+
+
 def _block_capa_action_delete(mapper, connection, target) -> None:
     raise ValueError("CAPA actions are controlled quality records and cannot be deleted")
 
@@ -598,5 +653,6 @@ event.listen(CAPADueDateExtension, "before_update", _block_capa_extension_mutati
 event.listen(CAPADueDateExtension, "before_delete", _block_append_only_delete)
 event.listen(Nonconformity, "before_update", _guard_nonconformity_update)
 event.listen(Nonconformity, "before_delete", _block_nonconformity_delete)
+event.listen(CAPAAction, "before_insert", _validate_capa_action_insert)
 event.listen(CAPAAction, "before_update", _guard_capa_action_update)
 event.listen(CAPAAction, "before_delete", _block_capa_action_delete)
