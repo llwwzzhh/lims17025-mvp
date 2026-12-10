@@ -43,6 +43,7 @@ from app.api.equipment import (
     _validate_calibration_report_action,
     _validate_replacement_report,
     _validate_report_action_customer_closure,
+    _validate_calibration_report_revision_delivery_closure,
     _validate_calibration_report_recall_closure,
     _validate_calibration_retest_closure,
 )
@@ -561,6 +562,55 @@ class EquipmentCalibrationImpactQueryTests(unittest.TestCase):
             action_type="revise", original_delivery_count=2,
             replacement_delivery_count=2, customer_notice_count=2,
         )
+
+    def test_report_revision_requires_exact_one_to_one_delivery_and_notice_lineage(self):
+        originals = [
+            SimpleNamespace(id=10, report_id=1, recipient_name="QA A", recipient_email="a@example.com"),
+            SimpleNamespace(id=11, report_id=1, recipient_name="QA B", recipient_email="b@example.com"),
+        ]
+        replacements = [
+            SimpleNamespace(id=20, report_id=2, replaces_delivery_id=10, recipient_name="QA A", recipient_email="a@example.com"),
+            SimpleNamespace(id=21, report_id=2, replaces_delivery_id=11, recipient_name="QA B", recipient_email="b@example.com"),
+        ]
+        notices = [
+            SimpleNamespace(id=30, original_report_id=1, original_delivery_id=10,
+                replacement_report_id=2, replacement_delivery_id=20,
+                recipient_name="QA A", recipient_email="a@example.com"),
+            SimpleNamespace(id=31, original_report_id=1, original_delivery_id=11,
+                replacement_report_id=2, replacement_delivery_id=21,
+                recipient_name="QA B", recipient_email="b@example.com"),
+        ]
+        _validate_calibration_report_revision_delivery_closure(
+            original_deliveries=originals, replacement_deliveries=replacements,
+            supersession_notices=notices,
+        )
+
+        swapped_notice = [notices[0], SimpleNamespace(
+            id=31, original_report_id=1, original_delivery_id=11,
+            replacement_report_id=2, replacement_delivery_id=20,
+            recipient_name="QA B", recipient_email="b@example.com",
+        )]
+        for replacement_rows, notice_rows in (
+            (replacements, notices[:1]),
+            (replacements[:1] + [SimpleNamespace(
+                id=21, report_id=2, replaces_delivery_id=10,
+                recipient_name="QA B", recipient_email="b@example.com",
+            )], notices),
+            (replacements, swapped_notice),
+            (replacements, [SimpleNamespace(
+                id=30, original_report_id=1, original_delivery_id=10,
+                replacement_report_id=2, replacement_delivery_id=20,
+                recipient_name="Other QA", recipient_email="a@example.com",
+            ), notices[1]]),
+        ):
+            with self.subTest(replacements=replacement_rows, notices=notice_rows):
+                with self.assertRaises(HTTPException) as conflict:
+                    _validate_calibration_report_revision_delivery_closure(
+                        original_deliveries=originals,
+                        replacement_deliveries=replacement_rows,
+                        supersession_notices=notice_rows,
+                    )
+                self.assertEqual(conflict.exception.status_code, 409)
 
     def test_withdrawal_requires_recalled_status_and_notice_for_each_delivery(self):
         with self.assertRaises(HTTPException) as not_recalled:
