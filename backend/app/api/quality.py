@@ -1602,20 +1602,45 @@ def _validate_calibration_retest_report_restrictions(restriction_statuses: list[
         )
 
 
+def _validate_calibration_retest_report_action_coverage(
+    affected_report_ids: list[int], action_report_ids: list[int],
+) -> None:
+    """Require a one-to-one disposition action for every frozen affected report."""
+    if (
+        not isinstance(affected_report_ids, list)
+        or any(type(value) is not int or value <= 0 for value in affected_report_ids)
+        or len(set(affected_report_ids)) != len(affected_report_ids)
+        or any(type(value) is not int or value <= 0 for value in action_report_ids)
+        or len(set(action_report_ids)) != len(action_report_ids)
+        or set(affected_report_ids) != set(action_report_ids)
+    ):
+        raise HTTPException(
+            409,
+            "Calibration retest nonconformity report actions must cover every frozen affected report exactly once",
+        )
+
+
 async def _ensure_calibration_retest_report_restrictions_released(
     db: AsyncSession, *, nonconformity_id: int,
 ) -> list[dict[str, Any]]:
-    assessment_ids = list((await db.scalars(
-        select(EquipmentCalibrationImpactNonconformity.assessment_id).where(
-            EquipmentCalibrationImpactNonconformity.nonconformity_id == nonconformity_id
-        ).order_by(EquipmentCalibrationImpactNonconformity.assessment_id)
+    assessments = list((await db.scalars(
+        select(EquipmentCalibrationImpactAssessment).where(
+            EquipmentCalibrationImpactAssessment.id.in_(
+                select(EquipmentCalibrationImpactNonconformity.assessment_id).where(
+                    EquipmentCalibrationImpactNonconformity.nonconformity_id == nonconformity_id
+                )
+            )
+        ).order_by(EquipmentCalibrationImpactAssessment.id).with_for_update()
     )).all())
-    if not assessment_ids:
+    if not assessments:
         raise HTTPException(409, "Calibration retest nonconformity is missing its calibration-impact assessment link")
-    rows = (await db.execute(
+    assessment_ids = [assessment.id for assessment in assessments]
+    action_rows = (await db.execute(
         select(
             EquipmentCalibrationImpactReportAction.id,
+            EquipmentCalibrationImpactReportAction.assessment_id,
             EquipmentCalibrationImpactReportAction.report_id,
+            EquipmentCalibrationImpactReportAction.action_type,
             LaboratoryOptocouplerReport.status,
             EquipmentCalibrationReportRestriction.status,
         )
@@ -1627,20 +1652,27 @@ async def _ensure_calibration_retest_report_restrictions_released(
             EquipmentCalibrationReportRestriction,
             EquipmentCalibrationReportRestriction.report_action_id == EquipmentCalibrationImpactReportAction.id,
         )
-        .where(
-            EquipmentCalibrationImpactReportAction.assessment_id.in_(assessment_ids),
-            EquipmentCalibrationImpactReportAction.action_type == "retest",
-            LaboratoryOptocouplerReport.status.in_(("approved", "superseded")),
-        )
-        .order_by(EquipmentCalibrationImpactReportAction.id)
+        .where(EquipmentCalibrationImpactReportAction.assessment_id.in_(assessment_ids))
+        .order_by(EquipmentCalibrationImpactReportAction.assessment_id, EquipmentCalibrationImpactReportAction.id)
         .with_for_update(of=EquipmentCalibrationImpactReportAction)
     )).all()
-    statuses = [row[3] for row in rows]
+    rows_by_assessment: dict[int, list[Any]] = {}
+    for row in action_rows:
+        rows_by_assessment.setdefault(row[1], []).append(row)
+    for assessment in assessments:
+        rows = rows_by_assessment.get(assessment.id, [])
+        _validate_calibration_retest_report_action_coverage(
+            assessment.affected_report_ids or [],
+            [row[2] for row in rows],
+        )
+        if any(row[3] != "retest" for row in rows):
+            raise HTTPException(409, "Calibration retest nonconformity requires a retest disposition for every affected report")
+    statuses = [row[5] for row in action_rows if row[4] in {"approved", "superseded"}]
     _validate_calibration_retest_report_restrictions(statuses)
     return [
-        {"action_id": row[0], "report_id": row[1], "report_status": row[2],
-         "restriction_status": row[3]}
-        for row in rows
+        {"action_id": row[0], "assessment_id": row[1], "report_id": row[2],
+         "action_type": row[3], "report_status": row[4], "restriction_status": row[5]}
+        for row in action_rows
     ]
 
 
