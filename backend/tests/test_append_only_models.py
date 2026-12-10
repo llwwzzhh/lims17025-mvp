@@ -81,6 +81,11 @@ class LaboratoryComplaintInsertGuardTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     _validate_laboratory_complaint_insert(None, None, candidate)
 
+    def test_controlled_complaint_record_cannot_be_deleted(self):
+        from app.models.laboratory_complaints import _block_laboratory_complaint_delete
+        with self.assertRaisesRegex(ValueError, "cannot be deleted"):
+            _block_laboratory_complaint_delete(None, None, LaboratoryComplaint(**self._values()))
+
 
 class AppendOnlyModelGuardTests(unittest.TestCase):
     def test_optocoupler_customer_report_evidence_is_append_only(self):
