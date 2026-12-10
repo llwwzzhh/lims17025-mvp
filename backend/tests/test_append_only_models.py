@@ -871,8 +871,8 @@ class SampleAndCalibrationWorkflowProtectionTests(unittest.TestCase):
         action = EquipmentCalibrationImpactReportAction()
         set_committed_value(action, "status", "planned")
         set_committed_value(action, "created_by", 7)
+        set_committed_value(action, "action_type", "no_action")
         action.status = "completed"
-        action.action_type = "no_action"
         action.evidence_reference = "controlled evidence ref"
         action.completed_by = 9
         action.completed_at = datetime.now(timezone.utc)
