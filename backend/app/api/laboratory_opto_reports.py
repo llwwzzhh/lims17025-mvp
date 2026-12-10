@@ -1057,13 +1057,13 @@ async def _assert_report_not_restricted(db: AsyncSession, report_id: int, report
     now = datetime.now(timezone.utc)
     active = await db.scalar(select(EquipmentCalibrationReportRestriction.id).where(
         EquipmentCalibrationReportRestriction.report_id == report_id,
-        EquipmentCalibrationReportRestriction.status == "active",
+        EquipmentCalibrationReportRestriction.status.in_(("pending", "active")),
         EquipmentCalibrationReportRestriction.effective_at <= now,
         (EquipmentCalibrationReportRestriction.expires_at.is_(None) |
          (EquipmentCalibrationReportRestriction.expires_at > now)),
     ).limit(1))
     if active is not None:
-        raise HTTPException(423, "This report is under an approved use restriction; PDF export and customer delivery are blocked")
+        raise HTTPException(423, "This report has a pending or active use restriction; PDF export and customer delivery are blocked")
 
 
 @router.get("/{report_id}/pdf")
