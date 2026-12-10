@@ -971,8 +971,11 @@ class SampleAndCalibrationWorkflowProtectionTests(unittest.TestCase):
 
         reviewed = EquipmentCalibrationRetestWorkItem()
         set_committed_value(reviewed, "status", "result_imported")
+        set_committed_value(reviewed, "created_by", 7)
+        set_committed_value(reviewed, "assigned_to", 8)
         reviewed.status = "reviewed"
         reviewed.reviewed_by = 14
+        reviewed.reviewed_at = datetime.now(timezone.utc)
         reviewed.review_notes = "Independent review"
         _guard_calibration_retest_work_item_update(None, None, reviewed)
 
