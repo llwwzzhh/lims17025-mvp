@@ -54,7 +54,9 @@ class ComplaintCreate(BaseModel):
     @field_validator("received_at")
     @classmethod
     def complaint_received_at_not_in_future(cls, value: datetime) -> datetime:
-        normalized = value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("Complaint received time must be timezone-aware")
+        normalized = value.astimezone(timezone.utc)
         if normalized > datetime.now(timezone.utc):
             raise ValueError("Complaint received time cannot be in the future")
         return value
