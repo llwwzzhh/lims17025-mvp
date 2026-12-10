@@ -604,8 +604,10 @@ class CAPAActionModelLifecycleGuardTests(unittest.TestCase):
             def __init__(self, nc_row, previous_row=None):
                 self.nc_row = nc_row
                 self.previous_row = previous_row
+                self.statements = []
             def execute(self, statement, params):
                 sql = str(statement).lower()
+                self.statements.append(sql)
                 if "from nonconformities" in sql:
                     return Result(self.nc_row)
                 return Result(self.previous_row)
@@ -628,7 +630,9 @@ class CAPAActionModelLifecycleGuardTests(unittest.TestCase):
             return CAPAAction(**values)
 
         open_nc = {"status": "action_pending"}
-        _validate_capa_action_insert(None, Connection(open_nc), item())
+        connection = Connection(open_nc)
+        _validate_capa_action_insert(None, connection, item())
+        self.assertIn("for update", connection.statements[0])
         defaulted = item(proposed_at=None, status=None)
         _validate_capa_action_insert(None, Connection(open_nc), defaulted)
         self.assertEqual(defaulted.status, "proposed")
