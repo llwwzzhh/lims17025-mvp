@@ -741,6 +741,49 @@ def _guard_calibration_retest_work_item_update(mapper, connection, target):
             or target.retest_test_record_id == target.original_test_record_id
         ):
             raise ValueError("Calibration retest result attachment requires distinct positive result and import identifiers")
+        if connection is not None:
+            linked = connection.execute(
+                text("""
+                    SELECT 1
+                    FROM laboratory_optocoupler_test_records original
+                    JOIN laboratory_optocoupler_test_records result
+                      ON result.id = :result_id
+                    JOIN laboratory_optocoupler_import_batches batch
+                      ON batch.id = :batch_id
+                    JOIN laboratory_optocoupler_retests retest
+                      ON retest.original_test_record_id = original.id
+                     AND retest.retest_test_record_id = result.id
+                    JOIN equipment_calibration_impact_assessments assessment
+                      ON assessment.id = :assessment_id
+                    JOIN equipment_calibration_impact_report_actions action
+                      ON action.id = :action_id
+                    JOIN laboratory_optocoupler_reports report
+                      ON report.id = :report_id
+                    WHERE original.id = :original_id
+                      AND original.verdict = 'fail'
+                      AND original.sample_id = result.sample_id
+                      AND original.equipment_id = assessment.equipment_id
+                      AND report.sample_id = original.sample_id
+                      AND assessment.status = 'reviewed'
+                      AND action.assessment_id = assessment.id
+                      AND action.report_id = report.id
+                      AND action.action_type = 'retest'
+                      AND batch.status = 'committed'
+                      AND batch.retest_of_record_id = original.id
+                      AND result.import_batch_id = batch.id
+                      AND result.equipment_id = assessment.equipment_id
+                """),
+                {
+                    "result_id": target.retest_test_record_id,
+                    "batch_id": target.import_batch_id,
+                    "assessment_id": target.assessment_id,
+                    "action_id": target.report_action_id,
+                    "report_id": target.report_id,
+                    "original_id": target.original_test_record_id,
+                },
+            ).first()
+            if linked is None:
+                raise ValueError("Calibration retest result, source batch, original record, assessment, and report relationships do not match")
     elif (old_status, target.status) == ("result_imported", "reviewed"):
         if (
             not valid_actor(target.reviewed_by)
@@ -750,6 +793,17 @@ def _guard_calibration_retest_work_item_update(mapper, connection, target):
             or not target.review_notes.strip()
         ):
             raise ValueError("Calibration retest review requires an independent reviewer, notes, and timezone-aware timestamp")
+        if connection is not None:
+            reviewed_result = connection.execute(
+                text("""
+                    SELECT 1 FROM laboratory_optocoupler_test_records
+                    WHERE id = :result_id AND verdict = 'pass'
+                      AND recorded_by != :reviewer_id
+                """),
+                {"result_id": target.retest_test_record_id, "reviewer_id": target.reviewed_by},
+            ).first()
+            if reviewed_result is None:
+                raise ValueError("Calibration retest review requires a passing result recorded by another person")
     elif (old_status, target.status) == ("reviewed", "completed"):
         if (
             not valid_actor(target.completed_by)
@@ -757,6 +811,17 @@ def _guard_calibration_retest_work_item_update(mapper, connection, target):
             or not aware(target.completed_at)
         ):
             raise ValueError("Calibration retest closure requires a third-party actor and timezone-aware timestamp")
+        if connection is not None:
+            completed_result = connection.execute(
+                text("""
+                    SELECT 1 FROM laboratory_optocoupler_test_records
+                    WHERE id = :result_id AND verdict = 'pass'
+                      AND recorded_by != :closer_id
+                """),
+                {"result_id": target.retest_test_record_id, "closer_id": target.completed_by},
+            ).first()
+            if completed_result is None:
+                raise ValueError("Calibration retest closure requires a passing result recorded by another person")
 
 
 def _block_calibration_retest_work_item_delete(mapper, connection, target):
