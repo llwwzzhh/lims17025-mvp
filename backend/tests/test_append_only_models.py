@@ -1026,6 +1026,68 @@ class SampleAndCalibrationWorkflowProtectionTests(unittest.TestCase):
             _block_calibration_retest_work_item_delete(None, None, item)
 
 
+    def test_calibration_retest_model_guard_checks_cross_record_provenance(self):
+        from app.models.optocoupler import (
+            EquipmentCalibrationRetestWorkItem,
+            _guard_calibration_retest_work_item_update,
+        )
+
+        class NoMatchingDatabaseLink:
+            def __init__(self):
+                self.statements = []
+
+            def execute(self, statement, params):
+                self.statements.append((str(statement), params))
+                return self
+
+            def first(self):
+                return None
+
+        connection = NoMatchingDatabaseLink()
+        attachment = EquipmentCalibrationRetestWorkItem()
+        set_committed_value(attachment, "status", "assigned")
+        for field, value in {
+            "original_test_record_id": 10, "report_action_id": 20,
+            "assessment_id": 30, "report_id": 40,
+        }.items():
+            set_committed_value(attachment, field, value)
+        attachment.status = "result_imported"
+        attachment.retest_test_record_id = 11
+        attachment.import_batch_id = 12
+        with self.assertRaisesRegex(ValueError, "relationships do not match"):
+            _guard_calibration_retest_work_item_update(None, connection, attachment)
+        self.assertIn("laboratory_optocoupler_retests", connection.statements[0][0])
+        self.assertIn("equipment_calibration_impact_report_actions", connection.statements[0][0])
+        self.assertEqual(connection.statements[0][1]["original_id"], 10)
+
+        connection = NoMatchingDatabaseLink()
+        review = EquipmentCalibrationRetestWorkItem()
+        set_committed_value(review, "status", "result_imported")
+        set_committed_value(review, "created_by", 7)
+        set_committed_value(review, "assigned_to", 8)
+        set_committed_value(review, "retest_test_record_id", 11)
+        review.status = "reviewed"
+        review.reviewed_by = 9
+        review.reviewed_at = __import__("datetime").datetime.now(__import__("datetime").timezone.utc)
+        review.review_notes = "Independent technical review"
+        with self.assertRaisesRegex(ValueError, "passing result recorded by another person"):
+            _guard_calibration_retest_work_item_update(None, connection, review)
+
+        connection = NoMatchingDatabaseLink()
+        closure = EquipmentCalibrationRetestWorkItem()
+        set_committed_value(closure, "status", "reviewed")
+        set_committed_value(closure, "created_by", 7)
+        set_committed_value(closure, "assigned_to", 8)
+        set_committed_value(closure, "reviewed_by", 9)
+        set_committed_value(closure, "retest_test_record_id", 11)
+        closure.status = "completed"
+        closure.completed_by = 10
+        from datetime import datetime, timezone
+        closure.completed_at = datetime.now(timezone.utc)
+        with self.assertRaisesRegex(ValueError, "passing result recorded by another person"):
+            _guard_calibration_retest_work_item_update(None, connection, closure)
+
+
     def test_calibration_restriction_and_notice_history_are_controlled(self):
         from sqlalchemy.orm.attributes import set_committed_value
         from app.models.core import (
