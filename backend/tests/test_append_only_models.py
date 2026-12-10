@@ -1925,24 +1925,24 @@ class LaboratoryComplaintEventModelGuardTests(unittest.TestCase):
         history = [{"action": "received", "to_status": "received", "occurred_at": now}]
         _validate_complaint_event_insert(
             None, Connection(history),
-            make("assigned", "received", "investigating", now + timedelta(minutes=1)),
+            make("assigned", "received", "investigating", now - timedelta(minutes=1)),
         )
         _validate_complaint_event_insert(
             None, Connection([{
                 "action": "assigned", "to_status": "investigating",
-                "occurred_at": now,
+                "occurred_at": now - timedelta(minutes=2),
             }]),
             make("nonconformity_linked", "investigating", "investigating",
-                 now + timedelta(minutes=1)),
+                 now - timedelta(minutes=1)),
         )
 
         invalid = (
             ([], make("assigned", "received", "investigating", now)),
             ([], make("received", "", "received", now + timedelta(days=1))),
             (history, make("received", "", "received", now + timedelta(minutes=1))),
-            (history, make("assigned", "investigating", "response_review", now + timedelta(minutes=1))),
+            (history, make("assigned", "investigating", "response_review", now - timedelta(minutes=1))),
             (history, make("assigned", "received", "investigating", now - timedelta(minutes=1))),
-            (history, make("unknown", "received", "closed", now + timedelta(minutes=1))),
+            (history, make("unknown", "received", "closed", now - timedelta(minutes=1))),
         )
         for rows, item in invalid:
             with self.subTest(action=item.action, source=item.from_status):
