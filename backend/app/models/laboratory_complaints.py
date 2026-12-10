@@ -535,6 +535,16 @@ def _validate_complaint_nonconformity_link_insert(mapper, connection, target):
         raise ValueError("Complaint nonconformity link timestamp must be timezone-aware")
     if target.linked_at > utcnow():
         raise ValueError("Complaint nonconformity link timestamp cannot be in the future")
+    # Match complaint closure lock order: complaint first, then its NCR.
+    # This prevents a concurrent link insert from racing the closure evidence query.
+    connection.execute(
+        text("SELECT id FROM laboratory_complaints WHERE id = :id FOR UPDATE"),
+        {"id": target.complaint_id},
+    )
+    connection.execute(
+        text("SELECT id FROM nonconformities WHERE id = :id FOR UPDATE"),
+        {"id": target.nonconformity_id},
+    )
     lineage = connection.execute(
         text(
             "SELECT c.status AS complaint_status, c.sample_id AS complaint_sample_id, "
