@@ -732,7 +732,7 @@ class CalibrationReportRestrictionModelProvenanceTests(unittest.TestCase):
         item = EquipmentCalibrationImpactReportAction(
             id=991, assessment_id=7, report_id=8, action_type="revise",
             status="planned", rationale="Revise the affected customer report after impact review",
-            evidence_reference=None, replacement_report_id=None,
+            evidence_reference=None, replacement_report_id=9,
             created_by=40, created_at=datetime.now(timezone.utc),
             completed_by=None, completed_at=None,
         )
