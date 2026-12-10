@@ -3384,13 +3384,7 @@ async def list_method_change_customer_follow_up(
                 response_status, response_deadline, response_event = _notice_follow_up_state(
                     events_by_notice.get(supersession_notice.id, []), datetime.now(timezone.utc)
                 )
-                replacement_follow_up = {
-                    "not_opened": "customer_response_deadline_not_set",
-                    "pending": "customer_acknowledgement_pending",
-                    "overdue": "customer_acknowledgement_overdue",
-                    "acknowledged": "replacement_delivery_acknowledged",
-                    "disputed": "customer_dispute_requires_quality_review",
-                }[response_status]
+                replacement_follow_up = _customer_replacement_follow_up_label(response_status)
             if supersession_recorded:
                 supersession_notice = next(
                     notice for notice in delivery_notices if notice.notice_type == "superseded"
@@ -4227,6 +4221,17 @@ def _aggregate_dispute_resolution_status(statuses: list[str | None]) -> str | No
         (status for status in concrete_statuses if status != "resolved"),
         "resolved",
     )
+
+
+def _customer_replacement_follow_up_label(response_status: str) -> str:
+    return {
+        "not_opened": "customer_response_deadline_not_set",
+        "pending": "customer_acknowledgement_pending",
+        "overdue": "customer_acknowledgement_overdue",
+        "acknowledged": "replacement_delivery_acknowledged",
+        "disputed": "customer_dispute_requires_quality_review",
+        "escalated": "customer_response_escalated",
+    }.get(response_status, "customer_response_status_requires_review")
 
 
 def _customer_notice_follow_up_summary(
