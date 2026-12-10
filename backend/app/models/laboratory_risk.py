@@ -131,8 +131,14 @@ def _validate_risk_opportunity_event_insert(mapper, connection, target):
     if target.event_type == "created" and not target.details.get("record_code"):
         raise ValueError("Risk/opportunity creation event must preserve the record code")
     if target.event_type == "reviewed":
-        if target.details.get("to_status") not in {"in_progress", "effective", "accepted", "ineffective"}:
-            raise ValueError("Risk/opportunity review event must preserve a valid target status")
+        previous, requested = target.details.get("from_status"), target.details.get("to_status")
+        transitions = {"identified": {"in_progress"}, "in_progress": {"in_progress", "effective", "accepted", "ineffective"}, "ineffective": {"in_progress"}}
+        if requested not in transitions.get(previous, set()):
+            raise ValueError("Risk/opportunity review event must preserve a valid lifecycle transition")
+        for field in ("residual_likelihood", "residual_impact"):
+            value = target.details.get(field)
+            if type(value) is not int or not 1 <= value <= 5:
+                raise ValueError("Risk/opportunity review event must preserve bounded residual scores")
         if not isinstance(target.details.get("effectiveness_evidence"), str) or len(target.details["effectiveness_evidence"].strip()) < 10:
             raise ValueError("Risk/opportunity review event must preserve effectiveness evidence")
 
