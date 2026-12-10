@@ -208,6 +208,18 @@ class CalibrationReportRestrictionWorkflowTests(unittest.TestCase):
             )
         self.assertEqual(before_delivery.exception.status_code, 422)
 
+    def test_calibration_retest_nc_closure_requires_every_issued_report_restriction_released(self):
+        from app.api.quality import _validate_calibration_retest_report_restrictions
+
+        _validate_calibration_retest_report_restrictions(["released", "released"])
+        _validate_calibration_retest_report_restrictions([])
+        for statuses in ([None], ["pending"], ["active"], ["released", "pending"]):
+            with self.subTest(statuses=statuses):
+                with self.assertRaises(HTTPException) as error:
+                    _validate_calibration_retest_report_restrictions(list(statuses))
+                self.assertEqual(error.exception.status_code, 409)
+                self.assertIn("every issued affected report restriction", str(error.exception.detail))
+
     def test_only_pending_restriction_can_be_approved(self):
         with self.assertRaises(HTTPException) as wrong_status:
             _validate_report_restriction_approval(status="active", created_by=10, actor_id=11)
