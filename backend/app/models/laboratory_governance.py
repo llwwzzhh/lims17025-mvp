@@ -87,3 +87,53 @@ def _block_confidentiality_record_delete(mapper, connection, target):
 
 event.listen(LaboratoryConfidentialityRecord, "before_update", _guard_confidentiality_record_update)
 event.listen(LaboratoryConfidentialityRecord, "before_delete", _block_confidentiality_record_delete)
+
+
+def _guard_impartiality_risk_update(mapper, connection, target):
+    """Freeze the original risk assessment; permit only documented independent reviews."""
+    state = inspect(target)
+    immutable_fields = (
+        "risk_code", "category", "activity_scope", "risk_source",
+        "risk_description", "affected_party", "inherent_likelihood",
+        "inherent_impact", "existing_controls", "proposed_actions",
+        "owner_user_id", "created_by", "created_at",
+    )
+    if any(state.attrs[name].history.has_changes() for name in immutable_fields):
+        raise ValueError("Original impartiality risk assessment is immutable")
+
+    review_fields = {
+        "residual_likelihood", "residual_impact", "status",
+        "reviewed_by", "review_decision", "review_notes", "reviewed_at",
+    }
+    changed_review_fields = {
+        name for name in review_fields if state.attrs[name].history.has_changes()
+    }
+    if not changed_review_fields:
+        raise ValueError("Impartiality risk updates require a documented review")
+    if state.attrs.status.history.has_changes():
+        old_status = state.attrs.status.history.deleted[0] if state.attrs.status.history.deleted else None
+    else:
+        old_status = target.status
+    if old_status in {"controlled", "accepted"}:
+        raise ValueError("A finalized impartiality risk review cannot be overwritten")
+    if target.status not in {"action_required", "controlled", "accepted"}:
+        raise ValueError("Invalid impartiality risk review status")
+    if target.review_decision != target.status:
+        raise ValueError("Impartiality risk status must match the review decision")
+    if target.reviewed_by is None or target.reviewed_by == target.created_by:
+        raise ValueError("Impartiality risk review requires an independent reviewer")
+    if target.reviewed_at is None or target.reviewed_at.tzinfo is None or target.reviewed_at.utcoffset() is None:
+        raise ValueError("Impartiality risk review requires a timezone-aware timestamp")
+    if target.review_notes is None or not target.review_notes.strip():
+        raise ValueError("Impartiality risk review requires documented notes")
+    for score in (target.residual_likelihood, target.residual_impact):
+        if isinstance(score, bool) or not isinstance(score, int) or not 1 <= score <= 5:
+            raise ValueError("Residual risk scores must be integers between 1 and 5")
+
+
+def _block_impartiality_risk_delete(mapper, connection, target):
+    raise ValueError("Impartiality risk records cannot be deleted; retain the assessment history")
+
+
+event.listen(LaboratoryImpartialityRisk, "before_update", _guard_impartiality_risk_update)
+event.listen(LaboratoryImpartialityRisk, "before_delete", _block_impartiality_risk_delete)
