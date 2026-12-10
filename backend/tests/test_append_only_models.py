@@ -2199,7 +2199,7 @@ class NonconformityLifecycleModelGuardTests(unittest.TestCase):
                 "proposed_by": 70, "owner_id": 80, "implemented_by": 85,
             }
 
-        closed_at = now.replace(microsecond=0)
+        closed_at = now
         valid = Connection([action(1)])
         _validate_calibration_retest_capa_closure(valid, 501, closed_at)
         self.assertEqual(valid.asserted_params, {"nonconformity_id": 501})
