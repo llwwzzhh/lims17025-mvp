@@ -44,6 +44,13 @@ class ComplaintCreate(BaseModel):
     def trim_text(cls, value):
         return _clean_required(value) if isinstance(value, str) else value
 
+    @field_validator("customer_id", "sample_id", "report_id", "laboratory_report_id", mode="before")
+    @classmethod
+    def reject_boolean_identifiers(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("Complaint linked identifiers must be integer values, not booleans")
+        return value
+
     @field_validator("received_at")
     @classmethod
     def complaint_received_at_not_in_future(cls, value: datetime) -> datetime:
@@ -62,6 +69,13 @@ class ComplaintCreate(BaseModel):
 class ComplaintNonconformityLinkCreate(BaseModel):
     nonconformity_id: int = Field(gt=0)
     linkage_reason: str = Field(min_length=5, max_length=4000)
+
+    @field_validator("nonconformity_id", mode="before")
+    @classmethod
+    def reject_boolean_identifier(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("nonconformity_id must be an integer, not a boolean")
+        return value
 
     @field_validator("linkage_reason", mode="before")
     @classmethod
@@ -82,6 +96,13 @@ class ComplaintNonconformityLinkView(BaseModel):
 class ComplaintAssign(BaseModel):
     assigned_to: int = Field(gt=0)
     assignment_notes: str = Field(min_length=1, max_length=4000)
+
+    @field_validator("assigned_to", mode="before")
+    @classmethod
+    def reject_boolean_assignee(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("assigned_to must be an integer user ID, not a boolean")
+        return value
 
     @field_validator("assignment_notes", mode="before")
     @classmethod
