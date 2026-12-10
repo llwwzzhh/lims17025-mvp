@@ -305,14 +305,23 @@ def _calibration_impact_assessment_audit_details(item, *, certificate_evidence: 
 
 def _validate_calibration_impact_snapshot(*, recorded_test_ids: list[int], current_test_ids: set[int], recorded_usage_ids: list[int], current_usage_ids: set[int], recorded_task_ids: list[int], current_task_ids: set[int], recorded_report_ids: list[int], current_report_ids: set[int], recorded_reliability_study_ids: list[int] | None = None, current_reliability_study_ids: set[int] | None = None, recorded_reliability_report_ids: list[int] | None = None, current_reliability_report_ids: set[int] | None = None) -> None:
     """Require the independently reviewed scope to match the live locked evidence."""
-    snapshots = (
-        (set(recorded_test_ids), current_test_ids, "test records"),
-        (set(recorded_usage_ids), current_usage_ids, "equipment usage records"),
-        (set(recorded_task_ids), current_task_ids, "test tasks"),
-        (set(recorded_report_ids), current_report_ids, "issued reports"),
-        (set(recorded_reliability_study_ids or []), current_reliability_study_ids or set(), "reliability studies"),
-        (set(recorded_reliability_report_ids or []), current_reliability_report_ids or set(), "reliability reports"),
+    raw_snapshots = (
+        (recorded_test_ids, current_test_ids, "test records"),
+        (recorded_usage_ids, current_usage_ids, "equipment usage records"),
+        (recorded_task_ids, current_task_ids, "test tasks"),
+        (recorded_report_ids, current_report_ids, "issued reports"),
+        (recorded_reliability_study_ids or [], current_reliability_study_ids or set(), "reliability studies"),
+        (recorded_reliability_report_ids or [], current_reliability_report_ids or set(), "reliability reports"),
     )
+    snapshots = []
+    for recorded_ids, current_ids, label in raw_snapshots:
+        if (
+            not isinstance(recorded_ids, list)
+            or any(type(identifier) is not int or identifier <= 0 for identifier in recorded_ids)
+            or len(recorded_ids) != len(set(recorded_ids))
+        ):
+            raise HTTPException(409, f"Calibration impact snapshot contains invalid or duplicate identifiers for {label}; recreate assessment")
+        snapshots.append((set(recorded_ids), current_ids, label))
     changed = [label for recorded, current, label in snapshots if recorded != current]
     if changed:
         raise HTTPException(409, "Calibration impact evidence changed since assessment creation; recreate assessment. Changed scope: " + ", ".join(changed))
