@@ -205,3 +205,32 @@ class ImpartialityRiskOrmLifecycleGuardTests(unittest.TestCase):
         risk.review_notes = "Further controls are required"
         with self.assertRaisesRegex(ValueError, "between 1 and 5"):
             _guard_impartiality_risk_update(None, None, risk)
+
+
+    def test_action_required_risk_can_receive_a_new_independent_follow_up_review(self):
+        from datetime import datetime, timezone
+        from app.models.laboratory_governance import _guard_impartiality_risk_update
+
+        risk = self._risk(status="action_required")
+        risk.residual_likelihood = 2
+        risk.residual_impact = 3
+        risk.review_decision = "action_required"
+        risk.reviewed_by = 13
+        risk.reviewed_at = datetime(2026, 12, 10, 10, tzinfo=timezone.utc)
+        risk.review_notes = "Additional controls remain necessary"
+        _guard_impartiality_risk_update(None, None, risk)
+
+    def test_review_status_must_match_review_decision(self):
+        from datetime import datetime, timezone
+        from app.models.laboratory_governance import _guard_impartiality_risk_update
+
+        risk = self._risk()
+        risk.residual_likelihood = 2
+        risk.residual_impact = 3
+        risk.status = "controlled"
+        risk.review_decision = "action_required"
+        risk.reviewed_by = 13
+        risk.reviewed_at = datetime(2026, 12, 10, 10, tzinfo=timezone.utc)
+        risk.review_notes = "Decision and status mismatch"
+        with self.assertRaisesRegex(ValueError, "match the review decision"):
+            _guard_impartiality_risk_update(None, None, risk)
