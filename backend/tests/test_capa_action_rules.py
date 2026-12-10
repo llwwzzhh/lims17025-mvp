@@ -22,6 +22,15 @@ from app.api.quality import (
 
 
 class CAPAActionWorkflowTests(unittest.TestCase):
+    def test_calibration_retest_nonconformity_cannot_close_without_capa(self):
+        with self.assertRaises(HTTPException) as error:
+            _check_capa_closure([], require_action=True)
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertIn("require at least one CAPA action", str(error.exception.detail))
+
+    def test_other_nonconformities_keep_existing_optional_capa_behavior(self):
+        _check_capa_closure([], require_action=False)
+
     def test_capa_verification_audit_captures_implementation_and_independent_review(self):
         from types import SimpleNamespace
 
