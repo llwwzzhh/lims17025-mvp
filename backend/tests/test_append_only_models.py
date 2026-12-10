@@ -2167,6 +2167,60 @@ class NonconformityLifecycleModelGuardTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "controlled lifecycle"):
             _guard_nonconformity_update(None, None, item)
 
+    def test_calibration_retest_nc_model_closure_requires_verified_capa_chain(self):
+        from datetime import datetime, timezone
+        from app.models.quality import _validate_calibration_retest_capa_closure
+
+        class Result:
+            def __init__(self, rows):
+                self.rows = rows
+            def mappings(self):
+                return self
+            def all(self):
+                return self.rows
+
+        class Connection:
+            def __init__(self, rows):
+                self.rows = rows
+            def execute(self, statement, params):
+                self.asserted_sql = str(statement).lower()
+                self.asserted_params = params
+                return Result(self.rows)
+
+        now = datetime.now(timezone.utc)
+        def action(action_id, status="verified", supersedes=None, outcome="effective"):
+            return {
+                "id": action_id, "status": status,
+                "supersedes_action_id": supersedes,
+                "verification_outcome": outcome,
+                "verification_evidence": "Independent repeat test evidence",
+                "verification_notes": "Effectiveness confirmed against acceptance criteria",
+                "verified_by": 90, "verified_at": now,
+                "proposed_by": 70, "owner_id": 80, "implemented_by": 85,
+            }
+
+        valid = Connection([action(1)])
+        _validate_calibration_retest_capa_closure(valid, 501)
+        self.assertEqual(valid.asserted_params, {"nonconformity_id": 501})
+        with self.assertRaisesRegex(ValueError, "at least one CAPA"):
+            _validate_calibration_retest_capa_closure(Connection([]), 501)
+        with self.assertRaisesRegex(ValueError, "Every calibration retest CAPA"):
+            _validate_calibration_retest_capa_closure(Connection([action(1, "implemented")]), 501)
+        with self.assertRaisesRegex(ValueError, "ineffective actions require"):
+            _validate_calibration_retest_capa_closure(Connection([action(1, "ineffective", outcome="ineffective")]), 501)
+
+        chain = [
+            action(1, "ineffective", outcome="ineffective"),
+            action(2, "verified", supersedes=1),
+        ]
+        _validate_calibration_retest_capa_closure(Connection(chain), 501)
+        bad_chain = [
+            action(1, "ineffective", outcome="ineffective"),
+            action(2, "verified", supersedes=99),
+        ]
+        with self.assertRaisesRegex(ValueError, "supersede an ineffective action"):
+            _validate_calibration_retest_capa_closure(Connection(bad_chain), 501)
+
     def test_nonconformity_records_cannot_be_deleted(self):
         from app.models.quality import _block_nonconformity_delete
         with self.assertRaisesRegex(ValueError, "cannot be deleted"):
