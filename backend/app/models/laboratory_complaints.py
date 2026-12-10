@@ -165,7 +165,7 @@ def _guard_laboratory_complaint_status_transition(mapper, connection, target):
             type(target.response_sent_by) is not int
             or target.response_sent_by <= 0
             or not aware(target.response_sent_at)
-            or target.response_delivery_method not in {"email", "portal", "physical"}
+            or target.response_delivery_method not in {"email", "customer_portal", "letter", "other"}
             or not required_text(target.response_evidence_reference)
         ):
             raise ValueError("Customer response dispatch requires a method, traceable evidence and timezone-aware timestamp")
