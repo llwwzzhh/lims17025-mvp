@@ -1922,6 +1922,121 @@ class ComplaintNonconformityLinkInsertGuardTests(unittest.TestCase):
                     )
 
 
+class NonconformityLifecycleModelGuardTests(unittest.TestCase):
+    def _item(self, status="open"):
+        from datetime import datetime, timezone
+        from app.models.quality import Nonconformity
+        values = {
+            "id": 501, "nc_code": "NC-MODEL-501",
+            "title": "Optocoupler CTR deviation", "description": "Measured CTR below acceptance limit",
+            "source": "laboratory_optocoupler", "task_id": 11, "sample_id": 22,
+            "report_id": 33, "optocoupler_test_record_id": None,
+            "laboratory_optocoupler_test_record_id": 44,
+            "reliability_observation_id": None,
+            "laboratory_reliability_observation_id": None,
+            "electrical_measurement_id": None,
+            "immediate_action": "Affected sample held", "root_cause": "Fixture drift",
+            "corrective_action": "Replace fixture", "effectiveness_check": None,
+            "due_at": datetime(2026, 12, 20, tzinfo=timezone.utc),
+            "risk_level": "high", "risk_assessment": "Potential impact to released results",
+            "effectiveness_verified_by": None, "effectiveness_verified_at": None,
+            "effectiveness_outcome": None, "effectiveness_evidence_reference": None,
+            "status": status, "owner_id": 20, "created_by": 10,
+            "closed_by": None, "created_at": datetime(2026, 12, 1, tzinfo=timezone.utc),
+            "closed_at": None,
+        }
+        item = Nonconformity(**values)
+        for name, value in values.items():
+            set_committed_value(item, name, value)
+        return item
+
+    def test_nonconformity_allows_controlled_investigation_and_passed_verification(self):
+        from datetime import datetime, timezone
+        from app.models.quality import _guard_nonconformity_update
+
+        investigating = self._item("open")
+        investigating.status = "investigating"
+        investigating.immediate_action = "Lot held and customer impact review initiated"
+        _guard_nonconformity_update(None, None, investigating)
+
+        verified = self._item("action_pending")
+        verified.status = "effectiveness_check"
+        verified.effectiveness_check = "Independent repeat test confirmed corrective action effectiveness"
+        verified.effectiveness_verified_by = 30
+        verified.effectiveness_verified_at = datetime.now(timezone.utc)
+        verified.effectiveness_outcome = "passed"
+        verified.effectiveness_evidence_reference = "EV-NC-501-PASS"
+        _guard_nonconformity_update(None, None, verified)
+
+    def test_nonconformity_allows_failed_verification_and_reopen_reset(self):
+        from datetime import datetime, timezone
+        from app.models.quality import _guard_nonconformity_update
+
+        failed = self._item("action_pending")
+        failed.effectiveness_check = "Independent follow-up test did not meet the acceptance criteria"
+        failed.effectiveness_verified_by = 30
+        failed.effectiveness_verified_at = datetime.now(timezone.utc)
+        failed.effectiveness_outcome = "failed"
+        failed.effectiveness_evidence_reference = "EV-NC-501-FAIL"
+        _guard_nonconformity_update(None, None, failed)
+
+        reopened = self._item("closed")
+        set_committed_value(reopened, "effectiveness_check", "Previous verification passed")
+        set_committed_value(reopened, "effectiveness_verified_by", 30)
+        set_committed_value(reopened, "effectiveness_verified_at", datetime.now(timezone.utc))
+        set_committed_value(reopened, "effectiveness_outcome", "passed")
+        set_committed_value(reopened, "effectiveness_evidence_reference", "EV-NC-501-PASS")
+        set_committed_value(reopened, "closed_by", 40)
+        set_committed_value(reopened, "closed_at", datetime.now(timezone.utc))
+        reopened.status = "action_pending"
+        reopened.closed_by = None
+        reopened.closed_at = None
+        reopened.effectiveness_check = None
+        reopened.effectiveness_verified_by = None
+        reopened.effectiveness_verified_at = None
+        reopened.effectiveness_outcome = None
+        reopened.effectiveness_evidence_reference = None
+        _guard_nonconformity_update(None, None, reopened)
+
+    def test_nonconformity_rejects_direct_closure_self_verification_and_identity_edits(self):
+        from datetime import datetime, timezone
+        from app.models.quality import _guard_nonconformity_update
+
+        direct_close = self._item("open")
+        direct_close.status = "closed"
+        direct_close.closed_by = 40
+        direct_close.closed_at = datetime.now(timezone.utc)
+        with self.assertRaises(ValueError):
+            _guard_nonconformity_update(None, None, direct_close)
+
+        self_verification = self._item("action_pending")
+        self_verification.status = "effectiveness_check"
+        self_verification.effectiveness_check = "Verification notes"
+        self_verification.effectiveness_verified_by = 10
+        self_verification.effectiveness_verified_at = datetime.now(timezone.utc)
+        self_verification.effectiveness_outcome = "passed"
+        self_verification.effectiveness_evidence_reference = "EV-501"
+        with self.assertRaises(ValueError):
+            _guard_nonconformity_update(None, None, self_verification)
+
+        identity_edit = self._item("open")
+        identity_edit.sample_id = 999
+        with self.assertRaisesRegex(ValueError, "identity and ownership"):
+            _guard_nonconformity_update(None, None, identity_edit)
+
+    def test_nonconformity_rejects_unverified_effectiveness_field_edits(self):
+        from app.models.quality import _guard_nonconformity_update
+        item = self._item("action_pending")
+        item.effectiveness_outcome = "passed"
+        with self.assertRaisesRegex(ValueError, "controlled lifecycle"):
+            _guard_nonconformity_update(None, None, item)
+
+    def test_nonconformity_records_cannot_be_deleted(self):
+        from app.models.quality import _block_nonconformity_delete
+        with self.assertRaisesRegex(ValueError, "cannot be deleted"):
+            _block_nonconformity_delete(None, None, self._item())
+
+
 class ComplaintLinkHistoryProtectionTests(unittest.TestCase):
     def test_complaint_nonconformity_links_are_append_only(self):
         from app.models.laboratory_complaints import (
