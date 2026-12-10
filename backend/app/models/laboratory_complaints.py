@@ -164,7 +164,7 @@ def _validate_complaint_event_insert(mapper, connection, target):
         raise ValueError("Complaint event timestamp must be timezone-aware")
 
     transitions = {
-        "received": (None, "received"),
+        "received": ("", "received"),
         "assigned": ("received", "investigating"),
         "investigation_submitted": ("investigating", "response_review"),
         "response_approved": ("response_review", "response_approved"),
