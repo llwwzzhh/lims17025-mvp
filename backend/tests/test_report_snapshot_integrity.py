@@ -184,3 +184,64 @@ class OutsourcedReportSnapshotLockTests(unittest.TestCase):
         self.assertIn("ORDER BY", compiled[0])
         self.assertIn("EXTERNAL_TEST_RESULT_REVIEWS", compiled[1])
         self.assertIn("EXTERNAL_TEST_RESULT_FILES", compiled[2])
+
+
+
+def _report_for_model_guard():
+    from app.models.quality import Report
+    from sqlalchemy.orm.attributes import set_committed_value
+
+    item = Report(
+        id=77, report_code="R-077", task_id=8, version=1, status="draft",
+        content={"source_snapshot": {"task": {"id": 8}}},
+        created_by=10, approved_by=None, approved_at=None,
+    )
+    for column in item.__table__.columns:
+        set_committed_value(item, column.key, getattr(item, column.key))
+    return item
+
+
+def test_report_model_approval_requires_independent_reviewer_and_aware_time():
+    from datetime import datetime, timezone
+    from app.models.quality import _protect_report_snapshot_update
+
+    valid = _report_for_model_guard()
+    valid.status = "approved"
+    valid.approved_by = 11
+    valid.approved_at = datetime.now(timezone.utc)
+    _protect_report_snapshot_update(None, None, valid)
+
+    same_author = _report_for_model_guard()
+    same_author.status = "approved"
+    same_author.approved_by = 10
+    same_author.approved_at = datetime.now(timezone.utc)
+    with unittest.TestCase().assertRaisesRegex(ValueError, "immutable"):
+        _protect_report_snapshot_update(None, None, same_author)
+
+    naive_time = _report_for_model_guard()
+    naive_time.status = "approved"
+    naive_time.approved_by = 11
+    naive_time.approved_at = datetime(2026, 12, 10, 9, 0)
+    with unittest.TestCase().assertRaisesRegex(ValueError, "immutable"):
+        _protect_report_snapshot_update(None, None, naive_time)
+
+
+def test_report_model_approval_rejects_boolean_or_nonpositive_reviewer():
+    from datetime import datetime, timezone
+    from app.models.quality import _protect_report_snapshot_update
+
+    for reviewer in (True, 0, -1):
+        item = _report_for_model_guard()
+        item.status = "approved"
+        item.approved_by = reviewer
+        item.approved_at = datetime.now(timezone.utc)
+        with unittest.TestCase().assertRaisesRegex(ValueError, "immutable"):
+            _protect_report_snapshot_update(None, None, item)
+
+
+def test_report_model_delete_is_blocked():
+    from app.models.quality import _block_report_delete
+
+    item = _report_for_model_guard()
+    with unittest.TestCase().assertRaisesRegex(ValueError, "cannot be deleted"):
+        _block_report_delete(None, None, item)
