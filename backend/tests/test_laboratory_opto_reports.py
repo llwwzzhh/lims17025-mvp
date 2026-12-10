@@ -2938,7 +2938,7 @@ class ReportLiveRetestProvenanceTests(unittest.TestCase):
         for field in ("complaint_id", "nonconformity_id", "capa_action_id"):
             with self.subTest(field=field):
                 with self.assertRaises(ValidationError):
-                    ReportDisputeQualityLinkCreate(
-                        complaint_id=20, linkage_reason="Linked customer dispute to controlled quality records",
-                        **{field: True},
-                    )
+                    ReportDisputeQualityLinkCreate(**({
+                        "complaint_id": 20,
+                        "linkage_reason": "Linked customer dispute to controlled quality records",
+                    } | {field: True}))
