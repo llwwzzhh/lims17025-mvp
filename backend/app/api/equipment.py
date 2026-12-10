@@ -728,6 +728,52 @@ def _validate_calibration_report_recall_closure(
         raise HTTPException(409, "Every original customer delivery must have a traceable recall notice")
 
 
+def _validate_calibration_report_revision_delivery_closure(
+    *, original_deliveries: list[Any], replacement_deliveries: list[Any],
+    supersession_notices: list[Any],
+) -> None:
+    """Require one exact replacement and supersession notice for every original delivery."""
+    originals = {item.id: item for item in original_deliveries}
+    replacements_by_original: dict[int, Any] = {}
+    for replacement in replacement_deliveries:
+        predecessor_id = replacement.replaces_delivery_id
+        if predecessor_id not in originals or predecessor_id in replacements_by_original:
+            raise HTTPException(409, "Replacement deliveries must map one-to-one to the exact original customer deliveries")
+        original = originals[predecessor_id]
+        if (
+            (replacement.recipient_name or "").strip().casefold()
+            != (original.recipient_name or "").strip().casefold()
+            or (replacement.recipient_email or "").strip().casefold()
+            != (original.recipient_email or "").strip().casefold()
+        ):
+            raise HTTPException(409, "Each replacement delivery must preserve its original customer recipient")
+        replacements_by_original[predecessor_id] = replacement
+
+    notices_by_original: dict[int, Any] = {}
+    for notice in supersession_notices:
+        original_id = notice.original_delivery_id
+        if original_id not in originals or original_id in notices_by_original:
+            raise HTTPException(409, "Supersession notices must map one-to-one to the exact original customer deliveries")
+        replacement = replacements_by_original.get(original_id)
+        original = originals[original_id]
+        if (
+            replacement is None
+            or notice.original_report_id != original.report_id
+            or notice.replacement_report_id != replacement.report_id
+            or notice.replacement_delivery_id != replacement.id
+            or (notice.recipient_name or "").strip().casefold()
+            != (original.recipient_name or "").strip().casefold()
+            or (notice.recipient_email or "").strip().casefold()
+            != (original.recipient_email or "").strip().casefold()
+        ):
+            raise HTTPException(409, "Each supersession notice must identify the exact original and replacement delivery for the same recipient")
+        notices_by_original[original_id] = notice
+
+    expected = set(originals)
+    if set(replacements_by_original) != expected or set(notices_by_original) != expected:
+        raise HTTPException(409, "Every original customer delivery requires exactly one matching replacement delivery and supersession notice")
+
+
 def _validate_report_action_customer_closure(
     *, action_type: str, original_delivery_count: int,
     replacement_delivery_count: int, customer_notice_count: int,
@@ -1869,19 +1915,26 @@ async def complete_calibration_impact_report_action(
                 recall_notice_count=notice_count,
             )
         elif original_delivery_ids:
-            replacement_delivery_count = len((await db.scalars(
-                select(LaboratoryOptocouplerReportDelivery.id).where(
+            replacement_deliveries = list((await db.scalars(
+                select(LaboratoryOptocouplerReportDelivery).where(
                     LaboratoryOptocouplerReportDelivery.report_id == replacement.id,
                     LaboratoryOptocouplerReportDelivery.replaces_delivery_id.in_(original_delivery_ids),
                 ).order_by(LaboratoryOptocouplerReportDelivery.id).with_for_update()
             )).all())
-            notice_count = len((await db.scalars(
-                select(LaboratoryOptocouplerReportNotice.id).where(
+            supersession_notices = list((await db.scalars(
+                select(LaboratoryOptocouplerReportNotice).where(
                     LaboratoryOptocouplerReportNotice.original_delivery_id.in_(original_delivery_ids),
                     LaboratoryOptocouplerReportNotice.replacement_report_id == replacement.id,
                     LaboratoryOptocouplerReportNotice.notice_type == "superseded",
                 ).order_by(LaboratoryOptocouplerReportNotice.id).with_for_update()
             )).all())
+            _validate_calibration_report_revision_delivery_closure(
+                original_deliveries=original_deliveries,
+                replacement_deliveries=replacement_deliveries,
+                supersession_notices=supersession_notices,
+            )
+            replacement_delivery_count = len(replacement_deliveries)
+            notice_count = len(supersession_notices)
         _validate_report_action_customer_closure(
             action_type=item.action_type,
             original_delivery_count=len(original_delivery_ids),
