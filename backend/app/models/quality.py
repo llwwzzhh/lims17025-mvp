@@ -116,8 +116,13 @@ def _protect_report_snapshot_update(mapper, connection, target) -> None:
         changed.issubset({"status", "approved_by", "approved_at"})
         and status_history.deleted == ["draft"]
         and status_history.added == ["approved"]
-        and target.approved_by is not None
+        and isinstance(target.approved_by, int)
+        and not isinstance(target.approved_by, bool)
+        and target.approved_by > 0
+        and target.approved_by != target.created_by
         and target.approved_at is not None
+        and target.approved_at.tzinfo is not None
+        and target.approved_at.utcoffset() is not None
     )
     superseded_transition = (
         changed.issubset({"status", "superseded_by_report_id"})
@@ -130,7 +135,12 @@ def _protect_report_snapshot_update(mapper, connection, target) -> None:
     raise ValueError("Report content and identity are immutable; create a new report revision instead")
 
 
+def _block_report_delete(mapper, connection, target) -> None:
+    raise ValueError("Report snapshots are controlled quality records and cannot be deleted")
+
+
 event.listen(Report, "before_update", _protect_report_snapshot_update)
+event.listen(Report, "before_delete", _block_report_delete)
 
 
 class Nonconformity(Base):
