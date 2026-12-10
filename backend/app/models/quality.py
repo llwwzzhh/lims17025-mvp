@@ -238,7 +238,7 @@ def _validate_calibration_retest_capa_closure(connection, nonconformity_id: int,
             "SELECT id, status, supersedes_action_id, verification_outcome, "
             "verification_evidence, verification_notes, verified_by, verified_at, "
             "proposed_by, owner_id, implemented_by "
-            "FROM capa_actions WHERE nonconformity_id = :nonconformity_id ORDER BY id"
+            "FROM capa_actions WHERE nonconformity_id = :nonconformity_id ORDER BY id FOR UPDATE"
         ),
         {"nonconformity_id": nonconformity_id},
     ).mappings().all()
@@ -572,7 +572,7 @@ def _validate_capa_action_insert(mapper, connection, target) -> None:
         raise ValueError("A new CAPA action cannot contain approval, implementation or verification results")
 
     nc = connection.execute(
-        text("SELECT status FROM nonconformities WHERE id = :nonconformity_id"),
+        text("SELECT status FROM nonconformities WHERE id = :nonconformity_id FOR UPDATE"),
         {"nonconformity_id": target.nonconformity_id},
     ).mappings().first()
     if nc is None or nc["status"] == "closed":
