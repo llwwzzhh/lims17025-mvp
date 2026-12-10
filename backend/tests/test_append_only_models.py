@@ -15,6 +15,7 @@ from app.models.optocoupler import (
     LaboratoryOptocouplerLegacyDeliveryArtifact, LaboratoryOptocouplerReportNotice,
     LaboratoryOptocouplerReportNoticeFollowUpEvent, LaboratoryOptocouplerReportDisputeQualityLink,
     _guard_data_correction_update, _block_opto_history_mutation, _block_opto_history_delete,
+    _validate_opto_report_notice_insert,
     _validate_opto_report_notice_follow_up_event_insert,
     _validate_opto_report_notice_follow_up_sequence_insert,
     _validate_opto_report_dispute_quality_link_insert,
@@ -80,6 +81,81 @@ class AppendOnlyModelGuardTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             _validate_opto_report_notice_follow_up_event_insert(None, None, acknowledged)
 
+
+    def test_customer_report_notice_model_insert_matches_exact_delivery_lineage(self):
+        from datetime import datetime, timezone
+
+        original = {
+            "report_id": 10, "recipient_name": "Customer QA",
+            "recipient_email": "qa@example.com", "status": "superseded",
+        }
+        replacement = {
+            "report_id": 11, "replaces_delivery_id": 20,
+            "recipient_name": "customer qa", "recipient_email": "QA@example.com",
+            "status": "approved", "supersedes_report_id": 10,
+        }
+
+        class Result:
+            def __init__(self, row):
+                self.row = row
+            def mappings(self):
+                return self
+            def first(self):
+                return self.row
+
+        class Connection:
+            def __init__(self, rows):
+                self.rows = rows
+            def execute(self, statement, params):
+                return Result(self.rows.get(params["delivery_id"]))
+
+        def supersession(**changes):
+            values = dict(
+                original_report_id=10, replacement_report_id=11,
+                original_delivery_id=20, replacement_delivery_id=21,
+                notice_type="superseded", channel="portal",
+                recipient_name="Customer QA", recipient_email="qa@example.com",
+                notified_at=datetime.now(timezone.utc),
+                evidence_reference="NOTICE-001", notified_by=7,
+            )
+            values.update(changes)
+            return LaboratoryOptocouplerReportNotice(**values)
+
+        connection = Connection({20: original, 21: replacement})
+        _validate_opto_report_notice_insert(None, connection, supersession())
+        for changes, rows in (
+            ({"recipient_name": "Other Customer"}, {20: original, 21: replacement}),
+            ({"replacement_delivery_id": 22}, {20: original, 21: replacement}),
+            ({"replacement_report_id": 12}, {20: original, 21: replacement}),
+            ({"channel": "email", "recipient_email": None}, {20: original, 21: replacement}),
+            ({"notified_at": datetime.now()}, {20: original, 21: replacement}),
+            ({"evidence_reference": "  "}, {20: original, 21: replacement}),
+            ({}, {20: original, 21: {**replacement, "status": "draft"}}),
+            ({}, {20: original, 21: {**replacement, "replaces_delivery_id": 99}}),
+            ({}, {20: original, 21: {**replacement, "supersedes_report_id": 99}}),
+        ):
+            with self.subTest(changes=changes, rows=rows):
+                with self.assertRaises(ValueError):
+                    _validate_opto_report_notice_insert(
+                        None, Connection(rows), supersession(**changes),
+                    )
+
+        recalled_original = {**original, "status": "recalled"}
+        recall = LaboratoryOptocouplerReportNotice(
+            original_report_id=10, replacement_report_id=None,
+            original_delivery_id=20, replacement_delivery_id=None,
+            notice_type="recalled", channel="portal",
+            recipient_name="Customer QA", recipient_email="qa@example.com",
+            notified_at=datetime.now(timezone.utc),
+            evidence_reference="RECALL-001", notified_by=7,
+        )
+        _validate_opto_report_notice_insert(
+            None, Connection({20: recalled_original}), recall,
+        )
+        with self.assertRaisesRegex(ValueError, "recalled original report"):
+            _validate_opto_report_notice_insert(
+                None, Connection({20: original}), recall,
+            )
 
     def test_customer_notice_follow_up_sequence_is_enforced_at_model_layer(self):
         from datetime import datetime, timedelta, timezone
