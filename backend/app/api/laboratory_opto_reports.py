@@ -13,7 +13,7 @@ from xml.sax.saxutils import escape
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, field_validator, model_validator
-from sqlalchemy import or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from reportlab.lib import colors
@@ -1057,10 +1057,17 @@ async def _assert_report_not_restricted(db: AsyncSession, report_id: int, report
     now = datetime.now(timezone.utc)
     active = await db.scalar(select(EquipmentCalibrationReportRestriction.id).where(
         EquipmentCalibrationReportRestriction.report_id == report_id,
-        EquipmentCalibrationReportRestriction.status.in_(("pending", "active")),
-        EquipmentCalibrationReportRestriction.effective_at <= now,
-        (EquipmentCalibrationReportRestriction.expires_at.is_(None) |
-         (EquipmentCalibrationReportRestriction.expires_at > now)),
+        or_(
+            EquipmentCalibrationReportRestriction.status == "pending",
+            and_(
+                EquipmentCalibrationReportRestriction.status == "active",
+                EquipmentCalibrationReportRestriction.effective_at <= now,
+                or_(
+                    EquipmentCalibrationReportRestriction.expires_at.is_(None),
+                    EquipmentCalibrationReportRestriction.expires_at > now,
+                ),
+            ),
+        ),
     ).limit(1))
     if active is not None:
         raise HTTPException(423, "This report has a pending or active use restriction; PDF export and customer delivery are blocked")
