@@ -134,3 +134,99 @@ def test_management_review_action_execution_requires_active_owner():
         with pytest.raises(HTTPException) as exc:
             asyncio.run(_validate_management_review_action_owner_active(FakeDB(users), 61))
         assert exc.value.status_code == 409
+
+def test_management_review_action_model_insert_requires_approved_parent_and_clean_open_state():
+    from types import SimpleNamespace
+    from app.models.management_review_actions import _validate_action_insert
+
+    now = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
+    class Connection:
+        def __init__(self, status):
+            self.status = status
+        def execute(self, statement, params):
+            assert params == {"review_id": 7}
+            return self
+        def scalar_one_or_none(self):
+            return self.status
+
+    action = SimpleNamespace(
+        review_id=7, owner_id=8, created_by=9, status=None,
+        action_code="MR-ACT-DB-01",
+        description="Validate the updated optocoupler test method and retain records.",
+        due_at=now.replace(day=20), created_at=None, updated_at=None,
+        completion_evidence=None,
+    )
+    _validate_action_insert(None, Connection("approved"), action)
+    assert action.status == "open"
+    assert action.created_at.tzinfo is not None
+    assert action.updated_at == action.created_at
+
+    with pytest.raises(ValueError, match="approved review"):
+        _validate_action_insert(None, Connection("draft"), action)
+    for changes in (
+        {"status": "completed"},
+        {"owner_id": True},
+        {"created_by": 0},
+        {"description": "short"},
+        {"due_at": now.replace(tzinfo=None)},
+        {"completion_evidence": "forged completion"},
+    ):
+        candidate = SimpleNamespace(**(action.__dict__ | changes))
+        with pytest.raises(ValueError):
+            _validate_action_insert(None, Connection("approved"), candidate)
+
+
+def test_management_review_action_model_update_rejects_identity_edits_and_skipped_states():
+    from app.models.management_review_actions import ManagementReviewAction, _validate_action_update
+    from sqlalchemy.orm.attributes import set_committed_value
+
+    action = ManagementReviewAction()
+    set_committed_value(action, "status", "open")
+    action.status = "completed"
+    action.completion_evidence = "Verified report, raw data and independent review record."
+    action.updated_at = datetime.now(timezone.utc)
+    with pytest.raises(ValueError, match="Invalid management review action lifecycle"):
+        _validate_action_update(None, None, action)
+
+    action = ManagementReviewAction()
+    set_committed_value(action, "status", "in_progress")
+    action.status = "completed"
+    action.completion_evidence = "Verified report, raw data and independent review record."
+    action.updated_at = datetime.now(timezone.utc)
+    _validate_action_update(None, None, action)
+
+    action = ManagementReviewAction()
+    action.description = "Attempt to rewrite the approved action scope."
+    with pytest.raises(ValueError, match="identity"):
+        _validate_action_update(None, None, action)
+
+
+def test_management_review_action_events_validate_transition_and_are_append_only():
+    from types import SimpleNamespace
+    from app.models.management_review_actions import (
+        _validate_action_event_insert,
+        _block_management_review_action_event_mutation,
+        _block_management_review_action_event_delete,
+        _block_action_mutation,
+    )
+
+    event = SimpleNamespace(
+        action_id=1, actor_id=2, details={
+            "from": "in_progress", "to": "completed",
+            "evidence": "Verified evidence package and reviewed outcome.",
+        }, event_type="status_changed", created_at=datetime.now(timezone.utc),
+    )
+    _validate_action_event_insert(None, None, event)
+    event.details = {"from": "open", "to": "completed", "evidence": "Skipped"}
+    with pytest.raises(ValueError, match="invalid lifecycle"):
+        _validate_action_event_insert(None, None, event)
+    event.details = {"from": "in_progress", "to": "cancelled", "cancellation_reason": "No longer applicable"}
+    with pytest.raises(ValueError, match="cancellation reason"):
+        _validate_action_event_insert(None, None, event)
+    with pytest.raises(ValueError, match="append-only"):
+        _block_management_review_action_event_mutation(None, None, event)
+    with pytest.raises(ValueError, match="append-only"):
+        _block_management_review_action_event_delete(None, None, event)
+    with pytest.raises(ValueError, match="cannot be deleted"):
+        _block_action_mutation(None, None, event)
+
