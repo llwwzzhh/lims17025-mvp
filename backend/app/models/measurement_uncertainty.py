@@ -40,7 +40,10 @@ def _protect_uncertainty_assessment_update(mapper, connection, target) -> None:
   and status_history.added in (["approved"], ["rejected"], ["needs_action"])
   and target.conclusion
   and target.reviewed_by is not None
+  and target.reviewed_by != target.created_by
   and target.reviewed_at is not None
+  and target.reviewed_at.tzinfo is not None
+  and target.reviewed_at.utcoffset() is not None
  ):
   return
  raise ValueError("Uncertainty budget and identity are immutable; create a new assessment revision instead")
