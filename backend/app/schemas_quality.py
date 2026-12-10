@@ -226,6 +226,13 @@ class AuditView(ORMModel):
 
 
 class CAPAActionCreate(BaseModel):
+    @field_validator("owner_id", "supersedes_action_id", mode="before")
+    @classmethod
+    def reject_boolean_action_ids(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("CAPA action identifiers must be integers, not booleans")
+        return value
+
     action_type: str = Field(pattern="^(correction|corrective|preventive)$")
     description: str = Field(min_length=10, max_length=4000)
     owner_id: int
@@ -333,6 +340,13 @@ class CAPADueDateExtensionView(ORMModel):
 
 
 class CAPAEvidenceLinkCreate(BaseModel):
+    @field_validator("evidence_id", mode="before")
+    @classmethod
+    def reject_boolean_evidence_id(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("evidence_id must be an integer, not a boolean")
+        return value
+
     evidence_id: int
     link_type: str = Field(pattern="^(root_cause|implementation|effectiveness|other)$")
     note: str | None = Field(default=None, max_length=2000)
@@ -383,6 +397,13 @@ class CAPAEscalationReviewCreate(BaseModel):
 
 
 class FailureAnalysisRecordCreate(BaseModel):
+    @field_validator("evidence_ids", mode="before")
+    @classmethod
+    def reject_boolean_evidence_ids(cls, value):
+        if isinstance(value, list) and any(isinstance(item, bool) for item in value):
+            raise ValueError("evidence_ids must contain integers, not booleans")
+        return value
+
     analysis_method: str = Field(pattern="^(visual_inspection|electrical_characterization|curve_tracing|thermal_analysis|xray|decapsulation|microscopy|cross_section|material_analysis|other)$")
     failure_mode: str = Field(min_length=5, max_length=1000)
     observed_evidence: str = Field(min_length=20, max_length=6000)
@@ -398,6 +419,13 @@ class FailureAnalysisReviewCreate(BaseModel):
 
 
 class FailureAnalysisCapaLinkCreate(BaseModel):
+    @field_validator("source_event_id", mode="before")
+    @classmethod
+    def reject_boolean_source_event_id(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("source_event_id must be an integer, not a boolean")
+        return value
+
     source_event_id: int = Field(gt=0)
     note: str = Field(min_length=10, max_length=2000)
 
