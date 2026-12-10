@@ -377,6 +377,7 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
                     original_report_id=10, replacement_predecessor_id=10,
                     original_report_code="OPTO-001", replacement_report_code="OPTO-001",
                     original_delivery_report_id=10, replacement_delivery_exists=True,
+                    replacement_delivery_predecessor_id=20, original_delivery_id=20,
                     notice_exists=False)
         check_supersession_notice(**args)
         for changes, status in [
@@ -385,6 +386,7 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
             ({"replacement_report_code":"OPTO-OTHER"}, 422),
             ({"original_delivery_report_id":11}, 422),
             ({"replacement_delivery_exists":False}, 409),
+            ({"replacement_delivery_predecessor_id":21}, 422),
             ({"notice_exists":True}, 409),
         ]:
             with self.subTest(changes=changes):
@@ -551,6 +553,7 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
 
     def test_supersession_endpoint_rejects_recall_notice_type(self):
         base = dict(replacement_report_id=11, original_delivery_id=20,
+                    replacement_delivery_id=21,
                     channel="portal", evidence_reference="NOTICE-2026-01")
         self.assertEqual(ReportSupersessionNoticeCreate(**base).notice_type, "superseded")
         with self.assertRaises(ValidationError):
@@ -566,7 +569,7 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             ReportSupersessionNoticeCreate(
                 replacement_report_id=11, original_delivery_id=20,
-                channel="portal", evidence_reference="  a  ",
+                replacement_delivery_id=21, channel="portal", evidence_reference="  a  ",
             )
         self.assertEqual(
             ReportRecallNoticeCreate(
@@ -583,13 +586,13 @@ class OptocouplerReportReplacementTests(unittest.TestCase):
         self.assertEqual(delivery.replaces_delivery_id, 20)
         notice = ReportSupersessionNoticeCreate(
             replacement_report_id=11, original_delivery_id=20,
-            channel="email", evidence_reference="EMAIL-OUT-2026-009",
+            replacement_delivery_id=21, channel="email", evidence_reference="EMAIL-OUT-2026-009",
         )
         self.assertEqual(notice.channel, "email")
         with self.assertRaises(ValidationError):
             ReportSupersessionNoticeCreate(
                 replacement_report_id=11, original_delivery_id=20,
-                channel="fax", evidence_reference="NOTICE-001",
+                replacement_delivery_id=21, channel="fax", evidence_reference="NOTICE-001",
             )
 
 
