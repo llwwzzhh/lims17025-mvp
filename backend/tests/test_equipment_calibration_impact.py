@@ -722,3 +722,97 @@ def test_calibration_impact_model_review_rejects_invalid_reviewer_and_dispositio
     item.reviewed_at = datetime.now(timezone.utc)
     with unittest.TestCase().assertRaisesRegex(ValueError, "valid disposition"):
         _guard_calibration_impact_assessment_update(None, None, item)
+
+
+class CalibrationReportRestrictionModelProvenanceTests(unittest.TestCase):
+    def _action(self):
+        from sqlalchemy.orm.attributes import set_committed_value
+        from app.models.core import EquipmentCalibrationImpactReportAction
+
+        item = EquipmentCalibrationImpactReportAction(
+            id=991, assessment_id=7, report_id=8, action_type="revise",
+            status="planned", rationale="Revise the affected customer report after impact review",
+            evidence_reference=None, replacement_report_id=None,
+            created_by=40, created_at=datetime.now(timezone.utc),
+            completed_by=None, completed_at=None,
+        )
+        for column in item.__table__.columns:
+            set_committed_value(item, column.key, getattr(item, column.key))
+        return item
+
+    def _restriction(self, status="pending"):
+        from sqlalchemy.orm.attributes import set_committed_value
+        from app.models.core import EquipmentCalibrationReportRestriction
+
+        item = EquipmentCalibrationReportRestriction(
+            id=992, report_action_id=991, report_id=8,
+            restriction_scope="Customer use pending completion of calibration impact review",
+            reason="Potential impact from an out-of-tolerance calibration result",
+            effective_at=datetime.now(timezone.utc), expires_at=None,
+            status=status, created_by=40, created_at=datetime.now(timezone.utc),
+            approved_by=None, approved_at=None, approval_notes=None,
+            released_by=None, released_at=None, release_reason=None, release_evidence=None,
+        )
+        for column in item.__table__.columns:
+            set_committed_value(item, column.key, getattr(item, column.key))
+        return item
+
+    def test_report_action_completion_requires_independent_actor_and_aware_time(self):
+        from app.models.core import _guard_calibration_impact_report_action_update
+
+        item = self._action()
+        item.status = "completed"
+        item.evidence_reference = "REVISION-991"
+        item.completed_by = 41
+        item.completed_at = datetime.now(timezone.utc)
+        _guard_calibration_impact_report_action_update(None, None, item)
+
+        for actor in (40, True, 0, -1):
+            invalid = self._action()
+            invalid.status = "completed"
+            invalid.evidence_reference = "REVISION-991"
+            invalid.completed_by = actor
+            invalid.completed_at = datetime.now(timezone.utc)
+            with self.assertRaisesRegex(ValueError, "independent positive actor"):
+                _guard_calibration_impact_report_action_update(None, None, invalid)
+
+    def test_report_restriction_approval_requires_independent_reviewer(self):
+        from app.models.core import _guard_calibration_report_restriction_update
+
+        item = self._restriction()
+        item.status = "active"
+        item.approved_by = 41
+        item.approved_at = datetime.now(timezone.utc)
+        item.approval_notes = "Independent review confirms the restriction is necessary"
+        _guard_calibration_report_restriction_update(None, None, item)
+
+        same_author = self._restriction()
+        same_author.status = "active"
+        same_author.approved_by = 40
+        same_author.approved_at = datetime.now(timezone.utc)
+        same_author.approval_notes = "Independent review confirms the restriction is necessary"
+        with self.assertRaisesRegex(ValueError, "independent reviewer"):
+            _guard_calibration_report_restriction_update(None, None, same_author)
+
+    def test_report_restriction_release_requires_third_party_and_evidence(self):
+        from sqlalchemy.orm.attributes import set_committed_value
+        from app.models.core import _guard_calibration_report_restriction_update
+
+        item = self._restriction("active")
+        set_committed_value(item, "approved_by", 41)
+        item.status = "released"
+        item.released_by = 42
+        item.released_at = datetime.now(timezone.utc)
+        item.release_reason = "The customer restriction is no longer necessary"
+        item.release_evidence = "NOTICE-ACK-992"
+        _guard_calibration_report_restriction_update(None, None, item)
+
+        same_approver = self._restriction("active")
+        set_committed_value(same_approver, "approved_by", 41)
+        same_approver.status = "released"
+        same_approver.released_by = 41
+        same_approver.released_at = datetime.now(timezone.utc)
+        same_approver.release_reason = "The customer restriction is no longer necessary"
+        same_approver.release_evidence = "NOTICE-ACK-992"
+        with self.assertRaisesRegex(ValueError, "independent actor"):
+            _guard_calibration_report_restriction_update(None, None, same_approver)
