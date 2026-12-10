@@ -200,9 +200,11 @@ def _validate_complaint_event_insert(mapper, connection, target):
         raise ValueError("Complaint event requires a positive complaint identifier")
     if type(target.actor_user_id) is not int or target.actor_user_id <= 0:
         raise ValueError("Complaint event requires a positive actor identifier")
-    if not isinstance(target.notes, str) or not target.notes.strip():
+    if not isinstance(target.notes, str) or len(target.notes.strip()) < 10:
         raise ValueError("Complaint event requires substantive notes")
-    if target.occurred_at is None or target.occurred_at.tzinfo is None or target.occurred_at.utcoffset() is None:
+    if target.occurred_at is None:
+        target.occurred_at = utcnow()
+    if target.occurred_at.tzinfo is None or target.occurred_at.utcoffset() is None:
         raise ValueError("Complaint event timestamp must be timezone-aware")
 
     transitions = {
