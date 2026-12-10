@@ -1754,6 +1754,70 @@ class LaboratoryComplaintStatusModelGuardTests(unittest.TestCase):
                     _guard_laboratory_complaint_status_transition(None, None, item)
 
 
+class LaboratoryComplaintEventModelGuardTests(unittest.TestCase):
+    def test_complaint_event_insert_requires_valid_state_transition_and_order(self):
+        from datetime import datetime, timedelta, timezone
+        from app.models.laboratory_complaints import (
+            LaboratoryComplaintEvent, _validate_complaint_event_insert,
+        )
+
+        now = datetime.now(timezone.utc)
+
+        class Result:
+            def __init__(self, rows):
+                self.rows = rows
+            def mappings(self):
+                return self
+            def all(self):
+                return self.rows
+
+        class Connection:
+            def __init__(self, rows):
+                self.rows = rows
+            def execute(self, statement, params):
+                return Result(self.rows)
+
+        def make(action, source, target, at):
+            return LaboratoryComplaintEvent(
+                complaint_id=7, action=action, from_status=source,
+                to_status=target, notes="Traceable complaint workflow event",
+                actor_user_id=9, occurred_at=at,
+            )
+
+        _validate_complaint_event_insert(
+            None, Connection([]), make("received", "", "received", now),
+        )
+        history = [{"action": "received", "to_status": "received", "occurred_at": now}]
+        _validate_complaint_event_insert(
+            None, Connection(history),
+            make("assigned", "received", "investigating", now + timedelta(minutes=1)),
+        )
+        _validate_complaint_event_insert(
+            None, Connection([{
+                "action": "assigned", "to_status": "investigating",
+                "occurred_at": now,
+            }]),
+            make("nonconformity_linked", "investigating", "investigating",
+                 now + timedelta(minutes=1)),
+        )
+
+        invalid = (
+            ([], make("assigned", "received", "investigating", now)),
+            (history, make("received", "", "received", now + timedelta(minutes=1))),
+            (history, make("assigned", "investigating", "response_review", now + timedelta(minutes=1))),
+            (history, make("assigned", "received", "investigating", now - timedelta(minutes=1))),
+            (history, make("unknown", "received", "closed", now + timedelta(minutes=1))),
+        )
+        for rows, item in invalid:
+            with self.subTest(action=item.action, source=item.from_status):
+                with self.assertRaises(ValueError):
+                    _validate_complaint_event_insert(None, Connection(rows), item)
+
+        naive = make("received", "", "received", now.replace(tzinfo=None))
+        with self.assertRaisesRegex(ValueError, "timezone-aware"):
+            _validate_complaint_event_insert(None, Connection([]), naive)
+
+
 class ComplaintLinkHistoryProtectionTests(unittest.TestCase):
     def test_complaint_nonconformity_links_are_append_only(self):
         from app.models.laboratory_complaints import (
