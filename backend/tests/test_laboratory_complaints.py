@@ -61,6 +61,40 @@ class ComplaintOrmClosureEvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "linked nonconformity"):
             _validate_complaint_closure_evidence(Connection([Result([invalid_nc])]), target)
 
+    def test_orm_closure_rejects_unlinked_disputes_even_for_approved_replacement_report(self):
+        from datetime import datetime, timezone
+        from types import SimpleNamespace
+
+        class Result:
+            def __init__(self, rows=None, row=None):
+                self.rows, self.row = rows or [], row
+            def mappings(self):
+                return self
+            def all(self):
+                return self.rows
+            def first(self):
+                return self.row
+
+        class Connection:
+            def __init__(self, results):
+                self.results = iter(results)
+            def execute(self, statement, params):
+                return next(self.results)
+
+        target = SimpleNamespace(id=70, laboratory_report_id=9,
+                                 closed_at=datetime.now(timezone.utc))
+        empty = Result([])
+        approved = Result(row={"id": 9, "report_code": "RPT-9", "status": "approved"})
+        unlinked_dispute = Result([{
+            "id": 800, "complaint_id": None,
+            "nonconformity_id": None, "capa_action_id": None,
+        }])
+        with self.assertRaisesRegex(ValueError, "Every customer report dispute"):
+            _validate_complaint_closure_evidence(
+                Connection([empty, approved, unlinked_dispute]), target,
+            )
+
+
     def test_orm_closure_rechecks_every_superseded_report_recipient_response(self):
         from datetime import datetime, timezone
         from types import SimpleNamespace
@@ -86,7 +120,7 @@ class ComplaintOrmClosureEvidenceTests(unittest.TestCase):
         empty = Result([])
         report = Result(row={"id": 9, "report_code": "RPT-9", "status": "superseded"})
         with self.assertRaisesRegex(ValueError, "delivery history"):
-            _validate_complaint_closure_evidence(Connection([empty, report, empty]), target)
+            _validate_complaint_closure_evidence(Connection([empty, report, empty, empty]), target)
 
         deliveries = Result([{"id": 100, "replaces_delivery_id": 200}])
         notices = Result([{"id": 300, "original_delivery_id": 100,
@@ -94,7 +128,7 @@ class ComplaintOrmClosureEvidenceTests(unittest.TestCase):
         opened_only = Result([{"notice_id": 300, "event_type": "opened"}])
         with self.assertRaisesRegex(ValueError, "acknowledge or dispute"):
             _validate_complaint_closure_evidence(
-                Connection([empty, report, deliveries, notices, opened_only]), target,
+                Connection([empty, report, empty, deliveries, notices, opened_only]), target,
             )
 
         response = Result([
@@ -102,7 +136,7 @@ class ComplaintOrmClosureEvidenceTests(unittest.TestCase):
             {"notice_id": 300, "event_type": "acknowledged"},
         ])
         _validate_complaint_closure_evidence(
-            Connection([empty, report, deliveries, notices, response]), target,
+            Connection([empty, report, empty, deliveries, notices, response]), target,
         )
 
 
