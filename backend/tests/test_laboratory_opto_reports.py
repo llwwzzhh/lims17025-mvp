@@ -1885,6 +1885,31 @@ def test_report_notice_integrity_checks_recipient_identity_and_delivery_timing()
     assert "notice_precedes_original_delivery" in codes
     assert "notice_precedes_replacement_delivery" in codes
 
+def test_pending_report_restriction_blocks_delivery_even_before_future_effective_date():
+    import asyncio
+    from sqlalchemy.dialects import postgresql
+    from app.api.laboratory_opto_reports import _assert_report_not_restricted
+
+    class CaptureDB:
+        statement = None
+        async def scalar(self, statement):
+            self.statement = statement
+            return 1
+
+    db = CaptureDB()
+    try:
+        asyncio.run(_assert_report_not_restricted(db, 42))
+    except HTTPException as error:
+        assert error.status_code == 423
+    sql = str(db.statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
+    pending_clause = "laboratory_optocoupler_report_restrictions.status = 'pending'"
+    active_clause = "laboratory_optocoupler_report_restrictions.status = 'active'"
+    assert pending_clause in sql
+    assert active_clause in sql
+    assert "effective_at" in sql
+    assert "expires_at" in sql
+
+
 def test_pending_report_use_restriction_blocks_pdf_export_and_customer_delivery():
     import asyncio
     import pytest
