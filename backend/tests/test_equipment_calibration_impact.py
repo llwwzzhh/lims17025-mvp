@@ -650,3 +650,75 @@ class EquipmentCalibrationImpactDatabaseConstraintTests(unittest.TestCase):
                 with self.assertRaises(HTTPException) as conflict:
                     _validate_calibration_impact_snapshot(**values)
                 self.assertEqual(conflict.exception.status_code, 409)
+
+
+
+def _calibration_impact_model_guard_item():
+    from sqlalchemy.orm.attributes import set_committed_value
+
+    item = EquipmentCalibrationImpactAssessment(
+        id=901, equipment_id=7, calibration_id=8,
+        candidate_test_record_ids=[], candidate_usage_record_ids=[],
+        candidate_task_ids=[], candidate_reliability_study_ids=[],
+        affected_report_ids=[], affected_reliability_report_ids=[],
+        assessment_rationale="Out-of-tolerance certificate requires impact review",
+        evidence_reference="CAL-EVIDENCE-901", status="pending",
+        disposition=None, review_notes=None, created_by=4,
+        reviewed_by=None, reviewed_at=None,
+    )
+    for column in item.__table__.columns:
+        set_committed_value(item, column.key, getattr(item, column.key))
+    return item
+
+
+def test_calibration_impact_model_review_requires_independent_aware_reviewer():
+    from app.models.core import _guard_calibration_impact_assessment_update
+
+    valid = _calibration_impact_model_guard_item()
+    valid.status = "reviewed"
+    valid.disposition = "no_impact"
+    valid.review_notes = "Reviewed affected records and supporting calibration evidence"
+    valid.reviewed_by = 5
+    valid.reviewed_at = datetime.now(timezone.utc)
+    _guard_calibration_impact_assessment_update(None, None, valid)
+
+    same_author = _calibration_impact_model_guard_item()
+    same_author.status = "reviewed"
+    same_author.disposition = "no_impact"
+    same_author.review_notes = "Reviewed affected records and supporting calibration evidence"
+    same_author.reviewed_by = 4
+    same_author.reviewed_at = datetime.now(timezone.utc)
+    with unittest.TestCase().assertRaisesRegex(ValueError, "independent reviewer"):
+        _guard_calibration_impact_assessment_update(None, None, same_author)
+
+    naive_time = _calibration_impact_model_guard_item()
+    naive_time.status = "reviewed"
+    naive_time.disposition = "no_impact"
+    naive_time.review_notes = "Reviewed affected records and supporting calibration evidence"
+    naive_time.reviewed_by = 5
+    naive_time.reviewed_at = datetime(2026, 12, 10, 10, 0)
+    with unittest.TestCase().assertRaisesRegex(ValueError, "timezone-aware"):
+        _guard_calibration_impact_assessment_update(None, None, naive_time)
+
+
+def test_calibration_impact_model_review_rejects_invalid_reviewer_and_disposition():
+    from app.models.core import _guard_calibration_impact_assessment_update
+
+    for reviewer in (True, 0, -1):
+        item = _calibration_impact_model_guard_item()
+        item.status = "reviewed"
+        item.disposition = "no_impact"
+        item.review_notes = "Reviewed affected records and supporting calibration evidence"
+        item.reviewed_by = reviewer
+        item.reviewed_at = datetime.now(timezone.utc)
+        with unittest.TestCase().assertRaisesRegex(ValueError, "independent reviewer"):
+            _guard_calibration_impact_assessment_update(None, None, item)
+
+    item = _calibration_impact_model_guard_item()
+    item.status = "reviewed"
+    item.disposition = "unknown"
+    item.review_notes = "Reviewed affected records and supporting calibration evidence"
+    item.reviewed_by = 5
+    item.reviewed_at = datetime.now(timezone.utc)
+    with unittest.TestCase().assertRaisesRegex(ValueError, "valid disposition"):
+        _guard_calibration_impact_assessment_update(None, None, item)
