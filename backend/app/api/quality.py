@@ -1633,7 +1633,7 @@ async def _ensure_calibration_retest_report_restrictions_released(
             LaboratoryOptocouplerReport.status.in_(("approved", "superseded")),
         )
         .order_by(EquipmentCalibrationImpactReportAction.id)
-        .with_for_update()
+        .with_for_update(of=EquipmentCalibrationImpactReportAction)
     )).all()
     statuses = [row[3] for row in rows]
     _validate_calibration_retest_report_restrictions(statuses)
