@@ -179,6 +179,58 @@ class Nonconformity(Base):
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+def _validate_nonconformity_insert(mapper, connection, target) -> None:
+    """Only allow a new NC to enter the workflow as an open, unverified record."""
+    if type(target.created_by) is not int or target.created_by <= 0:
+        raise ValueError("Nonconformity creator must be a positive user identifier")
+    if not isinstance(target.nc_code, str) or not target.nc_code.strip():
+        raise ValueError("Nonconformity code is required")
+    if not isinstance(target.title, str) or not target.title.strip():
+        raise ValueError("Nonconformity title is required")
+    if not isinstance(target.description, str) or not target.description.strip():
+        raise ValueError("Nonconformity description is required")
+    if not isinstance(target.source, str) or not target.source.strip():
+        raise ValueError("Nonconformity source is required")
+    if target.status not in (None, "open"):
+        raise ValueError("New nonconformities must be inserted in open status")
+    target.status = "open"
+    if target.owner_id is not None and (type(target.owner_id) is not int or target.owner_id <= 0):
+        raise ValueError("Nonconformity owner must be a positive user identifier")
+    for field in (
+        "task_id", "sample_id", "report_id", "optocoupler_test_record_id",
+        "laboratory_optocoupler_test_record_id", "reliability_observation_id",
+        "laboratory_reliability_observation_id", "electrical_measurement_id",
+    ):
+        value = getattr(target, field)
+        if value is not None and (type(value) is not int or value <= 0):
+            raise ValueError("Nonconformity source identifiers must be positive integers")
+    if target.due_at is not None and (
+        target.due_at.tzinfo is None or target.due_at.utcoffset() is None
+    ):
+        raise ValueError("Nonconformity due date must be timezone-aware")
+    if target.created_at is None:
+        target.created_at = utcnow()
+    if target.created_at.tzinfo is None or target.created_at.utcoffset() is None:
+        raise ValueError("Nonconformity creation timestamp must be timezone-aware")
+    if target.risk_level not in {"low", "medium", "high", "critical"}:
+        raise ValueError("Nonconformity risk level is invalid")
+    if target.risk_level in {"high", "critical"} and (
+        target.due_at is None
+        or not isinstance(target.risk_assessment, str)
+        or len(target.risk_assessment.strip()) < 10
+    ):
+        raise ValueError("High and critical nonconformities require a due date and substantive risk assessment")
+    if target.risk_assessment is not None and not target.risk_assessment.strip():
+        raise ValueError("Nonconformity risk assessment cannot be blank")
+    lifecycle_fields = (
+        "effectiveness_check", "effectiveness_verified_by",
+        "effectiveness_verified_at", "effectiveness_outcome",
+        "effectiveness_evidence_reference", "closed_by", "closed_at",
+    )
+    if any(getattr(target, field) is not None for field in lifecycle_fields):
+        raise ValueError("A new nonconformity cannot contain effectiveness verification or closure results")
+
+
 def _guard_nonconformity_update(mapper, connection, target) -> None:
     """Enforce the nonconformity lifecycle and protect effectiveness provenance at ORM flush."""
     state = inspect(target)
@@ -651,6 +703,7 @@ event.listen(DataCorrection, "before_delete", _block_append_only_delete)
 # A CAPA extension request may be reviewed exactly once; request details stay immutable.
 event.listen(CAPADueDateExtension, "before_update", _block_capa_extension_mutation)
 event.listen(CAPADueDateExtension, "before_delete", _block_append_only_delete)
+event.listen(Nonconformity, "before_insert", _validate_nonconformity_insert)
 event.listen(Nonconformity, "before_update", _guard_nonconformity_update)
 event.listen(Nonconformity, "before_delete", _block_nonconformity_delete)
 event.listen(CAPAAction, "before_insert", _validate_capa_action_insert)
