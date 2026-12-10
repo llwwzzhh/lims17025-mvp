@@ -987,6 +987,38 @@ class SampleAndCalibrationWorkflowProtectionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid status transition"):
             _guard_calibration_retest_work_item_update(None, None, invalid)
 
+        from datetime import datetime, timezone
+        bad_attachment = EquipmentCalibrationRetestWorkItem()
+        set_committed_value(bad_attachment, "status", "assigned")
+        set_committed_value(bad_attachment, "original_test_record_id", 11)
+        bad_attachment.status = "result_imported"
+        bad_attachment.retest_test_record_id = True
+        bad_attachment.import_batch_id = 13
+        with self.assertRaisesRegex(ValueError, "distinct positive result"):
+            _guard_calibration_retest_work_item_update(None, None, bad_attachment)
+
+        bad_review = EquipmentCalibrationRetestWorkItem()
+        set_committed_value(bad_review, "status", "result_imported")
+        set_committed_value(bad_review, "created_by", 7)
+        set_committed_value(bad_review, "assigned_to", 8)
+        bad_review.status = "reviewed"
+        bad_review.reviewed_by = 8
+        bad_review.reviewed_at = datetime.now(timezone.utc)
+        bad_review.review_notes = "Independent review"
+        with self.assertRaisesRegex(ValueError, "independent reviewer"):
+            _guard_calibration_retest_work_item_update(None, None, bad_review)
+
+        bad_closure = EquipmentCalibrationRetestWorkItem()
+        set_committed_value(bad_closure, "status", "reviewed")
+        set_committed_value(bad_closure, "created_by", 7)
+        set_committed_value(bad_closure, "assigned_to", 8)
+        set_committed_value(bad_closure, "reviewed_by", 9)
+        bad_closure.status = "completed"
+        bad_closure.completed_by = 9
+        bad_closure.completed_at = datetime.now(timezone.utc)
+        with self.assertRaisesRegex(ValueError, "third-party actor"):
+            _guard_calibration_retest_work_item_update(None, None, bad_closure)
+
         with self.assertRaisesRegex(ValueError, "cannot be deleted"):
             _block_calibration_retest_work_item_delete(None, None, item)
 
