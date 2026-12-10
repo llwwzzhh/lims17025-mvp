@@ -40,6 +40,37 @@ from app.api.laboratory_opto_imports import (
 
 
 class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
+    def test_import_batch_commit_requires_positive_actor_and_aware_timestamp_at_model_layer(self):
+        from datetime import datetime, timezone
+        from sqlalchemy.orm.attributes import set_committed_value
+        from app.models.optocoupler import (
+            LaboratoryOptocouplerImportBatch,
+            _guard_opto_import_batch_update,
+        )
+
+        def pending_batch():
+            batch = LaboratoryOptocouplerImportBatch()
+            set_committed_value(batch, "status", "previewed")
+            set_committed_value(batch, "committed_by", None)
+            set_committed_value(batch, "committed_at", None)
+            batch.status = "committed"
+            batch.committed_by = 17
+            batch.committed_at = datetime.now(timezone.utc)
+            return batch
+
+        valid = pending_batch()
+        _guard_opto_import_batch_update(None, None, valid)
+
+        naive_timestamp = pending_batch()
+        naive_timestamp.committed_at = datetime(2026, 12, 10, 10, 0)
+        with self.assertRaisesRegex(ValueError, "timezone-aware timestamp"):
+            _guard_opto_import_batch_update(None, None, naive_timestamp)
+
+        boolean_actor = pending_batch()
+        boolean_actor.committed_by = True
+        with self.assertRaisesRegex(ValueError, "positive actor"):
+            _guard_opto_import_batch_update(None, None, boolean_actor)
+
     def test_boolean_spreadsheet_cells_are_not_accepted_as_measurements(self):
         for value in (True, False):
             with self.subTest(value=value):
