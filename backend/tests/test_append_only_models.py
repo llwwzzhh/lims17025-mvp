@@ -872,6 +872,7 @@ class SampleAndCalibrationWorkflowProtectionTests(unittest.TestCase):
         set_committed_value(action, "status", "planned")
         set_committed_value(action, "created_by", 7)
         action.status = "completed"
+        action.action_type = "no_action"
         action.evidence_reference = "controlled evidence ref"
         action.completed_by = 9
         action.completed_at = datetime.now(timezone.utc)
@@ -880,6 +881,17 @@ class SampleAndCalibrationWorkflowProtectionTests(unittest.TestCase):
         action.rationale = "rewritten rationale"
         with self.assertRaisesRegex(ValueError, "controlled history"):
             _guard_calibration_impact_report_action_update(None, None, action)
+
+        revision = EquipmentCalibrationImpactReportAction()
+        set_committed_value(revision, "status", "planned")
+        set_committed_value(revision, "created_by", 7)
+        revision.status = "completed"
+        revision.action_type = "revise"
+        revision.evidence_reference = "replacement report delivered"
+        revision.completed_by = 9
+        revision.completed_at = datetime.now(timezone.utc)
+        with self.assertRaisesRegex(ValueError, "requires a replacement report"):
+            _guard_calibration_impact_report_action_update(None, None, revision)
 
     def test_sample_and_calibration_workflow_history_cannot_be_deleted(self):
         from app.models.core import (
