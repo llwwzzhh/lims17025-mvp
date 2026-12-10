@@ -58,8 +58,6 @@ class LaboratoryConfidentialityTests(unittest.TestCase):
         self.assertEqual(ctx.exception.status_code, 409)
 
 
-if __name__ == "__main__":
-    unittest.main()
 
     def test_confidentiality_record_rejects_naive_effective_and_expiry_timestamps(self):
         base = dict(
@@ -142,3 +140,7 @@ class ConfidentialityRecordLifecycleGuardTests(unittest.TestCase):
         from app.models.laboratory_governance import _block_confidentiality_record_delete
         with self.assertRaisesRegex(ValueError, "cannot be deleted"):
             _block_confidentiality_record_delete(None, None, self._record("approved"))
+
+
+if __name__ == "__main__":
+    unittest.main()
