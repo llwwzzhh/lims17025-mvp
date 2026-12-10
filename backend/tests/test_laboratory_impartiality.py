@@ -114,3 +114,86 @@ def test_impartiality_risk_optional_text_normalizes_blank_values():
     )
     assert payload.affected_party is None
     assert payload.proposed_actions is None
+
+
+class ImpartialityRiskOrmLifecycleGuardTests(unittest.TestCase):
+    def _risk(self, status="identified"):
+        from sqlalchemy.orm.attributes import set_committed_value
+        from app.models.laboratory_governance import LaboratoryImpartialityRisk
+
+        risk = LaboratoryImpartialityRisk(
+            id=1, risk_code="IMP-ORM-001", category="conflict_of_interest",
+            activity_scope="Optocoupler final testing", risk_source="Commercial pressure",
+            risk_description="Customer attempts to influence the result.",
+            affected_party=None, inherent_likelihood=4, inherent_impact=4,
+            existing_controls="Independent review", proposed_actions="",
+            residual_likelihood=None, residual_impact=None, status=status,
+            owner_user_id=12, created_by=10, reviewed_by=None,
+            review_decision=None, review_notes=None, reviewed_at=None,
+        )
+        for attribute in risk.__mapper__.column_attrs:
+            set_committed_value(risk, attribute.key, getattr(risk, attribute.key))
+        return risk
+
+    def test_original_assessment_cannot_be_rewritten(self):
+        from app.models.laboratory_governance import _guard_impartiality_risk_update
+        risk = self._risk()
+        risk.risk_description = "Changed after review"
+        with self.assertRaisesRegex(ValueError, "immutable"):
+            _guard_impartiality_risk_update(None, None, risk)
+
+    def test_review_requires_independent_reviewer_and_timezone_aware_provenance(self):
+        from datetime import datetime
+        from app.models.laboratory_governance import _guard_impartiality_risk_update
+        risk = self._risk()
+        risk.residual_likelihood = 2
+        risk.residual_impact = 2
+        risk.status = "controlled"
+        risk.review_decision = "controlled"
+        risk.reviewed_by = 10
+        risk.reviewed_at = datetime(2026, 12, 10, 9, tzinfo=__import__("datetime").timezone.utc)
+        risk.review_notes = "Independent review completed"
+        with self.assertRaisesRegex(ValueError, "independent reviewer"):
+            _guard_impartiality_risk_update(None, None, risk)
+
+        risk = self._risk()
+        risk.residual_likelihood = 2
+        risk.residual_impact = 2
+        risk.status = "controlled"
+        risk.review_decision = "controlled"
+        risk.reviewed_by = 11
+        risk.reviewed_at = datetime(2026, 12, 10, 9)
+        risk.review_notes = "Independent review completed"
+        with self.assertRaisesRegex(ValueError, "timezone-aware"):
+            _guard_impartiality_risk_update(None, None, risk)
+
+    def test_documented_independent_review_is_allowed_but_final_review_cannot_be_overwritten(self):
+        from datetime import datetime, timezone
+        from app.models.laboratory_governance import _guard_impartiality_risk_update, _block_impartiality_risk_delete
+        risk = self._risk()
+        risk.residual_likelihood = 2
+        risk.residual_impact = 2
+        risk.status = "controlled"
+        risk.review_decision = "controlled"
+        risk.reviewed_by = 11
+        risk.reviewed_at = datetime(2026, 12, 10, 9, tzinfo=timezone.utc)
+        risk.review_notes = "Independent review completed"
+        _guard_impartiality_risk_update(None, None, risk)
+        with self.assertRaisesRegex(ValueError, "cannot be overwritten"):
+            _guard_impartiality_risk_update(None, None, risk)
+        with self.assertRaisesRegex(ValueError, "cannot be deleted"):
+            _block_impartiality_risk_delete(None, None, risk)
+
+    def test_review_rejects_out_of_range_residual_score(self):
+        from datetime import datetime, timezone
+        from app.models.laboratory_governance import _guard_impartiality_risk_update
+        risk = self._risk()
+        risk.residual_likelihood = 6
+        risk.residual_impact = 2
+        risk.status = "action_required"
+        risk.review_decision = "action_required"
+        risk.reviewed_by = 11
+        risk.reviewed_at = datetime(2026, 12, 10, 9, tzinfo=timezone.utc)
+        risk.review_notes = "Further controls are required"
+        with self.assertRaisesRegex(ValueError, "between 1 and 5"):
+            _guard_impartiality_risk_update(None, None, risk)
