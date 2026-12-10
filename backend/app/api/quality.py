@@ -1531,9 +1531,10 @@ async def update_nonconformity(nc_id: int, payload: NonconformityUpdate, actor: 
         capa_actions = list((await db.execute(
             _locked_capa_actions_for_nonconformity_query(item.id)
         )).all())
-        _check_capa_closure([
-            (row.id, row.status, row.supersedes_action_id) for row in capa_actions
-        ])
+        _check_capa_closure(
+            [(row.id, row.status, row.supersedes_action_id) for row in capa_actions],
+            require_action=item.source == "calibration_retest",
+        )
         await _check_capa_escalation_reviews(db, nonconformity_id=item.id)
         if not item.effectiveness_check:
             raise HTTPException(422, "Effectiveness check is required before closure")
@@ -1584,7 +1585,14 @@ def _capa_verification_audit_details(item: CAPAAction, nonconformity_id: int) ->
         "verified_at": item.verified_at.isoformat() if item.verified_at else None,
     }
 
-def _check_capa_closure(actions: list[tuple[int, str, int | None]]) -> None:
+def _check_capa_closure(
+    actions: list[tuple[int, str, int | None]], *, require_action: bool = False,
+) -> None:
+    if require_action and not actions:
+        raise HTTPException(
+            409,
+            "Calibration retest nonconformities require at least one CAPA action before closure",
+        )
     # A replacement may itself prove ineffective and be replaced again. Resolve
     # the whole supersession chain back to an independently verified action.
     action_states = {action_id: state for action_id, state, _ in actions}
