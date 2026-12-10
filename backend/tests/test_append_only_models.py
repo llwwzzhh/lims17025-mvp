@@ -1922,7 +1922,7 @@ class LaboratoryComplaintEventModelGuardTests(unittest.TestCase):
         _validate_complaint_event_insert(None, Connection([]), without_timestamp)
         self.assertIsNotNone(without_timestamp.occurred_at)
         self.assertIsNotNone(without_timestamp.occurred_at.tzinfo)
-        history = [{"action": "received", "to_status": "received", "occurred_at": now}]
+        history = [{"action": "received", "to_status": "received", "occurred_at": now - timedelta(minutes=2)}]
         _validate_complaint_event_insert(
             None, Connection(history),
             make("assigned", "received", "investigating", now - timedelta(minutes=1)),
