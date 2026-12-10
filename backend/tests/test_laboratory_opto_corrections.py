@@ -250,3 +250,16 @@ class OptocouplerCorrectionOrmGuardTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_correction_linked_identifiers_reject_booleans(self):
+        base = dict(
+            report_id=1, complaint_id=2, test_record_id=3,
+            corrected_measured_value=128.5,
+            reason="Transcription error confirmed from raw instrument log",
+            evidence_reference="RAWLOG-2026-001",
+        )
+        for field in ("report_id", "complaint_id", "test_record_id"):
+            for value in (True, False):
+                with self.subTest(field=field, value=value):
+                    with self.assertRaises(ValidationError):
+                        CorrectionCreate(**(base | {field: value}))
