@@ -55,6 +55,13 @@ def _locked_dispute_capa_action_query(action_id: int):
 
 
 class ReportCreate(BaseModel):
+    @field_validator("sample_id", mode="before")
+    @classmethod
+    def reject_boolean_sample_id(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("sample_id must be an integer, not a boolean")
+        return value
+
     report_code: str = Field(min_length=3, max_length=80)
     sample_id: int = Field(gt=0)
 
@@ -68,6 +75,13 @@ class ReportCreate(BaseModel):
 
 
 class ReportDeliveryCreate(BaseModel):
+    @field_validator("replaces_delivery_id", mode="before")
+    @classmethod
+    def reject_boolean_replaced_delivery_id(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("replaces_delivery_id must be an integer, not a boolean")
+        return value
+
     channel: str
     recipient_name: str = Field(min_length=2, max_length=200)
     recipient_email: str | None = Field(default=None, max_length=320)
@@ -158,6 +172,13 @@ class ReviewDecision(BaseModel):
 
 
 class RevisionCreate(BaseModel):
+    @field_validator("correction_request_id", mode="before")
+    @classmethod
+    def reject_boolean_correction_request_id(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("correction_request_id must be an integer, not a boolean")
+        return value
+
     reason: str = Field(min_length=3, max_length=2000)
     correction_request_id: int = Field(gt=0)
 
