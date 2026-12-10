@@ -20,6 +20,7 @@ from app.api.laboratory_complaints import (
     _locked_active_complaint_assignee_query, _locked_complaint_nonconformities_query, _locked_dispute_quality_links_query,
     _locked_dispute_nonconformities_query, _locked_dispute_capa_actions_query,
     _locked_report_deliveries_for_closure_query, _locked_report_notices_for_closure_query,
+    _locked_report_series_notices_query,
     _locked_notice_follow_up_events_query,
     _complaint_closure_audit_details,
     _customer_dispute_closure_audit_snapshot,
@@ -739,6 +740,16 @@ class IndependentLaboratoryComplaintTests(unittest.TestCase):
         self.assertIn("laboratory_optocoupler_report_notices.original_report_id", notice_sql)
         self.assertIn("for update", follow_up_sql)
         self.assertIn("order by laboratory_optocoupler_report_notice_follow_up_events.notice_id", follow_up_sql)
+
+
+    def test_complaint_closure_locks_all_report_series_notice_parents(self):
+        statement = _locked_report_series_notices_query("OPTO-2026-001")
+        sql = str(statement.compile(dialect=postgresql.dialect())).lower()
+        self.assertIn("for update of laboratory_optocoupler_report_notices", sql)
+        self.assertIn("laboratory_optocoupler_reports.report_code", sql)
+        self.assertIn("laboratory_optocoupler_report_notices.replacement_report_id", sql)
+        self.assertIn("laboratory_optocoupler_report_notices.original_report_id", sql)
+        self.assertIn("order by laboratory_optocoupler_report_notices.id", sql)
 
 
     def test_dispute_closure_query_covers_every_report_version_in_series(self):
