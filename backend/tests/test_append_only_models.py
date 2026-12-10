@@ -2252,6 +2252,19 @@ class NonconformityLifecycleModelGuardTests(unittest.TestCase):
         ]
         with self.assertRaisesRegex(ValueError, "supersede an ineffective action"):
             _validate_calibration_retest_capa_closure(Connection(bad_chain), 501, closed_at)
+        ineffective_without_evidence = action(4, "ineffective", outcome="ineffective")
+        ineffective_without_evidence["verification_evidence"] = " "
+        with self.assertRaisesRegex(ValueError, "complete independent effectiveness"):
+            _validate_calibration_retest_capa_closure(
+                Connection([ineffective_without_evidence, action(5, supersedes=4)]),
+                501, closed_at,
+            )
+        ineffective_with_wrong_outcome = action(6, "ineffective", outcome="effective")
+        with self.assertRaisesRegex(ValueError, "complete independent effectiveness"):
+            _validate_calibration_retest_capa_closure(
+                Connection([ineffective_with_wrong_outcome, action(7, supersedes=6)]),
+                501, closed_at,
+            )
         future_verification = action(3)
         future_verification["verified_at"] = closed_at.replace(year=closed_at.year + 1)
         with self.assertRaisesRegex(ValueError, "complete independent effectiveness"):
