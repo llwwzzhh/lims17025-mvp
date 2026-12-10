@@ -157,6 +157,85 @@ def _validate_complaint_closure_evidence(connection, target):
     ).mappings().first()
     if report is None:
         raise ValueError("Complaint linked optocoupler report is missing")
+
+    disputed_rows = connection.execute(
+        text(
+            "SELECT e.id, ql.complaint_id, ql.nonconformity_id, ql.capa_action_id "
+            "FROM laboratory_optocoupler_report_notice_follow_up_events e "
+            "JOIN laboratory_optocoupler_report_notices n ON n.id = e.notice_id "
+            "JOIN laboratory_optocoupler_reports lineage_report ON lineage_report.id = CASE "
+            "WHEN n.notice_type = 'superseded' THEN n.replacement_report_id "
+            "ELSE n.original_report_id END "
+            "LEFT JOIN laboratory_optocoupler_report_dispute_quality_links ql "
+            "ON ql.follow_up_event_id = e.id "
+            "WHERE n.notice_type IN ('superseded', 'recalled') "
+            "AND e.event_type = 'disputed' AND lineage_report.report_code = :report_code "
+            "ORDER BY e.id FOR UPDATE OF n"
+        ),
+        {"report_code": report["report_code"]},
+    ).mappings().all()
+    for dispute in disputed_rows:
+        if dispute["complaint_id"] is None:
+            raise ValueError("Every customer report dispute requires a linked complaint and quality assessment")
+        if dispute["complaint_id"] != target.id:
+            continue
+        if dispute["nonconformity_id"] is None:
+            raise ValueError("A complaint cannot close while its customer dispute lacks a linked nonconformity")
+        dispute_nc = connection.execute(
+            text(
+                "SELECT id, source, status, effectiveness_outcome, effectiveness_check, "
+                "effectiveness_evidence_reference, effectiveness_verified_by, "
+                "effectiveness_verified_at, created_by, owner_id "
+                "FROM nonconformities WHERE id = :nonconformity_id FOR UPDATE"
+            ),
+            {"nonconformity_id": dispute["nonconformity_id"]},
+        ).mappings().first()
+        if (
+            dispute_nc is None
+            or dispute_nc["status"] != "closed"
+            or dispute_nc["effectiveness_outcome"] != "passed"
+            or not (dispute_nc["effectiveness_check"] or "").strip()
+            or not (dispute_nc["effectiveness_evidence_reference"] or "").strip()
+            or type(dispute_nc["effectiveness_verified_by"]) is not int
+            or dispute_nc["effectiveness_verified_by"] in {dispute_nc["created_by"], dispute_nc["owner_id"]}
+            or dispute_nc["effectiveness_verified_at"] is None
+            or dispute_nc["effectiveness_verified_at"].tzinfo is None
+            or dispute_nc["effectiveness_verified_at"].utcoffset() is None
+            or dispute_nc["effectiveness_verified_at"] > target.closed_at
+        ):
+            raise ValueError("Customer dispute nonconformity requires passed independent effectiveness verification")
+        if dispute_nc["source"] == "calibration_retest":
+            from app.models.quality import _validate_calibration_retest_capa_closure
+            _validate_calibration_retest_capa_closure(
+                connection, dispute_nc["id"], target.closed_at,
+            )
+        if dispute["capa_action_id"] is not None:
+            dispute_capa = connection.execute(
+                text(
+                    "SELECT status, verification_outcome, verification_evidence, "
+                    "verification_notes, verified_by, verified_at, proposed_by, "
+                    "owner_id, implemented_by FROM capa_actions WHERE id = :capa_id FOR UPDATE"
+                ),
+                {"capa_id": dispute["capa_action_id"]},
+            ).mappings().first()
+            if (
+                dispute_capa is None
+                or dispute_capa["status"] != "verified"
+                or dispute_capa["verification_outcome"] != "effective"
+                or not (dispute_capa["verification_evidence"] or "").strip()
+                or not (dispute_capa["verification_notes"] or "").strip()
+                or type(dispute_capa["verified_by"]) is not int
+                or dispute_capa["verified_by"] in {
+                    dispute_capa["proposed_by"], dispute_capa["owner_id"],
+                    dispute_capa["implemented_by"],
+                }
+                or dispute_capa["verified_at"] is None
+                or dispute_capa["verified_at"].tzinfo is None
+                or dispute_capa["verified_at"].utcoffset() is None
+                or dispute_capa["verified_at"] > target.closed_at
+            ):
+                raise ValueError("Customer dispute CAPA requires independent, effective verification before complaint closure")
+
     if report["status"] not in {"superseded", "recalled"}:
         return
 
