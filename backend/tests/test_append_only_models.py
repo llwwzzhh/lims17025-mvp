@@ -1014,7 +1014,8 @@ class SampleAndCalibrationWorkflowProtectionTests(unittest.TestCase):
         notice = EquipmentCalibrationReportRestrictionNotice()
         for field in ("acknowledged_at", "acknowledged_by_name", "acknowledgement_reference", "acknowledgement_recorded_by"):
             set_committed_value(notice, field, None)
-        from datetime import datetime, timezone
+        from datetime import datetime, timedelta, timezone
+        notice.sent_at = datetime.now(timezone.utc) - timedelta(minutes=5)
         notice.acknowledged_at = datetime.now(timezone.utc)
         notice.acknowledged_by_name = "Customer QA"
         notice.acknowledgement_reference = "Email reply"
