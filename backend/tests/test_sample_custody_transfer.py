@@ -151,3 +151,23 @@ class SampleCustodyRecipientEligibilityTests(unittest.TestCase):
                 recipient_active=False, recipient_user_id=12, actor_id=12,
             )
         self.assertEqual(context.exception.status_code, 409)
+
+
+
+def test_custody_transfer_model_rejects_timezone_naive_confirmation():
+    from datetime import datetime
+    from sqlalchemy.orm.attributes import set_committed_value
+    from app.models.core import SampleCustodyTransfer, _guard_sample_custody_transfer_update
+
+    item = SampleCustodyTransfer(
+        id=2, sample_id=7, from_location="Cabinet A", to_location="Test Lab",
+        sender_user_id=11, recipient_user_id=12, status="pending",
+        dispatch_condition="ESD sealed",
+    )
+    for column in item.__table__.columns:
+        set_committed_value(item, column.key, getattr(item, column.key))
+    item.status = "accepted"
+    item.received_condition = "Seal intact"
+    item.confirmed_at = datetime(2026, 12, 10, 10, 0)
+    with unittest.TestCase().assertRaisesRegex(ValueError, "timezone-aware"):
+        _guard_sample_custody_transfer_update(None, None, item)
