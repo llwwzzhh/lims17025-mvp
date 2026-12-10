@@ -870,9 +870,11 @@ class SampleAndCalibrationWorkflowProtectionTests(unittest.TestCase):
 
         action = EquipmentCalibrationImpactReportAction()
         set_committed_value(action, "status", "planned")
+        set_committed_value(action, "created_by", 7)
         action.status = "completed"
         action.evidence_reference = "controlled evidence ref"
         action.completed_by = 9
+        action.completed_at = datetime.now(timezone.utc)
         _guard_calibration_impact_report_action_update(None, None, action)
 
         action.rationale = "rewritten rationale"
@@ -988,17 +990,23 @@ class SampleAndCalibrationWorkflowProtectionTests(unittest.TestCase):
             _block_calibration_impact_link_mutation,
             _block_sample_workflow_delete,
         )
+        from datetime import datetime, timezone
         restriction = EquipmentCalibrationReportRestriction()
         set_committed_value(restriction, "status", "pending")
+        set_committed_value(restriction, "created_by", 7)
         restriction.status = "active"
         restriction.approved_by = 8
+        restriction.approved_at = datetime.now(timezone.utc)
         restriction.approval_notes = "Independent approval"
         _guard_calibration_report_restriction_update(None, None, restriction)
 
         released = EquipmentCalibrationReportRestriction()
         set_committed_value(released, "status", "active")
+        set_committed_value(released, "created_by", 7)
+        set_committed_value(released, "approved_by", 8)
         released.status = "released"
         released.released_by = 9
+        released.released_at = datetime.now(timezone.utc)
         released.release_reason = "Risk resolved"
         released.release_evidence = "Evidence reference"
         _guard_calibration_report_restriction_update(None, None, released)
