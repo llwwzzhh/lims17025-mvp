@@ -693,6 +693,26 @@ def _guard_calibration_impact_assessment_update(mapper, connection, target):
         },
         label="EquipmentCalibrationImpactAssessment",
     )
+    if (
+        isinstance(target.reviewed_by, bool)
+        or not isinstance(target.reviewed_by, int)
+        or target.reviewed_by <= 0
+        or target.reviewed_by == target.created_by
+    ):
+        raise ValueError("Calibration impact assessment requires a positive independent reviewer")
+    if (
+        target.reviewed_at is None
+        or target.reviewed_at.tzinfo is None
+        or target.reviewed_at.utcoffset() is None
+    ):
+        raise ValueError("Calibration impact assessment review requires a timezone-aware timestamp")
+    if target.disposition not in {
+        "no_impact", "retest_required", "report_restriction",
+        "report_revision", "report_withdrawal",
+    }:
+        raise ValueError("Calibration impact assessment requires a valid disposition")
+    if not isinstance(target.review_notes, str) or not target.review_notes.strip():
+        raise ValueError("Calibration impact assessment review requires meaningful notes")
 
 
 def _guard_calibration_impact_report_action_update(mapper, connection, target):
