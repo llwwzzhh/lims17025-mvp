@@ -57,12 +57,18 @@ def _protect_data_correction_review(mapper, connection, target) -> None:
         and status_history.deleted == ["pending"]
         and len(status_history.added) == 1
         and status_history.added[0] in {"approved", "rejected"}
-        and target.reviewed_by is not None
+        and isinstance(target.reviewed_by, int)
+        and not isinstance(target.reviewed_by, bool)
+        and target.reviewed_by > 0
+        and target.reviewed_by != target.corrected_by
         and target.reviewed_at is not None
-        and target.review_notes
+        and target.reviewed_at.tzinfo is not None
+        and target.reviewed_at.utcoffset() is not None
+        and isinstance(target.review_notes, str)
+        and target.review_notes.strip()
     ):
         return
-    raise ValueError("DataCorrection is immutable except for one pending-to-final independent review")
+    raise ValueError("DataCorrection is immutable except for one pending-to-final independent review with timezone-aware provenance")
 
 
 event.listen(DataCorrection, "before_update", _protect_data_correction_review)
@@ -232,9 +238,18 @@ def _block_capa_extension_mutation(mapper, connection, target) -> None:
         and status_history.deleted == ["pending"]
         and len(status_history.added) == 1
         and status_history.added[0] in {"approved", "rejected"}
+        and isinstance(target.reviewed_by, int)
+        and not isinstance(target.reviewed_by, bool)
+        and target.reviewed_by > 0
+        and target.reviewed_by != target.requested_by
+        and target.reviewed_at is not None
+        and target.reviewed_at.tzinfo is not None
+        and target.reviewed_at.utcoffset() is not None
+        and isinstance(target.review_notes, str)
+        and target.review_notes.strip()
     ):
         return
-    raise ValueError("CAPADueDateExtension permits only one pending-to-final review transition")
+    raise ValueError("CAPADueDateExtension permits only one pending-to-final independent review with timezone-aware provenance")
 
 
 class NonconformityEvent(Base):
