@@ -1753,6 +1753,19 @@ class LaboratoryComplaintStatusModelGuardTests(unittest.TestCase):
                               current=item.status):
                 _guard_laboratory_complaint_status_transition(None, None, item)
 
+    def test_complaint_fields_cannot_change_without_a_status_transition(self):
+        from app.models.laboratory_complaints import (
+            LaboratoryComplaint, _guard_laboratory_complaint_status_transition,
+        )
+        item = LaboratoryComplaint(created_by=1, status="received", subject="Original subject")
+        set_committed_value(item, "created_by", 1)
+        set_committed_value(item, "status", "received")
+        set_committed_value(item, "subject", "Original subject")
+        item.subject = "Unreviewed direct edit"
+        with self.assertRaisesRegex(ValueError, "controlled status transition"):
+            _guard_laboratory_complaint_status_transition(None, None, item)
+
+
     def test_complaint_state_machine_rejects_bypassed_or_incomplete_transitions(self):
         from datetime import datetime
         from app.models.laboratory_complaints import _guard_laboratory_complaint_status_transition
@@ -1771,6 +1784,7 @@ class LaboratoryComplaintStatusModelGuardTests(unittest.TestCase):
                              closed_by=4, closed_at=datetime.now(),
                              closure_notes="Same sender closed complaint"),
             self._transition("closed", "received", assigned_to=2),
+            self._transition("received", "investigating", assigned_to=2, subject="Tampered complaint subject"),
         )
         for item in invalid:
             with self.subTest(current=item.status):
