@@ -15,6 +15,8 @@ from app.models.optocoupler import (
     LaboratoryOptocouplerLegacyDeliveryArtifact, LaboratoryOptocouplerReportNotice,
     LaboratoryOptocouplerReportNoticeFollowUpEvent, LaboratoryOptocouplerReportDisputeQualityLink,
     _guard_data_correction_update, _block_opto_history_mutation, _block_opto_history_delete,
+    _validate_opto_report_notice_follow_up_event_insert,
+    _validate_opto_report_dispute_quality_link_insert,
 )
 
 
@@ -36,6 +38,77 @@ class AppendOnlyModelGuardTests(unittest.TestCase):
                     _block_opto_history_mutation(None, None, item)
                 with self.assertRaisesRegex(ValueError, "cannot be deleted"):
                     _block_opto_history_delete(None, None, item)
+
+    def test_customer_notice_follow_up_model_insert_requires_valid_event_and_aware_timestamps(self):
+        from datetime import datetime, timedelta, timezone
+
+        now = datetime.now(timezone.utc)
+        opened = LaboratoryOptocouplerReportNoticeFollowUpEvent(
+            event_type="opened", recorded_by=7, recorded_at=now,
+            response_due_at=now + timedelta(days=5), evidence_reference=None,
+            notes="Opened customer response tracking",
+        )
+        _validate_opto_report_notice_follow_up_event_insert(None, None, opened)
+        for changes in (
+            {"event_type": "unknown"},
+            {"recorded_at": now.replace(tzinfo=None)},
+            {"response_due_at": now.replace(tzinfo=None)},
+            {"response_due_at": now},
+            {"recorded_by": True},
+            {"notes": "  "},
+            {"evidence_reference": "unexpected"},
+        ):
+            item = LaboratoryOptocouplerReportNoticeFollowUpEvent(
+                event_type="opened", recorded_by=7, recorded_at=now,
+                response_due_at=now + timedelta(days=5), evidence_reference=None,
+                notes="Opened customer response tracking",
+            )
+            for field, value in changes.items():
+                setattr(item, field, value)
+            with self.subTest(changes=changes):
+                with self.assertRaises(ValueError):
+                    _validate_opto_report_notice_follow_up_event_insert(None, None, item)
+
+        acknowledged = LaboratoryOptocouplerReportNoticeFollowUpEvent(
+            event_type="acknowledged", recorded_by=7, recorded_at=now,
+            response_due_at=None, evidence_reference="CUSTOMER-ACK-001",
+            notes="Customer acknowledgement received and recorded",
+        )
+        _validate_opto_report_notice_follow_up_event_insert(None, None, acknowledged)
+        acknowledged.evidence_reference = " "
+        with self.assertRaises(ValueError):
+            _validate_opto_report_notice_follow_up_event_insert(None, None, acknowledged)
+
+
+    def test_customer_dispute_quality_link_model_insert_requires_traceable_fields(self):
+        from datetime import datetime, timezone
+
+        valid = LaboratoryOptocouplerReportDisputeQualityLink(
+            follow_up_event_id=1, complaint_id=2, nonconformity_id=3,
+            capa_action_id=4, linkage_reason="Verified matching complaint and quality records",
+            linked_by=7, linked_at=datetime.now(timezone.utc),
+        )
+        _validate_opto_report_dispute_quality_link_insert(None, None, valid)
+        for changes in (
+            {"follow_up_event_id": True},
+            {"complaint_id": 0},
+            {"linked_by": False},
+            {"nonconformity_id": True},
+            {"capa_action_id": 4, "nonconformity_id": None},
+            {"linkage_reason": "  "},
+            {"linked_at": datetime.now()},
+        ):
+            item = LaboratoryOptocouplerReportDisputeQualityLink(
+                follow_up_event_id=1, complaint_id=2, nonconformity_id=3,
+                capa_action_id=4, linkage_reason="Verified matching complaint and quality records",
+                linked_by=7, linked_at=datetime.now(timezone.utc),
+            )
+            for field, value in changes.items():
+                setattr(item, field, value)
+            with self.subTest(changes=changes):
+                with self.assertRaises(ValueError):
+                    _validate_opto_report_dispute_quality_link_insert(None, None, item)
+
 
     def test_laboratory_data_correction_requires_one_independent_review_transition(self):
         from datetime import datetime, timezone
