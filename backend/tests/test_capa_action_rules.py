@@ -468,3 +468,104 @@ def test_capa_extension_orm_review_requires_independent_reviewer_and_timezone():
                 None, None,
                 reviewed_extension(reviewer_id=reviewer_id, reviewed_at=reviewed_at),
             )
+
+
+class CAPAActionModelLifecycleGuardTests(unittest.TestCase):
+    def _item(self, status="proposed"):
+        from sqlalchemy.orm.attributes import set_committed_value
+        from app.models.quality import CAPAAction
+
+        item = CAPAAction(
+            id=990, nonconformity_id=12, supersedes_action_id=None,
+            action_type="corrective", description="Correct the identified test process deviation",
+            owner_id=30, due_at=datetime(2026, 12, 20, tzinfo=timezone.utc),
+            status=status, proposed_by=20,
+            proposed_at=datetime(2026, 12, 1, tzinfo=timezone.utc),
+            approved_by=None, approved_at=None, approval_notes=None,
+            implementation_summary=None, implementation_evidence=None,
+            implemented_by=None, implemented_at=None,
+            verification_outcome=None, verification_evidence=None,
+            verification_notes=None, verified_by=None, verified_at=None,
+        )
+        for column in item.__table__.columns:
+            set_committed_value(item, column.key, getattr(item, column.key))
+        return item
+
+    def test_capa_model_requires_independent_approval_and_aware_time(self):
+        from app.models.quality import _guard_capa_action_update
+
+        item = self._item()
+        item.status = "approved"
+        item.approved_by = 21
+        item.approved_at = datetime.now(timezone.utc)
+        item.approval_notes = "Independently reviewed the proposed corrective action"
+        _guard_capa_action_update(None, None, item)
+
+        for reviewer in (20, 30, True, 0, -1):
+            invalid = self._item()
+            invalid.status = "approved"
+            invalid.approved_by = reviewer
+            invalid.approved_at = datetime.now(timezone.utc)
+            invalid.approval_notes = "Independently reviewed the proposed corrective action"
+            with self.assertRaisesRegex(ValueError, "provenance-validated"):
+                _guard_capa_action_update(None, None, invalid)
+
+        naive = self._item()
+        naive.status = "approved"
+        naive.approved_by = 21
+        naive.approved_at = datetime(2026, 12, 10, 10, 0)
+        naive.approval_notes = "Independently reviewed the proposed corrective action"
+        with self.assertRaisesRegex(ValueError, "provenance-validated"):
+            _guard_capa_action_update(None, None, naive)
+
+    def test_capa_model_enforces_owner_implementation_and_independent_verification(self):
+        from app.models.quality import _guard_capa_action_update
+
+        implementation = self._item("approved")
+        implementation.status = "implemented"
+        implementation.implementation_summary = "Completed the corrective action and retrained staff"
+        implementation.implementation_evidence = "TRAINING-990"
+        implementation.implemented_by = 30
+        implementation.implemented_at = datetime.now(timezone.utc)
+        _guard_capa_action_update(None, None, implementation)
+
+        wrong_owner = self._item("approved")
+        wrong_owner.status = "implemented"
+        wrong_owner.implementation_summary = "Completed the corrective action and retrained staff"
+        wrong_owner.implementation_evidence = "TRAINING-990"
+        wrong_owner.implemented_by = 31
+        wrong_owner.implemented_at = datetime.now(timezone.utc)
+        with self.assertRaisesRegex(ValueError, "provenance-validated"):
+            _guard_capa_action_update(None, None, wrong_owner)
+
+        verification = self._item("implemented")
+        verification.implemented_by = 30
+        verification.status = "verified"
+        verification.verification_outcome = "effective"
+        verification.verification_evidence = "EFFECTIVENESS-990"
+        verification.verification_notes = "No recurrence observed during the defined monitoring period"
+        verification.verified_by = 22
+        verification.verified_at = datetime.now(timezone.utc)
+        _guard_capa_action_update(None, None, verification)
+
+        same_implementer = self._item("implemented")
+        same_implementer.implemented_by = 30
+        same_implementer.status = "verified"
+        same_implementer.verification_outcome = "effective"
+        same_implementer.verification_evidence = "EFFECTIVENESS-990"
+        same_implementer.verification_notes = "No recurrence observed during the defined monitoring period"
+        same_implementer.verified_by = 30
+        same_implementer.verified_at = datetime.now(timezone.utc)
+        with self.assertRaisesRegex(ValueError, "provenance-validated"):
+            _guard_capa_action_update(None, None, same_implementer)
+
+    def test_capa_model_blocks_skipped_transitions_and_deletion(self):
+        from app.models.quality import _guard_capa_action_update, _block_capa_action_delete
+
+        skipped = self._item("proposed")
+        skipped.status = "implemented"
+        with self.assertRaisesRegex(ValueError, "provenance-validated"):
+            _guard_capa_action_update(None, None, skipped)
+
+        with self.assertRaisesRegex(ValueError, "cannot be deleted"):
+            _block_capa_action_delete(None, None, self._item())
