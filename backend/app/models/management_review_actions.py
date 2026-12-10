@@ -52,18 +52,24 @@ def _aware(value):
 def _validate_action_insert(mapper, connection, target):
     if not _valid_id(target.review_id) or not _valid_id(target.owner_id) or not _valid_id(target.created_by):
         raise ValueError("Management review action identifiers must be positive integers")
-    if target.status not in (None, "open"):
+    if target.status is None:
+        target.status = "open"
+    if target.status != "open":
         raise ValueError("New management review actions must start open")
     if not isinstance(target.action_code, str) or not target.action_code.strip():
         raise ValueError("Management review action code is required")
     if not isinstance(target.description, str) or len(target.description.strip()) < 10:
         raise ValueError("Management review action description must be traceable")
+    if target.created_at is None:
+        target.created_at = utcnow()
+    if target.updated_at is None:
+        target.updated_at = target.created_at
     if not _aware(target.due_at) or not _aware(target.created_at) or not _aware(target.updated_at):
         raise ValueError("Management review action timestamps must be timezone-aware")
     if target.completion_evidence is not None:
         raise ValueError("New management review actions cannot contain completion evidence")
     review_status = connection.execute(
-        select(__import__("sqlalchemy").text("status")).select_from(__import__("sqlalchemy").text("management_reviews")).where(__import__("sqlalchemy").text("id = :review_id")),
+        __import__("sqlalchemy").text("SELECT status FROM management_reviews WHERE id = :review_id"),
         {"review_id": target.review_id},
     ).scalar_one_or_none()
     if review_status != "approved":
@@ -102,6 +108,8 @@ def _block_action_mutation(mapper, connection, target):
 def _validate_action_event_insert(mapper, connection, target):
     if not _valid_id(target.action_id) or not _valid_id(target.actor_id):
         raise ValueError("Management review action event identifiers must be positive integers")
+    if target.created_at is None:
+        target.created_at = utcnow()
     if not isinstance(target.details, dict) or not _aware(target.created_at):
         raise ValueError("Management review action event details and timestamp are required")
     if target.event_type == "created":
