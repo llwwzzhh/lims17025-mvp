@@ -3554,6 +3554,13 @@ class ReportRecallCreate(BaseModel):
 
 
 class ReportRecallNoticeCreate(BaseModel):
+    @field_validator("original_delivery_id", mode="before")
+    @classmethod
+    def reject_boolean_original_delivery_id(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("original_delivery_id must be an integer, not a boolean")
+        return value
+
     original_delivery_id: int = Field(gt=0)
     channel: str
     evidence_reference: str = Field(min_length=3, max_length=1000)
@@ -3577,6 +3584,13 @@ class ReportRecallNoticeCreate(BaseModel):
 
 
 class ReportSupersessionNoticeCreate(BaseModel):
+    @field_validator("replacement_report_id", "original_delivery_id", mode="before")
+    @classmethod
+    def reject_boolean_supersession_ids(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("Supersession identifiers must be integers, not booleans")
+        return value
+
     replacement_report_id: int = Field(gt=0)
     original_delivery_id: int = Field(gt=0)
     notice_type: str = "superseded"
@@ -3653,6 +3667,13 @@ class ReportNoticeFollowUpEventCreate(BaseModel):
 
 
 class ReportDisputeQualityLinkCreate(BaseModel):
+    @field_validator("complaint_id", "nonconformity_id", "capa_action_id", mode="before")
+    @classmethod
+    def reject_boolean_quality_link_ids(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("Quality linkage identifiers must be integers, not booleans")
+        return value
+
     complaint_id: int = Field(gt=0)
     nonconformity_id: int | None = Field(default=None, gt=0)
     capa_action_id: int | None = Field(default=None, gt=0)
