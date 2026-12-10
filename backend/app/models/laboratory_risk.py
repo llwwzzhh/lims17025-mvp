@@ -1,6 +1,6 @@
 """Laboratory-wide risks and opportunities under ISO/IEC 17025."""
 from datetime import datetime, timezone
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, JSON, event, inspect
+from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, JSON, event, inspect, text
 from sqlalchemy.orm import Mapped, mapped_column
 from app.models.base import Base
 
@@ -43,6 +43,10 @@ class LaboratoryRiskOpportunityEvent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+def _block_risk_opportunity_mutation(mapper, connection, target):
+    raise ValueError("LaboratoryRiskOpportunity records cannot be deleted; create a controlled reassessment")
+
+
 def _block_risk_opportunity_event_mutation(mapper, connection, target):
     raise ValueError("LaboratoryRiskOpportunityEvent is append-only and cannot be updated")
 
@@ -52,7 +56,7 @@ def _block_risk_opportunity_event_delete(mapper, connection, target):
 
 
 event.listen(LaboratoryRiskOpportunityEvent, "before_update", _block_risk_opportunity_event_mutation)
-event.listen(LaboratoryRiskOpportunityEvent, "before_delete", _block_risk_opportunity_event_delete)
+event.listen(LaboratoryRiskOpportunityEvent, "before_delete", _block_risk_opportunity_event_delete)\nevent.listen(LaboratoryRiskOpportunity, "before_delete", _block_risk_opportunity_mutation)
 
 
 def _risk_positive_id(value):
@@ -128,8 +132,18 @@ def _validate_risk_opportunity_event_insert(mapper, connection, target):
         raise ValueError("Risk/opportunity event details and timezone-aware timestamp are required")
     if target.event_type not in {"created", "reviewed"}:
         raise ValueError("Unsupported risk/opportunity event type")
-    if target.event_type == "created" and not target.details.get("record_code"):
-        raise ValueError("Risk/opportunity creation event must preserve the record code")
+    parent = connection.execute(text(
+        "SELECT record_code, created_by, owner_id, status, residual_likelihood, "
+        "residual_impact, effectiveness_evidence, reviewed_by "
+        "FROM laboratory_risk_opportunities WHERE id = :record_id"
+    ), {"record_id": target.risk_opportunity_id}).mappings().one_or_none()
+    if parent is None:
+        raise ValueError("Risk/opportunity event must reference an existing record")
+    if target.event_type == "created":
+        if target.details.get("record_code") != parent["record_code"] or target.actor_id != parent["created_by"]:
+            raise ValueError("Risk/opportunity creation event must match its source record and creator")
+        if target.details.get("record_type") not in {"risk", "opportunity"}:
+            raise ValueError("Risk/opportunity creation event must preserve its record type")
     if target.event_type == "reviewed":
         previous, requested = target.details.get("from_status"), target.details.get("to_status")
         transitions = {"identified": {"in_progress"}, "in_progress": {"in_progress", "effective", "accepted", "ineffective"}, "ineffective": {"in_progress"}}
@@ -141,6 +155,14 @@ def _validate_risk_opportunity_event_insert(mapper, connection, target):
                 raise ValueError("Risk/opportunity review event must preserve bounded residual scores")
         if not isinstance(target.details.get("effectiveness_evidence"), str) or len(target.details["effectiveness_evidence"].strip()) < 10:
             raise ValueError("Risk/opportunity review event must preserve effectiveness evidence")
+        if (
+            target.actor_id != parent["reviewed_by"]
+            or requested != parent["status"]
+            or target.details["residual_likelihood"] != parent["residual_likelihood"]
+            or target.details["residual_impact"] != parent["residual_impact"]
+            or target.details["effectiveness_evidence"] != parent["effectiveness_evidence"]
+        ):
+            raise ValueError("Risk/opportunity review event must exactly match the reviewed record state")
 
 
 event.listen(LaboratoryRiskOpportunity, "before_insert", _validate_risk_opportunity_insert)
