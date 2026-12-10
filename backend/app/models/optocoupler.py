@@ -700,6 +700,64 @@ def _block_import_template_delete(mapper, connection, target):
 event.listen(LaboratoryOptocouplerImportTemplate, "before_update", _guard_import_template_update)
 event.listen(LaboratoryOptocouplerImportTemplate, "before_delete", _block_import_template_delete)
 
+def _validate_calibration_retest_work_item_insert(mapper, connection, target):
+    """Prevent direct ORM creation of a retest task with mismatched source records."""
+    if target.status != "assigned":
+        raise ValueError("Calibration retest work items must be created in assigned status")
+    identifiers = (
+        target.report_action_id, target.assessment_id, target.report_id,
+        target.original_test_record_id, target.assigned_to, target.created_by,
+    )
+    if any(type(value) is not int or value <= 0 for value in identifiers):
+        raise ValueError("Calibration retest assignment requires positive integer relationship and actor identifiers")
+    if connection is None:
+        raise ValueError("Calibration retest assignment requires database relationship validation")
+    row = connection.execute(
+        text("""
+            SELECT assessment.equipment_id,
+                   assessment.candidate_test_record_ids,
+                   assessment.affected_report_ids
+            FROM equipment_calibration_impact_report_actions action
+            JOIN equipment_calibration_impact_assessments assessment
+              ON assessment.id = action.assessment_id
+            JOIN equipment_calibrations calibration
+              ON calibration.id = assessment.calibration_id
+             AND calibration.equipment_id = assessment.equipment_id
+            JOIN laboratory_optocoupler_reports report
+              ON report.id = action.report_id
+            JOIN laboratory_optocoupler_test_records original
+              ON original.id = :original_id
+             AND original.sample_id = report.sample_id
+             AND original.equipment_id = assessment.equipment_id
+             AND original.verdict = 'fail'
+            WHERE action.id = :action_id
+              AND action.assessment_id = :assessment_id
+              AND action.report_id = :report_id
+              AND action.action_type = 'retest'
+              AND action.status = 'planned'
+              AND assessment.status = 'reviewed'
+        """),
+        {
+            "original_id": target.original_test_record_id,
+            "action_id": target.report_action_id,
+            "assessment_id": target.assessment_id,
+            "report_id": target.report_id,
+        },
+    ).first()
+    if row is None:
+        raise ValueError("Calibration retest assignment must link a reviewed assessment, planned retest action, affected report, and failed result from the same equipment and sample")
+    values = row._mapping if hasattr(row, "_mapping") else row
+    candidate_ids = values["candidate_test_record_ids"]
+    affected_report_ids = values["affected_report_ids"]
+    if (
+        not isinstance(candidate_ids, list)
+        or target.original_test_record_id not in candidate_ids
+        or not isinstance(affected_report_ids, list)
+        or target.report_id not in affected_report_ids
+    ):
+        raise ValueError("Calibration retest assignment source records must be listed in the reviewed assessment snapshots")
+
+
 def _guard_calibration_retest_work_item_update(mapper, connection, target):
     state = inspect(target)
     changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
@@ -831,6 +889,7 @@ def _block_calibration_retest_work_item_delete(mapper, connection, target):
     raise ValueError("Calibration retest work item history cannot be deleted")
 
 
+event.listen(EquipmentCalibrationRetestWorkItem, "before_insert", _validate_calibration_retest_work_item_insert)
 event.listen(EquipmentCalibrationRetestWorkItem, "before_update", _guard_calibration_retest_work_item_update)
 event.listen(EquipmentCalibrationRetestWorkItem, "before_delete", _block_calibration_retest_work_item_delete)
 
