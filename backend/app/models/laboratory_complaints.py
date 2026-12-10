@@ -1,7 +1,7 @@
 """Customer complaints and appeals for an independent testing laboratory."""
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, event, inspect, text
+from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, bindparam, event, inspect, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -113,6 +113,111 @@ def _validate_laboratory_complaint_insert(mapper, connection, target):
         raise ValueError("Complaint creation timestamp must be timezone-aware")
 
 
+def _validate_complaint_closure_evidence(connection, target):
+    """Recheck linked NCR and issued-report customer evidence at the ORM boundary."""
+    linked_ncs = connection.execute(
+        text(
+            "SELECT n.id, n.source, n.status, n.effectiveness_outcome, "
+            "n.effectiveness_check, n.effectiveness_evidence_reference, "
+            "n.effectiveness_verified_by, n.effectiveness_verified_at, "
+            "n.created_by, n.owner_id "
+            "FROM nonconformities n "
+            "JOIN laboratory_complaint_nonconformities l ON l.nonconformity_id = n.id "
+            "WHERE l.complaint_id = :complaint_id ORDER BY n.id FOR UPDATE OF n"
+        ),
+        {"complaint_id": target.id},
+    ).mappings().all()
+    for nc in linked_ncs:
+        verified_at = nc["effectiveness_verified_at"]
+        if (
+            nc["status"] != "closed"
+            or nc["effectiveness_outcome"] != "passed"
+            or not (nc["effectiveness_check"] or "").strip()
+            or not (nc["effectiveness_evidence_reference"] or "").strip()
+            or type(nc["effectiveness_verified_by"]) is not int
+            or nc["effectiveness_verified_by"] in {nc["created_by"], nc["owner_id"]}
+            or verified_at is None
+            or verified_at.tzinfo is None
+            or verified_at.utcoffset() is None
+            or verified_at > target.closed_at
+        ):
+            raise ValueError("Complaint cannot close while a linked nonconformity lacks passed, independent effectiveness evidence")
+        if nc["source"] == "calibration_retest":
+            from app.models.quality import _validate_calibration_retest_capa_closure
+            _validate_calibration_retest_capa_closure(connection, nc["id"], target.closed_at)
+
+    if target.laboratory_report_id is None:
+        return
+    report = connection.execute(
+        text(
+            "SELECT id, report_code, status FROM laboratory_optocoupler_reports "
+            "WHERE id = :report_id FOR UPDATE"
+        ),
+        {"report_id": target.laboratory_report_id},
+    ).mappings().first()
+    if report is None:
+        raise ValueError("Complaint linked optocoupler report is missing")
+    if report["status"] not in {"superseded", "recalled"}:
+        return
+
+    deliveries = connection.execute(
+        text(
+            "SELECT id, replaces_delivery_id FROM laboratory_optocoupler_report_deliveries "
+            "WHERE report_id = :report_id ORDER BY id FOR UPDATE"
+        ),
+        {"report_id": report["id"]},
+    ).mappings().all()
+    if not deliveries:
+        raise ValueError("Superseded or recalled report complaint requires original customer delivery history")
+
+    notices = connection.execute(
+        text(
+            "SELECT id, original_delivery_id, replacement_delivery_id, notice_type "
+            "FROM laboratory_optocoupler_report_notices "
+            "WHERE original_report_id = :report_id AND notice_type IN ('superseded', 'recalled') "
+            "ORDER BY id FOR UPDATE"
+        ),
+        {"report_id": report["id"]},
+    ).mappings().all()
+    notices_by_delivery = {}
+    for notice in notices:
+        notices_by_delivery.setdefault(notice["original_delivery_id"], []).append(notice)
+    notice_ids = []
+    for delivery in deliveries:
+        matches = [
+            notice for notice in notices_by_delivery.get(delivery["id"], [])
+            if notice["notice_type"] == report["status"]
+        ]
+        if len(matches) != 1:
+            raise ValueError("Every original customer delivery requires exactly one matching report notice")
+        notice = matches[0]
+        if report["status"] == "superseded" and (
+            delivery["replaces_delivery_id"] is None
+            or notice["replacement_delivery_id"] != delivery["replaces_delivery_id"]
+        ):
+            raise ValueError("Supersession notice must reference the exact replacement delivery")
+        if report["status"] == "recalled" and notice["replacement_delivery_id"] is not None:
+            raise ValueError("Recall notice cannot contain a replacement delivery")
+        notice_ids.append(notice["id"])
+
+    follow_ups = connection.execute(
+        text(
+            "SELECT notice_id, event_type FROM laboratory_optocoupler_report_notice_follow_up_events "
+            "WHERE notice_id IN :notice_ids ORDER BY notice_id, id FOR UPDATE"
+        ).bindparams(bindparam("notice_ids", expanding=True)),
+        {"notice_ids": notice_ids},
+    ).mappings().all()
+    events_by_notice = {}
+    for event in follow_ups:
+        events_by_notice.setdefault(event["notice_id"], []).append(event["event_type"])
+    for notice_id in notice_ids:
+        event_types = events_by_notice.get(notice_id, [])
+        if not event_types or event_types[0] != "opened" or not any(
+            event_type in {"acknowledged", "disputed"} for event_type in event_types
+        ):
+            raise ValueError("Every original customer recipient must acknowledge or dispute the report notice before complaint closure")
+
+
 def _guard_laboratory_complaint_status_transition(mapper, connection, target):
     """Prevent direct ORM status changes from bypassing the complaint state machine."""
     state = inspect(target)
@@ -221,6 +326,8 @@ def _guard_laboratory_complaint_status_transition(mapper, connection, target):
             or not required_text(target.closure_notes)
         ):
             raise ValueError("Complaint closure requires an independent actor, timestamp and substantive notes")
+        if connection is not None:
+            _validate_complaint_closure_evidence(connection, target)
     elif previous == "closed" and current == "received":
         if any(getattr(target, field) is not None for field in (
             "assigned_to", "investigation_summary", "root_cause", "corrective_action",
