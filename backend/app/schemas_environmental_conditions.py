@@ -25,7 +25,7 @@ class EnvironmentalLimitCreate(BaseModel):
   if self.effective_until and self.effective_until<=self.effective_from:raise ValueError("Effective end must be after start")
   return self
 class EnvironmentalReadingCreate(BaseModel):
- limit_id:int
+ limit_id:int=Field(gt=0)
  measured_value:float
  measured_at:datetime
  instrument_reference:str=Field(min_length=2,max_length=160)
@@ -70,6 +70,8 @@ class EnvironmentalImpactAssessmentReview(BaseModel):
   return value
  @model_validator(mode="after")
  def validate_decision_scope(self):
+  if any(value <= 0 for value in self.reviewed_task_ids + self.reviewed_usage_record_ids):
+   raise ValueError("Reviewed task and equipment usage record IDs must be positive")
   if len(set(self.reviewed_task_ids))!=len(self.reviewed_task_ids):
    raise ValueError("Reviewed task IDs must be unique")
   if len(set(self.reviewed_usage_record_ids))!=len(self.reviewed_usage_record_ids):
