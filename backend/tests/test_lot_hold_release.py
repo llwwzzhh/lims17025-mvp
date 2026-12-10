@@ -96,3 +96,12 @@ class LotHoldReleaseTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_lot_hold_request_rejects_boolean_nonconformity_identifier():
+    from pydantic import ValidationError
+    from app.api.semiconductor import LotHoldRequest
+
+    assert LotHoldRequest(nonconformity_id=7, reason="Confirmed quality issue").nonconformity_id == 7
+    with pytest.raises(ValidationError):
+        LotHoldRequest(nonconformity_id=True, reason="Confirmed quality issue")
