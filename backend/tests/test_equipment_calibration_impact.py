@@ -626,3 +626,27 @@ class EquipmentCalibrationImpactDatabaseConstraintTests(unittest.TestCase):
             if constraint.__class__.__name__ == "UniqueConstraint"
         }
         self.assertIn(("calibration_id",), unique_columns)
+
+    def test_calibration_impact_snapshot_rejects_boolean_nonpositive_and_duplicate_ids(self):
+        baseline = dict(
+            recorded_test_ids=[1], current_test_ids={1},
+            recorded_usage_ids=[2], current_usage_ids={2},
+            recorded_task_ids=[3], current_task_ids={3},
+            recorded_report_ids=[4], current_report_ids={4},
+            recorded_reliability_study_ids=[5], current_reliability_study_ids={5},
+            recorded_reliability_report_ids=[6], current_reliability_report_ids={6},
+        )
+        for field, invalid in (
+            ("recorded_test_ids", [True]),
+            ("recorded_usage_ids", [0]),
+            ("recorded_task_ids", [-1]),
+            ("recorded_report_ids", [4, 4]),
+            ("recorded_reliability_study_ids", [False]),
+            ("recorded_reliability_report_ids", ["6"]),
+        ):
+            with self.subTest(field=field, invalid=invalid):
+                values = dict(baseline)
+                values[field] = invalid
+                with self.assertRaises(HTTPException) as conflict:
+                    _validate_calibration_impact_snapshot(**values)
+                self.assertEqual(conflict.exception.status_code, 409)
