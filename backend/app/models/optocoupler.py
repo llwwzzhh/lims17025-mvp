@@ -997,6 +997,15 @@ def _validate_opto_report_notice_follow_up_sequence_insert(mapper, connection, t
     """Enforce the customer-response event lifecycle even for direct ORM inserts."""
     if type(target.notice_id) is not int or target.notice_id <= 0:
         raise ValueError("Customer notice follow-up requires a positive notice identifier")
+    notice = connection.execute(
+        text(
+            "SELECT id FROM laboratory_optocoupler_report_notices "
+            "WHERE id = :notice_id FOR UPDATE"
+        ),
+        {"notice_id": target.notice_id},
+    ).mappings().first()
+    if notice is None:
+        raise ValueError("Customer follow-up event must reference an existing notice")
     rows = connection.execute(
         text(
             "SELECT event_type, response_due_at, recorded_at "
@@ -1065,7 +1074,7 @@ def _validate_opto_report_dispute_quality_link_insert(mapper, connection, target
             "JOIN laboratory_optocoupler_reports tr ON tr.id = CASE "
             "WHEN n.notice_type = 'superseded' THEN n.replacement_report_id "
             "ELSE n.original_report_id END "
-            "WHERE e.id = :event_id"
+            "WHERE e.id = :event_id FOR UPDATE OF n"
         ),
         {"event_id": target.follow_up_event_id, "complaint_id": target.complaint_id},
     ).mappings().first()
