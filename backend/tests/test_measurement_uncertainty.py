@@ -453,3 +453,44 @@ def test_uncertainty_budget_rejects_boolean_correlation_coefficient():
     values["budget_components"][0]["correlations"] = {"repeatability": True}
     with pytest.raises(ValidationError):
         UncertaintyCreate(**values)
+
+
+def test_uncertainty_orm_guard_requires_independent_reviewer_and_aware_timestamp():
+    from datetime import datetime, timezone
+    from sqlalchemy.orm.attributes import set_committed_value
+    from app.models.measurement_uncertainty import (
+        MeasurementUncertaintyAssessment, _protect_uncertainty_assessment_update,
+    )
+
+    def reviewed_item(*, reviewer_id, reviewed_at):
+        item = MeasurementUncertaintyAssessment(
+            status="draft", conclusion=None, created_by=22,
+            reviewed_by=None, reviewed_at=None,
+        )
+        for name in ("status", "conclusion", "created_by", "reviewed_by", "reviewed_at"):
+            set_committed_value(item, name, getattr(item, name))
+        item.status = "approved"
+        item.conclusion = "Independent technical review completed."
+        item.reviewed_by = reviewer_id
+        item.reviewed_at = reviewed_at
+        return item
+
+    valid = reviewed_item(
+        reviewer_id=23,
+        reviewed_at=datetime(2026, 12, 10, 10, tzinfo=timezone.utc),
+    )
+    _protect_uncertainty_assessment_update(None, None, valid)
+
+    same_author = reviewed_item(
+        reviewer_id=22,
+        reviewed_at=datetime(2026, 12, 10, 10, tzinfo=timezone.utc),
+    )
+    with pytest.raises(ValueError, match="immutable"):
+        _protect_uncertainty_assessment_update(None, None, same_author)
+
+    naive_timestamp = reviewed_item(
+        reviewer_id=23,
+        reviewed_at=datetime(2026, 12, 10, 10),
+    )
+    with pytest.raises(ValueError, match="immutable"):
+        _protect_uncertainty_assessment_update(None, None, naive_timestamp)
