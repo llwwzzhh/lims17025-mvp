@@ -1960,6 +1960,58 @@ async def _has_failed_reviewed_calibration_retest(
     return result is not None and result.verdict == "fail"
 
 
+async def _ensure_pending_failed_retest_report_restriction(
+    db: AsyncSession, *, work: EquipmentCalibrationRetestWorkItem,
+    report: LaboratoryOptocouplerReport, actor_id: int,
+) -> EquipmentCalibrationReportRestriction | None:
+    """Create a pending, independently approvable use restriction for an issued report."""
+    if report.status not in {"approved", "superseded"}:
+        return None
+    action = await db.scalar(_locked_calibration_report_action_query(work.report_action_id))
+    if (
+        action is None or action.report_id != report.id
+        or action.action_type != "retest" or action.status != "planned"
+    ):
+        raise HTTPException(409, "The failed retest no longer has a planned matching report action")
+    existing = await db.scalar(
+        select(EquipmentCalibrationReportRestriction)
+        .where(EquipmentCalibrationReportRestriction.report_action_id == action.id)
+        .with_for_update()
+    )
+    if existing is not None:
+        if existing.report_id != report.id:
+            raise HTTPException(409, "The existing report restriction does not match the failed retest report")
+        return existing
+    item = EquipmentCalibrationReportRestriction(
+        report_action_id=action.id,
+        report_id=report.id,
+        restriction_scope=(
+            "Customer use and further distribution of this report pending investigation "
+            "of a failed calibration-impact retest"
+        ),
+        reason=(
+            f"Calibration-impact retest work item {work.id} failed; the original result "
+            "cannot be relied upon until product impact and corrective action are resolved."
+        ),
+        effective_at=datetime.now(timezone.utc),
+        expires_at=None,
+        status="pending",
+        created_by=actor_id,
+    )
+    db.add(item)
+    await db.flush()
+    await write_audit(
+        db, actor_user_id=actor_id,
+        action="equipment.calibration_impact.report_restriction.propose_from_failed_retest",
+        entity_type="equipment_calibration_report_restriction", entity_id=str(item.id),
+        details={
+            "work_item_id": work.id, "action_id": action.id,
+            "report_id": report.id, "restriction_status": item.status,
+        },
+    )
+    return item
+
+
 @router.post("/calibration-impact-report-actions/{action_id}/restriction", status_code=201)
 async def create_calibration_report_restriction(
     action_id: int,
@@ -2349,6 +2401,11 @@ async def review_calibration_retest_result(
         impact_snapshot = _calibration_retest_product_customer_impact_snapshot(
             report=impact_report, deliveries=report_deliveries,
         )
+        pending_restriction = await _ensure_pending_failed_retest_report_restriction(
+            db, work=work, report=impact_report, actor_id=actor.id,
+        )
+        impact_snapshot["restriction_id"] = pending_restriction.id if pending_restriction else None
+        impact_snapshot["restriction_status"] = pending_restriction.status if pending_restriction else None
         delivery_snapshot = impact_snapshot["original_deliveries"]
         # A failed retest is reviewable evidence, but it must never close the
         # calibration action. Create (or recover) the NC and append the link
