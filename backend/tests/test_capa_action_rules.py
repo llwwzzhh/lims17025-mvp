@@ -519,6 +519,7 @@ class CAPAActionModelLifecycleGuardTests(unittest.TestCase):
             _guard_capa_action_update(None, None, naive)
 
     def test_capa_model_enforces_owner_implementation_and_independent_verification(self):
+        from sqlalchemy.orm.attributes import set_committed_value
         from app.models.quality import _guard_capa_action_update
 
         implementation = self._item("approved")
@@ -539,7 +540,7 @@ class CAPAActionModelLifecycleGuardTests(unittest.TestCase):
             _guard_capa_action_update(None, None, wrong_owner)
 
         verification = self._item("implemented")
-        verification.implemented_by = 30
+        set_committed_value(verification, "implemented_by", 30)
         verification.status = "verified"
         verification.verification_outcome = "effective"
         verification.verification_evidence = "EFFECTIVENESS-990"
@@ -549,7 +550,7 @@ class CAPAActionModelLifecycleGuardTests(unittest.TestCase):
         _guard_capa_action_update(None, None, verification)
 
         same_implementer = self._item("implemented")
-        same_implementer.implemented_by = 30
+        set_committed_value(same_implementer, "implemented_by", 30)
         same_implementer.status = "verified"
         same_implementer.verification_outcome = "effective"
         same_implementer.verification_evidence = "EFFECTIVENESS-990"
