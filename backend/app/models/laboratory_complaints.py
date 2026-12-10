@@ -292,6 +292,10 @@ def _validate_complaint_event_insert(mapper, connection, target):
         raise ValueError("Complaint events must follow their recorded timeline")
 
 
+def _block_laboratory_complaint_delete(mapper, connection, target):
+    raise ValueError("Laboratory complaint records are controlled quality records and cannot be deleted")
+
+
 def _block_complaint_event_mutation(mapper, connection, target):
     raise ValueError("Laboratory complaint events are append-only and cannot be modified")
 
@@ -302,6 +306,7 @@ def _block_complaint_event_delete(mapper, connection, target):
 
 event.listen(LaboratoryComplaint, "before_insert", _validate_laboratory_complaint_insert)
 event.listen(LaboratoryComplaint, "before_update", _guard_laboratory_complaint_status_transition)
+event.listen(LaboratoryComplaint, "before_delete", _block_laboratory_complaint_delete)
 event.listen(LaboratoryComplaintEvent, "before_insert", _validate_complaint_event_insert)
 event.listen(LaboratoryComplaintEvent, "before_update", _block_complaint_event_mutation)
 event.listen(LaboratoryComplaintEvent, "before_delete", _block_complaint_event_delete)
