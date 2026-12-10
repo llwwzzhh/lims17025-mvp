@@ -118,6 +118,7 @@ class AppendOnlyModelGuardTests(unittest.TestCase):
         _validate_opto_report_notice_follow_up_event_insert(None, None, opened)
         for changes in (
             {"event_type": "unknown"},
+            {"recorded_at": now + timedelta(days=1)},
             {"recorded_at": now.replace(tzinfo=None)},
             {"response_due_at": now.replace(tzinfo=None)},
             {"response_due_at": now},
@@ -194,6 +195,7 @@ class AppendOnlyModelGuardTests(unittest.TestCase):
             ({"replacement_report_id": 12}, {20: original, 21: replacement}),
             ({"channel": "email", "recipient_email": None}, {20: original, 21: replacement}),
             ({"notified_at": datetime.now()}, {20: original, 21: replacement}),
+            ({"notified_at": datetime.now(timezone.utc) + timedelta(days=1)}, {20: original, 21: replacement}),
             ({"evidence_reference": "  "}, {20: original, 21: replacement}),
             ({}, {20: original, 21: {**replacement, "status": "draft"}}),
             ({}, {20: original, 21: {**replacement, "replaces_delivery_id": 99}}),
@@ -334,6 +336,7 @@ class AppendOnlyModelGuardTests(unittest.TestCase):
             {"capa_action_id": 4, "nonconformity_id": None},
             {"linkage_reason": "  "},
             {"linked_at": datetime.now()},
+            {"linked_at": datetime.now(timezone.utc) + timedelta(days=1)},
         ):
             item = LaboratoryOptocouplerReportDisputeQualityLink(
                 follow_up_event_id=1, complaint_id=2, nonconformity_id=3,
