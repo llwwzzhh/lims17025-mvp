@@ -426,3 +426,45 @@ def test_capa_escalation_target_resolution_requires_timezone_aware_future_date()
         with pytest.raises(HTTPException) as exc:
             _validate_capa_escalation_target_resolution_at(target, now=now)
         assert exc.value.status_code == 422
+
+
+def test_capa_extension_orm_review_requires_independent_reviewer_and_timezone():
+    from datetime import datetime, timezone
+    from sqlalchemy.orm.attributes import set_committed_value
+    from app.models.quality import CAPADueDateExtension, _block_capa_extension_mutation
+
+    def reviewed_extension(*, reviewer_id, reviewed_at):
+        item = CAPADueDateExtension(
+            id=41, action_id=9,
+            previous_due_at=datetime(2026, 12, 20, tzinfo=timezone.utc),
+            requested_due_at=datetime(2026, 12, 30, tzinfo=timezone.utc),
+            reason="Additional validation required",
+            evidence_reference="EV-EXT-41", status="pending",
+            requested_by=10, reviewed_by=None, reviewed_at=None,
+            review_notes=None,
+        )
+        for column in item.__table__.columns:
+            set_committed_value(item, column.key, getattr(item, column.key))
+        item.status = "approved"
+        item.reviewed_by = reviewer_id
+        item.reviewed_at = reviewed_at
+        item.review_notes = "Independent extension review completed"
+        return item
+
+    _block_capa_extension_mutation(
+        None, None,
+        reviewed_extension(
+            reviewer_id=11,
+            reviewed_at=datetime(2026, 12, 10, 10, tzinfo=timezone.utc),
+        ),
+    )
+    for reviewer_id, reviewed_at in (
+        (10, datetime(2026, 12, 10, 10, tzinfo=timezone.utc)),
+        (True, datetime(2026, 12, 10, 10, tzinfo=timezone.utc)),
+        (11, datetime(2026, 12, 10, 10)),
+    ):
+        with pytest.raises(ValueError, match="independent review"):
+            _block_capa_extension_mutation(
+                None, None,
+                reviewed_extension(reviewer_id=reviewer_id, reviewed_at=reviewed_at),
+            )
