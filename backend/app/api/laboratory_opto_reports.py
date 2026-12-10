@@ -3215,6 +3215,8 @@ def check_supersession_notice(*, original_status: str, replacement_status: str,
                               original_report_code: str, replacement_report_code: str,
                               original_delivery_report_id: int | None,
                               replacement_delivery_exists: bool,
+                              replacement_delivery_predecessor_id: int | None,
+                              original_delivery_id: int,
                               notice_exists: bool) -> None:
     if original_status != "superseded" or replacement_status != "approved":
         raise HTTPException(409, "The predecessor must be superseded and its replacement report approved")
@@ -3224,6 +3226,8 @@ def check_supersession_notice(*, original_status: str, replacement_status: str,
         raise HTTPException(422, "Original delivery does not belong to the superseded report")
     if not replacement_delivery_exists:
         raise HTTPException(409, "The replacement report must first be delivered to this exact customer recipient")
+    if replacement_delivery_predecessor_id != original_delivery_id:
+        raise HTTPException(422, "The replacement delivery must explicitly replace this exact original delivery")
     if notice_exists:
         raise HTTPException(409, "A customer supersession notice is already recorded for this original delivery")
 
@@ -4088,6 +4092,7 @@ async def record_report_supersession_notice(
     existing = None
     if original_delivery is not None:
         replacement_delivery = await db.scalar(select(LaboratoryOptocouplerReportDelivery).where(
+            LaboratoryOptocouplerReportDelivery.id == payload.replacement_delivery_id,
             LaboratoryOptocouplerReportDelivery.replaces_delivery_id == original_delivery.id,
             LaboratoryOptocouplerReportDelivery.report_id == replacement.id,
         ).with_for_update())
@@ -4113,6 +4118,10 @@ async def record_report_supersession_notice(
         original_report_code=original.report_code, replacement_report_code=replacement.report_code,
         original_delivery_report_id=original_delivery.report_id if original_delivery else None,
         replacement_delivery_exists=replacement_delivery is not None,
+        replacement_delivery_predecessor_id=(
+            replacement_delivery.replaces_delivery_id if replacement_delivery else None
+        ),
+        original_delivery_id=original_delivery.id,
         notice_exists=existing is not None,
     )
     item = LaboratoryOptocouplerReportNotice(
