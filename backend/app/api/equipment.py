@@ -590,6 +590,30 @@ def _validate_restriction_notice_acknowledgement(
         raise HTTPException(422, "Acknowledgement time must be between notice delivery and now")
 
 
+def _calibration_retest_product_customer_impact_snapshot(*, report: Any, deliveries: list[Any]) -> dict[str, Any]:
+    """Freeze product/report/customer-delivery context for a failed calibration retest."""
+    delivery_snapshot = [
+        {
+            "delivery_id": delivery.id,
+            "channel": delivery.channel,
+            "recipient_name": delivery.recipient_name,
+            "delivered_at": delivery.delivered_at.isoformat(),
+            "evidence_reference": delivery.evidence_reference,
+        }
+        for delivery in deliveries
+    ]
+    return {
+        "report_id": report.id,
+        "report_code": report.report_code,
+        "report_version": report.version,
+        "report_status": report.status,
+        "product_id": report.product_id,
+        "sample_id": report.sample_id,
+        "customer_notification_required": bool(delivery_snapshot),
+        "original_deliveries": delivery_snapshot,
+    }
+
+
 def _validate_calibration_retest_review(
     *, status: str, creator_id: int, assignee_id: int, result_recorder_id: int, actor_id: int, verdict: str,
 ) -> None:
@@ -2288,26 +2312,10 @@ async def review_calibration_retest_result(
             .where(LaboratoryOptocouplerReportDelivery.report_id == impact_report.id)
             .order_by(LaboratoryOptocouplerReportDelivery.id)
         )).all())
-        delivery_snapshot = [
-            {
-                "delivery_id": delivery.id,
-                "channel": delivery.channel,
-                "recipient_name": delivery.recipient_name,
-                "delivered_at": delivery.delivered_at.isoformat(),
-                "evidence_reference": delivery.evidence_reference,
-            }
-            for delivery in report_deliveries
-        ]
-        impact_snapshot = {
-            "report_id": impact_report.id,
-            "report_code": impact_report.report_code,
-            "report_version": impact_report.version,
-            "report_status": impact_report.status,
-            "product_id": impact_report.product_id,
-            "sample_id": impact_report.sample_id,
-            "customer_notification_required": bool(delivery_snapshot),
-            "original_deliveries": delivery_snapshot,
-        }
+        impact_snapshot = _calibration_retest_product_customer_impact_snapshot(
+            report=impact_report, deliveries=report_deliveries,
+        )
+        delivery_snapshot = impact_snapshot["original_deliveries"]
         # A failed retest is reviewable evidence, but it must never close the
         # calibration action. Create (or recover) the NC and append the link
         # in the same transaction so the failure cannot be left untracked.
