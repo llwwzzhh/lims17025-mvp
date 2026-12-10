@@ -73,6 +73,46 @@ class LaboratoryComplaintNonconformity(Base):
 # Complaint workflow events are the permanent audit trail for each complaint cycle.
 
 
+def _validate_laboratory_complaint_insert(mapper, connection, target):
+    """Require every complaint to enter the controlled workflow as a complete received record."""
+    for field in ("customer_id", "created_by"):
+        value = getattr(target, field)
+        if type(value) is not int or value <= 0:
+            raise ValueError("Complaint customer and registrar identifiers must be positive integers")
+    for field in ("sample_id", "report_id", "laboratory_report_id"):
+        value = getattr(target, field)
+        if value is not None and (type(value) is not int or value <= 0):
+            raise ValueError("Complaint source identifiers must be positive integers")
+    if target.report_id is not None and target.laboratory_report_id is not None:
+        raise ValueError("Complaint may reference either a general report or an optocoupler report, not both")
+    if not isinstance(target.complaint_code, str) or not target.complaint_code.strip():
+        raise ValueError("Complaint code is required")
+    if target.source not in {"customer", "regulatory", "other"}:
+        raise ValueError("Complaint source is invalid")
+    if not isinstance(target.subject, str) or not target.subject.strip():
+        raise ValueError("Complaint subject is required")
+    if not isinstance(target.description, str) or len(target.description.strip()) < 5:
+        raise ValueError("Complaint description requires at least five meaningful characters")
+    if target.received_at is None or target.received_at.tzinfo is None or target.received_at.utcoffset() is None:
+        raise ValueError("Complaint received timestamp must be timezone-aware")
+    if target.status not in (None, "received"):
+        raise ValueError("New complaints must enter the workflow in received status")
+    target.status = "received"
+    lifecycle_fields = (
+        "assigned_to", "investigation_summary", "root_cause", "corrective_action",
+        "proposed_response", "response_reviewed_by", "response_reviewed_at",
+        "response_review_notes", "response_sent_by", "response_sent_at",
+        "response_delivery_method", "response_evidence_reference",
+        "closure_notes", "closed_by", "closed_at",
+    )
+    if any(getattr(target, field) is not None for field in lifecycle_fields):
+        raise ValueError("A new complaint cannot contain assignment, review, dispatch or closure evidence")
+    if target.created_at is None:
+        target.created_at = utcnow()
+    if target.created_at.tzinfo is None or target.created_at.utcoffset() is None:
+        raise ValueError("Complaint creation timestamp must be timezone-aware")
+
+
 def _guard_laboratory_complaint_status_transition(mapper, connection, target):
     """Prevent direct ORM status changes from bypassing the complaint state machine."""
     state = inspect(target)
@@ -260,6 +300,7 @@ def _block_complaint_event_delete(mapper, connection, target):
     raise ValueError("Laboratory complaint events are append-only and cannot be deleted")
 
 
+event.listen(LaboratoryComplaint, "before_insert", _validate_laboratory_complaint_insert)
 event.listen(LaboratoryComplaint, "before_update", _guard_laboratory_complaint_status_transition)
 event.listen(LaboratoryComplaintEvent, "before_insert", _validate_complaint_event_insert)
 event.listen(LaboratoryComplaintEvent, "before_update", _block_complaint_event_mutation)
