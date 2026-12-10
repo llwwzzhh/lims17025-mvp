@@ -262,7 +262,6 @@ def _block_complaint_event_delete(mapper, connection, target):
 
 event.listen(LaboratoryComplaint, "before_update", _guard_laboratory_complaint_status_transition)
 event.listen(LaboratoryComplaintEvent, "before_insert", _validate_complaint_event_insert)
-event.listen(LaboratoryComplaintNonconformity, "before_insert", _validate_complaint_nonconformity_link_insert)
 event.listen(LaboratoryComplaintEvent, "before_update", _block_complaint_event_mutation)
 event.listen(LaboratoryComplaintEvent, "before_delete", _block_complaint_event_delete)
 
@@ -313,3 +312,4 @@ def _block_complaint_nonconformity_link_delete(mapper, connection, target):
 
 event.listen(LaboratoryComplaintNonconformity, "before_update", _block_complaint_nonconformity_link_mutation)
 event.listen(LaboratoryComplaintNonconformity, "before_delete", _block_complaint_nonconformity_link_delete)
+event.listen(LaboratoryComplaintNonconformity, "before_insert", _validate_complaint_nonconformity_link_insert)
