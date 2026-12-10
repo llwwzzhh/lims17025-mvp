@@ -726,6 +726,27 @@ def _guard_calibration_impact_report_action_update(mapper, connection, target):
         },
         label="EquipmentCalibrationImpactReportAction",
     )
+    if (
+        isinstance(target.completed_by, bool)
+        or not isinstance(target.completed_by, int)
+        or target.completed_by <= 0
+        or target.completed_by == target.created_by
+    ):
+        raise ValueError("Calibration report action completion requires an independent positive actor")
+    if (
+        target.completed_at is None
+        or target.completed_at.tzinfo is None
+        or target.completed_at.utcoffset() is None
+    ):
+        raise ValueError("Calibration report action completion requires a timezone-aware timestamp")
+    if not isinstance(target.evidence_reference, str) or not target.evidence_reference.strip():
+        raise ValueError("Calibration report action completion requires evidence")
+    if target.replacement_report_id is not None and (
+        isinstance(target.replacement_report_id, bool)
+        or not isinstance(target.replacement_report_id, int)
+        or target.replacement_report_id <= 0
+    ):
+        raise ValueError("Calibration report action replacement report identifier is invalid")
 
 
 def _guard_calibration_report_restriction_update(mapper, connection, target):
@@ -739,6 +760,37 @@ def _guard_calibration_report_restriction_update(mapper, connection, target):
         },
         label="EquipmentCalibrationReportRestriction",
     )
+    state = inspect(target)
+    status_history = state.attrs.status.history
+    old_status = status_history.deleted[0] if status_history.deleted else None
+    if old_status == "pending" and target.status == "active":
+        if (
+            isinstance(target.approved_by, bool)
+            or not isinstance(target.approved_by, int)
+            or target.approved_by <= 0
+            or target.approved_by == target.created_by
+            or target.approved_at is None
+            or target.approved_at.tzinfo is None
+            or target.approved_at.utcoffset() is None
+            or not isinstance(target.approval_notes, str)
+            or not target.approval_notes.strip()
+        ):
+            raise ValueError("Calibration report restriction approval requires independent reviewer, notes, and timezone-aware time")
+    elif old_status == "active" and target.status == "released":
+        if (
+            isinstance(target.released_by, bool)
+            or not isinstance(target.released_by, int)
+            or target.released_by <= 0
+            or target.released_by in {target.created_by, target.approved_by}
+            or target.released_at is None
+            or target.released_at.tzinfo is None
+            or target.released_at.utcoffset() is None
+            or not isinstance(target.release_reason, str)
+            or not target.release_reason.strip()
+            or not isinstance(target.release_evidence, str)
+            or not target.release_evidence.strip()
+        ):
+            raise ValueError("Calibration report restriction release requires an independent actor, evidence, and timezone-aware time")
 
 
 def _guard_calibration_restriction_notice_acknowledgement(mapper, connection, target):
