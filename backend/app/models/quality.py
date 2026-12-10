@@ -254,20 +254,24 @@ def _validate_calibration_retest_capa_closure(connection, nonconformity_id: int,
             if action_states.get(row["supersedes_action_id"]) != "ineffective":
                 raise ValueError("CAPA follow-up must supersede an ineffective action in the same nonconformity")
             successors.setdefault(row["supersedes_action_id"], set()).add(row["id"])
-        if row["status"] == "verified":
-            verified_at = row["verified_at"]
-            if (
-                row["verification_outcome"] != "effective"
-                or not (row["verification_evidence"] or "").strip()
-                or not (row["verification_notes"] or "").strip()
-                or type(row["verified_by"]) is not int
-                or row["verified_by"] in {row["proposed_by"], row["owner_id"], row["implemented_by"]}
-                or verified_at is None
-                or verified_at.tzinfo is None
-                or verified_at.utcoffset() is None
-                or verified_at > closed_at
-            ):
-                raise ValueError("Calibration retest CAPA closure requires complete independent effectiveness evidence")
+        verified_at = row["verified_at"]
+        expected_outcome = "effective" if row["status"] == "verified" else "ineffective"
+        if (
+            row["verification_outcome"] != expected_outcome
+            or not (row["verification_evidence"] or "").strip()
+            or not (row["verification_notes"] or "").strip()
+            or type(row["verified_by"]) is not int
+            or row["verified_by"] <= 0
+            or row["verified_by"] in {row["proposed_by"], row["owner_id"], row["implemented_by"]}
+            or type(row["proposed_by"]) is not int
+            or type(row["owner_id"]) is not int
+            or type(row["implemented_by"]) is not int
+            or verified_at is None
+            or verified_at.tzinfo is None
+            or verified_at.utcoffset() is None
+            or verified_at > closed_at
+        ):
+            raise ValueError("Calibration retest CAPA closure requires complete independent effectiveness evidence")
 
     unresolved = {row["id"] for row in rows if row["status"] == "ineffective"}
     resolved = {row["id"] for row in rows if row["status"] == "verified"}
