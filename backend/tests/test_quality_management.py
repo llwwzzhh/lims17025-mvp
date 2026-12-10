@@ -465,3 +465,106 @@ def test_capa_and_failure_analysis_references_must_be_positive_and_unique():
     for evidence_ids in ([0], [81, 81]):
         with pytest.raises(ValidationError):
             FailureAnalysisRecordCreate(**(analysis | {"evidence_ids": evidence_ids}))
+
+def test_internal_audit_insert_requires_clean_planned_state_and_valid_roster():
+    from types import SimpleNamespace
+    from app.models.quality_management import _validate_internal_audit_insert
+
+    start = datetime(2026, 12, 10, 9, tzinfo=timezone.utc)
+    valid = SimpleNamespace(
+        status="planned", created_by=1, lead_auditor_id=2, auditor_ids=[3, 4],
+        planned_start=start, planned_end=start + timedelta(hours=4),
+        completed_at=None, approved_by=None, approved_at=None,
+    )
+    _validate_internal_audit_insert(None, None, valid)
+    for changes in (
+        {"status": "approved"},
+        {"created_by": True},
+        {"lead_auditor_id": 0},
+        {"auditor_ids": [3, 3]},
+        {"auditor_ids": [2]},
+        {"planned_start": start.replace(tzinfo=None)},
+        {"planned_end": start},
+        {"approved_by": 5},
+    ):
+        candidate = SimpleNamespace(**(valid.__dict__ | changes))
+        with pytest.raises(ValueError):
+            _validate_internal_audit_insert(None, None, candidate)
+
+
+def test_internal_audit_approval_model_guard_rejects_self_and_invalid_reviewers():
+    from app.models.quality_management import InternalAudit, _protect_completed_internal_audit
+    from sqlalchemy.orm.attributes import set_committed_value
+
+    for reviewer in (True, 0, 10, 11):
+        audit = InternalAudit(created_by=10, lead_auditor_id=11, auditor_ids=[12])
+        set_committed_value(audit, "status", "completed")
+        audit.status = "approved"
+        audit.approved_by = reviewer
+        audit.approved_at = datetime.now(timezone.utc)
+        if reviewer in (True, 0, 10, 11):
+            with pytest.raises(ValueError, match="distinct positive reviewer"):
+                _protect_completed_internal_audit(None, None, audit)
+
+    audit = InternalAudit(created_by=10, lead_auditor_id=11, auditor_ids=[12])
+    set_committed_value(audit, "status", "completed")
+    audit.status = "approved"
+    audit.approved_by = 13
+    audit.approved_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    with pytest.raises(ValueError, match="timezone-aware"):
+        _protect_completed_internal_audit(None, None, audit)
+
+
+def test_management_review_insert_requires_draft_and_complete_inputs():
+    from types import SimpleNamespace
+    from app.models.quality_management import _validate_management_review_insert
+
+    now = datetime(2026, 12, 10, 9, tzinfo=timezone.utc)
+    valid = SimpleNamespace(
+        status="draft", prepared_by=20, participants=[21, 22],
+        approved_by=None, approved_at=None, review_date=now,
+        period_start=now - timedelta(days=180), period_end=now,
+        inputs={"audit": "completed"}, outputs={"resources": "approved"},
+        action_items=[{"action": "Review method", "owner_id": 21}],
+        conclusion="The management system remains suitable and effective.",
+    )
+    _validate_management_review_insert(None, None, valid)
+    for changes in (
+        {"status": "approved"},
+        {"prepared_by": True},
+        {"participants": [21, 21]},
+        {"participants": [20]},
+        {"approved_by": 23},
+        {"review_date": now.replace(tzinfo=None)},
+        {"period_end": now - timedelta(days=181)},
+        {"inputs": {}},
+        {"outputs": {}},
+        {"action_items": []},
+        {"conclusion": " "},
+    ):
+        candidate = SimpleNamespace(**(valid.__dict__ | changes))
+        with pytest.raises(ValueError):
+            _validate_management_review_insert(None, None, candidate)
+
+
+def test_management_review_model_guard_rejects_preparer_or_participant_approval():
+    from app.models.quality_management import ManagementReview, _protect_approved_management_review
+    from sqlalchemy.orm.attributes import set_committed_value
+
+    for reviewer in (True, 0, 30, 31):
+        review = ManagementReview(prepared_by=30, participants=[31, 32])
+        set_committed_value(review, "status", "draft")
+        review.status = "approved"
+        review.approved_by = reviewer
+        review.approved_at = datetime.now(timezone.utc)
+        with pytest.raises(ValueError, match="distinct positive reviewer"):
+            _protect_approved_management_review(None, None, review)
+
+    review = ManagementReview(prepared_by=30, participants=[31, 32])
+    set_committed_value(review, "status", "draft")
+    review.status = "approved"
+    review.approved_by = 33
+    review.approved_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    with pytest.raises(ValueError, match="timezone-aware"):
+        _protect_approved_management_review(None, None, review)
+
