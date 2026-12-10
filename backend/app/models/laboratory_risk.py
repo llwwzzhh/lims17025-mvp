@@ -1,6 +1,6 @@
 """Laboratory-wide risks and opportunities under ISO/IEC 17025."""
 from datetime import datetime, timezone
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, JSON, event
+from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, JSON, event, inspect
 from sqlalchemy.orm import Mapped, mapped_column
 from app.models.base import Base
 
@@ -53,3 +53,87 @@ def _block_risk_opportunity_event_delete(mapper, connection, target):
 
 event.listen(LaboratoryRiskOpportunityEvent, "before_update", _block_risk_opportunity_event_mutation)
 event.listen(LaboratoryRiskOpportunityEvent, "before_delete", _block_risk_opportunity_event_delete)
+
+
+def _risk_positive_id(value):
+    return type(value) is int and value > 0
+
+
+def _risk_aware(value):
+    return isinstance(value, datetime) and value.tzinfo is not None and value.utcoffset() is not None
+
+
+def _validate_risk_opportunity_insert(mapper, connection, target):
+    if not _risk_positive_id(target.owner_id) or not _risk_positive_id(target.created_by):
+        raise ValueError("Risk/opportunity owner and creator must be positive integer identifiers")
+    if target.record_type not in {"risk", "opportunity"} or target.status not in {None, "identified"}:
+        raise ValueError("New risk/opportunity records must start in identified status with a valid type")
+    for field in ("record_code", "process_area", "source", "description", "potential_effect", "existing_controls", "planned_action"):
+        value = getattr(target, field)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"Risk/opportunity {field} is required")
+    for field in ("likelihood", "impact"):
+        value = getattr(target, field)
+        if type(value) is not int or not 1 <= value <= 5:
+            raise ValueError("Initial risk scores must be integers from 1 to 5")
+    if target.due_at is not None and not _risk_aware(target.due_at):
+        raise ValueError("Risk/opportunity due date must be timezone-aware")
+    if target.created_at is None:
+        target.created_at = utcnow()
+    if not _risk_aware(target.created_at):
+        raise ValueError("Risk/opportunity creation timestamp must be timezone-aware")
+    if any(value is not None for value in (target.residual_likelihood, target.residual_impact, target.effectiveness_evidence, target.reviewed_by, target.reviewed_at)):
+        raise ValueError("New risk/opportunity records cannot contain review or effectiveness results")
+
+
+def _validate_risk_opportunity_update(mapper, connection, target):
+    state = inspect(target)
+    changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
+    if not changed:
+        return
+    allowed = {"status", "residual_likelihood", "residual_impact", "effectiveness_evidence", "reviewed_by", "reviewed_at"}
+    if not changed.issubset(allowed):
+        raise ValueError("Risk/opportunity identity, initial assessment, owner and action plan are immutable")
+    old_status = state.attrs.status.history.deleted
+    new_status = state.attrs.status.history.added
+    if len(old_status) != 1 or len(new_status) != 1:
+        raise ValueError("Risk/opportunity status transition must be explicit")
+    previous, requested = old_status[0], new_status[0]
+    transitions = {"identified": {"in_progress"}, "in_progress": {"in_progress", "effective", "accepted", "ineffective"}, "ineffective": {"in_progress"}}
+    if requested not in transitions.get(previous, set()):
+        raise ValueError("Invalid risk/opportunity lifecycle transition")
+    if requested == "accepted" and target.record_type != "opportunity":
+        raise ValueError("Only opportunities may be accepted")
+    for field in ("residual_likelihood", "residual_impact"):
+        value = getattr(target, field)
+        if type(value) is not int or not 1 <= value <= 5:
+            raise ValueError("Residual risk scores must be integers from 1 to 5")
+    if not isinstance(target.effectiveness_evidence, str) or len(target.effectiveness_evidence.strip()) < 10:
+        raise ValueError("Risk/opportunity review requires traceable effectiveness evidence")
+    if not _risk_positive_id(target.reviewed_by) or target.reviewed_by in {target.created_by, target.owner_id}:
+        raise ValueError("Risk/opportunity review must be performed by an independent reviewer")
+    if not _risk_aware(target.reviewed_at):
+        raise ValueError("Risk/opportunity review timestamp must be timezone-aware")
+    if requested == "effective" and target.residual_likelihood * target.residual_impact > target.likelihood * target.impact:
+        raise ValueError("Effective actions cannot increase the residual risk score")
+
+
+def _validate_risk_opportunity_event_insert(mapper, connection, target):
+    if not _risk_positive_id(target.risk_opportunity_id) or not _risk_positive_id(target.actor_id):
+        raise ValueError("Risk/opportunity event identifiers must be positive integers")
+    if not isinstance(target.details, dict) or not _risk_aware(target.created_at or utcnow()):
+        raise ValueError("Risk/opportunity event details and timezone-aware timestamp are required")
+    if target.event_type not in {"created", "reviewed"}:
+        raise ValueError("Unsupported risk/opportunity event type")
+    if target.event_type == "created" and not target.details.get("record_code"):
+        raise ValueError("Risk/opportunity creation event must preserve the record code")
+    if target.event_type == "reviewed":
+        if target.details.get("to_status") not in {"in_progress", "effective", "accepted", "ineffective"}:
+            raise ValueError("Risk/opportunity review event must preserve a valid target status")
+        if not isinstance(target.details.get("effectiveness_evidence"), str) or len(target.details["effectiveness_evidence"].strip()) < 10:
+            raise ValueError("Risk/opportunity review event must preserve effectiveness evidence")
+
+
+event.listen(LaboratoryRiskOpportunity, "before_insert", _validate_risk_opportunity_insert)
+event.listen(LaboratoryRiskOpportunity, "before_update", _validate_risk_opportunity_update)
+event.listen(LaboratoryRiskOpportunityEvent, "before_insert", _validate_risk_opportunity_event_insert)
