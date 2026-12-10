@@ -900,6 +900,80 @@ event.listen(EquipmentCalibrationRetestWorkItem, "before_update", _guard_calibra
 event.listen(EquipmentCalibrationRetestWorkItem, "before_delete", _block_calibration_retest_work_item_delete)
 
 
+def _validate_opto_report_notice_insert(mapper, connection, target):
+    """Validate customer notice identity against the exact immutable delivery records."""
+    for field in ("original_report_id", "original_delivery_id", "notified_by"):
+        value = getattr(target, field)
+        if type(value) is not int or value <= 0:
+            raise ValueError("Customer report notice identifiers must be positive integers")
+    if target.notice_type not in {"recalled", "superseded"}:
+        raise ValueError("Customer report notice type must be recalled or superseded")
+    if target.channel not in {"email", "portal", "physical"}:
+        raise ValueError("Customer report notice channel is invalid")
+    if not (target.recipient_name or "").strip():
+        raise ValueError("Customer report notice requires the original delivery recipient")
+    if target.channel == "email" and not (target.recipient_email or "").strip():
+        raise ValueError("Email customer report notice requires the original recipient email")
+    if len((target.evidence_reference or "").strip()) < 3:
+        raise ValueError("Customer report notice requires traceable delivery evidence")
+    if target.notified_at is None or target.notified_at.tzinfo is None or target.notified_at.utcoffset() is None:
+        raise ValueError("Customer report notice timestamp must be timezone-aware")
+
+    original = connection.execute(
+        text(
+            "SELECT d.report_id, d.recipient_name, d.recipient_email, r.status "
+            "FROM laboratory_optocoupler_report_deliveries d "
+            "JOIN laboratory_optocoupler_reports r ON r.id = d.report_id "
+            "WHERE d.id = :delivery_id"
+        ),
+        {"delivery_id": target.original_delivery_id},
+    ).mappings().first()
+    if (
+        original is None
+        or original["report_id"] != target.original_report_id
+        or original["recipient_name"].strip().casefold() != target.recipient_name.strip().casefold()
+        or (original["recipient_email"] or "").strip().casefold()
+            != (target.recipient_email or "").strip().casefold()
+    ):
+        raise ValueError("Customer notice must preserve the exact original delivery and recipient identity")
+
+    if target.notice_type == "recalled":
+        if (
+            original["status"] != "recalled"
+            or target.replacement_report_id is not None
+            or target.replacement_delivery_id is not None
+        ):
+            raise ValueError("Recall notice requires a recalled original report and no replacement delivery")
+        return
+
+    for field in ("replacement_report_id", "replacement_delivery_id"):
+        value = getattr(target, field)
+        if type(value) is not int or value <= 0:
+            raise ValueError("Supersession notice requires positive replacement report and delivery identifiers")
+    replacement = connection.execute(
+        text(
+            "SELECT d.report_id, d.replaces_delivery_id, d.recipient_name, d.recipient_email, "
+            "r.status, r.supersedes_report_id "
+            "FROM laboratory_optocoupler_report_deliveries d "
+            "JOIN laboratory_optocoupler_reports r ON r.id = d.report_id "
+            "WHERE d.id = :delivery_id"
+        ),
+        {"delivery_id": target.replacement_delivery_id},
+    ).mappings().first()
+    if (
+        original["status"] != "superseded"
+        or replacement is None
+        or replacement["report_id"] != target.replacement_report_id
+        or replacement["replaces_delivery_id"] != target.original_delivery_id
+        or replacement["supersedes_report_id"] != target.original_report_id
+        or replacement["status"] != "approved"
+        or replacement["recipient_name"].strip().casefold() != target.recipient_name.strip().casefold()
+        or (replacement["recipient_email"] or "").strip().casefold()
+            != (target.recipient_email or "").strip().casefold()
+    ):
+        raise ValueError("Supersession notice must match the exact approved replacement report, delivery and customer")
+
+
 def _validate_opto_report_notice_follow_up_event_insert(mapper, connection, target):
     if target.event_type not in {"opened", "acknowledged", "disputed", "escalated"}:
         raise ValueError("Unsupported customer report notice follow-up event type")
@@ -986,6 +1060,7 @@ def _guard_ic_opto_report_update(mapper, connection, target):
 
 
 event.listen(ICOptocouplerReport, "before_update", _guard_ic_opto_report_update)
+event.listen(LaboratoryOptocouplerReportNotice, "before_insert", _validate_opto_report_notice_insert)
 event.listen(LaboratoryOptocouplerReportNoticeFollowUpEvent, "before_insert", _validate_opto_report_notice_follow_up_event_insert)
 event.listen(LaboratoryOptocouplerReportNoticeFollowUpEvent, "before_insert", _validate_opto_report_notice_follow_up_sequence_insert)
 event.listen(LaboratoryOptocouplerReportDisputeQualityLink, "before_insert", _validate_opto_report_dispute_quality_link_insert)
