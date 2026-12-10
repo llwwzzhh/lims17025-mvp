@@ -1885,6 +1885,22 @@ def test_report_notice_integrity_checks_recipient_identity_and_delivery_timing()
     assert "notice_precedes_original_delivery" in codes
     assert "notice_precedes_replacement_delivery" in codes
 
+def test_pending_report_use_restriction_blocks_pdf_export_and_customer_delivery():
+    import asyncio
+    import pytest
+    from fastapi import HTTPException
+    from app.api.laboratory_opto_reports import _assert_report_not_restricted
+
+    class FakeDB:
+        async def scalar(self, statement):
+            return 23
+
+    with pytest.raises(HTTPException) as raised:
+        asyncio.run(_assert_report_not_restricted(FakeDB(), 42))
+    assert raised.value.status_code == 423
+    assert "pending or active use restriction" in raised.value.detail
+
+
 def test_restricted_report_blocks_download_of_historical_delivery_pdf():
     import asyncio
     import pytest
