@@ -17,11 +17,12 @@ from app.core.audit import write_audit
 from app.core.config import settings
 from app.core.security import require_permission
 from app.db import get_db
-from app.models.core import Contract, ControlledDocument, Customer, DocumentVersion, Equipment, EquipmentCalibration, EquipmentCheck, EquipmentMaintenance, Sample, SampleCustodyTransfer, SampleEvent, SampleReceiptInspection, TestTask, TestTemplate
+from app.models.core import Contract, ControlledDocument, Customer, DocumentVersion, Equipment, EquipmentCalibration, EquipmentCalibrationImpactNonconformity, EquipmentCalibrationImpactReportAction, EquipmentCalibrationReportRestriction, EquipmentCheck, EquipmentMaintenance, Sample, SampleCustodyTransfer, SampleEvent, SampleReceiptInspection, TestTask, TestTemplate
 from app.api.personnel import require_current_authorization
 from app.models.identity import AuditLog, Role, User
 from app.models.quality import CAPAAction, DataCorrection, Nonconformity, NonconformityEvent, NonconformityEvidence, CAPADueDateExtension, CAPAEvidenceLink, CAPAReminder, RawDataRecord, Report, SystemValidationRecord, WorkflowReview
 from app.models.laboratory_reliability import LaboratoryReliabilityObservation, LaboratoryReliabilityObservationCorrection, LaboratoryReliabilityStudy
+from app.models.optocoupler import LaboratoryOptocouplerReport
 from app.api.laboratory_reliability import _ensure_reliability_calibration_impact_clear
 from app.models.laboratory_external_providers import LaboratoryExternalProvider, LaboratoryExternalProviderEvaluation
 from app.models.external_test_results import ExternalTestResultSubmission, ExternalTestResultReview, ExternalTestResultFile
@@ -1535,6 +1536,11 @@ async def update_nonconformity(nc_id: int, payload: NonconformityUpdate, actor: 
             [(row.id, row.status, row.supersedes_action_id) for row in capa_actions],
             require_action=item.source == "calibration_retest",
         )
+        calibration_report_restrictions = []
+        if item.source == "calibration_retest":
+            calibration_report_restrictions = await _ensure_calibration_retest_report_restrictions_released(
+                db, nonconformity_id=item.id,
+            )
         await _check_capa_escalation_reviews(db, nonconformity_id=item.id)
         if not item.effectiveness_check:
             raise HTTPException(422, "Effectiveness check is required before closure")
@@ -1547,6 +1553,8 @@ async def update_nonconformity(nc_id: int, payload: NonconformityUpdate, actor: 
         update_audit_details["calibration_task_id"] = closure_calibration_task_id
         update_audit_details["calibration_study_id"] = closure_calibration_study_id
         update_audit_details["calibration_impact_assessments"] = closure_calibration_impact_evidence
+        if item.source == "calibration_retest":
+            update_audit_details["calibration_report_restrictions"] = calibration_report_restrictions
     await write_audit(
         db, actor_user_id=actor.id, action="nonconformity.update",
         entity_type="nonconformity", entity_id=str(item.id),
@@ -1584,6 +1592,57 @@ def _capa_verification_audit_details(item: CAPAAction, nonconformity_id: int) ->
         "verified_by": item.verified_by,
         "verified_at": item.verified_at.isoformat() if item.verified_at else None,
     }
+
+def _validate_calibration_retest_report_restrictions(restriction_statuses: list[str | None]) -> None:
+    """A calibration-retest NC cannot close while any issued affected report lacks a released restriction."""
+    if any(value != "released" for value in restriction_statuses):
+        raise HTTPException(
+            409,
+            "Calibration retest nonconformities cannot close until every issued affected report restriction is independently released",
+        )
+
+
+async def _ensure_calibration_retest_report_restrictions_released(
+    db: AsyncSession, *, nonconformity_id: int,
+) -> list[dict[str, Any]]:
+    assessment_ids = list((await db.scalars(
+        select(EquipmentCalibrationImpactNonconformity.assessment_id).where(
+            EquipmentCalibrationImpactNonconformity.nonconformity_id == nonconformity_id
+        ).order_by(EquipmentCalibrationImpactNonconformity.assessment_id)
+    )).all())
+    if not assessment_ids:
+        raise HTTPException(409, "Calibration retest nonconformity is missing its calibration-impact assessment link")
+    rows = (await db.execute(
+        select(
+            EquipmentCalibrationImpactReportAction.id,
+            EquipmentCalibrationImpactReportAction.report_id,
+            LaboratoryOptocouplerReport.status,
+            EquipmentCalibrationReportRestriction.status,
+        )
+        .join(
+            LaboratoryOptocouplerReport,
+            LaboratoryOptocouplerReport.id == EquipmentCalibrationImpactReportAction.report_id,
+        )
+        .outerjoin(
+            EquipmentCalibrationReportRestriction,
+            EquipmentCalibrationReportRestriction.report_action_id == EquipmentCalibrationImpactReportAction.id,
+        )
+        .where(
+            EquipmentCalibrationImpactReportAction.assessment_id.in_(assessment_ids),
+            EquipmentCalibrationImpactReportAction.action_type == "retest",
+            LaboratoryOptocouplerReport.status.in_(("approved", "superseded")),
+        )
+        .order_by(EquipmentCalibrationImpactReportAction.id)
+        .with_for_update()
+    )).all()
+    statuses = [row[3] for row in rows]
+    _validate_calibration_retest_report_restrictions(statuses)
+    return [
+        {"action_id": row[0], "report_id": row[1], "report_status": row[2],
+         "restriction_status": row[3]}
+        for row in rows
+    ]
+
 
 def _check_capa_closure(
     actions: list[tuple[int, str, int | None]], *, require_action: bool = False,
