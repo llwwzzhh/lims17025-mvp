@@ -309,3 +309,18 @@ def test_environmental_impact_review_rejects_boolean_record_ids():
             outcome="impact_confirmed", rationale="Affected test records were reviewed and linked.",
             reviewed_task_ids=[True], evidence_reference="ENV-IMPACT-001",
         )
+
+
+@pytest.mark.parametrize("value", [0, -1])
+def test_environmental_reading_rejects_non_positive_limit_ids(value):
+ with pytest.raises(ValidationError):
+  EnvironmentalReadingCreate(limit_id=value, measured_value=23, measured_at="2026-12-01T10:00:00Z", instrument_reference="ENV-METER-01")
+
+
+@pytest.mark.parametrize("field", ["reviewed_task_ids", "reviewed_usage_record_ids"])
+def test_environmental_impact_review_rejects_non_positive_traceability_ids(field):
+ payload = dict(outcome="impact_confirmed", rationale="Affected test activity requires an evidence-based impact assessment.", reviewed_task_ids=[12], reviewed_usage_record_ids=[21])
+ payload[field] = [0, -1]
+ with pytest.raises(ValidationError, match="positive"):
+  EnvironmentalImpactAssessmentReview(**payload)
+
