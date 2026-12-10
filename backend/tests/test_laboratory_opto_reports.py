@@ -1902,8 +1902,8 @@ def test_pending_report_restriction_blocks_delivery_even_before_future_effective
     except HTTPException as error:
         assert error.status_code == 423
     sql = str(db.statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
-    pending_clause = "laboratory_optocoupler_report_restrictions.status = 'pending'"
-    active_clause = "laboratory_optocoupler_report_restrictions.status = 'active'"
+    pending_clause = "equipment_calibration_report_restrictions.status = 'pending'"
+    active_clause = "equipment_calibration_report_restrictions.status = 'active'"
     assert pending_clause in sql
     assert active_clause in sql
     assert "effective_at" in sql
