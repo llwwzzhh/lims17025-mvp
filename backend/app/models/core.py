@@ -811,8 +811,13 @@ def _guard_calibration_restriction_notice_acknowledgement(mapper, connection, ta
     if (
         target.acknowledged_at.tzinfo is None
         or target.acknowledged_at.utcoffset() is None
+        or target.sent_at is None
+        or target.sent_at.tzinfo is None
+        or target.sent_at.utcoffset() is None
     ):
-        raise ValueError("Calibration restriction acknowledgement requires a timezone-aware timestamp")
+        raise ValueError("Calibration restriction acknowledgement and notice delivery require timezone-aware timestamps")
+    if target.acknowledged_at < target.sent_at:
+        raise ValueError("Calibration restriction acknowledgement cannot predate notice delivery")
     if (
         not isinstance(target.acknowledged_by_name, str)
         or not target.acknowledged_by_name.strip()
