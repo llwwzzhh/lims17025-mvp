@@ -44,6 +44,7 @@ from app.api.equipment import (
     _validate_replacement_report,
     _validate_report_action_customer_closure,
     _validate_calibration_report_recall_closure,
+    _validate_calibration_retest_closure,
 )
 
 
@@ -881,3 +882,28 @@ def test_calibration_restriction_notice_acknowledgement_rejects_naive_delivery_t
     item.acknowledgement_recorded_by = 7
     with unittest.TestCase().assertRaisesRegex(ValueError, "timezone-aware"):
         _guard_calibration_restriction_notice_acknowledgement(None, None, item)
+
+class CalibrationRetestClosureIndependenceTests(unittest.TestCase):
+    def test_closure_requires_actor_independent_of_all_prior_roles(self):
+        common = dict(
+            status="reviewed", verdict="pass", creator_id=1, assignee_id=2,
+            reviewer_id=3, result_recorder_id=4,
+        )
+        _validate_calibration_retest_closure(actor_id=5, **common)
+        for actor_id in (1, 2, 3, 4):
+            with self.subTest(actor_id=actor_id):
+                with self.assertRaises(HTTPException) as caught:
+                    _validate_calibration_retest_closure(actor_id=actor_id, **common)
+                self.assertEqual(caught.exception.status_code, 403)
+
+    def test_closure_still_requires_reviewed_passing_retest(self):
+        common = dict(
+            actor_id=5, creator_id=1, assignee_id=2, reviewer_id=3,
+            result_recorder_id=4,
+        )
+        for status, verdict in (("result_imported", "pass"), ("reviewed", "fail")):
+            with self.subTest(status=status, verdict=verdict):
+                with self.assertRaises(HTTPException) as caught:
+                    _validate_calibration_retest_closure(status=status, verdict=verdict, **common)
+                self.assertEqual(caught.exception.status_code, 409)
+
