@@ -920,6 +920,12 @@ def _validate_opto_report_notice_insert(mapper, connection, target):
         raise ValueError("Customer report notice timestamp must be timezone-aware")
     if target.notified_at > utcnow():
         raise ValueError("Customer report notice timestamp cannot be in the future")
+    if target.created_at is None:
+        target.created_at = utcnow()
+    if target.created_at.tzinfo is None or target.created_at.utcoffset() is None:
+        raise ValueError("Customer report notice creation timestamp must be timezone-aware")
+    if target.created_at > utcnow():
+        raise ValueError("Customer report notice creation timestamp cannot be in the future")
 
     original = connection.execute(
         text(
