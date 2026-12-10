@@ -241,6 +241,73 @@ event.listen(SystemValidationRecord, "before_update", _guard_system_validation_a
 event.listen(SystemValidationRecord, "before_delete", _block_system_validation_delete)
 
 
+def _guard_capa_action_update(mapper, connection, target) -> None:
+    state = inspect(target)
+    changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
+    status_history = state.attrs.status.history
+    old_status = status_history.deleted[0] if len(status_history.deleted) == 1 else None
+    new_status = status_history.added[0] if len(status_history.added) == 1 else None
+
+    if old_status == "proposed" and new_status in {"approved", "rejected"}:
+        allowed = {"status", "approved_by", "approved_at", "approval_notes"}
+        valid = (
+            changed.issubset(allowed)
+            and {"status", "approved_by", "approved_at", "approval_notes"}.issubset(changed)
+            and isinstance(target.approved_by, int)
+            and not isinstance(target.approved_by, bool)
+            and target.approved_by > 0
+            and target.approved_by not in {target.proposed_by, target.owner_id}
+            and target.approved_at is not None
+            and target.approved_at.tzinfo is not None
+            and target.approved_at.utcoffset() is not None
+            and isinstance(target.approval_notes, str)
+            and bool(target.approval_notes.strip())
+        )
+    elif old_status == "approved" and new_status == "implemented":
+        allowed = {"status", "implementation_summary", "implementation_evidence", "implemented_by", "implemented_at"}
+        valid = (
+            changed.issubset(allowed)
+            and allowed.issubset(changed)
+            and isinstance(target.implemented_by, int)
+            and not isinstance(target.implemented_by, bool)
+            and target.implemented_by == target.owner_id
+            and target.implemented_at is not None
+            and target.implemented_at.tzinfo is not None
+            and target.implemented_at.utcoffset() is not None
+            and isinstance(target.implementation_summary, str)
+            and bool(target.implementation_summary.strip())
+            and isinstance(target.implementation_evidence, str)
+            and bool(target.implementation_evidence.strip())
+        )
+    elif old_status == "implemented" and new_status in {"verified", "ineffective"}:
+        allowed = {"status", "verification_outcome", "verification_evidence", "verification_notes", "verified_by", "verified_at"}
+        valid = (
+            changed.issubset(allowed)
+            and allowed.issubset(changed)
+            and target.verification_outcome == ("effective" if new_status == "verified" else "ineffective")
+            and isinstance(target.verified_by, int)
+            and not isinstance(target.verified_by, bool)
+            and target.verified_by > 0
+            and target.verified_by not in {target.proposed_by, target.owner_id, target.implemented_by}
+            and target.verified_at is not None
+            and target.verified_at.tzinfo is not None
+            and target.verified_at.utcoffset() is not None
+            and isinstance(target.verification_evidence, str)
+            and bool(target.verification_evidence.strip())
+            and isinstance(target.verification_notes, str)
+            and bool(target.verification_notes.strip())
+        )
+    else:
+        valid = False
+
+    if not valid:
+        raise ValueError("CAPAAction permits only complete, provenance-validated lifecycle transitions")
+
+
+def _block_capa_action_delete(mapper, connection, target) -> None:
+    raise ValueError("CAPA actions are controlled quality records and cannot be deleted")
+
+
 class CAPAAction(Base):
     """Controlled corrective/preventive action with independent approval and verification."""
     __tablename__ = "capa_actions"
@@ -402,3 +469,5 @@ event.listen(DataCorrection, "before_delete", _block_append_only_delete)
 # A CAPA extension request may be reviewed exactly once; request details stay immutable.
 event.listen(CAPADueDateExtension, "before_update", _block_capa_extension_mutation)
 event.listen(CAPADueDateExtension, "before_delete", _block_append_only_delete)
+event.listen(CAPAAction, "before_update", _guard_capa_action_update)
+event.listen(CAPAAction, "before_delete", _block_capa_action_delete)
