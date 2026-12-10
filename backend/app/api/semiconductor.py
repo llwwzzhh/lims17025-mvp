@@ -23,6 +23,13 @@ class LotHoldRequest(BaseModel):
     nonconformity_id: int = Field(gt=0)
     reason: str = Field(min_length=5, max_length=2000)
 
+    @field_validator("nonconformity_id", mode="before")
+    @classmethod
+    def reject_boolean_nonconformity_id(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("nonconformity_id must be an integer identifier")
+        return value
+
     @field_validator("reason")
     @classmethod
     def validate_reason(cls, value: str) -> str:
