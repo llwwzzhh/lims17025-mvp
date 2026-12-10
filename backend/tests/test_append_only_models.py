@@ -1140,6 +1140,95 @@ class SampleAndCalibrationWorkflowProtectionTests(unittest.TestCase):
         self.assertEqual(valid.params["assessment_id"], 30)
 
 
+    def test_calibration_impact_assessment_insert_validates_snapshot_and_source(self):
+        from app.models.core import (
+            EquipmentCalibrationImpactAssessment,
+            _validate_calibration_impact_assessment_insert,
+        )
+
+        class Result:
+            def __init__(self, row):
+                self.row = row
+
+            def first(self):
+                return self.row
+
+        class Connection:
+            def __init__(self, row):
+                self.row = row
+
+            def execute(self, statement, params):
+                self.statement = str(statement)
+                self.params = params
+                return Result(self.row)
+
+        item = EquipmentCalibrationImpactAssessment(
+            equipment_id=7, calibration_id=8,
+            candidate_test_record_ids=[10, 11],
+            candidate_usage_record_ids=[20], candidate_task_ids=[30],
+            candidate_reliability_study_ids=[],
+            affected_report_ids=[40], affected_reliability_report_ids=[],
+            assessment_rationale="Assess impact of adverse calibration",
+            evidence_reference="CAL-8", status="pending", created_by=9,
+        )
+        connection = Connection({"equipment_id": 7, "result": "fail"})
+        _validate_calibration_impact_assessment_insert(None, connection, item)
+        self.assertEqual(connection.params["calibration_id"], 8)
+
+        item.candidate_test_record_ids = [10, 10]
+        with self.assertRaisesRegex(ValueError, "unique list"):
+            _validate_calibration_impact_assessment_insert(None, connection, item)
+        item.candidate_test_record_ids = [10, 11]
+        with self.assertRaisesRegex(ValueError, "adverse calibration"):
+            _validate_calibration_impact_assessment_insert(
+                None, Connection({"equipment_id": 99, "result": "pass"}), item,
+            )
+
+    def test_calibration_report_action_insert_requires_reviewed_snapshot(self):
+        from app.models.core import (
+            EquipmentCalibrationImpactReportAction,
+            _validate_calibration_impact_report_action_insert,
+        )
+
+        class Result:
+            def __init__(self, row):
+                self.row = row
+
+            def first(self):
+                return self.row
+
+        class Connection:
+            def __init__(self, row):
+                self.row = row
+
+            def execute(self, statement, params):
+                self.statement = str(statement)
+                self.params = params
+                return Result(self.row)
+
+        item = EquipmentCalibrationImpactReportAction(
+            assessment_id=7, report_id=8, action_type="revise",
+            status="planned", rationale="Revise affected customer report",
+            created_by=9,
+        )
+        valid = Connection({
+            "status": "reviewed", "disposition": "report_revision",
+            "affected_report_ids": [8, 10], "report_status": "approved",
+        })
+        _validate_calibration_impact_report_action_insert(None, valid, item)
+        self.assertEqual(valid.params, {"assessment_id": 7, "report_id": 8})
+
+        for row in (
+            {"status": "pending", "disposition": "report_revision", "affected_report_ids": [8], "report_status": "approved"},
+            {"status": "reviewed", "disposition": "report_withdrawal", "affected_report_ids": [8], "report_status": "approved"},
+            {"status": "reviewed", "disposition": "report_revision", "affected_report_ids": [10], "report_status": "approved"},
+            {"status": "reviewed", "disposition": "report_revision", "affected_report_ids": [8], "report_status": "draft"},
+        ):
+            with self.subTest(row=row):
+                with self.assertRaisesRegex(ValueError, "reviewed disposition"):
+                    _validate_calibration_impact_report_action_insert(None, Connection(row), item)
+
+
     def test_calibration_restriction_and_notice_history_are_controlled(self):
         from sqlalchemy.orm.attributes import set_committed_value
         from app.models.core import (
