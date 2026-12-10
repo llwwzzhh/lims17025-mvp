@@ -149,7 +149,7 @@ class AppendOnlyModelGuardTests(unittest.TestCase):
 
 
     def test_customer_report_notice_model_insert_matches_exact_delivery_lineage(self):
-        from datetime import datetime, timezone
+        from datetime import datetime, timedelta, timezone
 
         original = {
             "report_id": 10, "recipient_name": "Customer QA",
