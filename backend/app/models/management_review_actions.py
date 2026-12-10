@@ -130,7 +130,7 @@ def _validate_action_event_insert(mapper, connection, target):
             not isinstance(target.details.get("cancellation_reason"), str)
             or len(target.details["cancellation_reason"].strip()) < 10
         ):
-            raise ValueError("Cancellation event must preserve its reason")
+            raise ValueError("Cancellation event must preserve a traceable cancellation reason")
     else:
         raise ValueError("Unsupported management review action event type")
 
