@@ -235,9 +235,9 @@ class CAPAActionCreate(BaseModel):
 
     action_type: str = Field(pattern="^(correction|corrective|preventive)$")
     description: str = Field(min_length=10, max_length=4000)
-    owner_id: int
+    owner_id: int = Field(gt=0)
     due_at: datetime
-    supersedes_action_id: int | None = None
+    supersedes_action_id: int | None = Field(default=None, gt=0)
 
     @field_validator("due_at")
     @classmethod
@@ -347,7 +347,7 @@ class CAPAEvidenceLinkCreate(BaseModel):
             raise ValueError("evidence_id must be an integer, not a boolean")
         return value
 
-    evidence_id: int
+    evidence_id: int = Field(gt=0)
     link_type: str = Field(pattern="^(root_cause|implementation|effectiveness|other)$")
     note: str | None = Field(default=None, max_length=2000)
 
@@ -400,8 +400,13 @@ class FailureAnalysisRecordCreate(BaseModel):
     @field_validator("evidence_ids", mode="before")
     @classmethod
     def reject_boolean_evidence_ids(cls, value):
-        if isinstance(value, list) and any(isinstance(item, bool) for item in value):
-            raise ValueError("evidence_ids must contain integers, not booleans")
+        if isinstance(value, list):
+            if any(isinstance(item, bool) for item in value):
+                raise ValueError("evidence_ids must contain integers, not booleans")
+            if any(not isinstance(item, int) or item <= 0 for item in value):
+                raise ValueError("evidence_ids must contain positive integer identifiers")
+            if len(value) != len(set(value)):
+                raise ValueError("evidence_ids must not contain duplicates")
         return value
 
     analysis_method: str = Field(pattern="^(visual_inspection|electrical_characterization|curve_tracing|thermal_analysis|xray|decapsulation|microscopy|cross_section|material_analysis|other)$")
