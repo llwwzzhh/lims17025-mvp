@@ -1104,6 +1104,7 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
 
         valid_supersession = dict(
             replacement_report_id=2, original_delivery_id=1,
+            replacement_delivery_id=3,
             notice_type="superseded", channel="portal",
             evidence_reference="PORTAL-123",
         )
@@ -1118,6 +1119,8 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
             {"evidence_reference": "   "},
             {"replacement_report_id": 0},
             {"original_delivery_id": 0},
+            {"replacement_delivery_id": 0},
+            {"replacement_delivery_id": True},
         ):
             with self.subTest(supersession=changed):
                 with self.assertRaises(ValueError):
