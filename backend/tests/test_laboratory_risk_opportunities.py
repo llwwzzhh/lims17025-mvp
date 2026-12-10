@@ -177,3 +177,53 @@ def test_risk_opportunity_review_rejects_creator_and_owner_as_reviewer():
     assert owner.value.status_code == 403
 
     _validate_risk_opportunity_reviewer(created_by=1, owner_id=2, actor_id=3)
+
+
+def test_risk_opportunity_model_insert_rejects_invalid_direct_records():
+    from app.models.laboratory_risk import LaboratoryRiskOpportunity, _validate_risk_opportunity_insert
+
+    now = datetime.now(timezone.utc)
+    item = LaboratoryRiskOpportunity(
+        record_code="RISK-ORM-001", record_type="risk", process_area="reliability",
+        source="Temperature chamber drift",
+        description="Chamber temperature may drift during long reliability runs.",
+        potential_effect="Test validity and report conclusions may be affected.",
+        likelihood=3, impact=4, existing_controls="Pre-run verification and monitoring.",
+        planned_action="Add documented excursion review and sample impact assessment.",
+        owner_id=2, created_by=1, due_at=now,
+    )
+    _validate_risk_opportunity_insert(None, None, item)
+    assert item.status in {None, "identified"}
+    for field, value in (
+        ("owner_id", True), ("created_by", 0), ("likelihood", True),
+        ("impact", 6), ("record_type", "other"),
+        ("reviewed_by", 3), ("created_at", datetime(2026, 12, 1)),
+    ):
+        candidate = LaboratoryRiskOpportunity(
+            record_code="RISK-ORM-002", record_type="risk", process_area="final",
+            source="source", description="A sufficiently detailed risk description.",
+            potential_effect="A potential impact.", likelihood=2, impact=2,
+            existing_controls="Existing controls.", planned_action="Planned mitigation action.",
+            owner_id=2, created_by=1, due_at=now,
+        )
+        setattr(candidate, field, value)
+        with pytest.raises(ValueError):
+            _validate_risk_opportunity_insert(None, None, candidate)
+
+
+def test_risk_opportunity_event_insert_requires_traceable_lifecycle_data():
+    from app.models.laboratory_risk import (
+        LaboratoryRiskOpportunityEvent, _validate_risk_opportunity_event_insert,
+    )
+    event = LaboratoryRiskOpportunityEvent(
+        risk_opportunity_id=1, actor_id=2, event_type="reviewed",
+        details={
+            "to_status": "effective",
+            "effectiveness_evidence": "Reviewed trend data and confirmed control effectiveness.",
+        },
+        created_at=datetime.now(timezone.utc),
+    )
+    _validate_risk_opportunity_event_insert(None, None, event)
+    event.details = {"to_status": "effective", "effectiveness_evidence": "short"}
+    with pytest.raises(ValueError, match="effectiveness evidence"):
+        _validate_risk_opportunity_event_insert(None, None, event)
