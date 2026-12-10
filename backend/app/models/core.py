@@ -683,6 +683,105 @@ def _guard_sample_disposition_update(mapper, connection, target):
     )
 
 
+def _validate_calibration_impact_assessment_insert(mapper, connection, target):
+    """Validate immutable impact snapshots and calibration provenance at creation."""
+    positive = lambda value: type(value) is int and value > 0
+    snapshot_fields = (
+        "candidate_test_record_ids", "candidate_usage_record_ids",
+        "candidate_task_ids", "candidate_reliability_study_ids",
+        "affected_report_ids", "affected_reliability_report_ids",
+    )
+    for field in snapshot_fields:
+        values = getattr(target, field, None)
+        if (
+            not isinstance(values, list)
+            or any(not positive(value) for value in values)
+            or len(values) != len(set(values))
+        ):
+            raise ValueError(f"Calibration impact assessment {field} must be a unique list of positive integer identifiers")
+    if (
+        not positive(target.equipment_id)
+        or not positive(target.calibration_id)
+        or not positive(target.created_by)
+        or target.status not in (None, "pending")
+        or target.reviewed_by is not None
+        or target.reviewed_at is not None
+        or target.disposition is not None
+        or target.review_notes is not None
+        or not isinstance(target.assessment_rationale, str)
+        or not target.assessment_rationale.strip()
+        or not isinstance(target.evidence_reference, str)
+        or not target.evidence_reference.strip()
+    ):
+        raise ValueError("Calibration impact assessment must begin as a complete pending snapshot without review fields")
+    if connection is None:
+        raise ValueError("Calibration impact assessment requires calibration source validation")
+    source = connection.execute(
+        text("""
+            SELECT equipment_id, result
+            FROM equipment_calibrations
+            WHERE id = :calibration_id
+        """),
+        {"calibration_id": target.calibration_id},
+    ).first()
+    if source is None:
+        raise ValueError("Calibration impact assessment source calibration does not exist")
+    values = source._mapping if hasattr(source, "_mapping") else source
+    if values["equipment_id"] != target.equipment_id or values["result"] == "pass":
+        raise ValueError("Calibration impact assessment must reference an adverse calibration for the same equipment")
+
+
+def _validate_calibration_impact_report_action_insert(mapper, connection, target):
+    """Only create report actions that match an approved assessment snapshot."""
+    positive = lambda value: type(value) is int and value > 0
+    if (
+        not positive(target.assessment_id)
+        or not positive(target.report_id)
+        or not positive(target.created_by)
+        or target.status not in (None, "planned")
+        or target.completed_by is not None
+        or target.completed_at is not None
+        or target.replacement_report_id is not None
+        or target.evidence_reference is not None
+        or not isinstance(target.rationale, str)
+        or not target.rationale.strip()
+    ):
+        raise ValueError("Calibration report action must begin as a complete planned action without completion fields")
+    if connection is None:
+        raise ValueError("Calibration report action requires assessment and report provenance validation")
+    row = connection.execute(
+        text("""
+            SELECT assessment.status, assessment.disposition,
+                   assessment.affected_report_ids, report.status AS report_status
+            FROM equipment_calibration_impact_assessments assessment
+            JOIN laboratory_optocoupler_reports report
+              ON report.id = :report_id
+            WHERE assessment.id = :assessment_id
+        """),
+        {"assessment_id": target.assessment_id, "report_id": target.report_id},
+    ).first()
+    if row is None:
+        raise ValueError("Calibration report action assessment or report does not exist")
+    values = row._mapping if hasattr(row, "_mapping") else row
+    expected = {
+        "no_impact": "no_action",
+        "retest_required": "retest",
+        "report_restriction": "restrict",
+        "report_revision": "revise",
+        "report_withdrawal": "withdraw",
+    }.get(values["disposition"])
+    candidates = values["affected_report_ids"]
+    if (
+        values["status"] != "reviewed"
+        or expected is None
+        or target.action_type != expected
+        or not isinstance(candidates, list)
+        or target.report_id not in candidates
+        or values["report_status"] not in {"approved", "superseded"}
+    ):
+        raise ValueError("Calibration report action must match a reviewed disposition and an issued report in its frozen affected-report snapshot")
+
+
 def _guard_calibration_impact_assessment_update(mapper, connection, target):
     _guard_sample_workflow_transition(
         target,
@@ -843,6 +942,10 @@ def _block_calibration_impact_link_mutation(mapper, connection, target):
 
 def _block_sample_workflow_delete(mapper, connection, target):
     raise ValueError(f"{type(target).__name__} is controlled history and cannot be deleted")
+
+
+event.listen(EquipmentCalibrationImpactAssessment, "before_insert", _validate_calibration_impact_assessment_insert)
+event.listen(EquipmentCalibrationImpactReportAction, "before_insert", _validate_calibration_impact_report_action_insert)
 
 
 for _sample_workflow_model, _sample_workflow_guard in (
