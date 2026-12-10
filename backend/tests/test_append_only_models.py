@@ -2234,6 +2234,7 @@ class NonconformityLifecycleModelGuardTests(unittest.TestCase):
         valid = Connection([action(1)])
         _validate_calibration_retest_capa_closure(valid, 501, closed_at)
         self.assertEqual(valid.asserted_params, {"nonconformity_id": 501})
+        self.assertIn("for update", valid.asserted_sql)
         with self.assertRaisesRegex(ValueError, "at least one CAPA"):
             _validate_calibration_retest_capa_closure(Connection([]), 501, closed_at)
         with self.assertRaisesRegex(ValueError, "Every calibration retest CAPA"):
