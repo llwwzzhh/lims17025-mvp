@@ -45,9 +45,15 @@ class CalibrationRetestWorkItemRulesTests(unittest.TestCase):
         for status, verdict in (("result_imported", "pass"), ("reviewed", "fail"), ("assigned", None)):
             with self.subTest(status=status, verdict=verdict):
                 with self.assertRaises(HTTPException) as error:
-                    _validate_calibration_retest_closure(status=status, verdict=verdict)
+                    _validate_calibration_retest_closure(
+                        status=status, verdict=verdict, actor_id=5, creator_id=1,
+                        assignee_id=2, reviewer_id=3, result_recorder_id=4,
+                    )
                 self.assertEqual(error.exception.status_code, 409)
-        _validate_calibration_retest_closure(status="reviewed", verdict="pass")
+        _validate_calibration_retest_closure(
+            status="reviewed", verdict="pass", actor_id=5, creator_id=1,
+            assignee_id=2, reviewer_id=3, result_recorder_id=4,
+        )
 
 
 if __name__ == "__main__":
