@@ -567,5 +567,23 @@ class IndependentLaboratoryComplaintTests(unittest.TestCase):
 
 
 
+
+    def test_complaint_linked_identifiers_reject_booleans(self):
+        from datetime import datetime, timezone
+        base = dict(
+            complaint_code="CMP-BOOL", source="customer", subject="Report issue",
+            description="Customer disputes an optocoupler test result",
+            received_at=datetime(2026, 12, 1, tzinfo=timezone.utc),
+        )
+        for field in ("customer_id", "sample_id", "report_id", "laboratory_report_id"):
+            with self.subTest(field=field):
+                with self.assertRaises(ValidationError):
+                    ComplaintCreate(**base, **{field: True})
+        from app.api.laboratory_complaints import ComplaintNonconformityLinkCreate, ComplaintAssign
+        with self.assertRaises(ValidationError):
+            ComplaintNonconformityLinkCreate(nonconformity_id=True, linkage_reason="Link to related finding")
+        with self.assertRaises(ValidationError):
+            ComplaintAssign(assigned_to=True, assignment_notes="Assign independent investigator")
+
 if __name__ == "__main__":
     unittest.main()
