@@ -305,7 +305,7 @@ class AppendOnlyModelGuardTests(unittest.TestCase):
             )
 
     def test_customer_dispute_quality_link_model_insert_requires_traceable_fields(self):
-        from datetime import datetime, timezone
+        from datetime import datetime, timedelta, timezone
 
         valid = LaboratoryOptocouplerReportDisputeQualityLink(
             follow_up_event_id=1, complaint_id=2, nonconformity_id=None,
@@ -1775,10 +1775,10 @@ class LaboratoryComplaintStatusModelGuardTests(unittest.TestCase):
             "corrective_action": "Prior corrective action" if previous in {"response_review", "response_approved", "response_sent", "closed"} else None,
             "proposed_response": "Prior response" if previous in {"response_review", "response_approved", "response_sent", "closed"} else None,
             "response_reviewed_by": 3 if previous in {"response_approved", "response_sent", "closed"} else None,
-            "response_reviewed_at": datetime.now(timezone.utc) if previous in {"response_approved", "response_sent", "closed"} else None,
+            "response_reviewed_at": datetime(2026, 12, 1, tzinfo=timezone.utc) if previous in {"response_approved", "response_sent", "closed"} else None,
             "response_review_notes": "Prior review" if previous in {"response_approved", "response_sent", "closed"} else None,
             "response_sent_by": 4 if previous in {"response_sent", "closed"} else None,
-            "response_sent_at": datetime.now(timezone.utc) if previous in {"response_sent", "closed"} else None,
+            "response_sent_at": datetime(2026, 12, 2, tzinfo=timezone.utc) if previous in {"response_sent", "closed"} else None,
             "response_delivery_method": "email" if previous in {"response_sent", "closed"} else None,
             "response_evidence_reference": "MAIL-TRACE-OLD" if previous in {"response_sent", "closed"} else None,
             "closure_notes": "Prior closure" if previous == "closed" else None,
