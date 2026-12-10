@@ -1683,9 +1683,32 @@ class DocumentReadHistoryProtectionTests(unittest.TestCase):
 class LaboratoryComplaintStatusModelGuardTests(unittest.TestCase):
     def _transition(self, previous, current, **fields):
         from app.models.laboratory_complaints import LaboratoryComplaint
+        from datetime import datetime, timezone
         item = LaboratoryComplaint(created_by=1, status=previous)
+        baseline = {
+            "assigned_to": 2 if previous in {"investigating", "response_review", "response_approved", "response_sent", "closed"} else None,
+            "investigation_summary": "Prior investigation" if previous in {"response_review", "response_approved", "response_sent", "closed"} else None,
+            "root_cause": "Prior root cause" if previous in {"response_review", "response_approved", "response_sent", "closed"} else None,
+            "corrective_action": "Prior corrective action" if previous in {"response_review", "response_approved", "response_sent", "closed"} else None,
+            "proposed_response": "Prior response" if previous in {"response_review", "response_approved", "response_sent", "closed"} else None,
+            "response_reviewed_by": 3 if previous in {"response_approved", "response_sent", "closed"} else None,
+            "response_reviewed_at": datetime.now(timezone.utc) if previous in {"response_approved", "response_sent", "closed"} else None,
+            "response_review_notes": "Prior review" if previous in {"response_approved", "response_sent", "closed"} else None,
+            "response_sent_by": 4 if previous in {"response_sent", "closed"} else None,
+            "response_sent_at": datetime.now(timezone.utc) if previous in {"response_sent", "closed"} else None,
+            "response_delivery_method": "email" if previous in {"response_sent", "closed"} else None,
+            "response_evidence_reference": "MAIL-TRACE-OLD" if previous in {"response_sent", "closed"} else None,
+            "closure_notes": "Prior closure" if previous == "closed" else None,
+            "closed_by": 5 if previous == "closed" else None,
+            "closed_at": datetime.now(timezone.utc) if previous == "closed" else None,
+        }
         set_committed_value(item, "status", previous)
+        for name, value in baseline.items():
+            set_committed_value(item, name, value)
         item.status = current
+        if previous == "closed" and current == "received":
+            for name in baseline:
+                setattr(item, name, None)
         for name, value in fields.items():
             setattr(item, name, value)
         return item
