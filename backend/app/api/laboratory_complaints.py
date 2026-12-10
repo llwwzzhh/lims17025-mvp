@@ -531,8 +531,11 @@ def _check_recalled_report_closure(
             raise HTTPException(409, f"Recall notice for delivery {delivery_id} has no customer acknowledgement or recorded dispute")
 
 
-def _check_superseded_report_closure(*, report_status: str, deliveries: list, notices: list) -> None:
-    """A superseded report complaint cannot close until every old recipient is notified."""
+def _check_superseded_report_closure(
+    *, report_status: str, deliveries: list, notices: list,
+    follow_up_events: list | None = None,
+) -> None:
+    """Require exact replacement notice and a recorded customer response per recipient."""
     if report_status != "superseded":
         return
     if not deliveries:
@@ -545,16 +548,26 @@ def _check_superseded_report_closure(*, report_status: str, deliveries: list, no
     missing = delivery_ids - notified_ids
     if missing:
         raise HTTPException(409, f"Customer supersession notice is missing for {len(missing)} original delivery record(s)")
+    events_by_notice: dict[int, list[Any]] = {}
+    for event in follow_up_events or []:
+        events_by_notice.setdefault(event.notice_id, []).append(event)
     for delivery in deliveries:
         if delivery.replaces_delivery_id is None:
             raise HTTPException(409, "Every original delivery must be linked to a replacement report delivery before complaint closure")
-        if not any(
-            item.notice_type == "superseded"
+        notice = next((
+            item for item in notices
+            if item.notice_type == "superseded"
             and item.original_delivery_id == delivery.id
             and item.replacement_delivery_id == delivery.replaces_delivery_id
-            for item in notices
-        ):
+        ), None)
+        if notice is None:
             raise HTTPException(409, "Supersession notice must reference the exact replacement delivery for every original recipient")
+        events = events_by_notice.get(notice.id, [])
+        event_types = [event.event_type for event in events]
+        if not event_types or event_types[0] != "opened":
+            raise HTTPException(409, f"Supersession notice for delivery {delivery.id} has no opened customer-response tracking record")
+        if not any(event_type in {"acknowledged", "disputed"} for event_type in event_types):
+            raise HTTPException(409, f"Supersession notice for delivery {delivery.id} has no customer acknowledgement or recorded dispute")
 
 
 def _check_complaint_report_dispute_eligibility(status: str) -> None:
@@ -951,7 +964,16 @@ async def close_complaint(
                     _locked_report_notices_for_closure_query(linked_report.id, delivery_ids)
                 )).all())
             if linked_report.status == "superseded":
-                _check_superseded_report_closure(report_status=linked_report.status, deliveries=deliveries, notices=notices)
+                notice_ids = [notice.id for notice in notices if notice.notice_type == "superseded"]
+                supersession_follow_up_events = []
+                if notice_ids:
+                    supersession_follow_up_events = list((await db.scalars(
+                        _locked_notice_follow_up_events_query(notice_ids)
+                    )).all())
+                _check_superseded_report_closure(
+                    report_status=linked_report.status, deliveries=deliveries,
+                    notices=notices, follow_up_events=supersession_follow_up_events,
+                )
             else:
                 notice_ids = [notice.id for notice in notices if notice.notice_type == "recalled"]
                 recall_follow_up_events = []
