@@ -468,6 +468,15 @@ def _validate_complaint_event_insert(mapper, connection, target):
         if expected is None or (target.from_status, target.to_status) != expected:
             raise ValueError("Complaint event action does not match a permitted state transition")
 
+    # Serialize timeline appends on the owning complaint row so concurrent
+    # writers cannot both validate against the same stale latest event.
+    connection.execute(
+        text(
+            "SELECT id FROM laboratory_complaints "
+            "WHERE id = :complaint_id FOR UPDATE"
+        ),
+        {"complaint_id": target.complaint_id},
+    )
     rows = connection.execute(
         text(
             "SELECT action, to_status, occurred_at "
