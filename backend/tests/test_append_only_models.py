@@ -856,7 +856,7 @@ class SampleAndCalibrationWorkflowProtectionTests(unittest.TestCase):
         from datetime import datetime, timezone
         assessment = EquipmentCalibrationImpactAssessment()
         set_committed_value(assessment, "status", "pending")
-        assessment.created_by = 7
+        set_committed_value(assessment, "created_by", 7)
         assessment.status = "reviewed"
         assessment.disposition = "no_impact"
         assessment.review_notes = "Reviewed the affected records and calibration certificate evidence"
