@@ -724,6 +724,40 @@ def _guard_calibration_retest_work_item_update(mapper, connection, target):
             + ", ".join(sorted(forbidden))
         )
 
+    def valid_actor(value):
+        return type(value) is int and value > 0
+
+    def aware(value):
+        return (
+            value is not None
+            and value.tzinfo is not None
+            and value.utcoffset() is not None
+        )
+
+    if (old_status, target.status) == ("assigned", "result_imported"):
+        if (
+            not valid_actor(target.retest_test_record_id)
+            or not valid_actor(target.import_batch_id)
+            or target.retest_test_record_id == target.original_test_record_id
+        ):
+            raise ValueError("Calibration retest result attachment requires distinct positive result and import identifiers")
+    elif (old_status, target.status) == ("result_imported", "reviewed"):
+        if (
+            not valid_actor(target.reviewed_by)
+            or target.reviewed_by in {target.created_by, target.assigned_to}
+            or not aware(target.reviewed_at)
+            or not isinstance(target.review_notes, str)
+            or not target.review_notes.strip()
+        ):
+            raise ValueError("Calibration retest review requires an independent reviewer, notes, and timezone-aware timestamp")
+    elif (old_status, target.status) == ("reviewed", "completed"):
+        if (
+            not valid_actor(target.completed_by)
+            or target.completed_by in {target.created_by, target.assigned_to, target.reviewed_by}
+            or not aware(target.completed_at)
+        ):
+            raise ValueError("Calibration retest closure requires a third-party actor and timezone-aware timestamp")
+
 
 def _block_calibration_retest_work_item_delete(mapper, connection, target):
     raise ValueError("Calibration retest work item history cannot be deleted")
