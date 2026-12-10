@@ -491,12 +491,25 @@ def _calibration_restriction_acknowledgement_audit_details(item, *, report_id: i
 
 
 
+def _validate_calibration_report_restriction_action(
+    *, action_type: str, action_status: str, failed_retest: bool = False,
+) -> None:
+    valid_restriction = action_type == "restrict"
+    failed_retest_restriction = action_type == "retest" and failed_retest
+    if action_status != "planned" or not (valid_restriction or failed_retest_restriction):
+        raise HTTPException(
+            409,
+            "A report restriction requires a planned restrict action or a reviewed failed retest action",
+        )
+
+
 def _validate_calibration_report_restriction_approval(
     *, action_type: str, action_status: str, action_report_id: int,
-    restriction_report_id: int, report_status: str,
+    restriction_report_id: int, report_status: str, failed_retest: bool = False,
 ) -> None:
-    if action_type != "restrict" or action_status != "planned":
-        raise HTTPException(409, "The linked calibration report action must remain a planned restriction")
+    _validate_calibration_report_restriction_action(
+        action_type=action_type, action_status=action_status, failed_retest=failed_retest,
+    )
     if action_report_id != restriction_report_id:
         raise HTTPException(409, "Restriction report no longer matches its disposition action")
     if report_status not in {"approved", "superseded"}:
@@ -1930,6 +1943,24 @@ async def complete_calibration_impact_report_action(
 
 
 @router.post("/calibration-impact-report-actions/{action_id}/restriction", status_code=201)
+async def _has_failed_reviewed_calibration_retest(
+    db: AsyncSession, action: EquipmentCalibrationImpactReportAction,
+) -> bool:
+    if action.action_type != "retest":
+        return False
+    work = await db.scalar(
+        select(EquipmentCalibrationRetestWorkItem)
+        .where(EquipmentCalibrationRetestWorkItem.report_action_id == action.id)
+        .with_for_update()
+    )
+    if work is None or work.status != "reviewed" or work.retest_test_record_id is None:
+        return False
+    result = await db.get(
+        LaboratoryOptocouplerTestRecord, work.retest_test_record_id, with_for_update=True,
+    )
+    return result is not None and result.verdict == "fail"
+
+
 async def create_calibration_report_restriction(
     action_id: int,
     payload: CalibrationReportRestrictionCreate,
@@ -1939,8 +1970,10 @@ async def create_calibration_report_restriction(
     action = await db.scalar(_locked_calibration_report_action_query(action_id))
     if action is None:
         raise HTTPException(404, "Report disposition action not found")
-    if action.action_type != "restrict" or action.status != "planned":
-        raise HTTPException(409, "A restriction can only be prepared for a planned restrict action")
+    failed_retest = await _has_failed_reviewed_calibration_retest(db, action)
+    _validate_calibration_report_restriction_action(
+        action_type=action.action_type, action_status=action.status, failed_retest=failed_retest,
+    )
     existing = await db.scalar(select(EquipmentCalibrationReportRestriction.id).where(
         EquipmentCalibrationReportRestriction.report_action_id == action.id
     ))
@@ -1980,10 +2013,11 @@ async def approve_calibration_report_restriction(
 ):
     item, action, report = await _lock_calibration_report_restriction_for_approval(db, restriction_id)
     _validate_report_restriction_approval(status=item.status, created_by=item.created_by, actor_id=actor.id)
+    failed_retest = await _has_failed_reviewed_calibration_retest(db, action)
     _validate_calibration_report_restriction_approval(
         action_type=action.action_type, action_status=action.status,
         action_report_id=action.report_id, restriction_report_id=item.report_id,
-        report_status=report.status,
+        report_status=report.status, failed_retest=failed_retest,
     )
     if item.expires_at is not None and _as_utc(item.expires_at) <= datetime.now(timezone.utc):
         raise HTTPException(409, "An expired restriction proposal cannot be approved")
