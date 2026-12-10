@@ -2207,7 +2207,7 @@ class NonconformityLifecycleModelGuardTests(unittest.TestCase):
             _validate_calibration_retest_capa_closure(Connection([]), 501, closed_at)
         with self.assertRaisesRegex(ValueError, "Every calibration retest CAPA"):
             _validate_calibration_retest_capa_closure(Connection([action(1, "implemented")]), 501, closed_at)
-        with self.assertRaisesRegex(ValueError, "(?i)ineffective actions require"):
+        with self.assertRaisesRegex(ValueError, "(?i)ineffective capa actions require"):
             _validate_calibration_retest_capa_closure(Connection([action(1, "ineffective", outcome="ineffective")]), 501, closed_at)
 
         chain = [
