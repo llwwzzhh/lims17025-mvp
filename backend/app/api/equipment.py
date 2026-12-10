@@ -1973,6 +1973,13 @@ async def _ensure_pending_failed_retest_report_restriction(
         or action.action_type != "retest" or action.status != "planned"
     ):
         raise HTTPException(409, "The failed retest no longer has a planned matching report action")
+    locked_report = await db.scalar(
+        select(LaboratoryOptocouplerReport)
+        .where(LaboratoryOptocouplerReport.id == report.id)
+        .with_for_update()
+    )
+    if locked_report is None or locked_report.status not in {"approved", "superseded"}:
+        raise HTTPException(409, "The issued report changed while the failed-retest restriction was being created")
     existing = await db.scalar(
         select(EquipmentCalibrationReportRestriction)
         .where(EquipmentCalibrationReportRestriction.report_action_id == action.id)
@@ -2399,16 +2406,19 @@ async def review_calibration_retest_result(
         impact_report = await db.get(LaboratoryOptocouplerReport, work.report_id)
         if impact_report is None or impact_report.sample_id != result.sample_id:
             raise HTTPException(409, "The retest report is missing or no longer matches the failed sample")
+        pending_restriction = await _ensure_pending_failed_retest_report_restriction(
+            db, work=work, report=impact_report, actor_id=actor.id,
+        )
+        # The helper locks the report before we freeze its delivery population;
+        # delivery creation uses the same parent-report lock.
         report_deliveries = list((await db.scalars(
             select(LaboratoryOptocouplerReportDelivery)
             .where(LaboratoryOptocouplerReportDelivery.report_id == impact_report.id)
             .order_by(LaboratoryOptocouplerReportDelivery.id)
+            .with_for_update()
         )).all())
         impact_snapshot = _calibration_retest_product_customer_impact_snapshot(
             report=impact_report, deliveries=report_deliveries,
-        )
-        pending_restriction = await _ensure_pending_failed_retest_report_restriction(
-            db, work=work, report=impact_report, actor_id=actor.id,
         )
         impact_snapshot["restriction_id"] = pending_restriction.id if pending_restriction else None
         impact_snapshot["restriction_status"] = pending_restriction.status if pending_restriction else None
