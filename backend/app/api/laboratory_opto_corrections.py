@@ -25,6 +25,13 @@ router = APIRouter(prefix="/api/laboratory/optocoupler-tests/corrections", tags=
 
 
 class CorrectionCreate(BaseModel):
+    @field_validator("report_id", "complaint_id", "test_record_id", mode="before")
+    @classmethod
+    def reject_boolean_linked_ids(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("Correction linked identifiers must be integers, not booleans")
+        return value
+
     report_id: int = Field(gt=0)
     complaint_id: int = Field(gt=0)
     test_record_id: int = Field(gt=0)
