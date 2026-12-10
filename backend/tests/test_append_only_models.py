@@ -1864,6 +1864,64 @@ class LaboratoryComplaintEventModelGuardTests(unittest.TestCase):
             _validate_complaint_event_insert(None, Connection([]), naive)
 
 
+class ComplaintNonconformityLinkInsertGuardTests(unittest.TestCase):
+    def test_complaint_ncr_link_requires_matching_open_complaint_and_sample(self):
+        from datetime import datetime, timezone
+        from app.models.laboratory_complaints import (
+            LaboratoryComplaintNonconformity,
+            _validate_complaint_nonconformity_link_insert,
+        )
+
+        class Result:
+            def __init__(self, row):
+                self.row = row
+            def mappings(self):
+                return self
+            def first(self):
+                return self.row
+
+        class Connection:
+            def __init__(self, row):
+                self.row = row
+            def execute(self, statement, params):
+                return Result(self.row)
+
+        row = {
+            "complaint_status": "investigating",
+            "complaint_sample_id": 33,
+            "nonconformity_sample_id": 33,
+        }
+        def link(**changes):
+            values = dict(
+                complaint_id=1, nonconformity_id=2,
+                linkage_reason="Linked sample investigation and corrective work",
+                linked_by=7, linked_at=datetime.now(timezone.utc),
+            )
+            values.update(changes)
+            return LaboratoryComplaintNonconformity(**values)
+
+        _validate_complaint_nonconformity_link_insert(None, Connection(row), link())
+        no_timestamp = link(linked_at=None)
+        _validate_complaint_nonconformity_link_insert(None, Connection(row), no_timestamp)
+        self.assertIsNotNone(no_timestamp.linked_at.tzinfo)
+
+        invalid = (
+            (row, {"complaint_id": True}),
+            (row, {"linked_by": False}),
+            (row, {"linkage_reason": "  "}),
+            (None, {}),
+            ({**row, "complaint_status": "closed"}, {}),
+            ({**row, "nonconformity_sample_id": 99}, {}),
+            (row, {"linked_at": datetime.now()}),
+        )
+        for result_row, changes in invalid:
+            with self.subTest(changes=changes, result_row=result_row):
+                with self.assertRaises(ValueError):
+                    _validate_complaint_nonconformity_link_insert(
+                        None, Connection(result_row), link(**changes),
+                    )
+
+
 class ComplaintLinkHistoryProtectionTests(unittest.TestCase):
     def test_complaint_nonconformity_links_are_append_only(self):
         from app.models.laboratory_complaints import (
