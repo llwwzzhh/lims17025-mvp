@@ -110,31 +110,58 @@ class IndependentLaboratoryComplaintTests(unittest.TestCase):
         self.assertEqual(ctx.exception.status_code, 409)
         _check_response_dispatch(status="response_approved")
 
-    def test_superseded_report_closure_requires_all_original_recipients_notified(self):
+    def test_superseded_report_closure_requires_notice_and_customer_response_for_every_recipient(self):
         from types import SimpleNamespace
-        deliveries = [SimpleNamespace(id=10, replaces_delivery_id=20), SimpleNamespace(id=11, replaces_delivery_id=21)]
-        notices = [SimpleNamespace(original_delivery_id=10, replacement_delivery_id=20, notice_type="superseded")]
+        deliveries = [
+            SimpleNamespace(id=10, replaces_delivery_id=20),
+            SimpleNamespace(id=11, replaces_delivery_id=21),
+        ]
+        notices = [
+            SimpleNamespace(id=101, original_delivery_id=10, replacement_delivery_id=20, notice_type="superseded"),
+            SimpleNamespace(id=102, original_delivery_id=11, replacement_delivery_id=21, notice_type="superseded"),
+        ]
         with self.assertRaises(HTTPException) as ctx:
-            _check_superseded_report_closure(report_status="superseded", deliveries=deliveries, notices=notices)
+            _check_superseded_report_closure(
+                report_status="superseded", deliveries=deliveries, notices=notices,
+                follow_up_events=[],
+            )
         self.assertEqual(ctx.exception.status_code, 409)
-        notices.append(SimpleNamespace(original_delivery_id=11, replacement_delivery_id=21, notice_type="superseded"))
-        _check_superseded_report_closure(report_status="superseded", deliveries=deliveries, notices=notices)
+
+        opened = [
+            SimpleNamespace(notice_id=101, event_type="opened"),
+            SimpleNamespace(notice_id=102, event_type="opened"),
+        ]
+        with self.assertRaises(HTTPException) as ctx:
+            _check_superseded_report_closure(
+                report_status="superseded", deliveries=deliveries, notices=notices,
+                follow_up_events=opened,
+            )
+        self.assertEqual(ctx.exception.status_code, 409)
+
+        acknowledged = opened + [
+            SimpleNamespace(notice_id=101, event_type="acknowledged"),
+            SimpleNamespace(notice_id=102, event_type="disputed"),
+        ]
+        _check_superseded_report_closure(
+            report_status="superseded", deliveries=deliveries, notices=notices,
+            follow_up_events=acknowledged,
+        )
 
     def test_superseded_report_closure_requires_exact_replacement_delivery(self):
         from types import SimpleNamespace
         deliveries = [SimpleNamespace(id=10, replaces_delivery_id=20)]
-        notices = [SimpleNamespace(original_delivery_id=10, replacement_delivery_id=99, notice_type="superseded")]
+        notices = [SimpleNamespace(id=101, original_delivery_id=10, replacement_delivery_id=99, notice_type="superseded")]
         with self.assertRaises(HTTPException) as ctx:
-            _check_superseded_report_closure(report_status="superseded", deliveries=deliveries, notices=notices)
+            _check_superseded_report_closure(report_status="superseded", deliveries=deliveries, notices=notices, follow_up_events=[])
         self.assertEqual(ctx.exception.status_code, 409)
 
 
     def test_superseded_report_closure_rejects_recall_notice_even_with_matching_delivery(self):
         from types import SimpleNamespace
         deliveries = [SimpleNamespace(id=10, replaces_delivery_id=20)]
-        notices = [SimpleNamespace(original_delivery_id=10, replacement_delivery_id=20, notice_type="recalled")]
+        notices = [SimpleNamespace(id=101, original_delivery_id=10, replacement_delivery_id=20, notice_type="recalled")]
         with self.assertRaises(HTTPException) as ctx:
-            _check_superseded_report_closure(report_status="superseded", deliveries=deliveries, notices=notices)
+            _check_superseded_report_closure(report_status="superseded", deliveries=deliveries, notices=notices, follow_up_events=[])
         self.assertEqual(ctx.exception.status_code, 409)
 
 
