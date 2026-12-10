@@ -57,3 +57,50 @@ from sqlalchemy import event
 
 event.listen(QualityObjectiveMeasurement, "before_update", _block_quality_objective_measurement_mutation)
 event.listen(QualityObjectiveMeasurement, "before_delete", _block_quality_objective_measurement_delete)
+
+from math import isfinite
+from sqlalchemy import event, inspect, text
+
+
+def _objective_valid_id(value):
+    return type(value) is int and value > 0
+
+
+def _objective_aware(value):
+    return isinstance(value, datetime) and value.tzinfo is not None and value.utcoffset() is not None
+
+
+def _validate_quality_objective_insert(mapper, connection, target):
+    if target.status is None:
+        target.status = "active"
+    if target.status != "active":
+        raise ValueError("New quality objectives must start active")
+    if not _objective_valid_id(target.owner_id) or not _objective_valid_id(target.created_by):
+        raise ValueError("Quality objective owner and creator must be positive integer identifiers")
+    if isinstance(target.target_value, bool) or not isinstance(target.target_value, (int, float)) or not isfinite(target.target_value):
+        raise ValueError("Quality objective target must be a finite numeric value")
+    if target.target_operator not in {"gte", "lte", "eq"}:
+        raise ValueError("Unsupported quality objective target operator")
+    if target.measurement_frequency not in {"weekly", "monthly", "quarterly", "annually"}:
+        raise ValueError("Unsupported quality objective measurement frequency")
+    required = ("objective_code", "title", "description", "metric_name", "unit", "data_source")
+    if any(not isinstance(getattr(target, field), str) or not getattr(target, field).strip() for field in required):
+        raise ValueError("Quality objective identity and measurement definition fields are required")
+    if not _objective_aware(target.period_start) or not _objective_aware(target.period_end):
+        raise ValueError("Quality objective period timestamps must be timezone-aware")
+    if target.period_end <= target.period_start:
+        raise ValueError("Quality objective period end must be after period start")
+    if target.created_at is None:
+        target.created_at = utcnow()
+    if not _objective_aware(target.created_at):
+        raise ValueError("Quality objective creation timestamp must be timezone-aware")
+
+
+def _block_quality_objective_mutation(mapper, connection, target):
+    raise ValueError("Quality objective definitions are immutable; create a new controlled objective revision")
+
+
+event.listen(QualityObjective, "before_insert", _validate_quality_objective_insert)
+event.listen(QualityObjective, "before_update", _block_quality_objective_mutation)
+event.listen(QualityObjective, "before_delete", _block_quality_objective_mutation)
+
