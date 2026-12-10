@@ -231,6 +231,57 @@ def _validate_nonconformity_insert(mapper, connection, target) -> None:
         raise ValueError("A new nonconformity cannot contain effectiveness verification or closure results")
 
 
+def _validate_calibration_retest_capa_closure(connection, nonconformity_id: int) -> None:
+    """Mirror the calibration-retest CAPA closure gate for direct ORM status updates."""
+    rows = connection.execute(
+        text(
+            "SELECT id, status, supersedes_action_id, verification_outcome, "
+            "verification_evidence, verification_notes, verified_by, verified_at, "
+            "proposed_by, owner_id, implemented_by "
+            "FROM capa_actions WHERE nonconformity_id = :nonconformity_id ORDER BY id"
+        ),
+        {"nonconformity_id": nonconformity_id},
+    ).mappings().all()
+    if not rows:
+        raise ValueError("Calibration retest nonconformities require at least one CAPA action before closure")
+
+    action_states = {row["id"]: row["status"] for row in rows}
+    successors: dict[int, set[int]] = {}
+    for row in rows:
+        if row["status"] not in {"verified", "ineffective"}:
+            raise ValueError("Every calibration retest CAPA action must be independently verified before NC closure")
+        if row["supersedes_action_id"] is not None:
+            if action_states.get(row["supersedes_action_id"]) != "ineffective":
+                raise ValueError("CAPA follow-up must supersede an ineffective action in the same nonconformity")
+            successors.setdefault(row["supersedes_action_id"], set()).add(row["id"])
+        if row["status"] == "verified":
+            verified_at = row["verified_at"]
+            if (
+                row["verification_outcome"] != "effective"
+                or not (row["verification_evidence"] or "").strip()
+                or not (row["verification_notes"] or "").strip()
+                or type(row["verified_by"]) is not int
+                or row["verified_by"] in {row["proposed_by"], row["owner_id"], row["implemented_by"]}
+                or verified_at is None
+                or verified_at.tzinfo is None
+                or verified_at.utcoffset() is None
+            ):
+                raise ValueError("Calibration retest CAPA closure requires complete independent effectiveness evidence")
+
+    unresolved = {row["id"] for row in rows if row["status"] == "ineffective"}
+    resolved = {row["id"] for row in rows if row["status"] == "verified"}
+    changed = True
+    while changed:
+        changed = False
+        for action_id in tuple(unresolved):
+            if successors.get(action_id, set()) & resolved:
+                resolved.add(action_id)
+                unresolved.remove(action_id)
+                changed = True
+    if unresolved:
+        raise ValueError("Ineffective CAPA actions require a verified follow-up chain before calibration retest NC closure")
+
+
 def _guard_nonconformity_update(mapper, connection, target) -> None:
     """Enforce the nonconformity lifecycle and protect effectiveness provenance at ORM flush."""
     state = inspect(target)
@@ -332,6 +383,8 @@ def _guard_nonconformity_update(mapper, connection, target) -> None:
             and target.effectiveness_outcome == "passed"
             and valid_verification()
         ):
+            if target.source == "calibration_retest":
+                _validate_calibration_retest_capa_closure(connection, target.id)
             return
         raise ValueError("Nonconformity closure requires independent, passed, timestamped effectiveness verification")
 
