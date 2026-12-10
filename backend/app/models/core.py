@@ -741,6 +741,10 @@ def _guard_calibration_impact_report_action_update(mapper, connection, target):
         raise ValueError("Calibration report action completion requires a timezone-aware timestamp")
     if not isinstance(target.evidence_reference, str) or not target.evidence_reference.strip():
         raise ValueError("Calibration report action completion requires evidence")
+    if target.action_type == "revise" and target.replacement_report_id is None:
+        raise ValueError("Calibration report revision completion requires a replacement report")
+    if target.action_type != "revise" and target.replacement_report_id is not None:
+        raise ValueError("Only a revision action may reference a replacement report")
     if target.replacement_report_id is not None and (
         isinstance(target.replacement_report_id, bool)
         or not isinstance(target.replacement_report_id, int)
