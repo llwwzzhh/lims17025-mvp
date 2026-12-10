@@ -2390,6 +2390,35 @@ async def review_calibration_retest_result(
                 ),
                 linked_by=actor.id,
             ))
+        db.add(NonconformityEvent(
+            nonconformity_id=linked_nonconformity.id,
+            event_type="calibration_retest_failure_escalated",
+            actor_id=actor.id,
+            details={
+                "work_item_id": work.id,
+                "assessment_id": assessment.id,
+                "report_id": impact_report.id,
+                "original_test_record_id": work.original_test_record_id,
+                "retest_test_record_id": result.id,
+                "product_customer_impact_snapshot": impact_snapshot,
+                "capa_action_required": True,
+                "required_follow_up": (
+                    "Propose a correction/corrective action against this nonconformity; "
+                    "obtain independent approval before implementation and independent "
+                    "effectiveness verification before closure."
+                ),
+            },
+        ))
+        await write_audit(
+            db, actor_user_id=actor.id, action="nonconformity.calibration_retest_escalated",
+            entity_type="nonconformity", entity_id=str(linked_nonconformity.id),
+            details={
+                "work_item_id": work.id,
+                "assessment_id": assessment.id,
+                "report_id": impact_report.id,
+                "capa_action_required": True,
+            },
+        )
     await write_audit(
         db, actor_user_id=actor.id, action="equipment.calibration_impact.retest.review",
         entity_type="equipment_calibration_retest_work_item", entity_id=str(work.id),
