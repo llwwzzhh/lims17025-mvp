@@ -179,6 +179,118 @@ class Nonconformity(Base):
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+def _guard_nonconformity_update(mapper, connection, target) -> None:
+    """Enforce the nonconformity lifecycle and protect effectiveness provenance at ORM flush."""
+    state = inspect(target)
+    changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
+    if not changed:
+        return
+
+    immutable = {
+        "nc_code", "title", "description", "source", "task_id", "sample_id",
+        "report_id", "optocoupler_test_record_id",
+        "laboratory_optocoupler_test_record_id",
+        "reliability_observation_id", "laboratory_reliability_observation_id",
+        "electrical_measurement_id", "owner_id", "created_by", "created_at",
+    }
+    forbidden = changed & immutable
+    if forbidden:
+        raise ValueError(
+            "Nonconformity source identity and ownership are immutable: "
+            + ", ".join(sorted(forbidden))
+        )
+
+    status_history = state.attrs.status.history
+    old_status = status_history.deleted[0] if len(status_history.deleted) == 1 else None
+    new_status = status_history.added[0] if len(status_history.added) == 1 else None
+    verification_fields = {
+        "effectiveness_check", "effectiveness_verified_by",
+        "effectiveness_verified_at", "effectiveness_outcome",
+        "effectiveness_evidence_reference",
+    }
+    safe_edit_fields = {
+        "immediate_action", "root_cause", "corrective_action",
+        "due_at", "risk_level", "risk_assessment",
+    }
+
+    def valid_verification() -> bool:
+        return (
+            type(target.effectiveness_verified_by) is int
+            and target.effectiveness_verified_by > 0
+            and target.effectiveness_verified_by not in {target.created_by, target.owner_id}
+            and target.effectiveness_verified_at is not None
+            and target.effectiveness_verified_at.tzinfo is not None
+            and target.effectiveness_verified_at.utcoffset() is not None
+            and target.effectiveness_outcome in {"passed", "failed"}
+            and isinstance(target.effectiveness_check, str)
+            and bool(target.effectiveness_check.strip())
+            and isinstance(target.effectiveness_evidence_reference, str)
+            and bool(target.effectiveness_evidence_reference.strip())
+        )
+
+    if not status_history.has_changes():
+        if changed.issubset(safe_edit_fields) and target.status != "closed":
+            return
+        if changed.issubset(verification_fields) and "effectiveness_verified_at" in changed:
+            expected_outcome = "passed" if target.status == "effectiveness_check" else "failed"
+            if target.status in {"action_pending", "effectiveness_check"} and valid_verification() and target.effectiveness_outcome == expected_outcome:
+                return
+        raise ValueError("Nonconformity workflow evidence may only change through its controlled lifecycle")
+
+    if old_status == "closed" and new_status == "action_pending":
+        reopen_fields = {
+            "status", "closed_by", "closed_at", *verification_fields,
+        }
+        if (
+            changed.issubset(reopen_fields)
+            and target.closed_by is None
+            and target.closed_at is None
+            and all(getattr(target, field) is None for field in verification_fields)
+        ):
+            return
+        raise ValueError("Reopening a nonconformity must clear prior closure and effectiveness fields together")
+
+    allowed_transitions = {
+        "open": {"investigating", "action_pending"},
+        "investigating": {"action_pending"},
+        "action_pending": {"effectiveness_check", "closed"},
+        "effectiveness_check": {"action_pending", "closed"},
+    }
+    if new_status not in allowed_transitions.get(old_status, set()):
+        raise ValueError("Nonconformity status transition is not permitted")
+
+    if new_status == "closed":
+        allowed = {"status", "closed_by", "closed_at"}
+        if (
+            changed.issubset(allowed)
+            and type(target.closed_by) is int
+            and target.closed_by > 0
+            and target.closed_by not in {
+                target.created_by, target.owner_id, target.effectiveness_verified_by,
+            }
+            and target.closed_at is not None
+            and target.closed_at.tzinfo is not None
+            and target.closed_at.utcoffset() is not None
+            and target.effectiveness_outcome == "passed"
+            and valid_verification()
+        ):
+            return
+        raise ValueError("Nonconformity closure requires independent, passed, timestamped effectiveness verification")
+
+    if new_status == "effectiveness_check":
+        if changed.issubset({"status", *verification_fields}) and valid_verification() and target.effectiveness_outcome == "passed":
+            return
+        raise ValueError("Effectiveness-check status requires a complete passed independent verification")
+
+    if changed.issubset({"status", *safe_edit_fields}):
+        return
+    raise ValueError("Nonconformity transition contains unrelated or uncontrolled field changes")
+
+
+def _block_nonconformity_delete(mapper, connection, target) -> None:
+    raise ValueError("Nonconformity records are controlled quality records and cannot be deleted")
+
+
 class SystemValidationRecord(Base):
     __tablename__ = "system_validation_records"
 
@@ -469,5 +581,7 @@ event.listen(DataCorrection, "before_delete", _block_append_only_delete)
 # A CAPA extension request may be reviewed exactly once; request details stay immutable.
 event.listen(CAPADueDateExtension, "before_update", _block_capa_extension_mutation)
 event.listen(CAPADueDateExtension, "before_delete", _block_append_only_delete)
+event.listen(Nonconformity, "before_update", _guard_nonconformity_update)
+event.listen(Nonconformity, "before_delete", _block_nonconformity_delete)
 event.listen(CAPAAction, "before_update", _guard_capa_action_update)
 event.listen(CAPAAction, "before_delete", _block_capa_action_delete)
