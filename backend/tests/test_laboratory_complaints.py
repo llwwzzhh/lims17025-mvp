@@ -22,7 +22,87 @@ from app.api.laboratory_complaints import (
     _complaint_closure_audit_details,
     _customer_dispute_closure_audit_snapshot,
     _complaint_reopen_audit_details,
+    _validate_complaint_closure_evidence,
 )
+
+
+class ComplaintOrmClosureEvidenceTests(unittest.TestCase):
+    def test_orm_closure_rechecks_linked_ncr_effectiveness(self):
+        from datetime import datetime, timezone
+        from types import SimpleNamespace
+
+        class Result:
+            def __init__(self, rows=None, row=None):
+                self.rows, self.row = rows or [], row
+            def mappings(self):
+                return self
+            def all(self):
+                return self.rows
+            def first(self):
+                return self.row
+
+        class Connection:
+            def __init__(self, results):
+                self.results = iter(results)
+            def execute(self, statement, params):
+                return next(self.results)
+
+        target = SimpleNamespace(id=70, laboratory_report_id=None,
+                                 closed_at=datetime.now(timezone.utc))
+        valid_nc = {
+            "id": 5, "source": "laboratory_optocoupler", "status": "closed",
+            "effectiveness_outcome": "passed", "effectiveness_check": "No recurrence in independent retest",
+            "effectiveness_evidence_reference": "EV-NC-5", "effectiveness_verified_by": 30,
+            "effectiveness_verified_at": target.closed_at, "created_by": 10, "owner_id": 20,
+        }
+        _validate_complaint_closure_evidence(Connection([Result([valid_nc])]), target)
+        invalid_nc = {**valid_nc, "status": "action_pending"}
+        with self.assertRaisesRegex(ValueError, "linked nonconformity"):
+            _validate_complaint_closure_evidence(Connection([Result([invalid_nc])]), target)
+
+    def test_orm_closure_rechecks_every_superseded_report_recipient_response(self):
+        from datetime import datetime, timezone
+        from types import SimpleNamespace
+
+        class Result:
+            def __init__(self, rows=None, row=None):
+                self.rows, self.row = rows or [], row
+            def mappings(self):
+                return self
+            def all(self):
+                return self.rows
+            def first(self):
+                return self.row
+
+        class Connection:
+            def __init__(self, results):
+                self.results = iter(results)
+            def execute(self, statement, params):
+                return next(self.results)
+
+        target = SimpleNamespace(id=70, laboratory_report_id=9,
+                                 closed_at=datetime.now(timezone.utc))
+        empty = Result([])
+        report = Result(row={"id": 9, "report_code": "RPT-9", "status": "superseded"})
+        with self.assertRaisesRegex(ValueError, "delivery history"):
+            _validate_complaint_closure_evidence(Connection([empty, report, empty]), target)
+
+        deliveries = Result([{"id": 100, "replaces_delivery_id": 200}])
+        notices = Result([{"id": 300, "original_delivery_id": 100,
+                           "replacement_delivery_id": 200, "notice_type": "superseded"}])
+        opened_only = Result([{"notice_id": 300, "event_type": "opened"}])
+        with self.assertRaisesRegex(ValueError, "acknowledge or dispute"):
+            _validate_complaint_closure_evidence(
+                Connection([empty, report, deliveries, notices, opened_only]), target,
+            )
+
+        response = Result([
+            {"notice_id": 300, "event_type": "opened"},
+            {"notice_id": 300, "event_type": "acknowledged"},
+        ])
+        _validate_complaint_closure_evidence(
+            Connection([empty, report, deliveries, notices, response]), target,
+        )
 
 
 class IndependentLaboratoryComplaintTests(unittest.TestCase):
