@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from fastapi import HTTPException
 from types import SimpleNamespace
 
-from app.api.laboratory_opto_reports import (_retest_report_time_label, check_report_revision_predecessor, build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance, _report_content_digest, _verify_report_snapshot, _verify_delivery_artifact_integrity, _locked_report_query, _locked_report_snapshot_source_query, check_legacy_snapshot_verification, check_legacy_delivery_artifact_verification, check_replacement_delivery, check_supersession_notice, check_notice_recipient, check_report_business_identity, calculate_corrected_verdict, _has_pending_scope_reassessment, check_report_recall, check_report_pdf_export, ReportRecallNoticeCreate, ReportSupersessionNoticeCreate, _validate_report_calibration_quality_gate, _validate_report_calibration_candidate_scope, _assert_no_pending_report_revision, _validate_report_technical_review_snapshot, _validate_report_live_source_links)
+from app.api.laboratory_opto_reports import (_retest_report_time_label, check_report_revision_predecessor, build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance, _report_content_digest, _verify_report_snapshot, _verify_delivery_artifact_integrity, _locked_report_query, _locked_report_snapshot_source_query, check_legacy_snapshot_verification, check_legacy_delivery_artifact_verification, check_replacement_delivery, check_supersession_notice, check_notice_recipient, check_report_business_identity, calculate_corrected_verdict, _has_pending_scope_reassessment, check_report_recall, check_report_pdf_export, ReportRecallNoticeCreate, ReportSupersessionNoticeCreate, _validate_report_calibration_quality_gate, _validate_report_calibration_candidate_scope, _assert_no_pending_report_revision, _validate_report_technical_review_snapshot, _validate_report_live_source_links, ReportCreate, RevisionCreate)
 
 
 class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
@@ -2908,3 +2908,17 @@ class ReportLiveRetestProvenanceTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as raised:
             _validate_report_retest_live_links(report=report, records=records, retest_links=[link])
         self.assertEqual(raised.exception.status_code, 409)
+
+    def test_report_request_linked_identifiers_reject_booleans(self):
+        from pydantic import ValidationError
+        for value in (True, False):
+            with self.subTest(value=value):
+                with self.assertRaises(ValidationError):
+                    ReportCreate(report_code="RPT-001", sample_id=value)
+        with self.assertRaises(ValidationError):
+            ReportDeliveryCreate(
+                channel="physical", recipient_name="Quality Contact",
+                evidence_reference="DELIVERY-001", replaces_delivery_id=True,
+            )
+        with self.assertRaises(ValidationError):
+            RevisionCreate(reason="Verified correction", correction_request_id=True)
