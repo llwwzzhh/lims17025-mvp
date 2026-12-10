@@ -224,11 +224,38 @@ def test_risk_opportunity_event_insert_requires_traceable_lifecycle_data():
         },
         created_at=datetime.now(timezone.utc),
     )
-    _validate_risk_opportunity_event_insert(None, None, event)
+    parent = {
+        "record_code": "RISK-ORM-001", "created_by": 1, "owner_id": 2,
+        "status": "effective", "residual_likelihood": 2, "residual_impact": 2,
+        "effectiveness_evidence": "Reviewed trend data and confirmed control effectiveness.",
+        "reviewed_by": 3,
+    }
+    class Result:
+        def mappings(self):
+            return self
+        def one_or_none(self):
+            return parent
+    class Connection:
+        def execute(self, statement, params):
+            return Result()
+    _validate_risk_opportunity_event_insert(None, Connection(), event)
     event.details = {
         "from_status": "in_progress", "to_status": "effective",
         "residual_likelihood": 2, "residual_impact": 2,
         "effectiveness_evidence": "short",
     }
     with pytest.raises(ValueError, match="effectiveness evidence"):
-        _validate_risk_opportunity_event_insert(None, None, event)
+        _validate_risk_opportunity_event_insert(None, Connection(), event)
+    event.details = {
+        "from_status": "in_progress", "to_status": "effective",
+        "residual_likelihood": 2, "residual_impact": 2,
+        "effectiveness_evidence": "A different but sufficiently long evidence statement.",
+    }
+    with pytest.raises(ValueError, match="exactly match"):
+        _validate_risk_opportunity_event_insert(None, Connection(), event)
+
+
+def test_risk_opportunity_records_cannot_be_deleted():
+    from app.models.laboratory_risk import _block_risk_opportunity_mutation
+    with pytest.raises(ValueError, match="cannot be deleted"):
+        _block_risk_opportunity_mutation(None, None, object())
