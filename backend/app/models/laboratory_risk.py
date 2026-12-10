@@ -96,12 +96,15 @@ def _validate_risk_opportunity_update(mapper, connection, target):
         raise ValueError("Risk/opportunity identity, initial assessment, owner and action plan are immutable")
     old_status = state.attrs.status.history.deleted
     new_status = state.attrs.status.history.added
-    if len(old_status) != 1 or len(new_status) != 1:
+    if len(old_status) == 1 and len(new_status) == 1:
+        previous, requested = old_status[0], new_status[0]
+        transitions = {"identified": {"in_progress"}, "in_progress": {"in_progress", "effective", "accepted", "ineffective"}, "ineffective": {"in_progress"}}
+        if requested not in transitions.get(previous, set()):
+            raise ValueError("Invalid risk/opportunity lifecycle transition")
+    elif target.status == "in_progress":
+        requested = "in_progress"
+    else:
         raise ValueError("Risk/opportunity status transition must be explicit")
-    previous, requested = old_status[0], new_status[0]
-    transitions = {"identified": {"in_progress"}, "in_progress": {"in_progress", "effective", "accepted", "ineffective"}, "ineffective": {"in_progress"}}
-    if requested not in transitions.get(previous, set()):
-        raise ValueError("Invalid risk/opportunity lifecycle transition")
     if requested == "accepted" and target.record_type != "opportunity":
         raise ValueError("Only opportunities may be accepted")
     for field in ("residual_likelihood", "residual_impact"):
