@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from fastapi import HTTPException
 from types import SimpleNamespace
 
-from app.api.laboratory_opto_reports import (_retest_report_time_label, check_report_revision_predecessor, build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance, _report_content_digest, _verify_report_snapshot, _verify_delivery_artifact_integrity, _locked_report_query, _locked_report_snapshot_source_query, check_legacy_snapshot_verification, check_legacy_delivery_artifact_verification, check_replacement_delivery, check_supersession_notice, check_notice_recipient, check_report_business_identity, calculate_corrected_verdict, _has_pending_scope_reassessment, check_report_recall, check_report_pdf_export, ReportRecallNoticeCreate, ReportSupersessionNoticeCreate, _validate_report_calibration_quality_gate, _validate_report_calibration_candidate_scope, _assert_no_pending_report_revision, _validate_report_technical_review_snapshot, _validate_report_live_source_links, ReportCreate, RevisionCreate)
+from app.api.laboratory_opto_reports import (_retest_report_time_label, check_report_revision_predecessor, build_report_pdf, check_approval, check_revision, check_technical_review, ReportDeliveryCreate, _validate_report_record_provenance, _report_content_digest, _verify_report_snapshot, _verify_delivery_artifact_integrity, _locked_report_query, _locked_report_snapshot_source_query, check_legacy_snapshot_verification, check_legacy_delivery_artifact_verification, check_replacement_delivery, check_supersession_notice, check_notice_recipient, check_report_business_identity, calculate_corrected_verdict, _has_pending_scope_reassessment, check_report_recall, check_report_pdf_export, ReportRecallNoticeCreate, ReportSupersessionNoticeCreate, _validate_report_calibration_quality_gate, _validate_report_calibration_candidate_scope, _assert_no_pending_report_revision, _validate_report_technical_review_snapshot, _validate_report_live_source_links, ReportCreate, RevisionCreate, ReportRecallNoticeCreate, ReportSupersessionNoticeCreate, ReportDisputeQualityLinkCreate)
 
 
 class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
@@ -2922,3 +2922,23 @@ class ReportLiveRetestProvenanceTests(unittest.TestCase):
             )
         with self.assertRaises(ValidationError):
             RevisionCreate(reason="Verified correction", correction_request_id=True)
+
+    def test_report_notice_and_dispute_link_ids_reject_booleans(self):
+        from pydantic import ValidationError
+        with self.assertRaises(ValidationError):
+            ReportRecallNoticeCreate(
+                original_delivery_id=True, channel="email",
+                evidence_reference="RECALL-001",
+            )
+        with self.assertRaises(ValidationError):
+            ReportSupersessionNoticeCreate(
+                replacement_report_id=10, original_delivery_id=False,
+                channel="portal", evidence_reference="SUPERSEDE-001",
+            )
+        for field in ("complaint_id", "nonconformity_id", "capa_action_id"):
+            with self.subTest(field=field):
+                with self.assertRaises(ValidationError):
+                    ReportDisputeQualityLinkCreate(
+                        complaint_id=20, linkage_reason="Linked customer dispute to controlled quality records",
+                        **{field: True},
+                    )
