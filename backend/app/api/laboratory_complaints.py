@@ -5,7 +5,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -381,11 +381,21 @@ def _disputed_report_series_events_statement(*, report_code: str):
         )
         .join(
             LaboratoryOptocouplerReport,
-            LaboratoryOptocouplerReport.id
-            == LaboratoryOptocouplerReportNotice.replacement_report_id,
+            or_(
+                and_(
+                    LaboratoryOptocouplerReportNotice.notice_type == "superseded",
+                    LaboratoryOptocouplerReport.id
+                    == LaboratoryOptocouplerReportNotice.replacement_report_id,
+                ),
+                and_(
+                    LaboratoryOptocouplerReportNotice.notice_type == "recalled",
+                    LaboratoryOptocouplerReport.id
+                    == LaboratoryOptocouplerReportNotice.original_report_id,
+                ),
+            ),
         )
         .where(
-            LaboratoryOptocouplerReportNotice.notice_type == "superseded",
+            LaboratoryOptocouplerReportNotice.notice_type.in_(("superseded", "recalled")),
             LaboratoryOptocouplerReportNoticeFollowUpEvent.event_type == "disputed",
             LaboratoryOptocouplerReport.report_code == report_code,
         )
@@ -436,6 +446,19 @@ def _locked_report_notices_for_closure_query(report_id: int, delivery_ids: list[
     )
 
 
+def _locked_notice_follow_up_events_query(notice_ids: list[int]):
+    """Lock every customer response event for notices considered at complaint closure."""
+    return (
+        select(LaboratoryOptocouplerReportNoticeFollowUpEvent)
+        .where(LaboratoryOptocouplerReportNoticeFollowUpEvent.notice_id.in_(notice_ids))
+        .order_by(
+            LaboratoryOptocouplerReportNoticeFollowUpEvent.notice_id,
+            LaboratoryOptocouplerReportNoticeFollowUpEvent.id,
+        )
+        .with_for_update()
+    )
+
+
 def _locked_dispute_quality_links_query(event_ids: list[int]):
     return (
         select(LaboratoryOptocouplerReportDisputeQualityLink)
@@ -475,23 +498,37 @@ def _check_nonconformity_sample_consistency(*, complaint_sample_id: int | None, 
         raise HTTPException(422, "Linked nonconformity sample must match the complaint sample")
 
 
-def _check_recalled_report_closure(*, report_status: str, deliveries: list, notices: list) -> None:
-    """A recalled report complaint cannot close until every original recipient is notified."""
+def _check_recalled_report_closure(
+    *, report_status: str, deliveries: list, notices: list,
+    follow_up_events: list | None = None,
+) -> None:
+    """Require every original recipient to receive a traceable recall notice and respond."""
     if report_status != "recalled":
         return
     if not deliveries:
         raise HTTPException(409, "Recalled report has no delivery history; closure is blocked pending traceability review")
     delivery_ids = {item.id for item in deliveries}
     recalled_notices = {
-        item.original_delivery_id
+        item.original_delivery_id: item
         for item in notices
         if item.notice_type == "recalled"
         and item.replacement_report_id is None
         and item.replacement_delivery_id is None
     }
-    missing = delivery_ids - recalled_notices
+    missing = delivery_ids - set(recalled_notices)
     if missing:
         raise HTTPException(409, f"Recall notice is missing for {len(missing)} original delivery record(s)")
+    events_by_notice: dict[int, list[Any]] = {}
+    for event in follow_up_events or []:
+        events_by_notice.setdefault(event.notice_id, []).append(event)
+    for delivery_id in sorted(delivery_ids):
+        notice = recalled_notices[delivery_id]
+        events = events_by_notice.get(notice.id, [])
+        event_types = [event.event_type for event in events]
+        if not event_types or event_types[0] != "opened":
+            raise HTTPException(409, f"Recall notice for delivery {delivery_id} has no opened customer-response tracking record")
+        if not any(event_type in {"acknowledged", "disputed"} for event_type in event_types):
+            raise HTTPException(409, f"Recall notice for delivery {delivery_id} has no customer acknowledgement or recorded dispute")
 
 
 def _check_superseded_report_closure(*, report_status: str, deliveries: list, notices: list) -> None:
@@ -916,7 +953,16 @@ async def close_complaint(
             if linked_report.status == "superseded":
                 _check_superseded_report_closure(report_status=linked_report.status, deliveries=deliveries, notices=notices)
             else:
-                _check_recalled_report_closure(report_status=linked_report.status, deliveries=deliveries, notices=notices)
+                notice_ids = [notice.id for notice in notices if notice.notice_type == "recalled"]
+                recall_follow_up_events = []
+                if notice_ids:
+                    recall_follow_up_events = list((await db.scalars(
+                        _locked_notice_follow_up_events_query(notice_ids)
+                    )).all())
+                _check_recalled_report_closure(
+                    report_status=linked_report.status, deliveries=deliveries,
+                    notices=notices, follow_up_events=recall_follow_up_events,
+                )
     else:
         dispute_closure_snapshot = {"disputed_event_count": 0, "disputed_quality_chain": []}
     old = item.status
