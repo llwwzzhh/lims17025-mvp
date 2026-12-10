@@ -230,7 +230,23 @@ class AppendOnlyModelGuardTests(unittest.TestCase):
             capa_action_id=4, linkage_reason="Verified matching complaint and quality records",
             linked_by=7, linked_at=datetime.now(timezone.utc),
         )
-        _validate_opto_report_dispute_quality_link_insert(None, None, valid)
+        class Result:
+            def mappings(self):
+                return self
+            def first(self):
+                return {
+                    "event_type": "disputed", "notice_type": "recalled",
+                    "complaint_status": "response_sent", "customer_id": 55,
+                    "complaint_sample_id": 88, "complaint_report_code": "RPT-1",
+                    "target_report_code": "RPT-1", "target_sample_id": 88,
+                    "target_report_content": {"customer": {"id": 55}},
+                }
+
+        class Connection:
+            def execute(self, statement, params):
+                return Result()
+
+        _validate_opto_report_dispute_quality_link_insert(None, Connection(), valid)
         for changes in (
             {"follow_up_event_id": True},
             {"complaint_id": 0},
@@ -250,6 +266,57 @@ class AppendOnlyModelGuardTests(unittest.TestCase):
             with self.subTest(changes=changes):
                 with self.assertRaises(ValueError):
                     _validate_opto_report_dispute_quality_link_insert(None, None, item)
+
+
+    def test_customer_dispute_quality_link_model_insert_enforces_report_and_customer_lineage(self):
+        from datetime import datetime, timezone
+
+        class Result:
+            def __init__(self, row):
+                self.row = row
+            def mappings(self):
+                return self
+            def first(self):
+                return self.row
+
+        class Connection:
+            def __init__(self, row):
+                self.row = row
+            def execute(self, statement, params):
+                return Result(self.row)
+
+        baseline = {
+            "event_type": "disputed", "notice_type": "recalled",
+            "complaint_status": "response_sent", "customer_id": 55,
+            "complaint_sample_id": 88, "complaint_report_code": "RPT-1",
+            "target_report_code": "RPT-1", "target_sample_id": 88,
+            "target_report_content": {"customer": {"id": 55}},
+        }
+        def link(**changes):
+            values = dict(
+                follow_up_event_id=1, complaint_id=2, nonconformity_id=None,
+                capa_action_id=None,
+                linkage_reason="Verified matching complaint and quality records",
+                linked_by=7, linked_at=datetime.now(timezone.utc),
+            )
+            values.update(changes)
+            return LaboratoryOptocouplerReportDisputeQualityLink(**values)
+
+        _validate_opto_report_dispute_quality_link_insert(None, Connection(baseline), link())
+        invalid_rows = (
+            {"event_type": "acknowledged"},
+            {"complaint_status": "closed"},
+            {"complaint_report_code": "OTHER"},
+            {"customer_id": 56},
+            {"target_report_content": {"customer": {"id": True}}},
+            {"complaint_sample_id": 99},
+        )
+        for changes in invalid_rows:
+            with self.subTest(changes=changes):
+                with self.assertRaises(ValueError):
+                    _validate_opto_report_dispute_quality_link_insert(
+                        None, Connection({**baseline, **changes}), link(),
+                    )
 
 
     def test_laboratory_data_correction_requires_one_independent_review_transition(self):
