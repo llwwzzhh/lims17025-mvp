@@ -230,6 +230,11 @@ def _guard_nonconformity_update(mapper, connection, target) -> None:
 
     if not status_history.has_changes():
         if changed.issubset(safe_edit_fields) and target.status != "closed":
+            if (
+                target.effectiveness_verified_at is not None
+                and changed.intersection({"immediate_action", "root_cause", "corrective_action"})
+            ):
+                raise ValueError("Containment, root cause and corrective action cannot change after effectiveness verification; reopen the NC first")
             return
         if changed.issubset(verification_fields) and "effectiveness_verified_at" in changed:
             expected_outcome = "passed" if target.status == "effectiveness_check" else "failed"
@@ -271,6 +276,7 @@ def _guard_nonconformity_update(mapper, connection, target) -> None:
             and target.closed_at is not None
             and target.closed_at.tzinfo is not None
             and target.closed_at.utcoffset() is not None
+            and target.effectiveness_verified_at <= target.closed_at
             and target.effectiveness_outcome == "passed"
             and valid_verification()
         ):
