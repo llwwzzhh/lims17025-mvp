@@ -601,9 +601,14 @@ def _validate_calibration_retest_review(
         raise HTTPException(409, "A failed retest cannot be accepted as closure; investigate the linked nonconformity")
 
 
-def _validate_calibration_retest_closure(*, status: str, verdict: str | None) -> None:
+def _validate_calibration_retest_closure(
+    *, status: str, verdict: str | None, actor_id: int,
+    creator_id: int, assignee_id: int, reviewer_id: int, result_recorder_id: int,
+) -> None:
     if status != "reviewed" or verdict != "pass":
         raise HTTPException(409, "A passing retest result and independent technical review are required before closing the retest action")
+    if actor_id in {creator_id, assignee_id, reviewer_id, result_recorder_id}:
+        raise HTTPException(403, "Retest closure must be completed by someone independent of assignment, testing, review, and result recording")
 
 
 class CalibrationRetestWorkItemCreate(BaseModel):
@@ -1855,6 +1860,8 @@ async def complete_calibration_impact_report_action(
         retest_result = await db.get(LaboratoryOptocouplerTestRecord, work_item.retest_test_record_id, with_for_update=True)
         _validate_calibration_retest_closure(
             status=work_item.status, verdict=retest_result.verdict if retest_result else None,
+            actor_id=actor.id, creator_id=work_item.created_by, assignee_id=work_item.assigned_to,
+            reviewer_id=work_item.reviewed_by, result_recorder_id=retest_result.recorded_by if retest_result else 0,
         )
         if work_item.report_id != report.id:
             raise HTTPException(409, "Retest work item does not apply to this report")
