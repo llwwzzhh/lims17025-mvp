@@ -1,7 +1,7 @@
 """Customer complaints and appeals for an independent testing laboratory."""
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, event, inspect
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -71,7 +71,85 @@ class LaboratoryComplaintNonconformity(Base):
 
 
 # Complaint workflow events are the permanent audit trail for each complaint cycle.
-from sqlalchemy import event
+
+
+def _guard_laboratory_complaint_status_transition(mapper, connection, target):
+    """Prevent direct ORM status changes from bypassing the complaint state machine."""
+    history = inspect(target).attrs.status.history
+    if not history.has_changes():
+        return
+    previous = history.deleted[0] if history.deleted else None
+    current = target.status
+    allowed = {
+        "received": {"investigating"},
+        "investigating": {"response_review"},
+        "response_review": {"response_approved", "investigating"},
+        "response_approved": {"response_sent"},
+        "response_sent": {"closed"},
+        "closed": {"received"},
+    }
+    if current not in allowed.get(previous, set()):
+        raise ValueError("Laboratory complaint status transition is not permitted")
+
+    def required_text(value):
+        return isinstance(value, str) and bool(value.strip())
+
+    def aware(value):
+        return value is not None and value.tzinfo is not None and value.utcoffset() is not None
+
+    if current == "investigating":
+        if type(target.assigned_to) is not int or target.assigned_to <= 0 or target.assigned_to == target.created_by:
+            raise ValueError("Complaint assignment requires an active investigator distinct from its registrar")
+    elif current == "response_review":
+        if (
+            target.assigned_to is None
+            or not required_text(target.investigation_summary)
+            or not required_text(target.root_cause)
+            or not required_text(target.corrective_action)
+            or not required_text(target.proposed_response)
+        ):
+            raise ValueError("Complaint investigation must be complete before response review")
+    elif previous == "response_review" and current in {"response_approved", "investigating"}:
+        if (
+            type(target.response_reviewed_by) is not int
+            or target.response_reviewed_by <= 0
+            or target.response_reviewed_by in {target.created_by, target.assigned_to}
+            or not aware(target.response_reviewed_at)
+            or not required_text(target.response_review_notes)
+        ):
+            raise ValueError("Complaint response decision requires an independent, timestamped review")
+    elif current == "response_sent":
+        if (
+            type(target.response_sent_by) is not int
+            or target.response_sent_by <= 0
+            or not aware(target.response_sent_at)
+            or target.response_delivery_method not in {"email", "portal", "physical"}
+            or not required_text(target.response_evidence_reference)
+        ):
+            raise ValueError("Customer response dispatch requires a method, traceable evidence and timezone-aware timestamp")
+    elif current == "closed":
+        if (
+            type(target.closed_by) is not int
+            or target.closed_by <= 0
+            or target.closed_by in {
+                target.created_by, target.assigned_to,
+                target.response_reviewed_by, target.response_sent_by,
+            }
+            or not aware(target.closed_at)
+            or not required_text(target.closure_notes)
+        ):
+            raise ValueError("Complaint closure requires an independent actor, timestamp and substantive notes")
+    elif previous == "closed" and current == "received":
+        if any(getattr(target, field) is not None for field in (
+            "assigned_to", "investigation_summary", "root_cause", "corrective_action",
+            "proposed_response", "response_reviewed_by", "response_reviewed_at",
+            "response_review_notes", "response_sent_by", "response_sent_at",
+            "response_delivery_method", "response_evidence_reference",
+            "closure_notes", "closed_by", "closed_at",
+        )):
+            raise ValueError("Reopened complaint must reset active-cycle fields while preserving its event history")
+
+
 
 
 def _block_complaint_event_mutation(mapper, connection, target):
@@ -82,6 +160,7 @@ def _block_complaint_event_delete(mapper, connection, target):
     raise ValueError("Laboratory complaint events are append-only and cannot be deleted")
 
 
+event.listen(LaboratoryComplaint, "before_update", _guard_laboratory_complaint_status_transition)
 event.listen(LaboratoryComplaintEvent, "before_update", _block_complaint_event_mutation)
 event.listen(LaboratoryComplaintEvent, "before_delete", _block_complaint_event_delete)
 
