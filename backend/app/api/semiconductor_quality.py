@@ -28,6 +28,18 @@ from app.models.quality import Nonconformity, RawDataRecord
 from app.models.semiconductor_quality import ICFailureAnalysisEvidence, ICFailureAnalysisEvent, ICFailureAnalysisAttachment, ICPackageInspectionProfile
 from app.models.semiconductor_quality import ICReliabilityStudy, ICReliabilityObservation, ICReliabilityReport, ICElectricalMeasurement, ICPackageInspection, ICFailureAnalysisCase, ICPackageInspectionReport
 
+def _reject_boolean_integer(value):
+    if isinstance(value, bool):
+        raise ValueError("Boolean values are not valid semiconductor record identifiers")
+    return value
+
+
+def _reject_boolean_number(value):
+    if isinstance(value, bool):
+        raise ValueError("Boolean values are not valid measurement values")
+    return value
+
+
 router = APIRouter(prefix="/api/ic/quality", tags=["IC quality"])
 
 
@@ -161,6 +173,16 @@ def _locked_package_profile_query(profile_code: str, package_type: str):
 
 
 class ReliabilityStudyCreate(BaseModel):
+    @field_validator("product_id", "lot_id", "sample_quantity", "equipment_id", "method_document_id", mode="before")
+    @classmethod
+    def reject_boolean_study_identifiers(cls, value):
+        return _reject_boolean_integer(value)
+
+    @field_validator("planned_duration_hours", mode="before")
+    @classmethod
+    def reject_boolean_duration(cls, value):
+        return _reject_boolean_number(value)
+
     study_number: str = Field(min_length=1, max_length=100)
     product_id: int
     lot_id: int
@@ -234,6 +256,11 @@ def _reliability_report_view(item: ICReliabilityReport) -> dict[str, Any]:
 
 
 class ReliabilityObservationCreate(BaseModel):
+    @field_validator("observation_time_hours", mode="before")
+    @classmethod
+    def reject_boolean_observation_time(cls, value):
+        return _reject_boolean_number(value)
+
     observation_time_hours: float = Field(ge=0, allow_inf_nan=False)
     unit_identifier: str = Field(min_length=1, max_length=120)
     result: str = Field(pattern="^(pass|fail|invalid)$")
@@ -250,6 +277,16 @@ class ReliabilityObservationCreate(BaseModel):
 
 
 class ElectricalMeasurementCreate(BaseModel):
+    @field_validator("product_id", "lot_id", "equipment_id", "method_document_id", mode="before")
+    @classmethod
+    def reject_boolean_measurement_identifiers(cls, value):
+        return _reject_boolean_integer(value)
+
+    @field_validator("measured_value", mode="before")
+    @classmethod
+    def reject_boolean_measured_value(cls, value):
+        return _reject_boolean_number(value)
+
     product_id: int
     lot_id: int | None = None
     unit_identifier: str
@@ -265,6 +302,11 @@ class ElectricalMeasurementCreate(BaseModel):
 
 
 class PackageInspectionCreate(BaseModel):
+    @field_validator("product_id", "lot_id", "method_document_id", "profile_id", "equipment_id", mode="before")
+    @classmethod
+    def reject_boolean_inspection_identifiers(cls, value):
+        return _reject_boolean_integer(value)
+
     product_id: int
     lot_id: int
     unit_identifier: str = Field(min_length=1, max_length=120)
@@ -311,6 +353,11 @@ class PackageInspectionCreate(BaseModel):
 
 
 class FailureCaseCreate(BaseModel):
+    @field_validator("product_id", "lot_id", "source_test_run_id", "owner_user_id", mode="before")
+    @classmethod
+    def reject_boolean_failure_case_identifiers(cls, value):
+        return _reject_boolean_integer(value)
+
     case_number: str = Field(min_length=1, max_length=100)
     product_id: int
     lot_id: int | None = None
@@ -329,6 +376,11 @@ class FailureCaseCreate(BaseModel):
 
 
 class FailureCaseUpdate(BaseModel):
+    @field_validator("owner_user_id", mode="before")
+    @classmethod
+    def reject_boolean_owner_identifier(cls, value):
+        return _reject_boolean_integer(value)
+
     failure_mode: str | None = Field(default=None, max_length=160)
     analysis_method: str | None = Field(default=None, max_length=160)
     root_cause: str | None = Field(default=None, max_length=4000)
@@ -866,6 +918,11 @@ async def list_electrical_measurements(_: Annotated[User, Depends(require_permis
 
 
 class PackageInspectionProfileItem(BaseModel):
+    @field_validator("criteria_document_id", mode="before")
+    @classmethod
+    def reject_boolean_criteria_document_id(cls, value):
+        return _reject_boolean_integer(value)
+
     code: str = Field(min_length=1, max_length=80)
     name: str = Field(min_length=1, max_length=160)
     unit: str = Field(min_length=1, max_length=40)
@@ -1110,6 +1167,11 @@ async def close_failure_case(case_id: int, actor: Annotated[User, Depends(requir
 
 
 class FailureCaseEvidenceCreate(BaseModel):
+    @field_validator("document_version_id", "raw_data_record_id", "reliability_observation_id", "electrical_measurement_id", "package_inspection_id", mode="before")
+    @classmethod
+    def reject_boolean_evidence_ids(cls, value):
+        return _reject_boolean_integer(value)
+
     document_version_id: int | None = None
     raw_data_record_id: int | None = None
     reliability_observation_id: int | None = None
