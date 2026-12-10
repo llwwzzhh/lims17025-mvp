@@ -1685,6 +1685,7 @@ class LaboratoryComplaintStatusModelGuardTests(unittest.TestCase):
         from app.models.laboratory_complaints import LaboratoryComplaint
         from datetime import datetime, timezone
         item = LaboratoryComplaint(created_by=1, status=previous)
+        set_committed_value(item, "created_by", 1)
         baseline = {
             "assigned_to": 2 if previous in {"investigating", "response_review", "response_approved", "response_sent", "closed"} else None,
             "investigation_summary": "Prior investigation" if previous in {"response_review", "response_approved", "response_sent", "closed"} else None,
