@@ -208,6 +208,25 @@ class CalibrationReportRestrictionWorkflowTests(unittest.TestCase):
             )
         self.assertEqual(before_delivery.exception.status_code, 422)
 
+    def test_calibration_retest_nc_closure_requires_exact_frozen_report_action_coverage(self):
+        from app.api.quality import _validate_calibration_retest_report_action_coverage
+
+        _validate_calibration_retest_report_action_coverage([11, 12], [12, 11])
+        _validate_calibration_retest_report_action_coverage([], [])
+        for frozen, actions in (
+            ([11, 12], [11]),
+            ([11], []),
+            ([11], [11, 12]),
+            ([11, 11], [11]),
+            ([11], [True]),
+            ([0], [0]),
+        ):
+            with self.subTest(frozen=frozen, actions=actions):
+                with self.assertRaises(HTTPException) as error:
+                    _validate_calibration_retest_report_action_coverage(frozen, actions)
+                self.assertEqual(error.exception.status_code, 409)
+                self.assertIn("every frozen affected report exactly once", str(error.exception.detail))
+
     def test_calibration_retest_nc_closure_requires_every_issued_report_restriction_released(self):
         from app.api.quality import _validate_calibration_retest_report_restrictions
 
