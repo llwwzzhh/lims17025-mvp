@@ -344,11 +344,16 @@ class LaboratoryOptocouplerReportNoticeFollowUpEvent(Base):
     __table_args__ = (
         Index("ix_lab_opto_notice_followup_notice", "notice_id", "id"),
         CheckConstraint(
+            "event_type IN ('opened', 'acknowledged', 'disputed', 'escalated')",
+            name="ck_lab_opto_notice_followup_event_type",
+        ),
+        CheckConstraint(
             "(event_type = 'opened' AND response_due_at IS NOT NULL AND evidence_reference IS NULL) "
             "OR (event_type IN ('acknowledged', 'disputed', 'escalated') AND response_due_at IS NULL "
-            "AND evidence_reference IS NOT NULL)",
+            "AND evidence_reference IS NOT NULL AND length(trim(evidence_reference)) >= 5)",
             name="ck_lab_opto_notice_followup_event_payload",
         ),
+        CheckConstraint("length(trim(notes)) >= 10", name="ck_lab_opto_notice_followup_notes"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -372,6 +377,7 @@ class LaboratoryOptocouplerReportDisputeQualityLink(Base):
         CheckConstraint("capa_action_id IS NULL OR nonconformity_id IS NOT NULL",
                         name="ck_lab_opto_dispute_capa_requires_nc"),
         Index("ix_lab_opto_dispute_quality_complaint", "complaint_id"),
+        CheckConstraint("length(trim(linkage_reason)) >= 10", name="ck_lab_opto_dispute_link_reason"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -894,6 +900,45 @@ event.listen(EquipmentCalibrationRetestWorkItem, "before_update", _guard_calibra
 event.listen(EquipmentCalibrationRetestWorkItem, "before_delete", _block_calibration_retest_work_item_delete)
 
 
+def _validate_opto_report_notice_follow_up_event_insert(mapper, connection, target):
+    if target.event_type not in {"opened", "acknowledged", "disputed", "escalated"}:
+        raise ValueError("Unsupported customer report notice follow-up event type")
+    if len((target.notes or "").strip()) < 10:
+        raise ValueError("Customer report notice follow-up requires substantive notes")
+    if type(target.recorded_by) is not int or target.recorded_by <= 0:
+        raise ValueError("Customer report notice follow-up actor must be a positive integer")
+    if target.recorded_at is None or target.recorded_at.tzinfo is None or target.recorded_at.utcoffset() is None:
+        raise ValueError("Customer report notice follow-up timestamp must be timezone-aware")
+    if target.event_type == "opened":
+        deadline = target.response_due_at
+        if (deadline is None or deadline.tzinfo is None or deadline.utcoffset() is None
+                or deadline <= target.recorded_at or target.evidence_reference is not None):
+            raise ValueError("Opening follow-up requires a future timezone-aware deadline and no response evidence")
+    elif (target.response_due_at is not None
+          or len((target.evidence_reference or "").strip()) < 5):
+        raise ValueError("Customer response/escalation requires evidence and cannot change the original deadline")
+
+
+def _validate_opto_report_dispute_quality_link_insert(mapper, connection, target):
+    for field in ("follow_up_event_id", "complaint_id", "linked_by"):
+        value = getattr(target, field)
+        if type(value) is not int or value <= 0:
+            raise ValueError("Customer dispute quality link identifiers must be positive integers")
+    if target.nonconformity_id is not None and (
+        type(target.nonconformity_id) is not int or target.nonconformity_id <= 0
+    ):
+        raise ValueError("Customer dispute nonconformity identifier must be a positive integer")
+    if target.capa_action_id is not None and (
+        type(target.capa_action_id) is not int or target.capa_action_id <= 0
+        or target.nonconformity_id is None
+    ):
+        raise ValueError("Customer dispute CAPA must reference a positive ID and a linked nonconformity")
+    if len((target.linkage_reason or "").strip()) < 10:
+        raise ValueError("Customer dispute quality link requires a substantive reason")
+    if target.linked_at is None or target.linked_at.tzinfo is None or target.linked_at.utcoffset() is None:
+        raise ValueError("Customer dispute quality link timestamp must be timezone-aware")
+
+
 def _guard_ic_opto_report_update(mapper, connection, target):
     allowed = {"status", "technical_reviewed_by", "technical_reviewed_at", "approved_by", "approved_at"}
     changed = {attribute.key for attribute in inspect(target).attrs if attribute.history.has_changes()}
@@ -903,6 +948,8 @@ def _guard_ic_opto_report_update(mapper, connection, target):
 
 
 event.listen(ICOptocouplerReport, "before_update", _guard_ic_opto_report_update)
+event.listen(LaboratoryOptocouplerReportNoticeFollowUpEvent, "before_insert", _validate_opto_report_notice_follow_up_event_insert)
+event.listen(LaboratoryOptocouplerReportDisputeQualityLink, "before_insert", _validate_opto_report_dispute_quality_link_insert)
 event.listen(LaboratoryOptocouplerReport, "before_update", _guard_laboratory_opto_report_update)
 event.listen(LaboratoryOptocouplerReport, "before_delete", _block_opto_history_delete)
 event.listen(LaboratoryOptocouplerDataCorrection, "before_update", _guard_data_correction_update)
