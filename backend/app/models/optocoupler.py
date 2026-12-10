@@ -770,6 +770,8 @@ def _guard_calibration_retest_work_item_update(mapper, connection, target):
                       AND action.action_type = 'retest'
                       AND batch.status = 'committed'
                       AND batch.retest_of_record_id = original.id
+                      AND batch.imported_by = result.recorded_by
+                      AND result.recorded_by = :assignee_id
                       AND result.import_batch_id = batch.id
                       AND result.equipment_id = assessment.equipment_id
                 """),
@@ -780,6 +782,7 @@ def _guard_calibration_retest_work_item_update(mapper, connection, target):
                     "action_id": target.report_action_id,
                     "report_id": target.report_id,
                     "original_id": target.original_test_record_id,
+                    "assignee_id": target.assigned_to,
                 },
             ).first()
             if linked is None:
