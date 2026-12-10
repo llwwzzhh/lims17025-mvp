@@ -53,6 +53,39 @@ class ManagementReview(Base):
 
 
 
+def _positive_user_id(value: Any) -> bool:
+    return type(value) is int and value > 0
+
+
+def _aware_timestamp(value: datetime | None) -> bool:
+    return (
+        isinstance(value, datetime)
+        and value.tzinfo is not None
+        and value.utcoffset() is not None
+    )
+
+
+def _validate_internal_audit_insert(mapper, connection, target) -> None:
+    if target.status not in (None, "planned"):
+        raise ValueError("New internal audits must start in planned status")
+    if not _positive_user_id(target.created_by):
+        raise ValueError("Internal audit creator must be a positive user identifier")
+    if not _positive_user_id(target.lead_auditor_id):
+        raise ValueError("Internal audit lead auditor must be a positive user identifier")
+    if not isinstance(target.auditor_ids, list) or any(
+        not _positive_user_id(uid) for uid in target.auditor_ids
+    ) or len(target.auditor_ids) != len(set(target.auditor_ids)):
+        raise ValueError("Internal audit roster must contain unique positive user identifiers")
+    if target.lead_auditor_id in (target.auditor_ids or []):
+        raise ValueError("Internal audit lead auditor cannot also appear in the auditor roster")
+    if not _aware_timestamp(target.planned_start) or not _aware_timestamp(target.planned_end):
+        raise ValueError("Internal audit planned timestamps must be timezone-aware")
+    if target.planned_end <= target.planned_start:
+        raise ValueError("Internal audit planned end must be after its planned start")
+    if any(getattr(target, field) is not None for field in ("completed_at", "approved_by", "approved_at")):
+        raise ValueError("A new internal audit cannot contain completion or approval provenance")
+
+
 def _protect_completed_internal_audit(mapper, connection, target) -> None:
     state = inspect(target)
     changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
@@ -62,9 +95,43 @@ def _protect_completed_internal_audit(mapper, connection, target) -> None:
     new_status = state.attrs.status.history.added
     if old_status == ["completed"] and new_status == ["approved"]:
         allowed = {"status", "approved_by", "approved_at"}
-        if changed.issubset(allowed) and target.approved_by is not None and target.approved_at is not None:
+        if (
+            changed.issubset(allowed)
+            and _positive_user_id(target.approved_by)
+            and target.approved_by not in (target.auditor_ids or [])
+            and target.approved_by != target.lead_auditor_id
+            and target.approved_by != target.created_by
+            and _aware_timestamp(target.approved_at)
+        ):
             return
-    raise ValueError("Completed internal audit findings and evidence are immutable; create a controlled follow-up record")
+    raise ValueError("Completed internal audit findings and evidence are immutable; approval requires a distinct positive reviewer and timezone-aware provenance")
+
+
+def _validate_management_review_insert(mapper, connection, target) -> None:
+    if target.status not in (None, "draft"):
+        raise ValueError("New management reviews must start in draft status")
+    if not _positive_user_id(target.prepared_by):
+        raise ValueError("Management review preparer must be a positive user identifier")
+    if not isinstance(target.participants, list) or any(
+        not _positive_user_id(uid) for uid in target.participants
+    ) or len(target.participants) != len(set(target.participants)):
+        raise ValueError("Management review participants must be unique positive user identifiers")
+    if target.prepared_by in (target.participants or []):
+        raise ValueError("Management review preparer cannot be a listed participant")
+    if any(getattr(target, field) is not None for field in ("approved_by", "approved_at")):
+        raise ValueError("A new management review cannot contain approval provenance")
+    if not _aware_timestamp(target.review_date) or not _aware_timestamp(target.period_start) or not _aware_timestamp(target.period_end):
+        raise ValueError("Management review dates must be timezone-aware")
+    if target.period_end < target.period_start:
+        raise ValueError("Management review period end cannot precede its start")
+    if not isinstance(target.inputs, dict) or not target.inputs:
+        raise ValueError("Management review inputs are required")
+    if not isinstance(target.outputs, dict) or not target.outputs:
+        raise ValueError("Management review outputs are required")
+    if not isinstance(target.action_items, list) or not target.action_items:
+        raise ValueError("Management review action items are required")
+    if not isinstance(target.conclusion, str) or not target.conclusion.strip():
+        raise ValueError("Management review conclusion is required")
 
 
 def _protect_approved_management_review(mapper, connection, target) -> None:
@@ -72,8 +139,21 @@ def _protect_approved_management_review(mapper, connection, target) -> None:
     changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
     if not changed:
         return
-    raise ValueError("Approved management review is immutable; record follow-up actions separately")
+    status_history = state.attrs.status.history
+    if (
+        changed.issubset({"status", "approved_by", "approved_at"})
+        and status_history.deleted == ["draft"]
+        and status_history.added == ["approved"]
+        and _positive_user_id(target.approved_by)
+        and target.approved_by != target.prepared_by
+        and target.approved_by not in (target.participants or [])
+        and _aware_timestamp(target.approved_at)
+    ):
+        return
+    raise ValueError("Management review content is immutable; approval requires a distinct positive reviewer and timezone-aware provenance")
 
 
+event.listen(InternalAudit, "before_insert", _validate_internal_audit_insert)
 event.listen(InternalAudit, "before_update", _protect_completed_internal_audit)
+event.listen(ManagementReview, "before_insert", _validate_management_review_insert)
 event.listen(ManagementReview, "before_update", _protect_approved_management_review)
