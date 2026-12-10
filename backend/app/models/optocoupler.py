@@ -520,8 +520,11 @@ def _guard_opto_import_batch_update(mapper, connection, target):
             + ", ".join(sorted(forbidden))
         )
     if (not isinstance(target.committed_by, int) or isinstance(target.committed_by, bool)
-            or target.committed_by <= 0 or target.committed_at is None):
-        raise ValueError("Committing an optocoupler import batch requires an actor and timestamp")
+            or target.committed_by <= 0
+            or target.committed_at is None
+            or target.committed_at.tzinfo is None
+            or target.committed_at.utcoffset() is None):
+        raise ValueError("Committing an optocoupler import batch requires a positive actor and timezone-aware timestamp")
 
 
 def _block_opto_import_batch_delete(mapper, connection, target):
