@@ -18,6 +18,7 @@ from app.api.laboratory_complaints import (
     _locked_active_complaint_assignee_query, _locked_complaint_nonconformities_query, _locked_dispute_quality_links_query,
     _locked_dispute_nonconformities_query, _locked_dispute_capa_actions_query,
     _locked_report_deliveries_for_closure_query, _locked_report_notices_for_closure_query,
+    _locked_notice_follow_up_events_query,
     _complaint_closure_audit_details,
     _customer_dispute_closure_audit_snapshot,
     _complaint_reopen_audit_details,
@@ -305,21 +306,47 @@ class IndependentLaboratoryComplaintTests(unittest.TestCase):
 
 
 
-    def test_recalled_report_closure_requires_notice_for_every_original_recipient(self):
+    def test_recalled_report_closure_requires_notice_and_customer_response_for_every_recipient(self):
         from types import SimpleNamespace
 
         deliveries = [SimpleNamespace(id=10), SimpleNamespace(id=11)]
         notices = [
-            SimpleNamespace(original_delivery_id=10, notice_type="recalled",
-                            replacement_report_id=None, replacement_delivery_id=None)
+            SimpleNamespace(id=101, original_delivery_id=10, notice_type="recalled",
+                            replacement_report_id=None, replacement_delivery_id=None),
+            SimpleNamespace(id=102, original_delivery_id=11, notice_type="recalled",
+                            replacement_report_id=None, replacement_delivery_id=None),
+        ]
+        opened = [
+            SimpleNamespace(notice_id=101, event_type="opened"),
+            SimpleNamespace(notice_id=102, event_type="opened"),
         ]
         with self.assertRaises(HTTPException) as ctx:
-            _check_recalled_report_closure(report_status="recalled", deliveries=deliveries, notices=notices)
+            _check_recalled_report_closure(
+                report_status="recalled", deliveries=deliveries, notices=notices,
+                follow_up_events=opened,
+            )
         self.assertEqual(ctx.exception.status_code, 409)
 
-        notices.append(SimpleNamespace(original_delivery_id=11, notice_type="recalled",
-                                       replacement_report_id=None, replacement_delivery_id=None))
-        _check_recalled_report_closure(report_status="recalled", deliveries=deliveries, notices=notices)
+        acknowledged = opened + [
+            SimpleNamespace(notice_id=101, event_type="acknowledged"),
+            SimpleNamespace(notice_id=102, event_type="disputed"),
+        ]
+        _check_recalled_report_closure(
+            report_status="recalled", deliveries=deliveries, notices=notices,
+            follow_up_events=acknowledged,
+        )
+
+    def test_recalled_report_closure_rejects_notice_without_opened_follow_up(self):
+        from types import SimpleNamespace
+        deliveries = [SimpleNamespace(id=10)]
+        notices = [SimpleNamespace(id=101, original_delivery_id=10, notice_type="recalled",
+                                   replacement_report_id=None, replacement_delivery_id=None)]
+        with self.assertRaises(HTTPException) as ctx:
+            _check_recalled_report_closure(
+                report_status="recalled", deliveries=deliveries, notices=notices,
+                follow_up_events=[SimpleNamespace(notice_id=101, event_type="acknowledged")],
+            )
+        self.assertEqual(ctx.exception.status_code, 409)
 
     def test_recalled_report_closure_rejects_supersession_notice_as_recall_notice(self):
         from types import SimpleNamespace
@@ -553,18 +580,23 @@ class IndependentLaboratoryComplaintTests(unittest.TestCase):
         self.assertEqual(chain["capa_verification_evidence"], "EV-CAPA-041")
         self.assertEqual(chain["capa_verified_at"], event_at.isoformat())
 
-    def test_report_recall_closure_locks_delivery_and_notice_evidence(self):
+    def test_report_recall_closure_locks_delivery_notice_and_customer_response_evidence(self):
         delivery_sql = str(
             _locked_report_deliveries_for_closure_query(17).compile(dialect=postgresql.dialect())
         ).lower()
         notice_sql = str(
             _locked_report_notices_for_closure_query(17, [21, 22]).compile(dialect=postgresql.dialect())
         ).lower()
+        follow_up_sql = str(
+            _locked_notice_follow_up_events_query([31, 32]).compile(dialect=postgresql.dialect())
+        ).lower()
         self.assertIn("for update", delivery_sql)
         self.assertIn("order by laboratory_optocoupler_report_deliveries.id", delivery_sql)
         self.assertIn("for update", notice_sql)
         self.assertIn("order by laboratory_optocoupler_report_notices.id", notice_sql)
         self.assertIn("laboratory_optocoupler_report_notices.original_report_id", notice_sql)
+        self.assertIn("for update", follow_up_sql)
+        self.assertIn("order by laboratory_optocoupler_report_notice_follow_up_events.notice_id", follow_up_sql)
 
 
     def test_dispute_closure_query_covers_every_report_version_in_series(self):
@@ -574,6 +606,8 @@ class IndependentLaboratoryComplaintTests(unittest.TestCase):
         self.assertIn("laboratory_optocoupler_reports", sql)
         self.assertIn("laboratory_optocoupler_reports.report_code", sql)
         self.assertIn("laboratory_optocoupler_report_notices.replacement_report_id", sql)
+        self.assertIn("laboratory_optocoupler_report_notices.original_report_id", sql)
+        self.assertIn("laboratory_optocoupler_report_notices.notice_type", sql)
         self.assertIn("OPTO-2026-001", compiled.params.values())
         self.assertIn("laboratory_optocoupler_report_notice_follow_up_events.event_type", sql)
 
