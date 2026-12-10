@@ -4,6 +4,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 
 from app.models.core import DocumentVersion, SampleEvent, EquipmentCalibration, EquipmentCheck, EquipmentMaintenance, _block_sample_event_delete, _block_sample_event_update, _block_equipment_evidence_update, _block_equipment_evidence_delete
 from app.models.identity import AuditLog
+from app.models.laboratory_complaints import LaboratoryComplaint, _validate_laboratory_complaint_insert
 from app.models.quality import CAPADueDateExtension, CAPAEvidenceLink, DataCorrection, NonconformityEvent, NonconformityEvidence, RawDataRecord, Report, WorkflowReview, _block_append_only_delete, _block_append_only_update, _block_capa_extension_mutation, _protect_report_snapshot_update
 from app.models.identity import _block_audit_log_delete, _block_audit_log_mutation
 from app.models.semiconductor_quality import ICReliabilityObservation, ICFailureAnalysisEvidence, ICFailureAnalysisAttachment
@@ -21,6 +22,64 @@ from app.models.optocoupler import (
     _validate_opto_report_notice_follow_up_sequence_insert,
     _validate_opto_report_dispute_quality_link_insert,
 )
+
+
+class LaboratoryComplaintInsertGuardTests(unittest.TestCase):
+    def _values(self):
+        from datetime import datetime, timezone
+        return {
+            "complaint_code": "CMP-INSERT-001",
+            "customer_id": 12,
+            "sample_id": 23,
+            "report_id": None,
+            "laboratory_report_id": 34,
+            "source": "customer",
+            "subject": "Optocoupler CTR result dispute",
+            "description": "Customer disputes the reported CTR test result and requests investigation.",
+            "received_at": datetime(2026, 12, 9, 10, tzinfo=timezone.utc),
+            "status": "received",
+            "created_by": 45,
+        }
+
+    def test_complaint_insert_requires_received_state_and_clean_initial_evidence(self):
+        item = LaboratoryComplaint(**self._values())
+        _validate_laboratory_complaint_insert(None, None, item)
+        self.assertEqual(item.status, "received")
+        self.assertIsNotNone(item.created_at.tzinfo)
+
+        invalid = (
+            {"status": "closed"},
+            {"customer_id": True},
+            {"created_by": False},
+            {"sample_id": True},
+            {"report_id": 99},
+            {"source": "internal"},
+            {"subject": "   "},
+            {"description": "   "},
+            {"received_at": None},
+            {"assigned_to": 88},
+            {"response_reviewed_by": 89},
+            {"closed_by": 90},
+        )
+        for changes in invalid:
+            values = {**self._values(), **changes}
+            if "report_id" in changes:
+                values["laboratory_report_id"] = 34
+            candidate = LaboratoryComplaint(**values)
+            with self.subTest(changes=changes):
+                with self.assertRaises(ValueError):
+                    _validate_laboratory_complaint_insert(None, None, candidate)
+
+    def test_complaint_insert_rejects_ambiguous_report_lineage_and_naive_time(self):
+        from datetime import datetime
+        for changes in (
+            {"report_id": 56},
+            {"received_at": datetime(2026, 12, 9, 10)},
+        ):
+            candidate = LaboratoryComplaint(**{**self._values(), **changes})
+            with self.subTest(changes=changes):
+                with self.assertRaises(ValueError):
+                    _validate_laboratory_complaint_insert(None, None, candidate)
 
 
 class AppendOnlyModelGuardTests(unittest.TestCase):
