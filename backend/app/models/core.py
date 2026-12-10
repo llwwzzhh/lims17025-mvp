@@ -815,6 +815,8 @@ def _guard_sample_custody_transfer_update(mapper, connection, target):
         raise ValueError("SampleCustodyTransfer dispatch identity and custody route are immutable")
     if target.received_condition is None or not target.received_condition.strip() or target.confirmed_at is None:
         raise ValueError("SampleCustodyTransfer decision requires received condition and confirmation time")
+    if target.confirmed_at.tzinfo is None or target.confirmed_at.utcoffset() is None:
+        raise ValueError("SampleCustodyTransfer confirmation requires a timezone-aware timestamp")
     if target.status == "rejected" and not (target.decision_notes or "").strip():
         raise ValueError("A rejected custody transfer requires decision notes")
 
