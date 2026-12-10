@@ -1936,12 +1936,16 @@ class LaboratoryComplaintEventModelGuardTests(unittest.TestCase):
                  now - timedelta(minutes=1)),
         )
 
+        recent_history = [{
+            "action": "received", "to_status": "received",
+            "occurred_at": now - timedelta(minutes=1),
+        }]
         invalid = (
             ([], make("assigned", "received", "investigating", now)),
             ([], make("received", "", "received", now + timedelta(days=1))),
             (history, make("received", "", "received", now + timedelta(minutes=1))),
             (history, make("assigned", "investigating", "response_review", now - timedelta(minutes=1))),
-            (history, make("assigned", "received", "investigating", now - timedelta(minutes=1))),
+            (recent_history, make("assigned", "received", "investigating", now - timedelta(minutes=2))),
             (history, make("unknown", "received", "closed", now - timedelta(minutes=1))),
         )
         for rows, item in invalid:
