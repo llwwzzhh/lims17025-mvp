@@ -2199,27 +2199,32 @@ class NonconformityLifecycleModelGuardTests(unittest.TestCase):
                 "proposed_by": 70, "owner_id": 80, "implemented_by": 85,
             }
 
+        closed_at = now.replace(microsecond=0)
         valid = Connection([action(1)])
-        _validate_calibration_retest_capa_closure(valid, 501)
+        _validate_calibration_retest_capa_closure(valid, 501, closed_at)
         self.assertEqual(valid.asserted_params, {"nonconformity_id": 501})
         with self.assertRaisesRegex(ValueError, "at least one CAPA"):
-            _validate_calibration_retest_capa_closure(Connection([]), 501)
+            _validate_calibration_retest_capa_closure(Connection([]), 501, closed_at)
         with self.assertRaisesRegex(ValueError, "Every calibration retest CAPA"):
-            _validate_calibration_retest_capa_closure(Connection([action(1, "implemented")]), 501)
+            _validate_calibration_retest_capa_closure(Connection([action(1, "implemented")]), 501, closed_at)
         with self.assertRaisesRegex(ValueError, "ineffective actions require"):
-            _validate_calibration_retest_capa_closure(Connection([action(1, "ineffective", outcome="ineffective")]), 501)
+            _validate_calibration_retest_capa_closure(Connection([action(1, "ineffective", outcome="ineffective")]), 501, closed_at)
 
         chain = [
             action(1, "ineffective", outcome="ineffective"),
             action(2, "verified", supersedes=1),
         ]
-        _validate_calibration_retest_capa_closure(Connection(chain), 501)
+        _validate_calibration_retest_capa_closure(Connection(chain), 501, closed_at)
         bad_chain = [
             action(1, "ineffective", outcome="ineffective"),
             action(2, "verified", supersedes=99),
         ]
         with self.assertRaisesRegex(ValueError, "supersede an ineffective action"):
-            _validate_calibration_retest_capa_closure(Connection(bad_chain), 501)
+            _validate_calibration_retest_capa_closure(Connection(bad_chain), 501, closed_at)
+        future_verification = action(3)
+        future_verification["verified_at"] = closed_at.replace(year=closed_at.year + 1)
+        with self.assertRaisesRegex(ValueError, "complete independent effectiveness"):
+            _validate_calibration_retest_capa_closure(Connection([future_verification]), 501, closed_at)
 
     def test_nonconformity_records_cannot_be_deleted(self):
         from app.models.quality import _block_nonconformity_delete
