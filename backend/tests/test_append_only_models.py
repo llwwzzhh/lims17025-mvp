@@ -233,13 +233,20 @@ class AppendOnlyModelGuardTests(unittest.TestCase):
                     _block_append_only_delete(None, None, item)
 
     def test_capa_extension_allows_only_one_pending_to_final_review(self):
-        item = CAPADueDateExtension(status="pending", reviewed_by=None, reviewed_at=None, review_notes=None)
+        from datetime import datetime, timezone
+
+        item = CAPADueDateExtension(
+            status="pending", requested_by=8,
+            reviewed_by=None, reviewed_at=None, review_notes=None,
+        )
         set_committed_value(item, "status", "pending")
+        set_committed_value(item, "requested_by", 8)
         set_committed_value(item, "reviewed_by", None)
         set_committed_value(item, "reviewed_at", None)
         set_committed_value(item, "review_notes", None)
         item.status = "approved"
         item.reviewed_by = 9
+        item.reviewed_at = datetime(2026, 12, 10, 10, tzinfo=timezone.utc)
         item.review_notes = "Reviewed independently"
         _block_capa_extension_mutation(None, None, item)
 
