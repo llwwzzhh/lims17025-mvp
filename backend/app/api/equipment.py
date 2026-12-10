@@ -2019,9 +2019,15 @@ async def create_calibration_report_restriction(
     actor: Annotated[User, Depends(require_permission("equipment.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    action = await db.scalar(_locked_calibration_report_action_query(action_id))
-    if action is None:
+    action_candidate = await db.get(EquipmentCalibrationImpactReportAction, action_id)
+    if action_candidate is None:
         raise HTTPException(404, "Report disposition action not found")
+    assessment = await db.scalar(_locked_calibration_impact_assessment_query(action_candidate.assessment_id))
+    if assessment is None or assessment.status != "reviewed":
+        raise HTTPException(409, "A reviewed calibration impact assessment is required to propose a report restriction")
+    action = await db.scalar(_locked_calibration_report_action_query(action_id))
+    if action is None or action.assessment_id != assessment.id:
+        raise HTTPException(409, "The report action relationship changed while acquiring restriction locks")
     failed_retest = await _has_failed_reviewed_calibration_retest(db, action)
     _validate_calibration_report_restriction_action(
         action_type=action.action_type, action_status=action.status, failed_retest=failed_retest,
@@ -2031,7 +2037,7 @@ async def create_calibration_report_restriction(
     ))
     if existing is not None:
         raise HTTPException(409, "A restriction proposal already exists for this action")
-    report = await db.get(LaboratoryOptocouplerReport, action.report_id)
+    report = await db.get(LaboratoryOptocouplerReport, action.report_id, with_for_update=True)
     if report is None or report.status not in {"approved", "superseded"}:
         raise HTTPException(409, "Only an issued report can receive a use restriction")
     now = datetime.now(timezone.utc)
