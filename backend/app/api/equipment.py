@@ -18,7 +18,7 @@ from app.db import get_db
 from app.models.core import Equipment, EquipmentUsageRecord, EquipmentCalibration, EquipmentCalibrationCertificateFile, EquipmentCalibrationImpactAssessment, EquipmentCalibrationImpactNonconformity, EquipmentCalibrationImpactReportAction, EquipmentCalibrationReportRestriction, EquipmentCalibrationReportRestrictionNotice, EquipmentCheck, EquipmentMaintenance, Sample
 from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerRetest, LaboratoryOptocouplerImportBatch, EquipmentCalibrationRetestWorkItem
 from app.models.identity import User
-from app.models.quality import Nonconformity
+from app.models.quality import Nonconformity, NonconformityEvent
 from app.models.laboratory_reliability import LaboratoryReliabilityStudy, LaboratoryReliabilityReport
 
 router = APIRouter(prefix="/api/equipment", tags=["equipment lifecycle"])
@@ -597,8 +597,8 @@ def _validate_calibration_retest_review(
         raise HTTPException(409, "Only an imported retest result can be technically reviewed")
     if actor_id in {creator_id, assignee_id, result_recorder_id}:
         raise HTTPException(403, "Retest technical review must be independent of creator, tester, and result recorder")
-    if verdict != "pass":
-        raise HTTPException(409, "A failed retest cannot be accepted as closure; investigate the linked nonconformity")
+    if verdict not in {"pass", "fail"}:
+        raise HTTPException(409, "Retest result must have a recognized pass/fail verdict")
 
 
 def _validate_calibration_retest_closure(
@@ -2275,14 +2275,84 @@ async def review_calibration_retest_result(
     work.reviewed_by = actor.id
     work.reviewed_at = datetime.now(timezone.utc)
     work.review_notes = payload.review_notes
+    linked_nonconformity = None
+    if result.verdict == "fail":
+        # A failed retest is reviewable evidence, but it must never close the
+        # calibration action. Create (or recover) the NC and append the link
+        # in the same transaction so the failure cannot be left untracked.
+        linked_nonconformity = await db.scalar(
+            select(Nonconformity).where(
+                Nonconformity.laboratory_optocoupler_test_record_id == result.id
+            ).with_for_update()
+        )
+        if linked_nonconformity is None:
+            linked_nonconformity = Nonconformity(
+                nc_code=f"NC-CAL-RETEST-{work.id}",
+                title=f"Calibration retest failed for sample {result.sample_id}",
+                description=(
+                    f"Calibration impact retest work item {work.id} failed. "
+                    f"Original test record: {work.original_test_record_id}; "
+                    f"retest test record: {result.id}; report: {work.report_id}. "
+                    f"Independent review: {payload.review_notes}"
+                ),
+                source="calibration_retest",
+                sample_id=result.sample_id,
+                laboratory_optocoupler_test_record_id=result.id,
+                immediate_action="Keep the affected report/action open; assess product and customer impact and initiate corrective action.",
+                risk_level="high",
+                risk_assessment="A failed calibration-impact retest indicates the original result may remain unreliable; independent quality investigation is required.",
+                created_by=actor.id,
+            )
+            db.add(linked_nonconformity)
+            await db.flush()
+            db.add(NonconformityEvent(
+                nonconformity_id=linked_nonconformity.id,
+                event_type="created",
+                actor_id=actor.id,
+                details={
+                    "source": "calibration_retest",
+                    "work_item_id": work.id,
+                    "assessment_id": work.assessment_id,
+                    "report_id": work.report_id,
+                    "original_test_record_id": work.original_test_record_id,
+                    "retest_test_record_id": result.id,
+                    "verdict": result.verdict,
+                    "review_notes": payload.review_notes,
+                },
+            ))
+            await write_audit(
+                db, actor_user_id=actor.id, action="nonconformity.create_from_calibration_retest",
+                entity_type="nonconformity", entity_id=str(linked_nonconformity.id),
+                details={"work_item_id": work.id, "retest_test_record_id": result.id},
+            )
+        existing_link = await db.scalar(
+            select(EquipmentCalibrationImpactNonconformity.id).where(
+                EquipmentCalibrationImpactNonconformity.assessment_id == assessment.id,
+                EquipmentCalibrationImpactNonconformity.nonconformity_id == linked_nonconformity.id,
+            )
+        )
+        if existing_link is None:
+            db.add(EquipmentCalibrationImpactNonconformity(
+                assessment_id=assessment.id,
+                nonconformity_id=linked_nonconformity.id,
+                linkage_reason=(
+                    f"Automatically linked after failed calibration-impact retest work item {work.id}; "
+                    "the failure requires investigation and corrective action."
+                ),
+                linked_by=actor.id,
+            ))
     await write_audit(
         db, actor_user_id=actor.id, action="equipment.calibration_impact.retest.review",
         entity_type="equipment_calibration_retest_work_item", entity_id=str(work.id),
-        details={"retest_record_id": result.id, "review_notes": payload.review_notes, "verdict": result.verdict},
+        details={
+            "retest_record_id": result.id, "review_notes": payload.review_notes,
+            "verdict": result.verdict,
+            "nonconformity_id": linked_nonconformity.id if linked_nonconformity else None,
+        },
     )
     await db.commit()
     await db.refresh(work)
-    return work
+    return {"work_item": work, "nonconformity": linked_nonconformity}
 
 
 @router.get("/calibration-impact-assessments/{assessment_id}/retest-work-items")
