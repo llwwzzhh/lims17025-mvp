@@ -1,0 +1,71 @@
+# Optocoupler test-system import runbook
+
+This procedure applies to the independent semiconductor testing laboratory workflow for optocoupler products. It covers exported test-system files; it does not assume ATE or automated test equipment is installed.
+
+## 1. Prepare master data before importing
+
+Confirm that the following records already exist and are current:
+
+- Customer sample and its product association.
+- IC product catalogue entry.
+- Equipment record selected for the measurement.
+- Controlled test method and the exact method revision.
+- Approved optocoupler specification revision for the product.
+
+The import preview records these references. A later change to sample, equipment, method, authorization, or specification status can cause commit-time revalidation to reject the batch.
+
+## 2. Prepare the export file
+
+Supported file extensions are `.csv`, `.xlsx`, and legacy `.xls`. The upload must be non-empty and no larger than 20 MiB.
+
+The required semantic columns are:
+
+| LIMS field | Meaning |
+| --- | --- |
+| `unit_identifier` | Individual device / unit identifier |
+| `parameter_code` | Test parameter code |
+| `measured_value` | Numeric measured result |
+| `unit` | Measurement unit |
+
+Optional mappings can include raw readings, test conditions, measurement timestamp, source verdict, and defined electrical / environmental condition fields. Do not silently rename or discard source columns in the original export.
+
+For a new source-system layout, define an import template with a unique template code, source-system name, file format, and column mapping. The four required semantic fields must be mapped. Activate the template before using it for preview. A template's version and mapping digest are snapshotted into each batch, so later template edits do not rewrite historical import evidence.
+
+## 3. Preview and validate
+
+Call `POST /api/laboratory/optocoupler-tests/imports/preview` as a multipart form request. Supply:
+
+- `file`: original CSV / XLSX / XLS export.
+- `sample_id`, `product_id`, `equipment_id`.
+- `method_document_id` and `method_version`.
+- `specification_revision`.
+- `column_mapping`: JSON object mapping LIMS semantic field names to exact source header labels, or `template_id` for an active template.
+
+The preview creates a persisted import batch; it does not create final test records. Review the batch returned by the API and inspect every row's validity and error list. The import stores the original file bytes, original filename, file format, size, SHA-256 digest, source headers, column mapping, parsed rows, row count, and valid / invalid counts.
+
+Do not edit the source file after preview. If any row is invalid, correct the source export or mapping and create a new preview batch. The system intentionally refuses to commit a partially valid batch.
+
+## 4. Commit the batch
+
+After confirming that every row is valid, call `POST /api/laboratory/optocoupler-tests/imports/{batch_id}/commit`.
+
+At commit time the server rechecks source-file digest and size, parsed-row integrity, batch/template snapshot, current sample and product context, equipment and method status, authorization, approved specification revision, duplicate results, and retest constraints. Only a still-valid preview batch can be committed. A committed batch cannot be submitted again.
+
+For a retest, select the original failed record during preview, provide a reason of at least 10 characters, and import exactly one result for the same device identifier and parameter. The retest must retain the original approved specification revision and have a measurement time no earlier than the original failure.
+
+## 5. Preserve and retrieve original evidence
+
+- List recent batches: `GET /api/laboratory/optocoupler-tests/imports`.
+- Read a batch and its validation results: `GET /api/laboratory/optocoupler-tests/imports/{batch_id}`.
+- Download the exact original export: `GET /api/laboratory/optocoupler-tests/imports/{batch_id}/source`.
+
+The source-download response includes `X-Content-SHA256`. The server verifies the stored bytes against the recorded digest before returning them and audits the download. Keep the returned file with the batch identifier when exporting evidence for an audit or investigation.
+
+## 6. Operational controls
+
+1. Restrict preview / commit access to personnel with the relevant laboratory optocoupler test permissions; read access is separately controlled.
+2. Never overwrite the original export to correct a result. Re-export or correct the source file and create a new preview batch.
+3. Do not use a spreadsheet's displayed formatting as proof of the underlying numeric value; review parsed values and units in the preview.
+4. Investigate duplicate-file and duplicate-device / parameter conflicts rather than bypassing them.
+5. Retain the original export and batch record under the laboratory's approved record-retention and backup procedure.
+6. Treat this runbook as an operational aid, not as evidence that the LIMS is validated for intended use. Complete the laboratory's approved system-validation protocol and user acceptance testing before controlled production use.
