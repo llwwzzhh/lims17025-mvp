@@ -8,6 +8,8 @@ from app.api.equipment import (
     CalibrationReportRestrictionNoticeCreate,
     CalibrationReportRestrictionAcknowledgement,
     _expected_report_action,
+    _validate_calibration_report_restriction_action,
+    _validate_calibration_report_restriction_approval,
     _validate_calibration_report_action,
     _validate_report_restriction_approval,
     _validate_report_restriction_release,
@@ -18,6 +20,35 @@ from app.api.equipment import (
 
 
 class CalibrationReportRestrictionWorkflowTests(unittest.TestCase):
+    def test_report_restriction_can_follow_only_a_reviewed_failed_retest(self):
+        _validate_calibration_report_restriction_action(
+            action_type="restrict", action_status="planned",
+        )
+        _validate_calibration_report_restriction_action(
+            action_type="retest", action_status="planned", failed_retest=True,
+        )
+        with self.assertRaises(HTTPException):
+            _validate_calibration_report_restriction_action(
+                action_type="retest", action_status="planned", failed_retest=False,
+            )
+        with self.assertRaises(HTTPException):
+            _validate_calibration_report_restriction_action(
+                action_type="retest", action_status="completed", failed_retest=True,
+            )
+
+    def test_independent_approval_accepts_failed_retest_restriction_only_with_failure_evidence(self):
+        _validate_calibration_report_restriction_approval(
+            action_type="retest", action_status="planned",
+            action_report_id=8, restriction_report_id=8,
+            report_status="approved", failed_retest=True,
+        )
+        with self.assertRaises(HTTPException):
+            _validate_calibration_report_restriction_approval(
+                action_type="retest", action_status="planned",
+                action_report_id=8, restriction_report_id=8,
+                report_status="approved", failed_retest=False,
+            )
+
 
     def test_restriction_event_timestamps_require_explicit_timezone(self):
         from pydantic import ValidationError
