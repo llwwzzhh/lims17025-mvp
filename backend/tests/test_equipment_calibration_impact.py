@@ -850,6 +850,7 @@ def test_calibration_restriction_notice_acknowledgement_requires_complete_aware_
 
     invalid_cases = (
         ("acknowledged_at", datetime(2026, 12, 2, 10, 0)),
+        ("acknowledged_at", datetime(2026, 11, 30, tzinfo=timezone.utc)),
         ("acknowledged_by_name", "   "),
         ("acknowledgement_reference", "   "),
         ("acknowledgement_recorded_by", True),
@@ -865,3 +866,18 @@ def test_calibration_restriction_notice_acknowledgement_requires_complete_aware_
             setattr(item, field, value)
             with unittest.TestCase().assertRaises(ValueError):
                 _guard_calibration_restriction_notice_acknowledgement(None, None, item)
+
+
+
+def test_calibration_restriction_notice_acknowledgement_rejects_naive_delivery_timestamp():
+    from sqlalchemy.orm.attributes import set_committed_value
+    from app.models.core import _guard_calibration_restriction_notice_acknowledgement
+
+    item = _calibration_restriction_notice_model_guard_item()
+    set_committed_value(item, "sent_at", datetime(2026, 12, 1, 10, 0))
+    item.acknowledged_at = datetime(2026, 12, 2, tzinfo=timezone.utc)
+    item.acknowledged_by_name = "Customer QA"
+    item.acknowledgement_reference = "ACK-991"
+    item.acknowledgement_recorded_by = 7
+    with unittest.TestCase().assertRaisesRegex(ValueError, "timezone-aware"):
+        _guard_calibration_restriction_notice_acknowledgement(None, None, item)
