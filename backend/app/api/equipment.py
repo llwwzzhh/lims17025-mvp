@@ -2277,6 +2277,37 @@ async def review_calibration_retest_result(
     work.review_notes = payload.review_notes
     linked_nonconformity = None
     if result.verdict == "fail":
+        # Freeze the customer/product impact context at the point the failure
+        # is independently reviewed. Delivery IDs let QA reconcile every
+        # already-issued copy against the controlled customer-notice workflow.
+        impact_report = await db.get(LaboratoryOptocouplerReport, work.report_id)
+        if impact_report is None or impact_report.sample_id != result.sample_id:
+            raise HTTPException(409, "The retest report is missing or no longer matches the failed sample")
+        report_deliveries = list((await db.scalars(
+            select(LaboratoryOptocouplerReportDelivery)
+            .where(LaboratoryOptocouplerReportDelivery.report_id == impact_report.id)
+            .order_by(LaboratoryOptocouplerReportDelivery.id)
+        )).all())
+        delivery_snapshot = [
+            {
+                "delivery_id": delivery.id,
+                "channel": delivery.channel,
+                "recipient_name": delivery.recipient_name,
+                "delivered_at": delivery.delivered_at.isoformat(),
+                "evidence_reference": delivery.evidence_reference,
+            }
+            for delivery in report_deliveries
+        ]
+        impact_snapshot = {
+            "report_id": impact_report.id,
+            "report_code": impact_report.report_code,
+            "report_version": impact_report.version,
+            "report_status": impact_report.status,
+            "product_id": impact_report.product_id,
+            "sample_id": impact_report.sample_id,
+            "customer_notification_required": bool(delivery_snapshot),
+            "original_deliveries": delivery_snapshot,
+        }
         # A failed retest is reviewable evidence, but it must never close the
         # calibration action. Create (or recover) the NC and append the link
         # in the same transaction so the failure cannot be left untracked.
@@ -2298,7 +2329,12 @@ async def review_calibration_retest_result(
                 source="calibration_retest",
                 sample_id=result.sample_id,
                 laboratory_optocoupler_test_record_id=result.id,
-                immediate_action="Keep the affected report/action open; assess product and customer impact and initiate corrective action.",
+                immediate_action=(
+                    "Keep the affected report/action open; assess product impact and initiate corrective action. "
+                    + ("Reconcile and notify every recorded customer delivery through the controlled report-notice workflow."
+                       if delivery_snapshot else
+                       "Confirm whether any customer copy was issued before disposition.")
+                ),
                 risk_level="high",
                 risk_assessment="A failed calibration-impact retest indicates the original result may remain unreliable; independent quality investigation is required.",
                 created_by=actor.id,
@@ -2318,12 +2354,17 @@ async def review_calibration_retest_result(
                     "retest_test_record_id": result.id,
                     "verdict": result.verdict,
                     "review_notes": payload.review_notes,
+                    "product_customer_impact_snapshot": impact_snapshot,
                 },
             ))
             await write_audit(
                 db, actor_user_id=actor.id, action="nonconformity.create_from_calibration_retest",
                 entity_type="nonconformity", entity_id=str(linked_nonconformity.id),
-                details={"work_item_id": work.id, "retest_test_record_id": result.id},
+                details={
+                    "work_item_id": work.id,
+                    "retest_test_record_id": result.id,
+                    "product_customer_impact_snapshot": impact_snapshot,
+                },
             )
         existing_link = await db.scalar(
             select(EquipmentCalibrationImpactNonconformity.id).where(
