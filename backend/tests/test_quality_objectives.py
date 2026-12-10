@@ -179,3 +179,61 @@ def test_quality_objective_definition_cannot_be_updated_or_deleted_directly():
     with pytest.raises(ValueError, match="immutable"):
         _block_quality_objective_mutation(None, None, objective)
 
+
+
+def test_quality_objective_measurement_model_insert_verifies_parent_and_frozen_snapshot():
+    from types import SimpleNamespace
+    from app.models.quality_objectives import _validate_quality_objective_measurement_insert
+
+    start = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    end = datetime(2027, 1, 1, tzinfo=timezone.utc)
+    measured = datetime(2026, 12, 10, 6, tzinfo=timezone.utc)
+    row = {
+        "objective_code": "QO-OPTO-DELIVERY", "metric_name": "按期交付率",
+        "unit": "%", "target_operator": "gte", "target_value": 95.0,
+        "period_start": start, "period_end": end, "status": "active",
+    }
+
+    class Result:
+        def mappings(self):
+            return self
+        def one_or_none(self):
+            return row
+        def scalar_one_or_none(self):
+            return None
+
+    class Connection:
+        def execute(self, statement, params):
+            return Result()
+
+    item = SimpleNamespace(
+        objective_id=11, recorded_by=8, period_label="2026-12",
+        measured_value=92.5, measured_at=measured,
+        data_reference="DELIVERY-LEDGER-2026-12",
+        analysis="核对交付记录后识别到延期项目，需跟踪资源排期和改善措施。",
+        snapshot={
+            "objective_code": "QO-OPTO-DELIVERY", "metric_name": "按期交付率",
+            "unit": "%", "target_operator": "gte", "target_value": 95.0,
+            "target_met": False,
+        },
+    )
+    _validate_quality_objective_measurement_insert(None, Connection(), item)
+
+    item.snapshot = {**item.snapshot, "target_met": True}
+    with pytest.raises(ValueError, match="snapshot"):
+        _validate_quality_objective_measurement_insert(None, Connection(), item)
+
+
+def test_quality_objective_measurement_model_insert_rejects_invalid_direct_records():
+    from types import SimpleNamespace
+    from app.models.quality_objectives import _validate_quality_objective_measurement_insert
+
+    item = SimpleNamespace(
+        objective_id=True, recorded_by=8, period_label="2026-12",
+        measured_value=92.5, measured_at=datetime.now(timezone.utc),
+        data_reference="DELIVERY-LEDGER-2026-12",
+        analysis="核对交付记录后识别到延期项目，需跟踪资源排期和改善措施。",
+        snapshot={},
+    )
+    with pytest.raises(ValueError, match="objective_id"):
+        _validate_quality_objective_measurement_insert(None, object(), item)
