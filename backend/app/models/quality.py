@@ -231,7 +231,7 @@ def _guard_nonconformity_update(mapper, connection, target) -> None:
     if not status_history.has_changes():
         if changed.issubset(safe_edit_fields) and target.status != "closed":
             if (
-                target.effectiveness_verified_at is not None
+                target.effectiveness_outcome == "passed"
                 and changed.intersection({"immediate_action", "root_cause", "corrective_action"})
             ):
                 raise ValueError("Containment, root cause and corrective action cannot change after effectiveness verification; reopen the NC first")
@@ -293,7 +293,11 @@ def _guard_nonconformity_update(mapper, connection, target) -> None:
             return
         raise ValueError("A failed effectiveness verification must be complete and independently recorded")
 
-    if changed.issubset({"status", *safe_edit_fields}):
+    if (
+        old_status in {"open", "investigating"}
+        and new_status in {"investigating", "action_pending"}
+        and changed.issubset({"status", *safe_edit_fields})
+    ):
         return
     raise ValueError("Nonconformity transition contains unrelated or uncontrolled field changes")
 
