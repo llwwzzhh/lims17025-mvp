@@ -243,3 +243,41 @@ def test_method_validation_document_reference_must_be_positive_non_boolean_integ
     for invalid in (True, False, 0, -1):
         with pytest.raises(ValidationError):
             MethodValidationCreate(**{**payload, "method_document_id": invalid})
+
+
+def test_method_validation_orm_guard_requires_timezone_and_positive_independent_reviewer():
+    from datetime import datetime, timezone
+    from sqlalchemy.orm.attributes import set_committed_value
+    from app.models.method_validation import MethodValidation, _guard_method_validation_update
+
+    def make_review(*, reviewer_id, reviewed_at):
+        item = MethodValidation(
+            status="draft", conclusion=None, created_by=10,
+            reviewed_by=None, reviewed_at=None,
+        )
+        for name in ("status", "conclusion", "created_by", "reviewed_by", "reviewed_at"):
+            set_committed_value(item, name, getattr(item, name))
+        item.status = "approved"
+        item.conclusion = "Independent review completed."
+        item.reviewed_by = reviewer_id
+        item.reviewed_at = reviewed_at
+        return item
+
+    _guard_method_validation_update(
+        None, None,
+        make_review(
+            reviewer_id=11,
+            reviewed_at=datetime(2026, 12, 10, 10, tzinfo=timezone.utc),
+        ),
+    )
+    for reviewer_id, reviewed_at in (
+        (10, datetime(2026, 12, 10, 10, tzinfo=timezone.utc)),
+        (True, datetime(2026, 12, 10, 10, tzinfo=timezone.utc)),
+        (0, datetime(2026, 12, 10, 10, tzinfo=timezone.utc)),
+        (11, datetime(2026, 12, 10, 10)),
+    ):
+        with pytest.raises(ValueError, match="review requires|cannot review"):
+            _guard_method_validation_update(
+                None, None,
+                make_review(reviewer_id=reviewer_id, reviewed_at=reviewed_at),
+            )
