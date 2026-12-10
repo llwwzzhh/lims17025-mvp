@@ -90,7 +90,7 @@ class ExternalProviderSuspend(BaseModel):
 
 
 class ExternalProviderEvaluationCreate(BaseModel):
-    result: str
+    result: str = Field(pattern="^(acceptable|conditional|unacceptable)$")
     evaluation_date: datetime
     next_review_date: date
     criteria_summary: str = Field(min_length=5, max_length=4000)
