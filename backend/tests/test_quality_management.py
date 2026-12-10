@@ -436,3 +436,32 @@ def test_capa_and_failure_analysis_schemas_reject_boolean_linked_ids():
         FailureAnalysisRecordCreate(**(analysis | {"evidence_ids": [81, True]}))
     with pytest.raises(ValidationError):
         FailureAnalysisCapaLinkCreate(source_event_id=True, note="Link the failure event to a corrective action.")
+
+
+
+def test_capa_and_failure_analysis_references_must_be_positive_and_unique():
+    from app.schemas_quality import CAPAActionCreate, CAPAEvidenceLinkCreate, FailureAnalysisRecordCreate
+
+    action = dict(
+        action_type="corrective",
+        description="Investigate and eliminate the verified root cause.",
+        owner_id=71,
+        due_at=datetime(2026, 12, 31, tzinfo=timezone.utc),
+    )
+    with pytest.raises(ValidationError):
+        CAPAActionCreate(**(action | {"owner_id": 0}))
+    with pytest.raises(ValidationError):
+        CAPAActionCreate(**(action | {"supersedes_action_id": 0}))
+    with pytest.raises(ValidationError):
+        CAPAEvidenceLinkCreate(evidence_id=0, link_type="root_cause")
+    analysis = dict(
+        analysis_method="electrical_characterization",
+        failure_mode="Intermittent output response",
+        observed_evidence="Repeated measurements show intermittent output response.",
+        root_cause_hypothesis="A marginal bond interface may cause intermittent conduction.",
+        hypothesis_verification="Cross-check electrical signatures against physical inspection.",
+        conclusion="The evidence supports further investigation of the bond interface.",
+    )
+    for evidence_ids in ([0], [81, 81]):
+        with pytest.raises(ValidationError):
+            FailureAnalysisRecordCreate(**(analysis | {"evidence_ids": evidence_ids}))
