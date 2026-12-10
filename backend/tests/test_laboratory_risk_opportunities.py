@@ -218,12 +218,17 @@ def test_risk_opportunity_event_insert_requires_traceable_lifecycle_data():
     event = LaboratoryRiskOpportunityEvent(
         risk_opportunity_id=1, actor_id=2, event_type="reviewed",
         details={
-            "to_status": "effective",
+            "from_status": "in_progress", "to_status": "effective",
+            "residual_likelihood": 2, "residual_impact": 2,
             "effectiveness_evidence": "Reviewed trend data and confirmed control effectiveness.",
         },
         created_at=datetime.now(timezone.utc),
     )
     _validate_risk_opportunity_event_insert(None, None, event)
-    event.details = {"to_status": "effective", "effectiveness_evidence": "short"}
+    event.details = {
+        "from_status": "in_progress", "to_status": "effective",
+        "residual_likelihood": 2, "residual_impact": 2,
+        "effectiveness_evidence": "short",
+    }
     with pytest.raises(ValueError, match="effectiveness evidence"):
         _validate_risk_opportunity_event_insert(None, None, event)
