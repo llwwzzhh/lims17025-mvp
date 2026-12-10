@@ -816,3 +816,52 @@ class CalibrationReportRestrictionModelProvenanceTests(unittest.TestCase):
         same_approver.release_evidence = "NOTICE-ACK-992"
         with self.assertRaisesRegex(ValueError, "independent actor"):
             _guard_calibration_report_restriction_update(None, None, same_approver)
+
+
+
+def _calibration_restriction_notice_model_guard_item():
+    from sqlalchemy.orm.attributes import set_committed_value
+    from app.models.core import EquipmentCalibrationReportRestrictionNotice
+
+    item = EquipmentCalibrationReportRestrictionNotice(
+        id=991, restriction_id=12, original_delivery_id=13,
+        channel="email", recipient_name="Customer QA",
+        recipient_email="qa@example.invalid",
+        sent_at=datetime(2026, 12, 1, tzinfo=timezone.utc),
+        evidence_reference="NOTICE-991", notes="Notice sent",
+        recorded_by=4, created_at=datetime(2026, 12, 1, tzinfo=timezone.utc),
+        acknowledged_at=None, acknowledged_by_name=None,
+        acknowledgement_reference=None, acknowledgement_recorded_by=None,
+    )
+    for column in item.__table__.columns:
+        set_committed_value(item, column.key, getattr(item, column.key))
+    return item
+
+
+def test_calibration_restriction_notice_acknowledgement_requires_complete_aware_provenance():
+    from app.models.core import _guard_calibration_restriction_notice_acknowledgement
+
+    valid = _calibration_restriction_notice_model_guard_item()
+    valid.acknowledged_at = datetime(2026, 12, 2, tzinfo=timezone.utc)
+    valid.acknowledged_by_name = "Customer QA"
+    valid.acknowledgement_reference = "ACK-991"
+    valid.acknowledgement_recorded_by = 7
+    _guard_calibration_restriction_notice_acknowledgement(None, None, valid)
+
+    invalid_cases = (
+        ("acknowledged_at", datetime(2026, 12, 2, 10, 0)),
+        ("acknowledged_by_name", "   "),
+        ("acknowledgement_reference", "   "),
+        ("acknowledgement_recorded_by", True),
+        ("acknowledgement_recorded_by", 0),
+    )
+    for field, value in invalid_cases:
+        with unittest.TestCase().subTest(field=field, value=value):
+            item = _calibration_restriction_notice_model_guard_item()
+            item.acknowledged_at = datetime(2026, 12, 2, tzinfo=timezone.utc)
+            item.acknowledged_by_name = "Customer QA"
+            item.acknowledgement_reference = "ACK-991"
+            item.acknowledgement_recorded_by = 7
+            setattr(item, field, value)
+            with unittest.TestCase().assertRaises(ValueError):
+                _guard_calibration_restriction_notice_acknowledgement(None, None, item)
