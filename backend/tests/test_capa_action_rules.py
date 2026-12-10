@@ -589,6 +589,72 @@ class CAPAActionModelLifecycleGuardTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "provenance-validated"):
             _guard_capa_action_update(None, None, same_implementer)
 
+    def test_capa_model_insert_requires_open_nc_and_proposed_only_state(self):
+        from app.models.quality import CAPAAction, _validate_capa_action_insert
+
+        class Result:
+            def __init__(self, row):
+                self.row = row
+            def mappings(self):
+                return self
+            def first(self):
+                return self.row
+
+        class Connection:
+            def __init__(self, nc_row, previous_row=None):
+                self.nc_row = nc_row
+                self.previous_row = previous_row
+            def execute(self, statement, params):
+                sql = str(statement).lower()
+                if "from nonconformities" in sql:
+                    return Result(self.nc_row)
+                return Result(self.previous_row)
+
+        def item(**changes):
+            values = dict(
+                nonconformity_id=12, supersedes_action_id=None,
+                action_type="corrective",
+                description="Correct the identified test process deviation",
+                owner_id=30, due_at=datetime(2026, 12, 20, tzinfo=timezone.utc),
+                status="proposed", proposed_by=20,
+                proposed_at=datetime(2026, 12, 1, tzinfo=timezone.utc),
+                approved_by=None, approved_at=None, approval_notes=None,
+                implementation_summary=None, implementation_evidence=None,
+                implemented_by=None, implemented_at=None,
+                verification_outcome=None, verification_evidence=None,
+                verification_notes=None, verified_by=None, verified_at=None,
+            )
+            values.update(changes)
+            return CAPAAction(**values)
+
+        open_nc = {"status": "action_pending"}
+        _validate_capa_action_insert(None, Connection(open_nc), item())
+        defaulted = item(proposed_at=None, status=None)
+        _validate_capa_action_insert(None, Connection(open_nc), defaulted)
+        self.assertEqual(defaulted.status, "proposed")
+        self.assertIsNotNone(defaulted.proposed_at.tzinfo)
+
+        invalid = (
+            (open_nc, item(status="verified"), None),
+            (open_nc, item(owner_id=20), None),
+            (open_nc, item(due_at=datetime(2026, 12, 20)), None),
+            (open_nc, item(verified_by=44), None),
+            ({"status": "closed"}, item(), None),
+            (open_nc, item(supersedes_action_id=88), None),
+            (open_nc, item(supersedes_action_id=88), {
+                "nonconformity_id": 99, "status": "ineffective",
+            }),
+            (open_nc, item(supersedes_action_id=88), {
+                "nonconformity_id": 12, "status": "approved",
+            }),
+        )
+        for nc_row, candidate, previous in invalid:
+            with self.subTest(status=candidate.status, supersedes=candidate.supersedes_action_id):
+                with self.assertRaises(ValueError):
+                    _validate_capa_action_insert(
+                        None, Connection(nc_row, previous), candidate,
+                    )
+
     def test_capa_model_blocks_skipped_transitions_and_deletion(self):
         from app.models.quality import _guard_capa_action_update, _block_capa_action_delete
 
