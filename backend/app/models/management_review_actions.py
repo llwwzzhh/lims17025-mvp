@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, JSON, event
 from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy import inspect
 from app.models.base import Base
 
 def utcnow():
