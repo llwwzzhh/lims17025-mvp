@@ -1,7 +1,7 @@
 """Customer complaints and appeals for an independent testing laboratory."""
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, event, inspect
+from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, event, inspect, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -152,6 +152,62 @@ def _guard_laboratory_complaint_status_transition(mapper, connection, target):
 
 
 
+def _validate_complaint_event_insert(mapper, connection, target):
+    """Keep the append-only complaint timeline aligned with its legal state transitions."""
+    if type(target.complaint_id) is not int or target.complaint_id <= 0:
+        raise ValueError("Complaint event requires a positive complaint identifier")
+    if type(target.actor_user_id) is not int or target.actor_user_id <= 0:
+        raise ValueError("Complaint event requires a positive actor identifier")
+    if not isinstance(target.notes, str) or not target.notes.strip():
+        raise ValueError("Complaint event requires substantive notes")
+    if target.occurred_at is None or target.occurred_at.tzinfo is None or target.occurred_at.utcoffset() is None:
+        raise ValueError("Complaint event timestamp must be timezone-aware")
+
+    transitions = {
+        "received": (None, "received"),
+        "assigned": ("received", "investigating"),
+        "investigation_submitted": ("investigating", "response_review"),
+        "response_approved": ("response_review", "response_approved"),
+        "response_rejected": ("response_review", "investigating"),
+        "response_sent": ("response_approved", "response_sent"),
+        "closed": ("response_sent", "closed"),
+        "reopened": ("closed", "received"),
+    }
+    if target.action == "nonconformity_linked":
+        if target.from_status not in {
+            "received", "investigating", "response_review",
+            "response_approved", "response_sent",
+        } or target.to_status != target.from_status:
+            raise ValueError("Complaint nonconformity-link event must preserve the current complaint status")
+    else:
+        expected = transitions.get(target.action)
+        if expected is None or (target.from_status, target.to_status) != expected:
+            raise ValueError("Complaint event action does not match a permitted state transition")
+
+    rows = connection.execute(
+        text(
+            "SELECT action, to_status, occurred_at "
+            "FROM laboratory_complaint_events "
+            "WHERE complaint_id = :complaint_id ORDER BY occurred_at, id"
+        ),
+        {"complaint_id": target.complaint_id},
+    ).mappings().all()
+    if not rows:
+        if target.action != "received":
+            raise ValueError("Complaint event history must begin with the received event")
+        return
+    if target.action == "received":
+        raise ValueError("Complaint received event can only be recorded once")
+    latest = rows[-1]
+    if target.from_status != latest["to_status"]:
+        raise ValueError("Complaint event must continue from the latest recorded complaint status")
+    previous_at = latest["occurred_at"]
+    if previous_at is not None and previous_at.tzinfo is None:
+        previous_at = previous_at.replace(tzinfo=timezone.utc)
+    if previous_at is not None and target.occurred_at < previous_at:
+        raise ValueError("Complaint events must follow their recorded timeline")
+
+
 def _block_complaint_event_mutation(mapper, connection, target):
     raise ValueError("Laboratory complaint events are append-only and cannot be modified")
 
@@ -161,6 +217,7 @@ def _block_complaint_event_delete(mapper, connection, target):
 
 
 event.listen(LaboratoryComplaint, "before_update", _guard_laboratory_complaint_status_transition)
+event.listen(LaboratoryComplaintEvent, "before_insert", _validate_complaint_event_insert)
 event.listen(LaboratoryComplaintEvent, "before_update", _block_complaint_event_mutation)
 event.listen(LaboratoryComplaintEvent, "before_delete", _block_complaint_event_delete)
 
