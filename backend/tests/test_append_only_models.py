@@ -956,6 +956,7 @@ class SampleAndCalibrationWorkflowProtectionTests(unittest.TestCase):
 
 
     def test_calibration_retest_work_item_has_only_controlled_transitions(self):
+        from datetime import datetime, timezone
         from sqlalchemy.orm.attributes import set_committed_value
         from app.models.optocoupler import (
             EquipmentCalibrationRetestWorkItem,
@@ -990,7 +991,6 @@ class SampleAndCalibrationWorkflowProtectionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid status transition"):
             _guard_calibration_retest_work_item_update(None, None, invalid)
 
-        from datetime import datetime, timezone
         bad_attachment = EquipmentCalibrationRetestWorkItem()
         set_committed_value(bad_attachment, "status", "assigned")
         set_committed_value(bad_attachment, "original_test_record_id", 11)
