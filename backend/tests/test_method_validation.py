@@ -229,3 +229,17 @@ def test_method_validation_cannot_change_review_metadata_without_status_transiti
     item.reviewed_at = datetime(2026, 12, 5, tzinfo=timezone.utc)
     with pytest.raises(ValueError, match="complete one-time draft review transition"):
         _guard_method_validation_update(None, None, item)
+
+def test_method_validation_document_reference_must_be_positive_non_boolean_integer():
+    payload = {
+        "validation_code": "MV-OPTO-REF-001", "method_document_id": 1,
+        "method_version": "2.0", "activity_type": "validation",
+        "intended_use": "Validate optocoupler electrical test method under the intended range.",
+        "product_family": "Optocoupler", "test_stage": "electrical",
+        "characteristics": {"linearity": "evaluate across measurement range"},
+        "acceptance_criteria": {"linearity": "within approved tolerance"},
+        "protocol_reference": "PRO-MV-REF-001", "evidence_references": ["raw-data.csv"],
+    }
+    for invalid in (True, False, 0, -1):
+        with pytest.raises(ValidationError):
+            MethodValidationCreate(**{**payload, "method_document_id": invalid})
