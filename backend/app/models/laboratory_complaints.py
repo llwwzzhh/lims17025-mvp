@@ -75,8 +75,15 @@ class LaboratoryComplaintNonconformity(Base):
 
 def _guard_laboratory_complaint_status_transition(mapper, connection, target):
     """Prevent direct ORM status changes from bypassing the complaint state machine."""
-    history = inspect(target).attrs.status.history
+    state = inspect(target)
+    history = state.attrs.status.history
+    changed_fields = {
+        attribute.key for attribute in state.attrs
+        if attribute.history.has_changes()
+    }
     if not history.has_changes():
+        if changed_fields:
+            raise ValueError("Complaint workflow fields may only change through a controlled status transition")
         return
     previous = history.deleted[0] if history.deleted else None
     current = target.status
@@ -90,6 +97,41 @@ def _guard_laboratory_complaint_status_transition(mapper, connection, target):
     }
     if current not in allowed.get(previous, set()):
         raise ValueError("Laboratory complaint status transition is not permitted")
+    allowed_fields = {
+        ("received", "investigating"): {"status", "assigned_to"},
+        ("investigating", "response_review"): {
+            "status", "investigation_summary", "root_cause",
+            "corrective_action", "proposed_response",
+        },
+        ("response_review", "response_approved"): {
+            "status", "response_reviewed_by", "response_reviewed_at",
+            "response_review_notes",
+        },
+        ("response_review", "investigating"): {
+            "status", "response_reviewed_by", "response_reviewed_at",
+            "response_review_notes",
+        },
+        ("response_approved", "response_sent"): {
+            "status", "response_sent_by", "response_sent_at",
+            "response_delivery_method", "response_evidence_reference",
+        },
+        ("response_sent", "closed"): {
+            "status", "closure_notes", "closed_by", "closed_at",
+        },
+        ("closed", "received"): {
+            "status", "assigned_to", "investigation_summary", "root_cause",
+            "corrective_action", "proposed_response", "response_reviewed_by",
+            "response_reviewed_at", "response_review_notes", "response_sent_by",
+            "response_sent_at", "response_delivery_method",
+            "response_evidence_reference", "closure_notes", "closed_by", "closed_at",
+        },
+    }
+    unexpected = changed_fields - allowed_fields[(previous, current)]
+    if unexpected:
+        raise ValueError(
+            "Complaint transition contains unrelated field changes: "
+            + ", ".join(sorted(unexpected))
+        )
 
     def required_text(value):
         return isinstance(value, str) and bool(value.strip())
