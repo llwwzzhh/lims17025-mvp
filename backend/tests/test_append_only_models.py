@@ -1088,6 +1088,58 @@ class SampleAndCalibrationWorkflowProtectionTests(unittest.TestCase):
             _guard_calibration_retest_work_item_update(None, connection, closure)
 
 
+    def test_calibration_retest_work_item_insert_requires_matching_reviewed_sources(self):
+        from types import SimpleNamespace
+        from app.models.optocoupler import (
+            EquipmentCalibrationRetestWorkItem,
+            _validate_calibration_retest_work_item_insert,
+        )
+
+        class QueryResult:
+            def __init__(self, row):
+                self.row = row
+
+            def first(self):
+                return self.row
+
+        class Connection:
+            def __init__(self, row):
+                self.row = row
+                self.statement = ""
+
+            def execute(self, statement, params):
+                self.statement = str(statement)
+                self.params = params
+                return QueryResult(self.row)
+
+        item = EquipmentCalibrationRetestWorkItem(
+            report_action_id=20, assessment_id=30, report_id=40,
+            original_test_record_id=10, assigned_to=8, created_by=7,
+        )
+        no_link = Connection(None)
+        with self.assertRaisesRegex(ValueError, "reviewed assessment, planned retest action"):
+            _validate_calibration_retest_work_item_insert(None, no_link, item)
+        self.assertIn("equipment_calibrations", no_link.statement)
+        self.assertIn("original.verdict = 'fail'", no_link.statement)
+
+        mismatch = Connection({
+            "equipment_id": 5,
+            "candidate_test_record_ids": [99],
+            "affected_report_ids": [40],
+        })
+        with self.assertRaisesRegex(ValueError, "listed in the reviewed assessment snapshots"):
+            _validate_calibration_retest_work_item_insert(None, mismatch, item)
+
+        valid = Connection({
+            "equipment_id": 5,
+            "candidate_test_record_ids": [10],
+            "affected_report_ids": [40],
+        })
+        _validate_calibration_retest_work_item_insert(None, valid, item)
+        self.assertEqual(valid.params["action_id"], 20)
+        self.assertEqual(valid.params["assessment_id"], 30)
+
+
     def test_calibration_restriction_and_notice_history_are_controlled(self):
         from sqlalchemy.orm.attributes import set_committed_value
         from app.models.core import (
