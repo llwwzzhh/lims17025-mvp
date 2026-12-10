@@ -2607,6 +2607,18 @@ def test_report_notice_follow_up_query_includes_recalls_and_supersessions():
     assert "laboratory_optocoupler_report_notices.notice_type IN ('superseded', 'recalled')" in sql
 
 
+def test_customer_replacement_follow_up_label_handles_escalated_and_unknown_states():
+    from app.api.laboratory_opto_reports import _customer_replacement_follow_up_label
+
+    assert _customer_replacement_follow_up_label("not_opened") == "customer_response_deadline_not_set"
+    assert _customer_replacement_follow_up_label("pending") == "customer_acknowledgement_pending"
+    assert _customer_replacement_follow_up_label("overdue") == "customer_acknowledgement_overdue"
+    assert _customer_replacement_follow_up_label("acknowledged") == "replacement_delivery_acknowledged"
+    assert _customer_replacement_follow_up_label("disputed") == "customer_dispute_requires_quality_review"
+    assert _customer_replacement_follow_up_label("escalated") == "customer_response_escalated"
+    assert _customer_replacement_follow_up_label("unexpected") == "customer_response_status_requires_review"
+
+
 def test_notice_dispute_summary_requires_every_dispute_to_be_resolved():
     from app.api.laboratory_opto_reports import _aggregate_dispute_resolution_status
 
