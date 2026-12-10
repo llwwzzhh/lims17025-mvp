@@ -1942,7 +1942,6 @@ async def complete_calibration_impact_report_action(
 
 
 
-@router.post("/calibration-impact-report-actions/{action_id}/restriction", status_code=201)
 async def _has_failed_reviewed_calibration_retest(
     db: AsyncSession, action: EquipmentCalibrationImpactReportAction,
 ) -> bool:
@@ -1961,6 +1960,7 @@ async def _has_failed_reviewed_calibration_retest(
     return result is not None and result.verdict == "fail"
 
 
+@router.post("/calibration-impact-report-actions/{action_id}/restriction", status_code=201)
 async def create_calibration_report_restriction(
     action_id: int,
     payload: CalibrationReportRestrictionCreate,
