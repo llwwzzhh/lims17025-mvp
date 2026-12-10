@@ -2024,6 +2024,43 @@ class NonconformityLifecycleModelGuardTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "identity and ownership"):
             _guard_nonconformity_update(None, None, identity_edit)
 
+    def test_nonconformity_requires_reopen_before_corrective_action_changes_after_verification(self):
+        from datetime import datetime, timezone
+        from app.models.quality import _guard_nonconformity_update
+        item = self._item("effectiveness_check")
+        set_committed_value(item, "effectiveness_verified_at", datetime.now(timezone.utc))
+        item.corrective_action = "Changed after verification"
+        with self.assertRaisesRegex(ValueError, "cannot change after effectiveness verification"):
+            _guard_nonconformity_update(None, None, item)
+
+    def test_nonconformity_closure_requires_verified_independent_actor_and_chronology(self):
+        from datetime import datetime, timedelta, timezone
+        from app.models.quality import _guard_nonconformity_update
+        item = self._item("effectiveness_check")
+        verified_at = datetime.now(timezone.utc)
+        set_committed_value(item, "effectiveness_check", "Independent repeat testing passed")
+        set_committed_value(item, "effectiveness_verified_by", 30)
+        set_committed_value(item, "effectiveness_verified_at", verified_at)
+        set_committed_value(item, "effectiveness_outcome", "passed")
+        set_committed_value(item, "effectiveness_evidence_reference", "EV-NC-501")
+        item.status = "closed"
+        item.closed_by = 40
+        item.closed_at = verified_at + timedelta(minutes=1)
+        _guard_nonconformity_update(None, None, item)
+
+        early = self._item("effectiveness_check")
+        set_committed_value(early, "effectiveness_check", "Independent repeat testing passed")
+        set_committed_value(early, "effectiveness_verified_by", 30)
+        set_committed_value(early, "effectiveness_verified_at", verified_at)
+        set_committed_value(early, "effectiveness_outcome", "passed")
+        set_committed_value(early, "effectiveness_evidence_reference", "EV-NC-501")
+        early.status = "closed"
+        early.closed_by = 40
+        early.closed_at = verified_at - timedelta(minutes=1)
+        with self.assertRaises(ValueError):
+            _guard_nonconformity_update(None, None, early)
+
+
     def test_nonconformity_rejects_unverified_effectiveness_field_edits(self):
         from app.models.quality import _guard_nonconformity_update
         item = self._item("action_pending")
