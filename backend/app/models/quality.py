@@ -231,7 +231,7 @@ def _validate_nonconformity_insert(mapper, connection, target) -> None:
         raise ValueError("A new nonconformity cannot contain effectiveness verification or closure results")
 
 
-def _validate_calibration_retest_capa_closure(connection, nonconformity_id: int) -> None:
+def _validate_calibration_retest_capa_closure(connection, nonconformity_id: int, closed_at: datetime) -> None:
     """Mirror the calibration-retest CAPA closure gate for direct ORM status updates."""
     rows = connection.execute(
         text(
@@ -265,6 +265,7 @@ def _validate_calibration_retest_capa_closure(connection, nonconformity_id: int)
                 or verified_at is None
                 or verified_at.tzinfo is None
                 or verified_at.utcoffset() is None
+                or verified_at > closed_at
             ):
                 raise ValueError("Calibration retest CAPA closure requires complete independent effectiveness evidence")
 
@@ -384,7 +385,7 @@ def _guard_nonconformity_update(mapper, connection, target) -> None:
             and valid_verification()
         ):
             if target.source == "calibration_retest":
-                _validate_calibration_retest_capa_closure(connection, target.id)
+                _validate_calibration_retest_capa_closure(connection, target.id, target.closed_at)
             return
         raise ValueError("Nonconformity closure requires independent, passed, timestamped effectiveness verification")
 
