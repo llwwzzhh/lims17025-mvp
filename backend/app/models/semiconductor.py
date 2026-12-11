@@ -539,6 +539,7 @@ event.listen(ICTestResult, "before_insert", _validate_ic_test_result_insert)
 
 
 event.listen(ICProduct, "before_update", _guard_ic_product_lifecycle_update)
+event.listen(ICProduct, "before_delete", _block_ic_history_delete)
 event.listen(ICProductLifecycleEvent, "before_insert", _validate_ic_product_lifecycle_event_insert)
 event.listen(ICProductLifecycleEvent, "before_update", _block_ic_history_delete)
 event.listen(ICProductLifecycleEvent, "before_delete", _block_ic_history_delete)
