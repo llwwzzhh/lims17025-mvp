@@ -726,3 +726,70 @@ def test_fa_attachment_orm_insert_requires_safe_content_addressed_metadata():
             _validate_failure_analysis_attachment_insert(
                 None, Connection(), SimpleNamespace(**{**base, field: value})
             )
+
+
+
+def test_package_profile_orm_insert_requires_draft_unique_criteria_and_independent_source():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from app.models.semiconductor_quality import _validate_package_profile_insert
+
+    base = dict(
+        profile_code="DIP-4", revision="A", package_type="DIP-4",
+        change_reason="Initial controlled package inspection profile.",
+        inspection_items=[{
+            "code": "VIS", "name": "Visual inspection", "unit": "grade",
+            "acceptance_criteria": {"criterion": "No cracks or delamination."},
+            "criteria_document_id": 12, "criteria_document_version": " A.1 ",
+            "required": True,
+        }],
+        status=None, created_by=7, approved_by=None, approved_at=None,
+        created_at=datetime.now(timezone.utc),
+    )
+    item = SimpleNamespace(**base)
+    _validate_package_profile_insert(None, object(), item)
+    assert item.status == "draft"
+    assert item.inspection_items[0]["criteria_document_version"] == "A.1"
+    for field, value in (
+        ("created_by", True), ("status", "active"), ("approved_by", 8),
+        ("inspection_items", []),
+        ("inspection_items", [base["inspection_items"][0], base["inspection_items"][0]]),
+    ):
+        with pytest.raises(ValueError):
+            _validate_package_profile_insert(
+                None, object(), SimpleNamespace(**{**base, field: value})
+            )
+
+
+def test_package_profile_activation_orm_requires_independent_aware_approval():
+    from datetime import datetime, timezone
+    from sqlalchemy.orm.attributes import set_committed_value
+    from app.models.semiconductor_quality import (
+        ICPackageInspectionProfile, _guard_package_profile_update,
+    )
+
+    item = ICPackageInspectionProfile(
+        id=10, profile_code="DIP-4", revision="A", package_type="DIP-4",
+        inspection_items=[{"code": "VIS"}], change_reason="Initial profile revision.",
+        status="draft", created_by=7,
+    )
+    for column in item.__table__.columns:
+        set_committed_value(item, column.key, getattr(item, column.key))
+    item.status = "active"
+    item.approved_by = 7
+    item.approved_at = datetime(2026, 12, 10, tzinfo=timezone.utc)
+    with pytest.raises(ValueError, match="independent approver"):
+        _guard_package_profile_update(None, None, item)
+
+    item = ICPackageInspectionProfile(
+        id=11, profile_code="DIP-4", revision="B", package_type="DIP-4",
+        inspection_items=[{"code": "VIS"}], change_reason="Updated profile revision.",
+        status="draft", created_by=7,
+    )
+    for column in item.__table__.columns:
+        set_committed_value(item, column.key, getattr(item, column.key))
+    item.status = "active"
+    item.approved_by = 8
+    item.approved_at = datetime(2026, 12, 10)
+    with pytest.raises(ValueError, match="timezone-aware"):
+        _guard_package_profile_update(None, None, item)
