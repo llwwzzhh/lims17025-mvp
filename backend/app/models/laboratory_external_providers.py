@@ -59,16 +59,57 @@ event.listen(LaboratoryExternalProviderEvaluation, "before_update", _block_provi
 event.listen(LaboratoryExternalProviderEvaluation, "before_delete", _block_provider_evaluation_delete)
 
 
+def _provider_positive_id(value, field_name):
+    if type(value) is not int or value <= 0:
+        raise ValueError(f"{field_name} must be a positive integer")
+
+
+def _provider_aware_timestamp(value, field_name):
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError(f"{field_name} must be timezone-aware")
+
+
+def _validate_external_provider_insert(mapper, connection, target):
+    _provider_positive_id(target.created_by, "created_by")
+    for field_name in ("provider_code", "provider_name", "service_category", "supplied_scope", "evaluation_criteria"):
+        value = getattr(target, field_name, None)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{field_name} cannot be blank")
+    if target.risk_level not in {"low", "medium", "high"}:
+        raise ValueError("Invalid external provider risk level")
+    if target.status != "pending":
+        raise ValueError("External provider must start in pending status")
+    if any((target.approved_by, target.approved_at, target.suspended_by, target.suspended_at, target.suspension_reason)):
+        raise ValueError("New external provider cannot contain approval or suspension provenance")
+    target.created_at = target.created_at or utcnow()
+    _provider_aware_timestamp(target.created_at, "created_at")
+
+
+def _validate_external_provider_evaluation_insert(mapper, connection, target):
+    _provider_positive_id(target.provider_id, "provider_id")
+    _provider_positive_id(target.evaluated_by, "evaluated_by")
+    if target.result not in {"acceptable", "conditional", "unacceptable"}:
+        raise ValueError("Invalid external provider evaluation result")
+    _provider_aware_timestamp(target.evaluation_date, "evaluation_date")
+    target.created_at = target.created_at or utcnow()
+    _provider_aware_timestamp(target.created_at, "created_at")
+    if target.evaluation_date.astimezone(timezone.utc) > utcnow():
+        raise ValueError("Provider evaluation date cannot be in the future")
+    if target.next_review_date is None or target.next_review_date < target.evaluation_date.date():
+        raise ValueError("Provider evaluation requires a next review date on or after evaluation date")
+    if not isinstance(target.criteria_summary, str) or len(target.criteria_summary.strip()) < 5:
+        raise ValueError("Provider evaluation requires substantive criteria summary")
+    if target.evidence_reference is not None and not target.evidence_reference.strip():
+        raise ValueError("Provider evaluation evidence reference cannot be blank")
+
+
 def _guard_external_provider_update(mapper, connection, target):
     state = inspect(target)
     immutable_fields = (
         "provider_code", "provider_name", "service_category", "supplied_scope",
         "risk_level", "evaluation_criteria", "created_by", "created_at",
     )
-    changed_immutable = [
-        name for name in immutable_fields if state.attrs[name].history.has_changes()
-    ]
-    if changed_immutable:
+    if any(state.attrs[name].history.has_changes() for name in immutable_fields):
         raise ValueError("External provider identity and qualification scope are immutable")
 
     allowed_transitions = {
@@ -84,16 +125,29 @@ def _guard_external_provider_update(mapper, connection, target):
     if old_status is None or new_status not in allowed_transitions.get(old_status, set()):
         raise ValueError("Invalid external provider status transition")
 
+    changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
     if new_status == "approved":
-        if target.approved_by is None or target.approved_at is None:
-            raise ValueError("Provider approval requires independent actor and timestamp")
+        if not changed.issubset({"status", "approved_by", "approved_at", "suspended_by", "suspended_at", "suspension_reason"}):
+            raise ValueError("Provider approval cannot modify unrelated qualification data")
+        _provider_positive_id(target.approved_by, "approved_by")
+        _provider_aware_timestamp(target.approved_at, "approved_at")
+        if target.approved_by == target.created_by:
+            raise ValueError("Provider creator cannot approve the same provider")
         if any((target.suspended_by, target.suspended_at, target.suspension_reason)):
             raise ValueError("Approved provider cannot retain suspension provenance")
-    elif new_status == "suspended":
-        if target.suspended_by is None or target.suspended_at is None:
-            raise ValueError("Provider suspension requires actor and timestamp")
-        if not target.suspension_reason or not target.suspension_reason.strip():
+    else:
+        if not changed.issubset({"status", "suspended_by", "suspended_at", "suspension_reason"}):
+            raise ValueError("Provider suspension cannot alter approval or qualification provenance")
+        _provider_positive_id(target.suspended_by, "suspended_by")
+        _provider_aware_timestamp(target.suspended_at, "suspended_at")
+        if not isinstance(target.suspension_reason, str) or not target.suspension_reason.strip():
             raise ValueError("Provider suspension requires a reason")
+
+
+event.remove(LaboratoryExternalProvider, "before_update", _guard_external_provider_update)
+event.listen(LaboratoryExternalProvider, "before_insert", _validate_external_provider_insert)
+event.listen(LaboratoryExternalProvider, "before_update", _guard_external_provider_update)
+event.listen(LaboratoryExternalProviderEvaluation, "before_insert", _validate_external_provider_evaluation_insert)
 
 
 def _block_external_provider_delete(mapper, connection, target):
