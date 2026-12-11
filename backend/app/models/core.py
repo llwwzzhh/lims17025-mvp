@@ -239,6 +239,83 @@ class EquipmentUsageRecord(Base):
 
 
 
+def _validate_equipment_calibration_insert(mapper, connection, target):
+    from sqlalchemy import text
+    for field in ("equipment_id", "recorded_by"):
+        value = getattr(target, field, None)
+        if type(value) is not int or value <= 0:
+            raise ValueError(f"{field} must be a positive integer")
+    if not isinstance(target.certificate_number, str) or not target.certificate_number.strip():
+        raise ValueError("Calibration certificate_number cannot be blank")
+    target.certificate_number = target.certificate_number.strip()
+    if target.result not in {"pass", "fail", "limited"}:
+        raise ValueError("Invalid equipment calibration result")
+    for field in ("calibrated_at", "valid_until"):
+        value = getattr(target, field, None)
+        if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError(f"{field} must be timezone-aware")
+    if target.calibrated_at.astimezone(timezone.utc) > utcnow():
+        raise ValueError("Calibration date cannot be in the future")
+    if target.valid_until.astimezone(timezone.utc) <= target.calibrated_at.astimezone(timezone.utc):
+        raise ValueError("Calibration validity must end after calibration date")
+    if target.certificate_reference is not None:
+        if not isinstance(target.certificate_reference, str):
+            raise ValueError("certificate_reference must be text")
+        target.certificate_reference = target.certificate_reference.strip() or None
+    equipment = connection.execute(
+        text("SELECT id FROM equipment WHERE id = :id"), {"id": target.equipment_id}
+    ).first()
+    if equipment is None:
+        raise ValueError("Calibration record requires an existing equipment item")
+
+
+def _block_equipment_calibration_mutation(mapper, connection, target):
+    raise ValueError("Equipment calibration records are immutable; create a new calibration record for corrections")
+
+
+def _validate_calibration_certificate_file_insert(mapper, connection, target):
+    from pathlib import PurePosixPath
+    from sqlalchemy import text
+    for field in ("calibration_id", "uploaded_by"):
+        value = getattr(target, field, None)
+        if type(value) is not int or value <= 0:
+            raise ValueError(f"{field} must be a positive integer")
+    if not isinstance(target.file_name, str) or not target.file_name.strip():
+        raise ValueError("Calibration certificate file_name cannot be blank")
+    filename = target.file_name.strip()
+    if PurePosixPath(filename).name != filename or "/" in filename or "\\\\" in filename or not filename.lower().endswith(".pdf"):
+        raise ValueError("Calibration certificate must use a safe PDF filename")
+    target.file_name = filename
+    if target.content_type != "application/pdf":
+        raise ValueError("Calibration certificate content_type must be application/pdf")
+    if type(target.size_bytes) is not int or target.size_bytes <= 0:
+        raise ValueError("Calibration certificate size_bytes must be a positive integer")
+    if not isinstance(target.sha256, str) or len(target.sha256) != 64 or any(ch not in "0123456789abcdefABCDEF" for ch in target.sha256):
+        raise ValueError("Calibration certificate SHA-256 must be a 64-character hexadecimal digest")
+    target.sha256 = target.sha256.lower()
+    if not isinstance(target.storage_key, str) or not target.storage_key.strip() or "/" in target.storage_key or "\\\\" in target.storage_key or target.storage_key in {".", ".."}:
+        raise ValueError("Calibration certificate storage_key must be a safe single path component")
+    target.uploaded_at = target.uploaded_at or utcnow()
+    if target.uploaded_at.tzinfo is None or target.uploaded_at.utcoffset() is None:
+        raise ValueError("uploaded_at must be timezone-aware")
+    calibration = connection.execute(
+        text("SELECT equipment_id FROM equipment_calibrations WHERE id = :id"),
+        {"id": target.calibration_id},
+    ).first()
+    if calibration is None:
+        raise ValueError("Calibration certificate file requires an existing calibration record")
+    existing = connection.execute(
+        text("SELECT id FROM equipment_calibration_certificate_files WHERE calibration_id = :id LIMIT 1"),
+        {"id": target.calibration_id},
+    ).first()
+    if existing is not None:
+        raise ValueError("A calibration record can have only one archived certificate file")
+
+
+def _block_calibration_certificate_file_mutation(mapper, connection, target):
+    raise ValueError("Archived calibration certificate files are immutable; create a new calibration record for corrections")
+
+
 def _validate_equipment_usage_insert(mapper, connection, target):
     from sqlalchemy import text
     for field in ("equipment_id", "task_id", "operator_user_id"):
@@ -1439,3 +1516,11 @@ event.listen(SampleReceiptInspection, "before_delete", _block_sample_workflow_de
 event.listen(SampleCustodyTransfer, "before_insert", _validate_sample_custody_transfer_insert)
 event.listen(SampleCustodyTransfer, "before_update", _guard_sample_custody_transfer_update)
 event.listen(SampleCustodyTransfer, "before_delete", _block_sample_workflow_delete)
+
+
+event.listen(EquipmentCalibration, "before_insert", _validate_equipment_calibration_insert)
+event.listen(EquipmentCalibration, "before_update", _block_equipment_calibration_mutation)
+event.listen(EquipmentCalibration, "before_delete", _block_equipment_calibration_mutation)
+event.listen(EquipmentCalibrationCertificateFile, "before_insert", _validate_calibration_certificate_file_insert)
+event.listen(EquipmentCalibrationCertificateFile, "before_update", _block_calibration_certificate_file_mutation)
+event.listen(EquipmentCalibrationCertificateFile, "before_delete", _block_calibration_certificate_file_mutation)
