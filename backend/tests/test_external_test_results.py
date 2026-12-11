@@ -471,3 +471,142 @@ def test_external_provider_nonconformity_due_date_must_be_timezone_aware_and_fut
             )
         assert exc.value.status_code == 422
 
+
+
+
+def test_external_submission_orm_insert_matches_assigned_task_and_verified_metadata():
+    from types import SimpleNamespace
+    from app.models.external_test_results import _validate_external_submission_insert
+
+    class Result:
+        def mappings(self): return self
+        def first(self): return {"status": "in_progress", "external_provider_id": 8}
+    class Connection:
+        def execute(self, *args, **kwargs): return Result()
+
+    base = dict(
+        task_id=21, provider_id=8, received_by=4, report_number="SUP-2026-001",
+        report_date=datetime(2026, 12, 10, tzinfo=timezone.utc),
+        archive_reference="supplier/archive/001", file_name="supplier-report.pdf",
+        file_sha256="A" * 64, result_summary="Supplier report records optocoupler test results.",
+        received_at=datetime(2026, 12, 10, tzinfo=timezone.utc),
+    )
+    item = SimpleNamespace(**base)
+    _validate_external_submission_insert(None, Connection(), item)
+    assert item.file_sha256 == "a" * 64
+    for field, value in (
+        ("task_id", True), ("provider_id", 9), ("file_sha256", "bad"),
+        ("report_date", datetime(2026, 12, 10)),
+    ):
+        with pytest.raises(ValueError):
+            _validate_external_submission_insert(
+                None, Connection(), SimpleNamespace(**{**base, field: value})
+            )
+
+
+def test_external_review_orm_insert_requires_independent_reviewer_and_notes():
+    from types import SimpleNamespace
+    from app.models.external_test_results import _validate_external_review_insert
+
+    class Result:
+        def mappings(self): return self
+        def first(self): return {"received_by": 10}
+    class Connection:
+        def execute(self, *args, **kwargs): return Result()
+
+    base = dict(
+        submission_id=31, decision="accepted",
+        review_notes="Report and archived evidence independently verified.",
+        reviewed_by=11, reviewed_at=datetime(2026, 12, 10, tzinfo=timezone.utc),
+    )
+    _validate_external_review_insert(None, Connection(), SimpleNamespace(**base))
+    with pytest.raises(ValueError, match="independent"):
+        _validate_external_review_insert(
+            None, Connection(), SimpleNamespace(**{**base, "reviewed_by": 10})
+        )
+    with pytest.raises(ValueError, match="decision"):
+        _validate_external_review_insert(
+            None, Connection(), SimpleNamespace(**{**base, "decision": "pending"})
+        )
+
+
+def test_external_deadline_event_orm_insert_matches_previous_task_deadline():
+    from types import SimpleNamespace
+    from app.models.external_test_results import _validate_external_deadline_event_insert
+
+    previous = datetime(2026, 12, 10, tzinfo=timezone.utc)
+    class Result:
+        def mappings(self): return self
+        def first(self):
+            return {"status": "in_progress", "external_provider_id": 8, "external_due_at": previous}
+    class Connection:
+        def execute(self, *args, **kwargs): return Result()
+
+    base = dict(
+        task_id=21, previous_due_at=previous,
+        new_due_at=datetime(2026, 12, 15, tzinfo=timezone.utc),
+        change_reason="Supplier confirmed a revised delivery schedule.",
+        changed_by=4, changed_at=datetime(2026, 12, 10, tzinfo=timezone.utc),
+    )
+    _validate_external_deadline_event_insert(None, Connection(), SimpleNamespace(**base))
+    with pytest.raises(ValueError, match="previous value"):
+        _validate_external_deadline_event_insert(
+            None, Connection(), SimpleNamespace(**{**base, "previous_due_at": None})
+        )
+
+
+def test_external_nc_link_orm_insert_requires_same_task_provenance():
+    from types import SimpleNamespace
+    from app.models.external_test_results import _validate_external_nc_link_insert
+
+    class Result:
+        def __init__(self, row): self.row = row
+        def mappings(self): return self
+        def first(self): return self.row
+    class Connection:
+        def __init__(self, rows): self.rows = list(rows)
+        def execute(self, *args, **kwargs): return Result(self.rows.pop(0))
+
+    base = dict(
+        submission_id=31, nonconformity_id=72,
+        rationale="Supplier report confirms the out-of-limit measurement.",
+        linked_by=9, linked_at=datetime(2026, 12, 10, tzinfo=timezone.utc),
+    )
+    _validate_external_nc_link_insert(
+        None, Connection([{"task_id": 21}, {"task_id": 21}]), SimpleNamespace(**base)
+    )
+    with pytest.raises(ValueError, match="same test task"):
+        _validate_external_nc_link_insert(
+            None, Connection([{"task_id": 21}, {"task_id": 22}]), SimpleNamespace(**base)
+        )
+
+
+def test_external_file_orm_insert_binds_storage_and_digest_to_submission():
+    from types import SimpleNamespace
+    from app.models.external_test_results import _validate_external_result_file_insert
+
+    class Result:
+        def mappings(self): return self
+        def first(self):
+            return {"file_name": "supplier-report.pdf", "file_sha256": "b" * 64}
+    class Connection:
+        def execute(self, *args, **kwargs): return Result()
+
+    base = dict(
+        submission_id=31, storage_key="a" * 32,
+        file_name="supplier-report.pdf", content_type="application/pdf",
+        size_bytes=1234, sha256="B" * 64, uploaded_by=9,
+        uploaded_at=datetime(2026, 12, 10, tzinfo=timezone.utc),
+    )
+    item = SimpleNamespace(**base)
+    _validate_external_result_file_insert(None, Connection(), item)
+    assert item.sha256 == "b" * 64
+    for field, value in (
+        ("storage_key", "../escape"), ("size_bytes", True),
+        ("file_name", "../supplier-report.pdf"), ("sha256", "bad"),
+        ("file_name", "different.pdf"),
+    ):
+        with pytest.raises(ValueError):
+            _validate_external_result_file_insert(
+                None, Connection(), SimpleNamespace(**{**base, field: value})
+            )
