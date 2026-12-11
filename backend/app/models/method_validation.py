@@ -4,6 +4,51 @@ from sqlalchemy import DateTime, ForeignKey, Integer, JSON, String, Text, event,
 from sqlalchemy.orm import Mapped, mapped_column
 from app.models.base import Base
 def utcnow(): return datetime.now(timezone.utc)
+def _validate_method_validation_insert(mapper, connection, target):
+    for field_name in ("method_document_id", "created_by"):
+        value = getattr(target, field_name, None)
+        if type(value) is not int or value <= 0:
+            raise ValueError(f"{field_name} must be a positive integer")
+    for field_name in (
+        "validation_code", "method_version", "intended_use", "product_family",
+        "test_stage", "protocol_reference",
+    ):
+        value = getattr(target, field_name, None)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{field_name} cannot be blank")
+    if target.activity_type not in {"validation", "verification"}:
+        raise ValueError("Invalid method validation activity_type")
+    if target.test_stage not in {"final", "reliability", "fa", "electrical", "package", "other"}:
+        raise ValueError("Invalid method validation test_stage")
+    if target.status != "draft":
+        raise ValueError("Method validation must start in draft status")
+    if any((target.conclusion, target.reviewed_by, target.reviewed_at)):
+        raise ValueError("New method validation cannot contain review provenance")
+    if not isinstance(target.characteristics, dict) or not target.characteristics:
+        raise ValueError("Method validation requires characteristics")
+    if not isinstance(target.acceptance_criteria, dict) or set(target.acceptance_criteria) != set(target.characteristics):
+        raise ValueError("Acceptance criteria must cover exactly the defined characteristics")
+    for name, value in target.characteristics.items():
+        if not isinstance(name, str) or not name.strip() or not isinstance(value, str) or not value.strip():
+            raise ValueError("Method validation characteristics must have non-empty names and definitions")
+    for name, value in target.acceptance_criteria.items():
+        if not isinstance(name, str) or not name.strip() or not isinstance(value, str) or not value.strip():
+            raise ValueError("Method validation acceptance criteria must be non-empty")
+    refs = target.evidence_references
+    if not isinstance(refs, list) or not refs:
+        raise ValueError("Method validation requires evidence references")
+    normalized = []
+    for reference in refs:
+        if not isinstance(reference, str) or not reference.strip():
+            raise ValueError("Method validation evidence references cannot be blank")
+        normalized.append(reference.strip().casefold())
+    if len(normalized) != len(set(normalized)):
+        raise ValueError("Method validation evidence references must be unique")
+    target.created_at = target.created_at or utcnow()
+    if target.created_at.tzinfo is None or target.created_at.utcoffset() is None:
+        raise ValueError("created_at must be timezone-aware")
+
+
 def _guard_method_validation_update(mapper, connection, target):
     state = inspect(target)
     immutable_fields = (
@@ -65,5 +110,5 @@ class MethodValidation(Base):
     created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=utcnow)
 
 
-event.listen(MethodValidation, "before_update", _guard_method_validation_update)
+event.listen(MethodValidation, "before_insert", _validate_method_validation_insert)\nevent.listen(MethodValidation, "before_update", _guard_method_validation_update)
 event.listen(MethodValidation, "before_delete", _block_method_validation_delete)
