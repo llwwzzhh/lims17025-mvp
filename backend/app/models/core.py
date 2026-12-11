@@ -969,6 +969,25 @@ def _validate_sample_disposition_insert(mapper, connection, target):
     ).first()
     if reservation is not None:
         raise ValueError("Sample disposition cannot proceed while an active retention plan reserves the target")
+    if target.witness_user_id is not None:
+        witness = connection.execute(
+            text("SELECT is_active FROM users WHERE id = :id"), {"id": target.witness_user_id}
+        ).mappings().first()
+        if witness is None or not witness["is_active"] or target.witness_user_id == target.requested_by:
+            raise ValueError("Disposition witness must be another active laboratory user")
+    open_task = connection.execute(
+        text("SELECT id FROM test_tasks WHERE sample_id = :id AND status IN ('planned', 'in_progress') LIMIT 1"),
+        {"id": target.sample_id},
+    ).first()
+    if open_task is not None:
+        raise ValueError("Sample disposition cannot proceed while an open test task exists")
+    if target.aliquot_id is None:
+        open_aliquot = connection.execute(
+            text("SELECT id FROM sample_aliquots WHERE sample_id = :id AND status NOT IN ('returned', 'disposed') LIMIT 1"),
+            {"id": target.sample_id},
+        ).first()
+        if open_aliquot is not None:
+            raise ValueError("All prepared aliquots must be separately disposed before whole-sample disposition")
     existing = connection.execute(
         text("SELECT id FROM sample_dispositions WHERE sample_id = :sample_id AND ((aliquot_id IS NULL AND :aliquot_id IS NULL) OR aliquot_id = :aliquot_id) AND status IN ('requested', 'approved') LIMIT 1"),
         {"sample_id": target.sample_id, "aliquot_id": target.aliquot_id},
