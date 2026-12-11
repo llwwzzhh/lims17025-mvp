@@ -103,6 +103,7 @@ def _validate_personnel_authorization_insert(mapper, connection, target):
         if not isinstance(value, str) or not value.strip():
             raise ValueError(f"{field} cannot be blank")
         setattr(target, field, value.strip())
+    target.status = target.status or "active"
     if target.status != "active":
         raise ValueError("New personnel authorization must start active")
     _personnel_aware(target.valid_from, "valid_from")
