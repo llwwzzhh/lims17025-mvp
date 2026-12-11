@@ -281,3 +281,58 @@ def test_method_validation_orm_guard_requires_timezone_and_positive_independent_
                 None, None,
                 make_review(reviewer_id=reviewer_id, reviewed_at=reviewed_at),
             )
+
+
+
+def test_method_validation_orm_insert_requires_draft_protocol_and_traceable_evidence():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from app.models.method_validation import _validate_method_validation_insert
+
+    base = dict(
+        method_document_id=2, created_by=3, validation_code="MV-OPTO-ORM-001",
+        method_version="1.0", activity_type="validation",
+        intended_use="Validate the optocoupler electrical test method.",
+        product_family="Optocoupler", test_stage="electrical",
+        characteristics={"linearity": "Evaluate across the measurement range."},
+        acceptance_criteria={"linearity": "Remain within the approved tolerance."},
+        protocol_reference="PRO-MV-001", evidence_references=["raw-data.csv"],
+        status="draft", conclusion=None, reviewed_by=None, reviewed_at=None,
+        created_at=datetime.now(timezone.utc),
+    )
+
+    class Connection:
+        pass
+
+    _validate_method_validation_insert(None, Connection(), SimpleNamespace(**base))
+    for field, value in (
+        ("method_document_id", True), ("created_by", 0),
+        ("status", "approved"), ("test_stage", "ATE"),
+        ("reviewed_by", 4), ("created_at", datetime(2026, 12, 1)),
+        ("evidence_references", ["raw-data.csv", " RAW-DATA.CSV "]),
+        ("acceptance_criteria", {}),
+    ):
+        with pytest.raises(ValueError):
+            _validate_method_validation_insert(
+                None, Connection(), SimpleNamespace(**{**base, field: value})
+            )
+
+
+def test_method_validation_orm_insert_rejects_incomplete_characteristic_coverage():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from app.models.method_validation import _validate_method_validation_insert
+
+    payload = SimpleNamespace(
+        method_document_id=2, created_by=3, validation_code="MV-OPTO-ORM-002",
+        method_version="1.0", activity_type="verification",
+        intended_use="Verify the optocoupler reliability method.",
+        product_family="Optocoupler", test_stage="reliability",
+        characteristics={"repeatability": "Evaluate repeatability.", "linearity": "Evaluate linearity."},
+        acceptance_criteria={"repeatability": "Within approved limits."},
+        protocol_reference="PRO-MV-002", evidence_references=["validation-report.pdf"],
+        status="draft", conclusion=None, reviewed_by=None, reviewed_at=None,
+        created_at=datetime.now(timezone.utc),
+    )
+    with pytest.raises(ValueError, match="cover exactly"):
+        _validate_method_validation_insert(None, object(), payload)
