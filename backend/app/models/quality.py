@@ -252,12 +252,30 @@ def _protect_report_snapshot_update(mapper, connection, target) -> None:
         and target.approved_at.tzinfo is not None
         and target.approved_at.utcoffset() is not None
     )
-    superseded_transition = (
-        changed.issubset({"status", "superseded_by_report_id"})
+    superseded_transition = False
+    if (
+        changed == {"status", "superseded_by_report_id"}
         and status_history.deleted == ["approved"]
         and status_history.added == ["superseded"]
-        and target.superseded_by_report_id is not None
-    )
+        and type(target.superseded_by_report_id) is int
+        and target.superseded_by_report_id > 0
+        and type(target.id) is int
+        and target.id > 0
+    ):
+        successor = connection.execute(
+            text("SELECT report_code, task_id, version, status, content FROM reports WHERE id = :id"),
+            {"id": target.superseded_by_report_id},
+        ).mappings().first()
+        successor_content = successor["content"] if successor is not None else None
+        superseded_transition = (
+            successor is not None
+            and successor["report_code"] == target.report_code
+            and successor["task_id"] == target.task_id
+            and successor["version"] == target.version + 1
+            and successor["status"] in {"draft", "approved"}
+            and isinstance(successor_content, dict)
+            and successor_content.get("source_snapshot_parent_report_id") == target.id
+        )
     if approved_transition or superseded_transition:
         return
     raise ValueError("Report content and identity are immutable; create a new report revision instead")
