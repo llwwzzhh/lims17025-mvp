@@ -62,6 +62,45 @@ class Sample(Base):
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
 
 
+def _validate_sample_insert(mapper, connection, target):
+    from sqlalchemy import text
+    for field in ("customer_id", "contract_id", "created_by"):
+        value = getattr(target, field, None)
+        if type(value) is not int or value <= 0:
+            raise ValueError(f"{field} must be a positive integer")
+    if not isinstance(target.sample_code, str) or not target.sample_code.strip():
+        raise ValueError("sample_code cannot be blank")
+    target.sample_code = target.sample_code.strip()
+    if not isinstance(target.model, str) or not target.model.strip():
+        raise ValueError("sample model cannot be blank")
+    target.model = target.model.strip()
+    if type(target.quantity) is not int or target.quantity <= 0:
+        raise ValueError("sample quantity must be a positive integer")
+    for field in ("manufacturer", "lot_number", "serial_number", "condition_on_receipt", "current_location"):
+        value = getattr(target, field, None)
+        if value is not None:
+            if not isinstance(value, str):
+                raise ValueError(f"{field} must be text")
+            setattr(target, field, value.strip() or None)
+    target.status = target.status or "received"
+    target.receipt_status = target.receipt_status or "pending"
+    if target.status != "received" or target.receipt_status != "pending":
+        raise ValueError("New samples must start received and pending receipt inspection")
+    target.received_at = target.received_at or utcnow()
+    if target.received_at.tzinfo is None or target.received_at.utcoffset() is None:
+        raise ValueError("received_at must be timezone-aware")
+    contract = connection.execute(
+        text("SELECT customer_id, review_status FROM contracts WHERE id = :id"),
+        {"id": target.contract_id},
+    ).mappings().first()
+    if contract is None or contract["customer_id"] != target.customer_id or contract["review_status"] != "accepted":
+        raise ValueError("Sample must reference an accepted contract belonging to the selected customer")
+
+
+def _block_sample_delete(mapper, connection, target):
+    raise ValueError("Samples are traceability roots and cannot be deleted")
+
+
 def _guard_sample_identity_update(mapper, connection, target) -> None:
     state = inspect(target)
     immutable = (
@@ -73,7 +112,9 @@ def _guard_sample_identity_update(mapper, connection, target) -> None:
         raise ValueError("Sample identity and receipt evidence are immutable; record changes as controlled events")
 
 
+event.listen(Sample, "before_insert", _validate_sample_insert)
 event.listen(Sample, "before_update", _guard_sample_identity_update)
+event.listen(Sample, "before_delete", _block_sample_delete)
 
 
 class SampleEvent(Base):
