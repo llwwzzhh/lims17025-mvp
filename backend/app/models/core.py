@@ -1175,7 +1175,7 @@ def _validate_sample_custody_transfer_insert(mapper, connection, target):
         text("SELECT current_location, status, receipt_status FROM samples WHERE id = :id"),
         {"id": target.sample_id},
     ).mappings().first()
-    if sample is None or sample["receipt_status"] != "accepted" or sample["status"] in {"disposed", "rejected"}:
+    if sample is None or sample["receipt_status"] != "accepted" or sample["status"] in {"disposed", "rejected", "quarantined", "destroyed", "returned"}:
         raise ValueError("Custody transfer requires an accepted sample that remains in custody")
     if sample["current_location"] and sample["current_location"].strip().casefold() != target.from_location.casefold():
         raise ValueError("Custody transfer source must match the sample's recorded current location")
