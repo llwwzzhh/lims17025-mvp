@@ -52,6 +52,8 @@ def _validate_nonconformity_evidence_insert(mapper, connection, target) -> None:
     from pathlib import PurePosixPath
     _quality_positive_id(target.nonconformity_id, "nonconformity_id")
     _quality_positive_id(target.uploaded_by, "uploaded_by")
+    if target.event_id is not None:
+        raise ValueError("Nonconformity evidence event link must be assigned only after its upload event is persisted")
     if not isinstance(target.original_filename, str) or not target.original_filename.strip():
         raise ValueError("Nonconformity evidence filename cannot be blank")
     filename = target.original_filename.strip()
@@ -848,8 +850,27 @@ def _block_append_only_update(mapper, connection, target) -> None:
     changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
     if isinstance(target, NonconformityEvidence) and changed == {"event_id"}:
         history = state.attrs.event_id.history
-        if history.deleted == [None] and len(history.added) == 1 and history.added[0] is not None:
-            return
+        if (
+            history.deleted == [None] and len(history.added) == 1
+            and type(history.added[0]) is int and history.added[0] > 0
+            and type(target.id) is int and target.id > 0
+        ):
+            event_row = connection.execute(
+                text("SELECT nonconformity_id, event_type, actor_id, details FROM nonconformity_events WHERE id = :id"),
+                {"id": history.added[0]},
+            ).mappings().first()
+            details = event_row["details"] if event_row is not None else None
+            if (
+                event_row is not None
+                and event_row["nonconformity_id"] == target.nonconformity_id
+                and event_row["event_type"] == "evidence_uploaded"
+                and event_row["actor_id"] == target.uploaded_by
+                and isinstance(details, dict)
+                and details.get("evidence_id") == target.id
+                and details.get("filename") == target.original_filename
+                and details.get("sha256") == target.sha256
+            ):
+                return
     raise ValueError(f"{type(target).__name__} is append-only; create a correction or a new event instead")
 
 
