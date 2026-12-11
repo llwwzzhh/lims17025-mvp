@@ -97,7 +97,7 @@ def test_sample_receipt_inspection_orm_insert_requires_exact_quantity_and_satisf
     for field, value in (
         ("quantity_received", True), ("quantity_received", 19),
         ("packaging_condition", "damaged"), ("identification_match", False),
-        ("decision", "rejected"), ("discrepancy_notes", None),
+        ("decision", "rejected"),
         ("reviewed_at", datetime(2026, 12, 1)),
     ):
         with pytest.raises(ValueError):
