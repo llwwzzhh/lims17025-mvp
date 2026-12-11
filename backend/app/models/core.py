@@ -1104,6 +1104,89 @@ event.listen(
 )
 
 
+def _validate_sample_receipt_inspection_insert(mapper, connection, target):
+    from sqlalchemy import text
+    for field in ("sample_id", "reviewed_by"):
+        value = getattr(target, field, None)
+        if type(value) is not int or value <= 0:
+            raise ValueError(f"{field} must be a positive integer")
+    if type(target.quantity_received) is not int or target.quantity_received <= 0:
+        raise ValueError("quantity_received must be a positive integer")
+    if type(target.identification_match) is not bool:
+        raise ValueError("identification_match must be a boolean")
+    if target.packaging_condition not in {"intact", "damaged", "unknown"}:
+        raise ValueError("Invalid packaging_condition")
+    if target.seal_condition is not None and target.seal_condition not in {"intact", "broken", "missing", "not_applicable", "unknown"}:
+        raise ValueError("Invalid seal_condition")
+    if target.decision not in {"accepted", "conditional", "rejected"}:
+        raise ValueError("Invalid sample receipt decision")
+    for field in ("condition_notes", "discrepancy_notes"):
+        value = getattr(target, field, None)
+        if value is not None:
+            if not isinstance(value, str):
+                raise ValueError(f"{field} must be text")
+            setattr(target, field, value.strip() or None)
+    if target.decision in {"conditional", "rejected"} and not target.discrepancy_notes:
+        raise ValueError("Conditional or rejected sample receipt requires discrepancy notes")
+    if target.decision == "accepted":
+        if target.packaging_condition != "intact" or target.seal_condition == "broken" or not target.identification_match:
+            raise ValueError("Sample receipt cannot be accepted with unresolved packaging, seal or identification issues")
+        if target.discrepancy_notes:
+            raise ValueError("Accepted sample receipt cannot contain unresolved discrepancy notes")
+    target.reviewed_at = target.reviewed_at or utcnow()
+    if target.reviewed_at.tzinfo is None or target.reviewed_at.utcoffset() is None:
+        raise ValueError("reviewed_at must be timezone-aware")
+    if target.reviewed_at.astimezone(timezone.utc) > utcnow():
+        raise ValueError("Sample receipt inspection timestamp cannot be in the future")
+    sample = connection.execute(
+        text("SELECT quantity, status, receipt_status FROM samples WHERE id = :id"),
+        {"id": target.sample_id},
+    ).mappings().first()
+    if sample is None or sample["status"] != "received" or sample["receipt_status"] != "pending":
+        raise ValueError("Sample receipt inspection requires a newly registered pending sample")
+    if target.quantity_received > sample["quantity"]:
+        raise ValueError("Received quantity cannot exceed the declared sample quantity")
+    if target.decision == "accepted" and target.quantity_received != sample["quantity"]:
+        raise ValueError("Unconditional sample acceptance requires exact declared quantity")
+
+
+def _validate_sample_custody_transfer_insert(mapper, connection, target):
+    from sqlalchemy import text
+    for field in ("sample_id", "sender_user_id", "recipient_user_id"):
+        value = getattr(target, field, None)
+        if type(value) is not int or value <= 0:
+            raise ValueError(f"{field} must be a positive integer")
+    if target.sender_user_id == target.recipient_user_id:
+        raise ValueError("Sample custody sender and recipient must be different users")
+    for field in ("from_location", "to_location", "dispatch_condition"):
+        value = getattr(target, field, None)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{field} cannot be blank")
+        setattr(target, field, value.strip())
+    if target.from_location.casefold() == target.to_location.casefold():
+        raise ValueError("Custody transfer source and destination must differ")
+    target.status = target.status or "pending"
+    if target.status != "pending" or target.received_condition is not None or target.decision_notes is not None or target.confirmed_at is not None:
+        raise ValueError("New sample custody transfer must start pending without receipt confirmation")
+    target.created_at = target.created_at or utcnow()
+    if target.created_at.tzinfo is None or target.created_at.utcoffset() is None:
+        raise ValueError("created_at must be timezone-aware")
+    sample = connection.execute(
+        text("SELECT current_location, status, receipt_status FROM samples WHERE id = :id"),
+        {"id": target.sample_id},
+    ).mappings().first()
+    if sample is None or sample["receipt_status"] != "accepted" or sample["status"] in {"disposed", "rejected"}:
+        raise ValueError("Custody transfer requires an accepted sample that remains in custody")
+    if (sample["current_location"] or "").strip().casefold() != target.from_location.casefold():
+        raise ValueError("Custody transfer source must match the sample's recorded current location")
+    active = connection.execute(
+        text("SELECT id FROM sample_custody_transfers WHERE sample_id = :id AND status = 'pending' LIMIT 1"),
+        {"id": target.sample_id},
+    ).first()
+    if active is not None:
+        raise ValueError("Sample already has a pending custody transfer")
+
+
 def _block_sample_receipt_inspection_mutation(mapper, connection, target):
     raise ValueError("SampleReceiptInspection is append-only receipt evidence and cannot be updated")
 
@@ -1143,7 +1226,9 @@ for _equipment_evidence_model in (EquipmentCalibration, EquipmentCalibrationCert
     event.listen(_equipment_evidence_model, "before_update", _block_equipment_evidence_update)
     event.listen(_equipment_evidence_model, "before_delete", _block_equipment_evidence_delete)
 
+event.listen(SampleReceiptInspection, "before_insert", _validate_sample_receipt_inspection_insert)
 event.listen(SampleReceiptInspection, "before_update", _block_sample_receipt_inspection_mutation)
 event.listen(SampleReceiptInspection, "before_delete", _block_sample_workflow_delete)
+event.listen(SampleCustodyTransfer, "before_insert", _validate_sample_custody_transfer_insert)
 event.listen(SampleCustodyTransfer, "before_update", _guard_sample_custody_transfer_update)
 event.listen(SampleCustodyTransfer, "before_delete", _block_sample_workflow_delete)
