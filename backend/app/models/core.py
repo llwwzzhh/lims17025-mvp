@@ -914,6 +914,69 @@ def _guard_sample_retention_plan_update(mapper, connection, target):
     )
 
 
+def _validate_sample_disposition_insert(mapper, connection, target):
+    from sqlalchemy import text
+    for field in ("sample_id", "requested_by"):
+        value = getattr(target, field, None)
+        if type(value) is not int or value <= 0:
+            raise ValueError(f"{field} must be a positive integer")
+    if target.aliquot_id is not None and (type(target.aliquot_id) is not int or target.aliquot_id <= 0):
+        raise ValueError("aliquot_id must be a positive integer")
+    if target.witness_user_id is not None and (type(target.witness_user_id) is not int or target.witness_user_id <= 0):
+        raise ValueError("witness_user_id must be a positive integer")
+    if target.action not in {"return_to_customer", "destroy"}:
+        raise ValueError("Unsupported sample disposition action")
+    for field in ("reason", "customer_authorization_reference"):
+        value = getattr(target, field, None)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{field} cannot be blank")
+        setattr(target, field, value.strip())
+    if target.action == "return_to_customer":
+        if not isinstance(target.customer_recipient_name, str) or not target.customer_recipient_name.strip():
+            raise ValueError("Customer recipient name is required for sample return")
+        target.customer_recipient_name = target.customer_recipient_name.strip()
+    if target.action == "destroy":
+        if not isinstance(target.disposition_method, str) or not target.disposition_method.strip():
+            raise ValueError("Controlled destruction method is required")
+        if target.witness_user_id is None or target.witness_user_id == target.requested_by:
+            raise ValueError("Sample destruction requires an independent witness")
+        target.disposition_method = target.disposition_method.strip()
+    target.status = target.status or "requested"
+    if target.status != "requested" or any(getattr(target, field, None) is not None for field in (
+        "approved_by", "approved_at", "completed_by", "completed_at",
+        "completion_evidence", "rejected_by", "rejected_at", "rejection_reason",
+    )):
+        raise ValueError("New sample disposition must start requested without approval or completion provenance")
+    target.requested_at = target.requested_at or utcnow()
+    if target.requested_at.tzinfo is None or target.requested_at.utcoffset() is None:
+        raise ValueError("requested_at must be timezone-aware")
+    sample = connection.execute(
+        text("SELECT receipt_status, status FROM samples WHERE id = :id"),
+        {"id": target.sample_id},
+    ).mappings().first()
+    if sample is None or sample["receipt_status"] != "accepted" or sample["status"] in {"rejected", "quarantined", "destroyed", "returned"}:
+        raise ValueError("Sample disposition requires an accepted sample still in laboratory custody")
+    if target.aliquot_id is not None:
+        aliquot = connection.execute(
+            text("SELECT sample_id, status FROM sample_aliquots WHERE id = :id"),
+            {"id": target.aliquot_id},
+        ).mappings().first()
+        if aliquot is None or aliquot["sample_id"] != target.sample_id or aliquot["status"] != "available":
+            raise ValueError("Disposition aliquot must belong to the sample and remain available")
+    reservation = connection.execute(
+        text("SELECT id FROM sample_retention_plans WHERE sample_id = :sample_id AND ((aliquot_id IS NULL AND :aliquot_id IS NULL) OR aliquot_id = :aliquot_id) AND status IN ('active', 'release_requested') LIMIT 1"),
+        {"sample_id": target.sample_id, "aliquot_id": target.aliquot_id},
+    ).first()
+    if reservation is not None:
+        raise ValueError("Sample disposition cannot proceed while an active retention plan reserves the target")
+    existing = connection.execute(
+        text("SELECT id FROM sample_dispositions WHERE sample_id = :sample_id AND ((aliquot_id IS NULL AND :aliquot_id IS NULL) OR aliquot_id = :aliquot_id) AND status IN ('requested', 'approved') LIMIT 1"),
+        {"sample_id": target.sample_id, "aliquot_id": target.aliquot_id},
+    ).first()
+    if existing is not None:
+        raise ValueError("A sample disposition request is already open for this target")
+
+
 def _guard_sample_disposition_update(mapper, connection, target):
     _guard_sample_workflow_transition(
         target,
