@@ -259,3 +259,41 @@ def test_risk_opportunity_records_cannot_be_deleted():
     from app.models.laboratory_risk import _block_risk_opportunity_mutation
     with pytest.raises(ValueError, match="cannot be deleted"):
         _block_risk_opportunity_mutation(None, None, object())
+
+
+def test_risk_opportunity_creation_event_matches_exact_source_type_and_score():
+    from app.models.laboratory_risk import (
+        LaboratoryRiskOpportunityEvent, _validate_risk_opportunity_event_insert,
+    )
+    parent = {
+        "record_code": "RISK-EXACT-001", "record_type": "risk",
+        "created_by": 1, "owner_id": 2, "likelihood": 3, "impact": 4,
+        "status": "identified", "residual_likelihood": None,
+        "residual_impact": None, "effectiveness_evidence": None, "reviewed_by": None,
+    }
+
+    class Result:
+        def mappings(self):
+            return self
+        def one_or_none(self):
+            return parent
+
+    class Connection:
+        def execute(self, statement, params):
+            return Result()
+
+    item = LaboratoryRiskOpportunityEvent(
+        risk_opportunity_id=1, actor_id=1, event_type="created",
+        details={"record_code": "RISK-EXACT-001", "record_type": "risk", "initial_score": 12},
+        created_at=datetime.now(timezone.utc),
+    )
+    _validate_risk_opportunity_event_insert(None, Connection(), item)
+
+    item.details["record_type"] = "opportunity"
+    with pytest.raises(ValueError, match="exactly match"):
+        _validate_risk_opportunity_event_insert(None, Connection(), item)
+
+    item.details["record_type"] = "risk"
+    item.details["initial_score"] = 11
+    with pytest.raises(ValueError, match="initial risk score"):
+        _validate_risk_opportunity_event_insert(None, Connection(), item)
