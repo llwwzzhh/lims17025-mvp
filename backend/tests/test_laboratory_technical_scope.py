@@ -100,3 +100,100 @@ def test_scope_method_version_query_locks_exact_document_revision():
     assert "DOCUMENT_VERSIONS" in sql
     assert "DOCUMENT_ID" in sql
     assert "VERSION" in sql
+
+
+class TechnicalScopeModelProtectionTests(unittest.TestCase):
+    def test_scope_model_insert_requires_valid_draft_and_provenance(self):
+        from datetime import datetime, timezone
+        from types import SimpleNamespace
+        from app.models.laboratory_scope import _validate_technical_scope_insert
+
+        valid = SimpleNamespace(
+            revision=1, method_document_id=2, created_by=3,
+            scope_code="OPTO-CTR", product_family="Optocoupler",
+            test_stage="final", test_item="CTR", parameter_code="CTR",
+            method_version="A", unit="%", facility="Electrical laboratory",
+            decision_rule="Apply approved customer decision rule",
+            change_reason="Initial approved capability definition",
+            status="draft", approved_by=None, approved_at=None,
+            range_min=0.0, range_max=600.0, created_at=datetime.now(timezone.utc),
+        )
+        _validate_technical_scope_insert(valid)
+        for changes in (
+            {"status": "active"},
+            {"approved_by": 4},
+            {"created_by": True},
+            {"revision": 0},
+            {"method_document_id": False},
+            {"range_min": float("inf")},
+            {"range_max": True},
+            {"test_stage": "manufacturing"},
+            {"decision_rule": " "},
+            {"created_at": datetime(2026, 12, 1)},
+        ):
+            candidate = SimpleNamespace(**(valid.__dict__ | changes))
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                _validate_technical_scope_insert(candidate)
+
+    def test_scope_model_only_allows_independent_approval_and_supersession(self):
+        from datetime import datetime, timezone
+        from app.models.laboratory_scope import (
+            LaboratoryTechnicalScope,
+            _validate_technical_scope_update,
+            _block_technical_scope_delete,
+        )
+        from sqlalchemy.orm.attributes import set_committed_value
+
+        now = datetime.now(timezone.utc)
+        item = LaboratoryTechnicalScope()
+        set_committed_value(item, "status", "draft")
+        set_committed_value(item, "created_by", 10)
+        item.status = "active"
+        item.approved_by = 11
+        item.approved_at = now
+        _validate_technical_scope_update(None, None, item)
+
+        item = LaboratoryTechnicalScope()
+        set_committed_value(item, "status", "draft")
+        set_committed_value(item, "created_by", 10)
+        item.status = "active"
+        item.approved_by = 10
+        item.approved_at = now
+        with self.assertRaisesRegex(ValueError, "cannot approve their own"):
+            _validate_technical_scope_update(None, None, item)
+
+        item = LaboratoryTechnicalScope()
+        set_committed_value(item, "status", "active")
+        set_committed_value(item, "approved_by", 11)
+        set_committed_value(item, "approved_at", now)
+        item.status = "superseded"
+        _validate_technical_scope_update(None, None, item)
+
+        item = LaboratoryTechnicalScope()
+        set_committed_value(item, "status", "active")
+        set_committed_value(item, "approved_by", 11)
+        set_committed_value(item, "approved_at", now)
+        item.status = "superseded"
+        item.approved_by = 12
+        with self.assertRaisesRegex(ValueError, "cannot alter its approved provenance"):
+            _validate_technical_scope_update(None, None, item)
+
+        item = LaboratoryTechnicalScope()
+        with self.assertRaisesRegex(ValueError, "cannot be deleted"):
+            _block_technical_scope_delete(None, None, item)
+
+    def test_scope_definition_cannot_be_edited_during_approval(self):
+        from datetime import datetime, timezone
+        from app.models.laboratory_scope import LaboratoryTechnicalScope, _validate_technical_scope_update
+        from sqlalchemy.orm.attributes import set_committed_value
+
+        item = LaboratoryTechnicalScope()
+        set_committed_value(item, "status", "draft")
+        set_committed_value(item, "created_by", 10)
+        set_committed_value(item, "decision_rule", "Original rule")
+        item.status = "active"
+        item.approved_by = 11
+        item.approved_at = datetime.now(timezone.utc)
+        item.decision_rule = "Changed while approving"
+        with self.assertRaisesRegex(ValueError, "definitions are immutable"):
+            _validate_technical_scope_update(None, None, item)
