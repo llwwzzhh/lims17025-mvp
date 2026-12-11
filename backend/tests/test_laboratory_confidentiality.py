@@ -1,4 +1,5 @@
 import unittest
+import pytest
 from datetime import datetime, timedelta, timezone
 from fastapi import HTTPException
 
@@ -144,3 +145,44 @@ class ConfidentialityRecordLifecycleGuardTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+def test_confidentiality_record_orm_insert_requires_draft_and_valid_provenance():
+    from types import SimpleNamespace
+    from app.models.laboratory_governance import _validate_confidentiality_record_insert
+
+    class Connection: pass
+    base = dict(
+        created_by=3, record_code="CONF-ORM-001", record_type="authorized_disclosure",
+        subject_name="Regulatory authority", information_scope="Optocoupler test report",
+        purpose_or_legal_basis="Statutory request", evidence_reference="AUTH-REQ-001",
+        effective_at=datetime(2026, 12, 1, tzinfo=timezone.utc),
+        expires_at=datetime(2027, 1, 1, tzinfo=timezone.utc), status=None,
+        approved_by=None, approved_at=None, review_notes=None,
+        created_at=datetime(2026, 12, 1, tzinfo=timezone.utc),
+    )
+    payload = SimpleNamespace(**base)
+    _validate_confidentiality_record_insert(None, Connection(), payload)
+    assert payload.status == "draft"
+    for field, value in (
+        ("created_by", True), ("record_type", "unknown"), ("status", "approved"),
+        ("purpose_or_legal_basis", " "), ("effective_at", datetime(2026, 12, 1)),
+        ("expires_at", datetime(2026, 11, 1, tzinfo=timezone.utc)),
+        ("approved_by", 8),
+    ):
+        with pytest.raises(ValueError):
+            _validate_confidentiality_record_insert(
+                None, Connection(), SimpleNamespace(**{**base, field: value})
+            )
+
+
+def test_confidentiality_approval_orm_requires_independent_actor_and_aware_timestamp():
+    from app.models.laboratory_governance import _guard_confidentiality_record_update
+    item = ConfidentialityRecordLifecycleGuardTests()._record()
+    item.status = "approved"
+    item.approved_by = item.created_by
+    item.approved_at = datetime(2026, 12, 9, tzinfo=timezone.utc)
+    item.review_notes = "Reviewed"
+    with pytest.raises(ValueError, match="independent reviewer"):
+        _guard_confidentiality_record_update(None, None, item)
