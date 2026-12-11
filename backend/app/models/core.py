@@ -758,6 +758,72 @@ def _guard_sample_workflow_transition(target, *, transition_fields, label):
         )
 
 
+def _validate_sample_aliquot_insert(mapper, connection, target):
+    from sqlalchemy import text
+    for field in ("sample_id", "prepared_by", "preparation_method_document_id"):
+        value = getattr(target, field, None)
+        if type(value) is not int or value <= 0:
+            raise ValueError(f"{field} must be a positive integer")
+    if not isinstance(target.aliquot_code, str) or not target.aliquot_code.strip():
+        raise ValueError("aliquot_code cannot be blank")
+    target.aliquot_code = target.aliquot_code.strip()
+    for field in ("unit", "purpose", "preparation_method_version", "preparation_condition", "storage_location"):
+        value = getattr(target, field, None)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{field} cannot be blank")
+        setattr(target, field, value.strip())
+    if type(target.quantity) is not int or target.quantity <= 0:
+        raise ValueError("Aliquot quantity must be a positive integer")
+    target.status = target.status or "draft"
+    if target.status != "draft" or target.approved_by is not None or target.approved_at is not None:
+        raise ValueError("New sample aliquot must start as an unapproved draft")
+    target.prepared_at = target.prepared_at or utcnow()
+    if target.prepared_at.tzinfo is None or target.prepared_at.utcoffset() is None:
+        raise ValueError("prepared_at must be timezone-aware")
+    sample = connection.execute(
+        text("SELECT quantity, receipt_status, status FROM samples WHERE id = :id"),
+        {"id": target.sample_id},
+    ).mappings().first()
+    if sample is None or sample["receipt_status"] != "accepted" or sample["status"] in {"rejected", "quarantined", "destroyed", "returned"}:
+        raise ValueError("Aliquot preparation requires an accepted sample in laboratory custody")
+    allocated = connection.execute(
+        text("SELECT COALESCE(SUM(quantity), 0) AS allocated FROM sample_aliquots WHERE sample_id = :id"),
+        {"id": target.sample_id},
+    ).mappings().first()
+    if allocated is not None and allocated["allocated"] + target.quantity > sample["quantity"]:
+        raise ValueError("Aliquot quantity exceeds the remaining declared sample quantity")
+    method = connection.execute(
+        text("SELECT d.status, d.current_version, v.status AS version_status, v.created_by, v.approved_by, v.approved_at FROM controlled_documents d JOIN document_versions v ON v.document_id = d.id AND v.version = :version WHERE d.id = :document_id"),
+        {"document_id": target.preparation_method_document_id, "version": target.preparation_method_version},
+    ).mappings().first()
+    if (
+        method is None or method["status"] != "active"
+        or method["current_version"] != target.preparation_method_version
+        or method["version_status"] != "approved"
+        or method["approved_by"] is None or method["approved_at"] is None
+        or method["approved_by"] == method["created_by"]
+    ):
+        raise ValueError("Aliquot preparation requires a current independently approved controlled method")
+    pending_transfer = connection.execute(
+        text("SELECT id FROM sample_custody_transfers WHERE sample_id = :id AND status = 'pending' LIMIT 1"),
+        {"id": target.sample_id},
+    ).first()
+    if pending_transfer is not None:
+        raise ValueError("Cannot prepare aliquots during a pending custody transfer")
+    reservation = connection.execute(
+        text("SELECT id FROM sample_retention_plans WHERE sample_id = :id AND aliquot_id IS NULL AND status IN ('active', 'release_requested') UNION ALL SELECT id FROM sample_dispositions WHERE sample_id = :id AND aliquot_id IS NULL AND status IN ('requested', 'approved') LIMIT 1"),
+        {"id": target.sample_id},
+    ).first()
+    if reservation is not None:
+        raise ValueError("Cannot prepare aliquots while the whole sample has an active lifecycle reservation")
+    open_task = connection.execute(
+        text("SELECT id FROM test_tasks WHERE sample_id = :id AND status NOT IN ('completed', 'cancelled') LIMIT 1"),
+        {"id": target.sample_id},
+    ).first()
+    if open_task is not None:
+        raise ValueError("Cannot prepare aliquots while the sample has an open test task")
+
+
 def _guard_sample_aliquot_update(mapper, connection, target):
     _guard_sample_workflow_transition(
         target,
