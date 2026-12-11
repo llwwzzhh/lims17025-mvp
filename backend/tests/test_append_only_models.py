@@ -549,6 +549,8 @@ class AppendOnlyModelGuardTests(unittest.TestCase):
             id=7, nonconformity_id=3, uploaded_by=9,
             original_filename="proof.pdf", sha256="a" * 64,
         )
+        for column in item.__table__.columns:
+            set_committed_value(item, column.key, getattr(item, column.key))
         set_committed_value(item, "event_id", None)
         item.event_id = 12
 
