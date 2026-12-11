@@ -503,3 +503,20 @@ def test_personnel_authorization_orm_insert_rejects_missing_competence_and_overl
             ]),
             SimpleNamespace(**base),
         )
+
+
+
+def test_competence_assessment_schema_requires_timezone_aware_assessment_dates():
+    values = {
+        "user_id": 12, "test_type": "final", "method_code": "OPTO-FINAL-01",
+        "assessment_type": "practical", "outcome": "competent",
+        "assessment_notes": "Assessor observed the full controlled test procedure and verified decisions.",
+        "evidence_reference": "COMP-2026-101.pdf",
+        "assessed_at": datetime.now(timezone.utc) - timedelta(days=1),
+    }
+    with unittest.TestCase().assertRaises(ValidationError):
+        CompetenceAssessmentCreate(**{**values, "assessed_at": datetime(2026, 12, 1)})
+    with unittest.TestCase().assertRaises(ValidationError):
+        CompetenceAssessmentCreate(**{
+            **values, "review_due_at": datetime(2027, 1, 1),
+        })
