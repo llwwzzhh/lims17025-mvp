@@ -212,3 +212,20 @@ def test_raw_data_and_data_correction_orm_guards_preserve_append_only_source_and
             _validate_data_correction_insert(
                 None, Connection(), SimpleNamespace(**{**base, field: value})
             )
+
+
+
+def test_raw_data_schema_requires_safe_original_filename_and_sha256_pair():
+    from pydantic import ValidationError
+    from app.schemas_quality import RawDataCreate
+
+    base = {"task_id": 4, "values": {"voltage": 1.2}}
+    with pytest.raises(ValidationError):
+        RawDataCreate(**{**base, "source_filename": "opto.csv"})
+    with pytest.raises(ValidationError):
+        RawDataCreate(**{**base, "source_filename": "../opto.csv", "source_sha256": "a" * 64})
+    item = RawDataCreate(**{
+        **base, "source_filename": " opto.csv ", "source_sha256": "A" * 64,
+    })
+    assert item.source_filename == "opto.csv"
+    assert item.source_sha256 == "a" * 64
