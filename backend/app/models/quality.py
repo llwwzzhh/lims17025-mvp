@@ -118,7 +118,7 @@ def _validate_data_correction_insert(mapper, connection, target) -> None:
     target.corrected_at = target.corrected_at or utcnow()
     _quality_aware(target.corrected_at, "corrected_at")
     raw = connection.execute(
-        text("SELECT values, values_sha256 FROM raw_data_records WHERE id = :id"),
+        text("SELECT "values", values_sha256 FROM raw_data_records WHERE id = :id"),
         {"id": target.raw_data_id},
     ).mappings().first()
     if raw is None or raw["values"] != target.previous_values:
