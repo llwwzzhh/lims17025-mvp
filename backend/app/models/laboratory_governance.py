@@ -85,6 +85,7 @@ def _validate_confidentiality_record_insert(mapper, connection, target):
             setattr(target, name, value.strip() or None)
     if target.record_type == "authorized_disclosure" and not target.purpose_or_legal_basis:
         raise ValueError("Authorized disclosure requires a documented purpose or legal basis")
+    target.status = target.status or "draft"
     if target.status != "draft":
         raise ValueError("Confidentiality record must start in draft status")
     if target.approved_by is not None or target.approved_at is not None or target.review_notes is not None:
@@ -117,6 +118,7 @@ def _validate_impartiality_risk_insert(mapper, connection, target):
         value = getattr(target, name, None)
         if type(value) is not int or not 1 <= value <= 5:
             raise ValueError(f"{name} must be an integer between 1 and 5")
+    target.status = target.status or "identified"
     if target.status != "identified":
         raise ValueError("Impartiality risk must start in identified status")
     if any(getattr(target, name, None) is not None for name in ("residual_likelihood", "residual_impact", "reviewed_by", "review_decision", "review_notes", "reviewed_at")):
