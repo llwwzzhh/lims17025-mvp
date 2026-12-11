@@ -4,6 +4,85 @@ from sqlalchemy import DateTime,ForeignKey,Integer,JSON,String,Text,Index,Unique
 from sqlalchemy.orm import Mapped,mapped_column
 from app.models.base import Base
 def utcnow():return datetime.now(timezone.utc)
+def _method_change_positive_id(value, field_name):
+ if type(value) is not int or value <= 0:
+  raise ValueError(f"{field_name} must be a positive integer")
+
+
+def _method_change_aware_timestamp(value, field_name):
+ if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+  raise ValueError(f"{field_name} must be timezone-aware")
+
+
+def _validate_method_change_assessment_insert(mapper, connection, target):
+ from math import isfinite
+ _method_change_positive_id(target.method_document_id, "method_document_id")
+ _method_change_positive_id(target.created_by, "created_by")
+ for name in ("change_code", "from_version", "to_version", "change_summary", "impact_evaluation"):
+  value = getattr(target, name, None)
+  if not isinstance(value, str) or not value.strip():
+   raise ValueError(f"{name} cannot be blank")
+  setattr(target, name, value.strip())
+ if target.from_version == target.to_version:
+  raise ValueError("Method change must identify distinct source and target versions")
+ if target.status != "pending":
+  raise ValueError("Method change impact assessment must start pending")
+ if any(getattr(target, name, None) is not None for name in ("proposed_disposition", "review_conclusion", "reviewed_by", "reviewed_at")):
+  raise ValueError("New method change assessment cannot contain review provenance")
+ if not isinstance(target.technical_change_details, dict) or not target.technical_change_details:
+  raise ValueError("Method change requires structured technical change details")
+ if not isinstance(target.evidence_references, list) or not target.evidence_references:
+  raise ValueError("Method change requires traceable evidence references")
+ normalized = []
+ for ref in target.evidence_references:
+  if not isinstance(ref, str) or not ref.strip():
+   raise ValueError("Method change evidence references cannot be blank")
+  normalized.append(ref.strip().casefold())
+ if len(normalized) != len(set(normalized)):
+  raise ValueError("Method change evidence references must be unique")
+ for field_name in ("affected_template_ids", "affected_task_ids", "affected_report_ids"):
+  values = getattr(target, field_name, None)
+  if not isinstance(values, list):
+   raise ValueError(f"{field_name} must be a list")
+  if any(type(value) is not int or value <= 0 for value in values):
+   raise ValueError(f"{field_name} must contain positive integer IDs")
+  if len(values) != len(set(values)):
+   raise ValueError(f"{field_name} must not contain duplicate IDs")
+ target.created_at = target.created_at or utcnow()
+ _method_change_aware_timestamp(target.created_at, "created_at")
+
+
+def _validate_method_change_event_insert(mapper, connection, target):
+ from sqlalchemy import text
+ _method_change_positive_id(target.assessment_id, "assessment_id")
+ _method_change_positive_id(target.actor_id, "actor_id")
+ if target.event_type not in {"created", "reviewed", "impact_assessment_applied"}:
+  raise ValueError("Unsupported method change event type")
+ if not isinstance(target.details, dict) or not target.details:
+  raise ValueError("Method change event requires traceable details")
+ target.created_at = target.created_at or utcnow()
+ _method_change_aware_timestamp(target.created_at, "created_at")
+ parent = connection.execute(
+  text("SELECT status, created_by, reviewed_by, change_code FROM method_change_impact_assessments WHERE id = :id"),
+  {"id": target.assessment_id},
+ ).mappings().first()
+ if parent is None:
+  raise ValueError("Method change event requires an existing assessment")
+ if target.event_type == "created":
+  if target.actor_id != parent["created_by"] or target.details.get("change_code") != parent["change_code"]:
+   raise ValueError("Method change creation event must match the assessment creator and code")
+ elif target.event_type == "reviewed":
+  if parent["status"] not in {"approved", "rejected"} or target.actor_id != parent["reviewed_by"]:
+   raise ValueError("Method change review event must match the persisted independent reviewer")
+  if target.details.get("status") != parent["status"]:
+   raise ValueError("Method change review event status must match the assessment")
+ elif target.event_type == "impact_assessment_applied":
+  if parent["status"] != "approved":
+   raise ValueError("Only an approved method change assessment can be applied")
+  if not isinstance(target.details.get("disposition"), str) or target.details["disposition"] not in {"no_impact", "revalidation_required", "retest_required", "withdraw_method"}:
+   raise ValueError("Applied method change event requires a supported disposition")
+
+
 def _guard_method_change_assessment_update(mapper, connection, target):
  state = inspect(target)
  immutable_fields = (
@@ -28,8 +107,9 @@ def _guard_method_change_assessment_update(mapper, connection, target):
   raise ValueError("Method change review requires a supported disposition")
  if not isinstance(target.review_conclusion, str) or not target.review_conclusion.strip():
   raise ValueError("Method change review requires a non-empty conclusion")
- if not target.reviewed_by or not target.reviewed_at or target.reviewed_by == target.created_by:
+ if type(target.reviewed_by) is not int or target.reviewed_by <= 0 or target.reviewed_at is None or target.reviewed_by == target.created_by:
   raise ValueError("Method change review requires an independent reviewer and timestamp")
+ _method_change_aware_timestamp(target.reviewed_at, "reviewed_at")
 
 
 def _block_method_change_assessment_delete(mapper, connection, target):
@@ -74,8 +154,10 @@ def _block_method_change_event_update(mapper, connection, target):
 def _block_method_change_event_delete(mapper, connection, target):
  raise ValueError("MethodChangeImpactEvent is append-only and cannot be deleted")
 
+event.listen(MethodChangeImpactEvent,"before_insert",_validate_method_change_event_insert)
 event.listen(MethodChangeImpactEvent,"before_update",_block_method_change_event_update)
 event.listen(MethodChangeImpactEvent,"before_delete",_block_method_change_event_delete)
 
+event.listen(MethodChangeImpactAssessment,"before_insert",_validate_method_change_assessment_insert)
 event.listen(MethodChangeImpactAssessment,"before_update",_guard_method_change_assessment_update)
 event.listen(MethodChangeImpactAssessment,"before_delete",_block_method_change_assessment_delete)
