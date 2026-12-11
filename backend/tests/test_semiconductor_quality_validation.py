@@ -837,3 +837,68 @@ def test_ic_package_report_technical_review_requires_aware_independent_provenanc
     report.technical_reviewed_at = datetime(2026, 12, 11)
     with pytest.raises(ValueError, match="timezone-aware"):
         _guard_package_report_update(None, None, report)
+
+
+
+def _sealed_test_report_content():
+    import hashlib
+    import json
+    content = {"report": {"product": "Optocoupler", "result_count": 10}}
+    canonical = json.dumps(content, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    content["snapshot_sha256"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return content
+
+
+def test_reliability_report_orm_insert_requires_completed_study_and_valid_snapshot():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from app.models.semiconductor_quality import _validate_reliability_report_insert
+
+    class Result:
+        def mappings(self): return self
+        def first(self): return {"status": "completed"}
+    class Connection:
+        def execute(self, *args, **kwargs): return Result()
+
+    base = dict(
+        report_code="REL-ORM-001", version=1, study_id=7, status="draft",
+        content=_sealed_test_report_content(), created_by=8,
+        technical_reviewed_by=None, technical_reviewed_at=None,
+        approved_by=None, approved_at=None, revision_reason=None,
+        supersedes_report_id=None, created_at=datetime.now(timezone.utc),
+    )
+    _validate_reliability_report_insert(None, Connection(), SimpleNamespace(**base))
+    with pytest.raises(ValueError, match="integrity seal"):
+        _validate_reliability_report_insert(
+            None, Connection(),
+            SimpleNamespace(**{**base, "content": {"report": {"result_count": 10}}})
+        )
+    with pytest.raises(ValueError, match="positive integer"):
+        _validate_reliability_report_insert(
+            None, Connection(), SimpleNamespace(**{**base, "version": 0})
+        )
+
+
+def test_package_report_orm_insert_requires_nonheld_lot_and_valid_snapshot():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from app.models.semiconductor_quality import _validate_package_report_insert
+
+    class Result:
+        def mappings(self): return self
+        def first(self): return {"status": "tested"}
+    class Connection:
+        def execute(self, *args, **kwargs): return Result()
+
+    base = dict(
+        report_code="PKG-ORM-001", version=1, lot_id=9, status="draft",
+        content=_sealed_test_report_content(), created_by=8,
+        technical_reviewed_by=None, technical_reviewed_at=None,
+        approved_by=None, approved_at=None, revision_reason=None,
+        supersedes_report_id=None, created_at=datetime.now(timezone.utc),
+    )
+    _validate_package_report_insert(None, Connection(), SimpleNamespace(**base))
+    with pytest.raises(ValueError, match="integrity seal"):
+        _validate_package_report_insert(
+            None, Connection(), SimpleNamespace(**{**base, "content": {"tampered": True}})
+        )
