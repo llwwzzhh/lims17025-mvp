@@ -272,3 +272,83 @@ def test_sample_retention_plan_orm_insert_requires_accepted_sample_and_sequentia
             ]),
             SimpleNamespace(**{**base, "revision": 2}),
         )
+
+
+
+def test_sample_disposition_orm_insert_requires_customer_authorization_and_independent_destruction_witness():
+    from app.models.core import _validate_sample_disposition_insert
+
+    class Result:
+        def __init__(self, row): self.row = row
+        def mappings(self): return self
+        def first(self): return self.row
+    class Connection:
+        def __init__(self, rows): self.rows = list(rows)
+        def execute(self, *args, **kwargs): return Result(self.rows.pop(0))
+
+    now = datetime.now(timezone.utc)
+    base = dict(
+        sample_id=4, aliquot_id=None, action="return_to_customer",
+        reason="Customer requested return after testing.",
+        customer_authorization_reference="CUS-AUTH-001",
+        disposition_method=None, customer_recipient_name="Customer Quality Manager",
+        witness_user_id=None, status=None, requested_by=7, requested_at=now,
+        approved_by=None, approved_at=None, completed_by=None, completed_at=None,
+        completion_evidence=None, rejected_by=None, rejected_at=None, rejection_reason=None,
+    )
+    item = SimpleNamespace(**base)
+    _validate_sample_disposition_insert(
+        None,
+        Connection([
+            {"receipt_status": "accepted", "status": "received"},
+            None, None,
+        ]),
+        item,
+    )
+    assert item.status == "requested"
+
+    destroy = {
+        **base, "action": "destroy", "customer_recipient_name": None,
+        "disposition_method": "Certified destruction by approved waste contractor.",
+        "witness_user_id": 7,
+    }
+    with pytest.raises(ValueError, match="independent witness"):
+        _validate_sample_disposition_insert(
+            None, object(), SimpleNamespace(**destroy)
+        )
+    destroy["witness_user_id"] = 8
+    _validate_sample_disposition_insert(
+        None,
+        Connection([
+            {"receipt_status": "accepted", "status": "received"},
+            None, None,
+        ]),
+        SimpleNamespace(**destroy),
+    )
+
+
+def test_sample_disposition_orm_insert_rejects_active_retention_reservation():
+    from app.models.core import _validate_sample_disposition_insert
+
+    class Result:
+        def __init__(self, row): self.row = row
+        def mappings(self): return self
+        def first(self): return self.row
+    class Connection:
+        def __init__(self): self.rows = [
+            {"receipt_status": "accepted", "status": "received"},
+            {"id": 91},
+        ]
+        def execute(self, *args, **kwargs): return Result(self.rows.pop(0))
+
+    base = dict(
+        sample_id=4, aliquot_id=None, action="return_to_customer",
+        reason="Customer requested return.", customer_authorization_reference="AUTH-1",
+        disposition_method=None, customer_recipient_name="Customer contact",
+        witness_user_id=None, status="requested", requested_by=7,
+        requested_at=datetime.now(timezone.utc), approved_by=None, approved_at=None,
+        completed_by=None, completed_at=None, completion_evidence=None,
+        rejected_by=None, rejected_at=None, rejection_reason=None,
+    )
+    with pytest.raises(ValueError, match="retention plan"):
+        _validate_sample_disposition_insert(None, Connection(), SimpleNamespace(**base))
