@@ -75,3 +75,33 @@ def test_equipment_usage_orm_insert_requires_aware_start_and_unclosed_state():
         _validate_equipment_usage_insert(
             None, object(), base_usage(end_status="completed")
         )
+
+
+
+def test_equipment_usage_orm_insert_rejects_future_or_inconsistent_timestamps():
+    now = datetime.now(timezone.utc)
+    base = dict(
+        equipment_id=4, task_id=9, operator_user_id=12,
+        started_at=now - __import__("datetime").timedelta(minutes=5),
+        ended_at=None, end_status=None,
+        purpose="Laboratory optocoupler electrical testing.",
+        created_at=now,
+    )
+    with pytest.raises(ValueError, match="start timestamp cannot be in the future"):
+        _validate_equipment_usage_insert(
+            None, object(),
+            base_usage(started_at=now + __import__("datetime").timedelta(minutes=1))
+        )
+    with pytest.raises(ValueError, match="creation timestamp cannot be in the future"):
+        _validate_equipment_usage_insert(
+            None, object(),
+            base_usage(created_at=now + __import__("datetime").timedelta(minutes=1))
+        )
+    with pytest.raises(ValueError, match="cannot predate its start"):
+        _validate_equipment_usage_insert(
+            None, object(),
+            base_usage(
+                started_at=now,
+                created_at=now - __import__("datetime").timedelta(minutes=1),
+            )
+        )
