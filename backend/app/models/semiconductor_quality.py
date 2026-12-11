@@ -246,6 +246,103 @@ def _ic_quality_finite(value, field_name, *, positive=False, nonnegative=False):
         raise ValueError(f"{field_name} must be non-negative")
 
 
+def _validate_ic_report_snapshot_insert(target, *, code_field, source_field, source_table):
+    import hashlib
+    import json
+    content = target.content
+    if not isinstance(content, dict):
+        raise ValueError("IC report content must be a JSON object")
+    digest = content.get("snapshot_sha256")
+    if not isinstance(digest, str) or len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest):
+        raise ValueError("IC report snapshot requires a valid SHA-256 integrity seal")
+    payload = {key: value for key, value in content.items() if key != "snapshot_sha256"}
+    try:
+        canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("IC report snapshot must contain canonical JSON values") from exc
+    if hashlib.sha256(canonical.encode("utf-8")).hexdigest() != digest:
+        raise ValueError("IC report snapshot integrity seal does not match its content")
+
+
+def _validate_reliability_report_insert(mapper, connection, target):
+    from sqlalchemy import text
+    _ic_quality_positive_id(target.study_id, "study_id")
+    _ic_quality_positive_id(target.created_by, "created_by")
+    if not isinstance(target.report_code, str) or not target.report_code.strip():
+        raise ValueError("report_code cannot be blank")
+    target.report_code = target.report_code.strip()
+    target.version = target.version or 1
+    if type(target.version) is not int or target.version <= 0:
+        raise ValueError("Reliability report version must be a positive integer")
+    target.status = target.status or "draft"
+    if target.status != "draft" or any(getattr(target, field, None) is not None for field in (
+        "technical_reviewed_by", "technical_reviewed_at", "approved_by", "approved_at",
+    )):
+        raise ValueError("New reliability report must start as an unreviewed draft")
+    if target.supersedes_report_id is None:
+        if target.version != 1 or target.revision_reason is not None:
+            raise ValueError("Initial reliability report must be version 1 without revision provenance")
+    else:
+        _ic_quality_positive_id(target.supersedes_report_id, "supersedes_report_id")
+        if not isinstance(target.revision_reason, str) or not target.revision_reason.strip():
+            raise ValueError("Reliability report revision requires a reason")
+        source = connection.execute(
+            text("SELECT report_code, version, study_id, status FROM ic_reliability_reports WHERE id = :id"),
+            {"id": target.supersedes_report_id},
+        ).mappings().first()
+        if source is None or source["status"] != "approved" or source["report_code"] != target.report_code or source["study_id"] != target.study_id or target.version != source["version"] + 1:
+            raise ValueError("Reliability report revision must supersede the latest approved version for the same study")
+        target.revision_reason = target.revision_reason.strip()
+    study = connection.execute(
+        text("SELECT status FROM ic_reliability_studies WHERE id = :id"),
+        {"id": target.study_id},
+    ).mappings().first()
+    if study is None or study["status"] != "completed":
+        raise ValueError("Reliability report requires a completed study")
+    target.created_at = target.created_at or utcnow()
+    _ic_quality_aware(target.created_at, "created_at")
+    _validate_ic_report_snapshot_insert(target, code_field="report_code", source_field="study_id", source_table="ic_reliability_studies")
+
+
+def _validate_package_report_insert(mapper, connection, target):
+    from sqlalchemy import text
+    _ic_quality_positive_id(target.lot_id, "lot_id")
+    _ic_quality_positive_id(target.created_by, "created_by")
+    if not isinstance(target.report_code, str) or not target.report_code.strip():
+        raise ValueError("report_code cannot be blank")
+    target.report_code = target.report_code.strip()
+    target.version = target.version or 1
+    if type(target.version) is not int or target.version <= 0:
+        raise ValueError("Package report version must be a positive integer")
+    target.status = target.status or "draft"
+    if target.status != "draft" or any(getattr(target, field, None) is not None for field in (
+        "technical_reviewed_by", "technical_reviewed_at", "approved_by", "approved_at",
+    )):
+        raise ValueError("New package report must start as an unreviewed draft")
+    if target.supersedes_report_id is None:
+        if target.version != 1 or target.revision_reason is not None:
+            raise ValueError("Initial package report must be version 1 without revision provenance")
+    else:
+        _ic_quality_positive_id(target.supersedes_report_id, "supersedes_report_id")
+        if not isinstance(target.revision_reason, str) or not target.revision_reason.strip():
+            raise ValueError("Package report revision requires a reason")
+        source = connection.execute(
+            text("SELECT report_code, version, lot_id, status FROM ic_package_inspection_reports WHERE id = :id"),
+            {"id": target.supersedes_report_id},
+        ).mappings().first()
+        if source is None or source["status"] != "approved" or source["report_code"] != target.report_code or source["lot_id"] != target.lot_id or target.version != source["version"] + 1:
+            raise ValueError("Package report revision must supersede the latest approved version for the same lot")
+        target.revision_reason = target.revision_reason.strip()
+    lot = connection.execute(
+        text("SELECT status FROM ic_lots WHERE id = :id"), {"id": target.lot_id}
+    ).mappings().first()
+    if lot is None or lot["status"] == "hold":
+        raise ValueError("Package report requires an existing lot that is not on quality hold")
+    target.created_at = target.created_at or utcnow()
+    _ic_quality_aware(target.created_at, "created_at")
+    _validate_ic_report_snapshot_insert(target, code_field="report_code", source_field="lot_id", source_table="ic_lots")
+
+
 def _validate_package_profile_insert(mapper, connection, target):
     _ic_quality_positive_id(target.created_by, "created_by")
     for field in ("profile_code", "revision", "package_type", "change_reason"):
@@ -868,3 +965,7 @@ event.listen(ICFailureAnalysisAttachment, "before_insert", _validate_failure_ana
 
 
 event.listen(ICPackageInspectionProfile, "before_insert", _validate_package_profile_insert)
+
+
+event.listen(ICReliabilityReport, "before_insert", _validate_reliability_report_insert)
+event.listen(ICPackageInspectionReport, "before_insert", _validate_package_report_insert)
