@@ -184,5 +184,5 @@ def test_confidentiality_approval_orm_requires_independent_actor_and_aware_times
     item.approved_by = item.created_by
     item.approved_at = datetime(2026, 12, 9, tzinfo=timezone.utc)
     item.review_notes = "Reviewed"
-    with pytest.raises(ValueError, match="independent reviewer"):
+    with pytest.raises(ValueError, match="reviewer independence"):
         _guard_confidentiality_record_update(None, None, item)
