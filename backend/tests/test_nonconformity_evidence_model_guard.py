@@ -78,3 +78,30 @@ def test_capa_evidence_link_orm_insert_requires_same_nc_approved_action_and_matc
         _validate_capa_evidence_link_insert(
             None, Connection(valid), SimpleNamespace(**{**base, "action_id": True})
         )
+
+
+
+def test_nonconformity_evidence_event_link_must_match_persisted_upload_event():
+    from sqlalchemy.orm.attributes import set_committed_value
+    from app.models.quality import NonconformityEvidence, _block_append_only_update
+
+    item = NonconformityEvidence(
+        id=7, nonconformity_id=3, uploaded_by=9,
+        original_filename="proof.pdf", sha256="a" * 64,
+    )
+    set_committed_value(item, "event_id", None)
+    item.event_id = 12
+
+    class Result:
+        def mappings(self): return self
+        def first(self):
+            return {
+                "nonconformity_id": 3, "event_type": "evidence_uploaded",
+                "actor_id": 9,
+                "details": {"evidence_id": 7, "filename": "proof.pdf", "sha256": "b" * 64},
+            }
+    class Connection:
+        def execute(self, *args, **kwargs): return Result()
+
+    with pytest.raises(ValueError, match="append-only"):
+        _block_append_only_update(None, Connection(), item)
