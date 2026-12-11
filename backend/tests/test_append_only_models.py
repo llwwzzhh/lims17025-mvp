@@ -1054,15 +1054,33 @@ class SemiconductorEvidenceProtectionTests(unittest.TestCase):
                     _block_semiconductor_evidence_delete(None, None, item)
 
     def test_reliability_report_snapshot_allows_review_but_not_content_changes(self):
+        from datetime import datetime, timezone
+        from sqlalchemy.orm.attributes import set_committed_value
         from app.models.semiconductor_quality import (
             ICReliabilityReport,
             _guard_reliability_report_update,
             _block_semiconductor_evidence_delete,
         )
-        report = ICReliabilityReport()
-        report.status = "approved"
-        report.approved_by = 8
+        report = ICReliabilityReport(
+            id=101, report_code="REL-APPEND-101", version=1, study_id=9,
+            status="draft", content={"result": "original"}, created_by=7,
+        )
+        for column in report.__table__.columns:
+            set_committed_value(report, column.key, getattr(report, column.key))
+        report.status = "technical_reviewed"
+        report.technical_reviewed_by = 8
+        report.technical_reviewed_at = datetime(2026, 12, 10, tzinfo=timezone.utc)
         _guard_reliability_report_update(None, None, report)
+
+        for column in report.__table__.columns:
+            set_committed_value(report, column.key, getattr(report, column.key))
+        report.status = "approved"
+        report.approved_by = 9
+        report.approved_at = datetime(2026, 12, 11, tzinfo=timezone.utc)
+        _guard_reliability_report_update(None, None, report)
+
+        for column in report.__table__.columns:
+            set_committed_value(report, column.key, getattr(report, column.key))
         report.content = {"result": "altered"}
         with self.assertRaisesRegex(ValueError, "snapshot is immutable"):
             _guard_reliability_report_update(None, None, report)
