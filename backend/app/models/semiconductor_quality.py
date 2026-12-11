@@ -322,7 +322,7 @@ def _validate_reliability_observation_insert(mapper, connection, target):
         text("SELECT COUNT(DISTINCT unit_identifier) AS unit_count FROM ic_reliability_observations WHERE study_id = :id"),
         {"id": target.study_id},
     ).mappings().first()
-    if existing is not None and target.unit_identifier not in set():
+    if existing is not None:
         # The distinct-unit limit is checked by the API; the database guard below
         # prevents only an obviously exhausted plan from admitting a new unit.
         if existing["unit_count"] >= study["sample_quantity"]:
