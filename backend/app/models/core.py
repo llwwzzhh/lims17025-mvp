@@ -836,6 +836,65 @@ def _guard_sample_aliquot_update(mapper, connection, target):
     )
 
 
+def _validate_sample_retention_plan_insert(mapper, connection, target):
+    from sqlalchemy import text
+    for field in ("sample_id", "responsible_user_id", "created_by"):
+        value = getattr(target, field, None)
+        if type(value) is not int or value <= 0:
+            raise ValueError(f"{field} must be a positive integer")
+    if target.aliquot_id is not None and (type(target.aliquot_id) is not int or target.aliquot_id <= 0):
+        raise ValueError("aliquot_id must be a positive integer")
+    if type(target.revision) is not int or target.revision <= 0:
+        raise ValueError("Retention plan revision must be a positive integer")
+    for field in ("storage_location", "storage_conditions", "change_reason"):
+        value = getattr(target, field, None)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{field} cannot be blank")
+        setattr(target, field, value.strip())
+    if len(target.change_reason) < 5:
+        raise ValueError("Retention plan change_reason must be substantive")
+    target.status = target.status or "draft"
+    if target.status != "draft":
+        raise ValueError("New retention plan must start as a draft")
+    if any(getattr(target, field, None) is not None for field in (
+        "approved_by", "approved_at", "release_requested_by", "release_requested_at",
+        "release_request_reason", "release_request_evidence", "released_by",
+        "released_at", "release_approval_evidence",
+    )):
+        raise ValueError("New retention plan cannot contain approval or release provenance")
+    target.created_at = target.created_at or utcnow()
+    for field in ("created_at", "retention_until"):
+        value = getattr(target, field, None)
+        if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError(f"{field} must be timezone-aware")
+    if target.retention_until.astimezone(timezone.utc) <= target.created_at.astimezone(timezone.utc):
+        raise ValueError("retention_until must be later than plan creation")
+    sample = connection.execute(
+        text("SELECT receipt_status, status FROM samples WHERE id = :id"),
+        {"id": target.sample_id},
+    ).mappings().first()
+    if sample is None or sample["receipt_status"] != "accepted" or sample["status"] in {"rejected", "quarantined", "destroyed", "returned"}:
+        raise ValueError("Retention plan requires an accepted sample in laboratory custody")
+    if target.aliquot_id is not None:
+        aliquot = connection.execute(
+            text("SELECT sample_id, status FROM sample_aliquots WHERE id = :id"),
+            {"id": target.aliquot_id},
+        ).mappings().first()
+        if aliquot is None or aliquot["sample_id"] != target.sample_id or aliquot["status"] != "available":
+            raise ValueError("Retention plan aliquot must belong to the sample and remain available")
+    revisions = connection.execute(
+        text("SELECT COALESCE(MAX(revision), 0) AS max_revision, SUM(CASE WHEN status = 'draft' THEN 1 ELSE 0 END) AS draft_count, SUM(CASE WHEN status = 'release_requested' THEN 1 ELSE 0 END) AS pending_release_count FROM sample_retention_plans WHERE sample_id = :sample_id AND ((aliquot_id IS NULL AND :aliquot_id IS NULL) OR aliquot_id = :aliquot_id)"),
+        {"sample_id": target.sample_id, "aliquot_id": target.aliquot_id},
+    ).mappings().first()
+    if revisions is not None:
+        if (revisions["draft_count"] or 0) > 0 or (revisions["pending_release_count"] or 0) > 0:
+            raise ValueError("Retention plan cannot be revised while draft or release review is pending")
+        if target.revision != revisions["max_revision"] + 1:
+            raise ValueError("Retention plan revision must be the next sequential revision")
+    elif target.revision != 1:
+        raise ValueError("Initial retention plan revision must be 1")
+
+
 def _guard_sample_retention_plan_update(mapper, connection, target):
     _guard_sample_workflow_transition(
         target,
