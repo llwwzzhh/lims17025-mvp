@@ -93,6 +93,10 @@ def _block_raw_data_mutation(mapper, connection, target) -> None:
     raise ValueError("RawDataRecord is immutable original evidence; create a separately reviewed DataCorrection")
 
 
+def _block_data_correction_delete(mapper, connection, target) -> None:
+    raise ValueError("DataCorrection is retained as append-only correction and review evidence")
+
+
 def _validate_data_correction_insert(mapper, connection, target) -> None:
     from sqlalchemy import text
     _quality_positive_id(target.raw_data_id, "raw_data_id")
@@ -919,7 +923,7 @@ event.listen(RawDataRecord, "before_insert", _validate_raw_data_insert)
 event.listen(RawDataRecord, "before_update", _block_raw_data_mutation)
 event.listen(RawDataRecord, "before_delete", _block_raw_data_mutation)
 event.listen(DataCorrection, "before_insert", _validate_data_correction_insert)
-event.listen(DataCorrection, "before_delete", _block_raw_data_mutation)
+event.listen(DataCorrection, "before_delete", _block_data_correction_delete)
 
 
 event.listen(WorkflowReview, "before_insert", _validate_workflow_review_insert)
