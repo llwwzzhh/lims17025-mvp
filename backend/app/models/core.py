@@ -163,6 +163,46 @@ class EquipmentUsageRecord(Base):
 
 
 
+def _validate_equipment_usage_insert(mapper, connection, target):
+    from sqlalchemy import text
+    for field in ("equipment_id", "task_id", "operator_user_id"):
+        value = getattr(target, field, None)
+        if type(value) is not int or value <= 0:
+            raise ValueError(f"{field} must be a positive integer")
+    if not isinstance(target.purpose, str) or not target.purpose.strip():
+        raise ValueError("Equipment usage purpose cannot be blank")
+    target.purpose = target.purpose.strip()
+    if target.ended_at is not None or target.end_status is not None:
+        raise ValueError("New equipment usage must start active without closure provenance")
+    for field in ("started_at",):
+        value = getattr(target, field, None)
+        if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError(f"{field} must be timezone-aware")
+    target.created_at = target.created_at or utcnow()
+    if target.created_at.tzinfo is None or target.created_at.utcoffset() is None:
+        raise ValueError("created_at must be timezone-aware")
+    task = connection.execute(
+        text("SELECT equipment_id, assigned_to, status FROM test_tasks WHERE id = :id"),
+        {"id": target.task_id},
+    ).mappings().first()
+    if task is None or task["equipment_id"] != target.equipment_id or task["status"] not in {"planned", "in_progress"}:
+        raise ValueError("Equipment usage must match a planned or starting task assigned to the equipment")
+    if task["assigned_to"] is not None and task["assigned_to"] != target.operator_user_id:
+        raise ValueError("Equipment usage operator must match the assigned technician")
+    equipment = connection.execute(
+        text("SELECT status FROM equipment WHERE id = :id"),
+        {"id": target.equipment_id},
+    ).mappings().first()
+    if equipment is None or equipment["status"] not in {"available", "in_use"}:
+        raise ValueError("Equipment usage requires equipment available for testing")
+    active = connection.execute(
+        text("SELECT id FROM equipment_usage_records WHERE equipment_id = :id AND ended_at IS NULL LIMIT 1"),
+        {"id": target.equipment_id},
+    ).first()
+    if active is not None:
+        raise ValueError("Equipment already has an active usage record")
+
+
 def _guard_equipment_usage_update(mapper, connection, target):
     state = inspect(target)
     immutable = ("equipment_id", "task_id", "operator_user_id", "started_at", "purpose", "created_at")
@@ -187,6 +227,7 @@ def _block_equipment_usage_delete(mapper, connection, target):
     raise ValueError("Equipment usage records are controlled audit evidence and cannot be deleted")
 
 
+event.listen(EquipmentUsageRecord, "before_insert", _validate_equipment_usage_insert)
 event.listen(EquipmentUsageRecord, "before_update", _guard_equipment_usage_update)
 event.listen(EquipmentUsageRecord, "before_delete", _block_equipment_usage_delete)
 
