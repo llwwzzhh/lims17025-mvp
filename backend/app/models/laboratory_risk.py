@@ -134,7 +134,7 @@ def _validate_risk_opportunity_event_insert(mapper, connection, target):
     if target.event_type not in {"created", "reviewed"}:
         raise ValueError("Unsupported risk/opportunity event type")
     parent = connection.execute(text(
-        "SELECT record_code, created_by, owner_id, status, residual_likelihood, "
+        "SELECT record_code, record_type, created_by, owner_id, likelihood, impact, status, residual_likelihood, "
         "residual_impact, effectiveness_evidence, reviewed_by "
         "FROM laboratory_risk_opportunities WHERE id = :record_id"
     ), {"record_id": target.risk_opportunity_id}).mappings().one_or_none()
@@ -143,8 +143,10 @@ def _validate_risk_opportunity_event_insert(mapper, connection, target):
     if target.event_type == "created":
         if target.details.get("record_code") != parent["record_code"] or target.actor_id != parent["created_by"]:
             raise ValueError("Risk/opportunity creation event must match its source record and creator")
-        if target.details.get("record_type") not in {"risk", "opportunity"}:
-            raise ValueError("Risk/opportunity creation event must preserve its record type")
+        if target.details.get("record_type") != parent["record_type"]:
+            raise ValueError("Risk/opportunity creation event type must exactly match its source record")
+        if target.details.get("initial_score") != parent["likelihood"] * parent["impact"]:
+            raise ValueError("Risk/opportunity creation event must preserve the exact initial risk score")
     if target.event_type == "reviewed":
         previous, requested = target.details.get("from_status"), target.details.get("to_status")
         transitions = {"identified": {"in_progress"}, "in_progress": {"in_progress", "effective", "accepted", "ineffective"}, "ineffective": {"in_progress"}}
