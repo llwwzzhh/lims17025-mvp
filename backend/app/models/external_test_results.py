@@ -86,11 +86,13 @@ def _validate_external_review_insert(mapper, connection, target):
     target.reviewed_at = target.reviewed_at or utcnow()
     _external_result_aware(target.reviewed_at, "reviewed_at")
     submission = connection.execute(
-        text("SELECT received_by FROM external_test_result_submissions WHERE id = :id"),
+        text("SELECT s.received_by, f.id AS file_id FROM external_test_result_submissions s LEFT JOIN external_test_result_files f ON f.submission_id = s.id WHERE s.id = :id"),
         {"id": target.submission_id},
     ).mappings().first()
     if submission is None:
         raise ValueError("External result review requires an existing submission")
+    if submission["file_id"] is None:
+        raise ValueError("External result review requires a server-verified archived report file")
     if target.reviewed_by == submission["received_by"]:
         raise ValueError("External result reviewer must be independent from the receiver")
 
