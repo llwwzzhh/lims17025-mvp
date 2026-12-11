@@ -147,7 +147,7 @@ def _guard_confidentiality_record_update(mapper, connection, target):
         raise ValueError("Confidentiality review requires documented notes")
     if target.status == "approved":
         if type(target.approved_by) is not int or target.approved_by <= 0 or target.approved_at is None or target.approved_by == target.created_by:
-            raise ValueError("Approved confidentiality record requires an independent reviewer and timestamp")
+            raise ValueError("Approved confidentiality record requires reviewer independence and a timezone-aware timestamp")
         _governance_aware_timestamp(target.approved_at, "approved_at")
     elif target.approved_by is not None or target.approved_at is not None:
         raise ValueError("Rejected confidentiality record cannot contain approval provenance")
