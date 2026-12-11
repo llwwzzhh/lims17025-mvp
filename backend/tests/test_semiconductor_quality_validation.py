@@ -415,6 +415,7 @@ class SemiconductorQualityValidationTests(unittest.TestCase):
         make_transient_to_detached(report)
         report.status = "technical_reviewed"
         report.technical_reviewed_by = 8
+        report.technical_reviewed_at = datetime(2026, 12, 10, tzinfo=timezone.utc)
         _guard_package_report_update(None, None, report)
 
         report.content["source"]["inspection_ids"].append(3)
@@ -442,6 +443,7 @@ class SemiconductorQualityValidationTests(unittest.TestCase):
         make_transient_to_detached(report)
         report.status = "technical_reviewed"
         report.technical_reviewed_by = 8
+        report.technical_reviewed_at = datetime(2026, 12, 10, tzinfo=timezone.utc)
         _guard_reliability_report_update(None, None, report)
 
         report.content["source"]["observation_ids"].append(6)
@@ -793,3 +795,45 @@ def test_package_profile_activation_orm_requires_independent_aware_approval():
     item.approved_at = datetime(2026, 12, 10)
     with pytest.raises(ValueError, match="timezone-aware"):
         _guard_package_profile_update(None, None, item)
+
+
+
+def test_ic_reliability_report_final_approval_requires_third_independent_actor():
+    from datetime import datetime, timezone
+    from sqlalchemy.orm.attributes import set_committed_value
+    from app.models.semiconductor_quality import ICReliabilityReport, _guard_reliability_report_update
+
+    report = ICReliabilityReport(
+        id=101, report_code="REL-APPROVAL-101", version=1, study_id=3,
+        status="technical_reviewed", content={"snapshot_sha256": "a" * 64},
+        created_by=7, technical_reviewed_by=8,
+        technical_reviewed_at=datetime(2026, 12, 10, tzinfo=timezone.utc),
+    )
+    for column in report.__table__.columns:
+        set_committed_value(report, column.key, getattr(report, column.key))
+    report.status = "approved"
+    report.approved_by = 8
+    report.approved_at = datetime(2026, 12, 11, tzinfo=timezone.utc)
+    with pytest.raises(ValueError, match="independent"):
+        _guard_reliability_report_update(None, None, report)
+
+    report.approved_by = 9
+    _guard_reliability_report_update(None, None, report)
+
+
+def test_ic_package_report_technical_review_requires_aware_independent_provenance():
+    from datetime import datetime
+    from sqlalchemy.orm.attributes import set_committed_value
+    from app.models.semiconductor_quality import ICPackageInspectionReport, _guard_package_report_update
+
+    report = ICPackageInspectionReport(
+        id=102, report_code="PKG-REVIEW-102", version=1, lot_id=2,
+        status="draft", content={"snapshot_sha256": "b" * 64}, created_by=7,
+    )
+    for column in report.__table__.columns:
+        set_committed_value(report, column.key, getattr(report, column.key))
+    report.status = "technical_reviewed"
+    report.technical_reviewed_by = 8
+    report.technical_reviewed_at = datetime(2026, 12, 11)
+    with pytest.raises(ValueError, match="timezone-aware"):
+        _guard_package_report_update(None, None, report)
