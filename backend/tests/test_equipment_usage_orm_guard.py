@@ -1,5 +1,5 @@
 import pytest
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from types import SimpleNamespace
 
 from app.models.core import _validate_equipment_usage_insert
@@ -82,7 +82,7 @@ def test_equipment_usage_orm_insert_rejects_future_or_inconsistent_timestamps():
     now = datetime.now(timezone.utc)
     base = dict(
         equipment_id=4, task_id=9, operator_user_id=12,
-        started_at=now - __import__("datetime").timedelta(minutes=5),
+        started_at=now - timedelta(minutes=5),
         ended_at=None, end_status=None,
         purpose="Laboratory optocoupler electrical testing.",
         created_at=now,
