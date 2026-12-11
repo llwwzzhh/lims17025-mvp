@@ -247,6 +247,7 @@ def _ic_quality_finite(value, field_name, *, positive=False, nonnegative=False):
 
 
 def _validate_reliability_study_insert(mapper, connection, target):
+    import math
     from sqlalchemy import text
     for field in ("product_id", "lot_id", "equipment_id", "method_document_id", "created_by"):
         _ic_quality_positive_id(getattr(target, field, None), field)
