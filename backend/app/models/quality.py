@@ -185,6 +185,35 @@ class WorkflowReview(Base):
     reviewed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+def _validate_workflow_review_insert(mapper, connection, target) -> None:
+    _quality_positive_id(target.task_id, "task_id")
+    _quality_positive_id(target.reviewer_id, "reviewer_id")
+    if target.stage != "technical":
+        raise ValueError("Workflow review stage must be technical")
+    if target.decision not in {"accepted", "rejected", "needs_correction"}:
+        raise ValueError("Workflow review decision is invalid")
+    if target.comments is not None:
+        if not isinstance(target.comments, str):
+            raise ValueError("Workflow review comments must be text")
+        target.comments = target.comments.strip() or None
+    if target.decision in {"rejected", "needs_correction"} and (target.comments is None or len(target.comments) < 5):
+        raise ValueError("Rejected or returned workflow reviews require substantive comments")
+    target.reviewed_at = target.reviewed_at or utcnow()
+    _quality_aware(target.reviewed_at, "reviewed_at")
+    task = connection.execute(
+        text("SELECT created_by, assigned_to FROM test_tasks WHERE id = :id"),
+        {"id": target.task_id},
+    ).mappings().first()
+    if task is None:
+        raise ValueError("Workflow review requires an existing test task")
+    if target.reviewer_id == task["created_by"] or target.reviewer_id == task["assigned_to"]:
+        raise ValueError("Workflow reviewer must be independent of task creator and assigned technician")
+
+
+def _block_workflow_review_mutation(mapper, connection, target) -> None:
+    raise ValueError("WorkflowReview is append-only; create a new review decision")
+
+
 class Report(Base):
     __tablename__ = "reports"
     __table_args__ = (
@@ -873,3 +902,8 @@ event.listen(RawDataRecord, "before_update", _block_raw_data_mutation)
 event.listen(RawDataRecord, "before_delete", _block_raw_data_mutation)
 event.listen(DataCorrection, "before_insert", _validate_data_correction_insert)
 event.listen(DataCorrection, "before_delete", _block_raw_data_mutation)
+
+
+event.listen(WorkflowReview, "before_insert", _validate_workflow_review_insert)
+event.listen(WorkflowReview, "before_update", _block_workflow_review_mutation)
+event.listen(WorkflowReview, "before_delete", _block_workflow_review_mutation)
