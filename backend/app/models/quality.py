@@ -48,6 +48,71 @@ def _quality_aware(value, field_name):
         raise ValueError(f"{field_name} must be timezone-aware")
 
 
+def _validate_nonconformity_evidence_insert(mapper, connection, target) -> None:
+    from pathlib import PurePosixPath
+    _quality_positive_id(target.nonconformity_id, "nonconformity_id")
+    _quality_positive_id(target.uploaded_by, "uploaded_by")
+    if not isinstance(target.original_filename, str) or not target.original_filename.strip():
+        raise ValueError("Nonconformity evidence filename cannot be blank")
+    filename = target.original_filename.strip()
+    if PurePosixPath(filename).name != filename or "/" in filename or "\\\\" in filename or "\x00" in filename:
+        raise ValueError("Nonconformity evidence filename must be a safe basename")
+    target.original_filename = filename
+    if not isinstance(target.media_type, str) or not target.media_type.strip():
+        raise ValueError("Nonconformity evidence media_type cannot be blank")
+    if type(target.size_bytes) is not int or target.size_bytes <= 0:
+        raise ValueError("Nonconformity evidence size_bytes must be a positive integer")
+    if not isinstance(target.sha256, str) or len(target.sha256) != 64 or any(ch not in "0123456789abcdefABCDEF" for ch in target.sha256):
+        raise ValueError("Nonconformity evidence SHA-256 must be a 64-character hexadecimal digest")
+    target.sha256 = target.sha256.lower()
+    if not isinstance(target.storage_key, str) or not target.storage_key.strip() or "/" in target.storage_key or "\\\\" in target.storage_key or target.storage_key in {".", ".."}:
+        raise ValueError("Nonconformity evidence storage_key must be a safe single path component")
+    if target.evidence_type not in {"investigation", "containment", "root_cause", "corrective_action", "effectiveness", "other"}:
+        raise ValueError("Unsupported nonconformity evidence type")
+    if target.description is not None:
+        if not isinstance(target.description, str):
+            raise ValueError("Nonconformity evidence description must be text")
+        target.description = target.description.strip() or None
+    target.uploaded_at = target.uploaded_at or utcnow()
+    _quality_aware(target.uploaded_at, "uploaded_at")
+    nc = connection.execute(
+        text("SELECT status FROM nonconformities WHERE id = :id"),
+        {"id": target.nonconformity_id},
+    ).mappings().first()
+    if nc is None or nc["status"] == "closed":
+        raise ValueError("Nonconformity evidence can only be attached to an existing open case")
+
+
+def _validate_capa_evidence_link_insert(mapper, connection, target) -> None:
+    _quality_positive_id(target.action_id, "action_id")
+    _quality_positive_id(target.evidence_id, "evidence_id")
+    _quality_positive_id(target.linked_by, "linked_by")
+    if target.link_type not in {"root_cause", "implementation", "effectiveness", "other"}:
+        raise ValueError("Unsupported CAPA evidence link_type")
+    if target.note is not None:
+        if not isinstance(target.note, str):
+            raise ValueError("CAPA evidence link note must be text")
+        target.note = target.note.strip() or None
+    target.linked_at = target.linked_at or utcnow()
+    _quality_aware(target.linked_at, "linked_at")
+    rows = connection.execute(
+        text("SELECT a.nonconformity_id, a.status, e.nonconformity_id AS evidence_nc_id, e.evidence_type FROM capa_actions a JOIN nonconformity_evidence e ON e.id = :evidence_id WHERE a.id = :action_id"),
+        {"action_id": target.action_id, "evidence_id": target.evidence_id},
+    ).mappings().first()
+    if rows is None or rows["status"] not in {"approved", "implemented"}:
+        raise ValueError("CAPA evidence can only be linked to an approved or implemented action")
+    if rows["nonconformity_id"] != rows["evidence_nc_id"]:
+        raise ValueError("CAPA evidence must belong to the same nonconformity as its action")
+    expected_types = {
+        "root_cause": {"root_cause"},
+        "implementation": {"corrective_action"},
+        "effectiveness": {"effectiveness"},
+        "other": {"other"},
+    }
+    if rows["evidence_type"] not in expected_types[target.link_type]:
+        raise ValueError("CAPA evidence type does not match its link purpose")
+
+
 def _validate_raw_data_insert(mapper, connection, target) -> None:
     from pathlib import PurePosixPath
     _quality_positive_id(target.task_id, "task_id")
@@ -929,3 +994,7 @@ event.listen(DataCorrection, "before_delete", _block_data_correction_delete)
 event.listen(WorkflowReview, "before_insert", _validate_workflow_review_insert)
 event.listen(WorkflowReview, "before_update", _block_workflow_review_mutation)
 event.listen(WorkflowReview, "before_delete", _block_workflow_review_mutation)
+
+
+event.listen(NonconformityEvidence, "before_insert", _validate_nonconformity_evidence_insert)
+event.listen(CAPAEvidenceLink, "before_insert", _validate_capa_evidence_link_insert)
