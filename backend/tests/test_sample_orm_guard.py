@@ -146,3 +146,74 @@ def test_sample_custody_transfer_orm_insert_matches_location_and_requires_single
                 {"id": 91},
             ]), SimpleNamespace(**base)
         )
+
+
+
+def test_sample_aliquot_orm_insert_requires_approved_method_and_quantity_capacity():
+    from app.models.core import _validate_sample_aliquot_insert
+
+    class Result:
+        def __init__(self, row): self.row = row
+        def mappings(self): return self
+        def first(self): return self.row
+    class Connection:
+        def __init__(self, rows): self.rows = list(rows)
+        def execute(self, *args, **kwargs): return Result(self.rows.pop(0))
+
+    def rows(allocated=20):
+        return [
+            {"quantity": 100, "receipt_status": "accepted", "status": "received"},
+            {"allocated": allocated},
+            {"status": "active", "current_version": "A", "version_status": "approved",
+             "created_by": 7, "approved_by": 8, "approved_at": datetime.now(timezone.utc)},
+            None, None, None,
+        ]
+
+    base = dict(
+        sample_id=4, aliquot_code="ALQ-001", quantity=30, unit="pcs",
+        purpose="Reliability test sample preparation.",
+        preparation_method_document_id=9, preparation_method_version="A",
+        preparation_condition="Clean bench preparation with ESD controls.",
+        storage_location="ESD cabinet A", status=None, prepared_by=7,
+        prepared_at=datetime.now(timezone.utc), approved_by=None, approved_at=None,
+    )
+    item = SimpleNamespace(**base)
+    _validate_sample_aliquot_insert(None, Connection(rows()), item)
+    assert item.status == "draft"
+    with pytest.raises(ValueError, match="remaining declared"):
+        _validate_sample_aliquot_insert(None, Connection(rows(allocated=80)), SimpleNamespace(**base))
+    with pytest.raises(ValueError, match="positive integer"):
+        _validate_sample_aliquot_insert(None, object(), SimpleNamespace(**{**base, "quantity": True}))
+
+
+def test_sample_aliquot_orm_insert_rejects_unapproved_method_or_open_lifecycle_reservation():
+    from app.models.core import _validate_sample_aliquot_insert
+
+    class Result:
+        def __init__(self, row): self.row = row
+        def mappings(self): return self
+        def first(self): return self.row
+    class Connection:
+        def __init__(self, rows): self.rows = list(rows)
+        def execute(self, *args, **kwargs): return Result(self.rows.pop(0))
+
+    base = dict(
+        sample_id=4, aliquot_code="ALQ-002", quantity=10, unit="pcs",
+        purpose="Final electrical test sample.",
+        preparation_method_document_id=9, preparation_method_version="A",
+        preparation_condition="ESD controlled preparation.",
+        storage_location="ESD cabinet B", status="draft", prepared_by=7,
+        prepared_at=datetime.now(timezone.utc), approved_by=None, approved_at=None,
+    )
+    prefix = [
+        {"quantity": 100, "receipt_status": "accepted", "status": "received"},
+        {"allocated": 0},
+    ]
+    bad_method = {
+        "status": "active", "current_version": "A", "version_status": "approved",
+        "created_by": 7, "approved_by": 7, "approved_at": datetime.now(timezone.utc),
+    }
+    with pytest.raises(ValueError, match="independently approved"):
+        _validate_sample_aliquot_insert(
+            None, Connection(prefix + [bad_method]), SimpleNamespace(**base)
+        )
