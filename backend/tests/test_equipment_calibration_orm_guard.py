@@ -81,3 +81,51 @@ def test_calibration_records_and_archived_certificates_are_immutable():
         _block_equipment_calibration_mutation(None, None, SimpleNamespace())
     with pytest.raises(ValueError, match="immutable"):
         _block_calibration_certificate_file_mutation(None, None, SimpleNamespace())
+
+
+
+def test_equipment_check_orm_insert_requires_traceable_result_and_existing_equipment():
+    from app.models.core import _validate_equipment_check_insert, _block_equipment_check_mutation
+
+    now = datetime.now(timezone.utc)
+    base = dict(
+        equipment_id=4, check_type="pre-use", checked_at=now,
+        result="pass", observations="Visual inspection and functional checks completed.",
+        performed_by=9, reviewed_by=None,
+    )
+    _validate_equipment_check_insert(None, Connection([{"id": 4}]), SimpleNamespace(**base))
+    for field, value in (
+        ("equipment_id", True), ("performed_by", 0), ("check_type", " "),
+        ("result", "unknown"), ("reviewed_by", 10),
+        ("checked_at", now + timedelta(days=1)),
+    ):
+        with pytest.raises(ValueError):
+            _validate_equipment_check_insert(
+                None, Connection([{"id": 4}]), SimpleNamespace(**{**base, field: value})
+            )
+    with pytest.raises(ValueError, match="immutable"):
+        _block_equipment_check_mutation(None, None, SimpleNamespace())
+
+
+def test_equipment_maintenance_orm_insert_requires_chronological_dates_and_existing_equipment():
+    from app.models.core import _validate_equipment_maintenance_insert, _block_equipment_maintenance_mutation
+
+    now = datetime.now(timezone.utc)
+    base = dict(
+        equipment_id=4, maintenance_type="preventive",
+        description="Cleaned fixture, inspected wiring and verified safety interlocks.",
+        performed_at=now - timedelta(days=1), next_due_at=now + timedelta(days=365),
+        performed_by=9, created_at=now,
+    )
+    item = SimpleNamespace(**base)
+    _validate_equipment_maintenance_insert(None, Connection([{"id": 4}]), item)
+    naive = SimpleNamespace(**{**base, "performed_at": datetime(2026, 12, 1)})
+    _validate_equipment_maintenance_insert(None, Connection([{"id": 4}]), naive)
+    assert naive.performed_at.tzinfo is timezone.utc
+    with pytest.raises(ValueError, match="after the performed"):
+        _validate_equipment_maintenance_insert(
+            None, Connection([{"id": 4}]),
+            SimpleNamespace(**{**base, "next_due_at": now - timedelta(days=2)})
+        )
+    with pytest.raises(ValueError, match="immutable"):
+        _block_equipment_maintenance_mutation(None, None, SimpleNamespace())
