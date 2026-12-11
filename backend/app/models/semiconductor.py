@@ -1,7 +1,7 @@
 """Semiconductor IC product, lot, test program and test execution records."""
 from datetime import datetime, timezone
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Integer, JSON, String, Text, UniqueConstraint, event
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Integer, JSON, String, Text, UniqueConstraint, event, inspect
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -171,6 +171,154 @@ def _validate_ic_test_result_insert(mapper, connection, target):
         raise ValueError("IC test result cannot be recorded for a missing or held lot")
 
 
+
+def _guard_ic_product_lifecycle_update(mapper, connection, target):
+    state = inspect(target)
+    changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
+    allowed = {"lifecycle_status", "lifecycle_changed_by", "lifecycle_changed_at", "lifecycle_change_reason"}
+    if changed - allowed:
+        raise ValueError("IC product identity and specification are immutable")
+    if changed != allowed:
+        raise ValueError("IC product lifecycle transition requires complete actor, timestamp and reason")
+    history = state.attrs.lifecycle_status.history
+    previous = history.deleted[0] if history.deleted else None
+    transitions = {
+        "development": {"qualification", "obsolete"},
+        "qualification": {"production", "obsolete"},
+        "production": {"obsolete"},
+        "obsolete": set(),
+    }
+    if target.lifecycle_status not in transitions.get(previous, set()):
+        raise ValueError("IC product lifecycle transition is not permitted")
+    _ic_positive_id(target.lifecycle_changed_by, "lifecycle_changed_by")
+    if target.lifecycle_changed_by == target.created_by:
+        raise ValueError("IC product creator cannot authorize its own lifecycle transition")
+    _ic_aware_timestamp(target.lifecycle_changed_at, "lifecycle_changed_at")
+    if not isinstance(target.lifecycle_change_reason, str) or not target.lifecycle_change_reason.strip():
+        raise ValueError("IC product lifecycle transition requires a reason")
+
+
+def _validate_ic_product_lifecycle_event_insert(mapper, connection, target):
+    from sqlalchemy import text
+    _ic_positive_id(target.product_id, "product_id")
+    _ic_positive_id(target.actor_user_id, "actor_user_id")
+    if not isinstance(target.reason, str) or not target.reason.strip():
+        raise ValueError("IC product lifecycle event requires a reason")
+    target.reason = target.reason.strip()
+    _ic_aware_timestamp(target.created_at, "created_at")
+    allowed = {
+        "development": {"qualification", "obsolete"},
+        "qualification": {"production", "obsolete"},
+        "production": {"obsolete"},
+    }
+    if target.new_status not in allowed.get(target.previous_status, set()):
+        raise ValueError("IC product lifecycle event transition is not permitted")
+    product = connection.execute(
+        text("SELECT lifecycle_status, lifecycle_changed_by, lifecycle_changed_at, lifecycle_change_reason FROM ic_products WHERE id = :id"),
+        {"id": target.product_id},
+    ).mappings().first()
+    if product is None or product["lifecycle_status"] != target.new_status:
+        raise ValueError("IC product lifecycle event must match the persisted product status")
+    if product["lifecycle_changed_by"] != target.actor_user_id or product["lifecycle_changed_at"] != target.created_at:
+        raise ValueError("IC product lifecycle event actor and timestamp must match the product")
+    if product["lifecycle_change_reason"] != target.reason:
+        raise ValueError("IC product lifecycle event reason must match the product")
+
+
+def _guard_ic_test_program_update(mapper, connection, target):
+    state = inspect(target)
+    changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
+    immutable = {
+        "program_code", "product_id", "revision", "test_stage",
+        "method_document_id", "method_version", "test_conditions",
+        "test_limits", "created_by", "created_at",
+    }
+    if changed & immutable:
+        raise ValueError("IC test program controlled revision content is immutable")
+    if changed != {"status", "activated_by", "activated_at"}:
+        raise ValueError("IC test program activation requires a complete one-time approval")
+    history = state.attrs.status.history
+    previous = history.deleted[0] if history.deleted else None
+    if previous != "draft" or target.status != "active":
+        raise ValueError("IC test program permits only draft -> active")
+    _ic_positive_id(target.activated_by, "activated_by")
+    if target.activated_by == target.created_by:
+        raise ValueError("IC test program creator cannot activate their own revision")
+    _ic_aware_timestamp(target.activated_at, "activated_at")
+    from sqlalchemy import text
+    method = connection.execute(
+        text("SELECT d.status, d.current_version, v.status AS version_status, v.created_by AS version_created_by, v.approved_by, v.approved_at FROM controlled_documents d LEFT JOIN document_versions v ON v.document_id = d.id AND v.version = :version WHERE d.id = :document_id"),
+        {"document_id": target.method_document_id, "version": target.method_version},
+    ).mappings().first()
+    if (
+        method is None or method["status"] != "active"
+        or method["current_version"] != target.method_version
+        or method["version_status"] != "approved"
+        or method["approved_by"] is None or method["approved_at"] is None
+        or method["approved_by"] == method["version_created_by"]
+        or method["approved_by"] == target.activated_by
+    ):
+        raise ValueError("IC test program requires a current controlled method version with separate independent approval")
+
+
+def _guard_ic_test_run_update(mapper, connection, target):
+    state = inspect(target)
+    changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
+    immutable = {
+        "run_number", "lot_id", "program_id", "tester_equipment_id",
+        "handler_or_prober_id", "loadboard_or_probecard_id", "temperature_c",
+        "supply_voltage_v", "notes", "created_at",
+    }
+    if changed & immutable:
+        raise ValueError("IC test run identity and execution conditions are immutable")
+    status_history = state.attrs.status.history
+    if status_history.has_changes():
+        previous = status_history.deleted[0] if status_history.deleted else None
+        if previous == "planned" and target.status == "in_progress":
+            if changed != {"status", "operator_user_id", "started_at"}:
+                raise ValueError("Starting an IC test run requires operator and start timestamp")
+            _ic_positive_id(target.operator_user_id, "operator_user_id")
+            _ic_aware_timestamp(target.started_at, "started_at")
+            if target.completed_at is not None:
+                raise ValueError("An IC test run cannot have a completion time when started")
+            return
+        if previous == "in_progress" and target.status == "completed":
+            if changed != {"status", "completed_at", "yield_percent"}:
+                raise ValueError("Completing an IC test run requires completion time and calculated yield")
+            _ic_aware_timestamp(target.completed_at, "completed_at")
+            if target.started_at is None or type(target.tested_quantity) is not int or target.tested_quantity <= 0:
+                raise ValueError("Completed IC test run requires a start time and at least one unit result")
+            if target.pass_quantity + target.fail_quantity > target.tested_quantity:
+                raise ValueError("IC test run counters are inconsistent")
+            expected = round(target.pass_quantity * 100.0 / target.tested_quantity, 4)
+            if isinstance(target.yield_percent, bool) or not isinstance(target.yield_percent, (int, float)) or target.yield_percent != expected:
+                raise ValueError("IC test run yield must match its recorded unit results")
+            return
+        raise ValueError("IC test run permits only planned -> in_progress -> completed")
+    counter_fields = {"tested_quantity", "pass_quantity", "fail_quantity"}
+    if changed != counter_fields:
+        raise ValueError("IC test run updates must record exactly one unit result or a lifecycle transition")
+    old = {}
+    for field in counter_fields:
+        history = state.attrs[field].history
+        if len(history.deleted) != 1 or len(history.added) != 1:
+            raise ValueError("IC test run counters require complete atomic increments")
+        old[field] = history.deleted[0]
+        new_value = history.added[0]
+        if type(new_value) is not int or new_value < old[field]:
+            raise ValueError("IC test run counters must be non-negative monotonic integers")
+    if target.status != "in_progress" or target.tested_quantity - old["tested_quantity"] != 1:
+        raise ValueError("Only an in-progress run may record one new unit result")
+    pass_delta = target.pass_quantity - old["pass_quantity"]
+    fail_delta = target.fail_quantity - old["fail_quantity"]
+    if (pass_delta, fail_delta) not in {(1, 0), (0, 1), (0, 0)}:
+        raise ValueError("IC test run pass/fail counters must correspond to one unit result")
+
+
+def _block_ic_history_delete(mapper, connection, target):
+    raise ValueError(f"{type(target).__name__} history cannot be deleted")
+
+
 class ICProduct(Base):
     __tablename__ = "ic_products"
 
@@ -312,3 +460,15 @@ event.listen(ICLot, "before_insert", _validate_ic_lot_insert)
 event.listen(ICTestProgram, "before_insert", _validate_ic_test_program_insert)
 event.listen(ICTestRun, "before_insert", _validate_ic_test_run_insert)
 event.listen(ICTestResult, "before_insert", _validate_ic_test_result_insert)
+
+
+event.listen(ICProduct, "before_update", _guard_ic_product_lifecycle_update)
+event.listen(ICProductLifecycleEvent, "before_insert", _validate_ic_product_lifecycle_event_insert)
+event.listen(ICProductLifecycleEvent, "before_update", _block_ic_history_delete)
+event.listen(ICProductLifecycleEvent, "before_delete", _block_ic_history_delete)
+event.listen(ICTestProgram, "before_update", _guard_ic_test_program_update)
+event.listen(ICTestProgram, "before_delete", _block_ic_history_delete)
+event.listen(ICTestRun, "before_update", _guard_ic_test_run_update)
+event.listen(ICTestRun, "before_delete", _block_ic_history_delete)
+event.listen(ICTestResult, "before_update", _block_ic_history_delete)
+event.listen(ICTestResult, "before_delete", _block_ic_history_delete)
