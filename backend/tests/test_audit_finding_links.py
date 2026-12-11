@@ -105,3 +105,94 @@ def test_audit_finding_resolution_rejects_non_string_codes_and_unknown_codes():
     )
     assert finding is None
     assert canonical_code is None
+
+
+
+def test_audit_finding_link_model_insert_requires_exact_positive_ids_and_timezone():
+    from datetime import datetime
+    from types import SimpleNamespace
+    from app.models.audit_finding_links import _validate_audit_finding_link_insert
+
+    class Connection:
+        def execute(self, *args, **kwargs):
+            raise AssertionError("Invalid link must be rejected before database lookup")
+
+    base = dict(audit_id=1, finding_code="NC-01", nonconformity_id=2,
+                linked_by=3, linked_at=datetime(2026, 12, 1))
+    for field, value in (("audit_id", True), ("nonconformity_id", 0), ("linked_by", False)):
+        payload = SimpleNamespace(**{**base, field: value})
+        with pytest.raises(ValueError, match="positive integer"):
+            _validate_audit_finding_link_insert(None, Connection(), payload)
+
+    with pytest.raises(ValueError, match="timezone-aware"):
+        _validate_audit_finding_link_insert(None, Connection(), SimpleNamespace(**base))
+
+
+def test_audit_finding_link_model_insert_requires_qualifying_audit_finding():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from app.models.audit_finding_links import _validate_audit_finding_link_insert
+
+    class Result:
+        def __init__(self, row): self.row = row
+        def mappings(self): return self
+        def first(self): return self.row
+
+    class Connection:
+        def execute(self, *args, **kwargs):
+            return Result({"status": "draft", "findings": []})
+
+    payload = SimpleNamespace(audit_id=1, finding_code="NC-01", nonconformity_id=2,
+                              linked_by=3, linked_at=datetime.now(timezone.utc))
+    with pytest.raises(ValueError, match="completed internal audit"):
+        _validate_audit_finding_link_insert(None, Connection(), payload)
+
+
+def test_audit_finding_link_model_insert_matches_nc_provenance_and_exact_finding():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from app.models.audit_finding_links import _validate_audit_finding_link_insert
+
+    class Result:
+        def __init__(self, row): self.row = row
+        def mappings(self): return self
+        def first(self): return self.row
+
+    class Connection:
+        def __init__(self):
+            self.rows = [
+                {"status": "approved", "findings": [
+                    {"finding_code": "NC-01", "classification": "minor_nc"},
+                    {"finding_code": "OBS-01", "classification": "observation"},
+                ]},
+                {"source": "internal_audit", "created_by": 3},
+            ]
+        def execute(self, *args, **kwargs):
+            return Result(self.rows.pop(0))
+
+    payload = SimpleNamespace(audit_id=1, finding_code=" NC-01 ", nonconformity_id=2,
+                              linked_by=3, linked_at=datetime.now(timezone.utc))
+    _validate_audit_finding_link_insert(None, Connection(), payload)
+    assert payload.finding_code == "NC-01"
+
+    with pytest.raises(ValueError, match="actor must match"):
+        _validate_audit_finding_link_insert(
+            None,
+            ConnectionWithMismatchedActor(),
+            SimpleNamespace(audit_id=1, finding_code="NC-01", nonconformity_id=2,
+                            linked_by=4, linked_at=datetime.now(timezone.utc)),
+        )
+
+
+class ConnectionWithMismatchedActor:
+    def __init__(self):
+        self.rows = [
+            {"status": "approved", "findings": [{"finding_code": "NC-01", "classification": "major_nc"}]},
+            {"source": "internal_audit", "created_by": 3},
+        ]
+    def execute(self, *args, **kwargs):
+        class Result:
+            def __init__(self, row): self.row = row
+            def mappings(self): return self
+            def first(self): return self.row
+        return Result(self.rows.pop(0))
