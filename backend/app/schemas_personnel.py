@@ -86,6 +86,13 @@ class CompetenceAssessmentCreate(BaseModel):
     def trim_competence_evidence(cls, value):
         return value.strip() if isinstance(value, str) else value
 
+    @field_validator("assessed_at", "review_due_at")
+    @classmethod
+    def require_timezone_aware_assessment_dates(cls, value):
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+            raise ValueError("Competence assessment timestamps must include a timezone")
+        return value
+
     @model_validator(mode="after")
     def validate_review_date(self):
         assessed = self.assessed_at if self.assessed_at.tzinfo else self.assessed_at.replace(tzinfo=timezone.utc)
