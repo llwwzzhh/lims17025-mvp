@@ -444,7 +444,7 @@ def test_personnel_authorization_orm_insert_requires_current_competence_and_no_o
     base = dict(
         user_id=12, test_type="final", method_code="OPTO-FINAL-01",
         scope_description="Optocoupler final electrical test",
-        status="active", valid_from=now + timedelta(days=1),
+        status=None, valid_from=now + timedelta(days=1),
         valid_until=now + timedelta(days=365), authorized_by=9,
         evidence_reference="AUTH-2026-001.pdf", created_at=now,
     )
@@ -453,7 +453,9 @@ def test_personnel_authorization_orm_insert_requires_current_competence_and_no_o
         {"outcome": "competent", "assessed_at": now - timedelta(days=2), "review_due_at": now + timedelta(days=400)},
         None,
     ]
-    _validate_personnel_authorization_insert(None, Connection(rows), SimpleNamespace(**base))
+    item = SimpleNamespace(**base)
+    _validate_personnel_authorization_insert(None, Connection(rows), item)
+    assert item.status == "active"
 
     for field, value in (
         ("user_id", True), ("authorized_by", 12), ("status", "revoked"),
