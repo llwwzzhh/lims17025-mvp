@@ -225,6 +225,259 @@ class ICPackageInspectionReport(Base):
     supersedes_report_id: Mapped[int | None] = mapped_column(ForeignKey("ic_package_inspection_reports.id", ondelete="RESTRICT"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
+
+def _ic_quality_positive_id(value, field_name):
+    if type(value) is not int or value <= 0:
+        raise ValueError(f"{field_name} must be a positive integer")
+
+
+def _ic_quality_aware(value, field_name):
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError(f"{field_name} must be timezone-aware")
+
+
+def _ic_quality_finite(value, field_name, *, positive=False, nonnegative=False):
+    import math
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError(f"{field_name} must be a finite number")
+    if positive and value <= 0:
+        raise ValueError(f"{field_name} must be positive")
+    if nonnegative and value < 0:
+        raise ValueError(f"{field_name} must be non-negative")
+
+
+def _validate_reliability_study_insert(mapper, connection, target):
+    from sqlalchemy import text
+    for field in ("product_id", "lot_id", "equipment_id", "method_document_id", "created_by"):
+        _ic_quality_positive_id(getattr(target, field, None), field)
+    for field in ("study_number", "test_standard", "test_type", "method_version"):
+        value = getattr(target, field, None)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{field} cannot be blank")
+        setattr(target, field, value.strip())
+    if type(target.sample_quantity) is not int or target.sample_quantity <= 0:
+        raise ValueError("sample_quantity must be a positive integer")
+    if not isinstance(target.stress_conditions, dict) or not target.stress_conditions:
+        raise ValueError("Reliability study requires structured stress conditions")
+    _ic_quality_finite(target.planned_duration_hours, "planned_duration_hours", positive=True)
+    schedule = target.planned_observation_hours
+    if not isinstance(schedule, list) or not schedule:
+        raise ValueError("Reliability study requires an observation schedule")
+    if any(isinstance(point, bool) or not isinstance(point, (int, float)) or not math.isfinite(point) or point < 0 or point > target.planned_duration_hours for point in schedule):
+        raise ValueError("Reliability observation schedule must contain finite points within planned duration")
+    if schedule != sorted(set(schedule)):
+        raise ValueError("Reliability observation schedule must be unique and ascending")
+    target.status = target.status or "planned"
+    if target.status != "planned" or target.started_at is not None or target.completed_at is not None:
+        raise ValueError("New reliability study must start planned without execution timestamps")
+    target.created_at = target.created_at or utcnow()
+    _ic_quality_aware(target.created_at, "created_at")
+    row = connection.execute(
+        text("SELECT l.product_id, l.quantity, l.status FROM ic_lots l WHERE l.id = :id"),
+        {"id": target.lot_id},
+    ).mappings().first()
+    if row is None or row["product_id"] != target.product_id:
+        raise ValueError("Reliability study lot must belong to the selected product")
+    if target.sample_quantity > row["quantity"]:
+        raise ValueError("Reliability study sample quantity cannot exceed lot quantity")
+    if row["status"] == "hold":
+        raise ValueError("Reliability study cannot be created for a quality-held lot")
+
+
+def _validate_reliability_observation_insert(mapper, connection, target):
+    from sqlalchemy import text
+    _ic_quality_positive_id(target.study_id, "study_id")
+    _ic_quality_positive_id(target.recorded_by, "recorded_by")
+    _ic_quality_finite(target.observation_time_hours, "observation_time_hours", nonnegative=True)
+    if not isinstance(target.unit_identifier, str) or not target.unit_identifier.strip():
+        raise ValueError("unit_identifier cannot be blank")
+    target.unit_identifier = target.unit_identifier.strip()
+    if target.result not in {"pass", "fail", "invalid"}:
+        raise ValueError("Invalid reliability observation result")
+    if not isinstance(target.measurements, dict):
+        raise ValueError("Reliability observation measurements must be an object")
+    if target.notes is not None:
+        if not isinstance(target.notes, str):
+            raise ValueError("Reliability observation notes must be text")
+        target.notes = target.notes.strip() or None
+    target.observed_at = target.observed_at or utcnow()
+    _ic_quality_aware(target.observed_at, "observed_at")
+    study = connection.execute(
+        text("SELECT status, started_at, sample_quantity, planned_duration_hours, planned_observation_hours FROM ic_reliability_studies WHERE id = :id"),
+        {"id": target.study_id},
+    ).mappings().first()
+    if study is None or study["status"] != "in_progress" or study["started_at"] is None:
+        raise ValueError("Reliability observation requires an in-progress study with a start time")
+    schedule = study["planned_observation_hours"] or []
+    if not any(abs(float(point) - float(target.observation_time_hours)) <= 1e-9 for point in schedule):
+        raise ValueError("Reliability observation must match an approved checkpoint")
+    started = study["started_at"]
+    if started.tzinfo is None:
+        raise ValueError("Reliability study start time must be timezone-aware")
+    elapsed = (target.observed_at.astimezone(timezone.utc) - started.astimezone(timezone.utc)).total_seconds() / 3600
+    if elapsed + 1e-9 < target.observation_time_hours:
+        raise ValueError("Reliability observation checkpoint is not yet due")
+    existing = connection.execute(
+        text("SELECT COUNT(DISTINCT unit_identifier) AS unit_count FROM ic_reliability_observations WHERE study_id = :id"),
+        {"id": target.study_id},
+    ).mappings().first()
+    if existing is not None and target.unit_identifier not in set():
+        # The distinct-unit limit is checked by the API; the database guard below
+        # prevents only an obviously exhausted plan from admitting a new unit.
+        if existing["unit_count"] >= study["sample_quantity"]:
+            known = connection.execute(
+                text("SELECT 1 FROM ic_reliability_observations WHERE study_id = :id AND unit_identifier = :unit LIMIT 1"),
+                {"id": target.study_id, "unit": target.unit_identifier},
+            ).first()
+            if known is None:
+                raise ValueError("Reliability observation exceeds the approved distinct-unit sample plan")
+
+
+def _validate_electrical_measurement_insert(mapper, connection, target):
+    import math
+    from sqlalchemy import text
+    _ic_quality_positive_id(target.product_id, "product_id")
+    _ic_quality_positive_id(target.recorded_by, "recorded_by")
+    for field in ("lot_id", "equipment_id", "method_document_id"):
+        value = getattr(target, field, None)
+        if value is not None:
+            _ic_quality_positive_id(value, field)
+    for field in ("unit_identifier", "parameter_code", "parameter_name", "unit", "specification_revision"):
+        value = getattr(target, field, None)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{field} cannot be blank")
+        setattr(target, field, value.strip())
+    _ic_quality_finite(target.measured_value, "measured_value")
+    for field in ("lower_limit", "upper_limit"):
+        value = getattr(target, field, None)
+        if value is not None:
+            _ic_quality_finite(value, field)
+    if target.lower_limit is None and target.upper_limit is None:
+        raise ValueError("Electrical measurement requires at least one numeric specification limit")
+    if target.lower_limit is not None and target.upper_limit is not None and target.lower_limit > target.upper_limit:
+        raise ValueError("Electrical measurement lower limit cannot exceed upper limit")
+    if not isinstance(target.test_conditions, dict):
+        raise ValueError("Electrical test_conditions must be an object")
+    if target.verdict not in {"pass", "fail"}:
+        raise ValueError("Electrical measurement verdict must be pass or fail")
+    expected = "pass"
+    if target.lower_limit is not None and target.measured_value < target.lower_limit:
+        expected = "fail"
+    if target.upper_limit is not None and target.measured_value > target.upper_limit:
+        expected = "fail"
+    if target.verdict != expected:
+        raise ValueError("Electrical measurement verdict must match its recorded value and limits")
+    if (target.method_document_id is None) != (target.method_version is None):
+        raise ValueError("Electrical measurement method document and version must be supplied together")
+    if target.method_version is not None and not target.method_version.strip():
+        raise ValueError("method_version cannot be blank")
+    target.measured_at = target.measured_at or utcnow()
+    _ic_quality_aware(target.measured_at, "measured_at")
+    if target.lot_id is not None:
+        row = connection.execute(
+            text("SELECT product_id, status FROM ic_lots WHERE id = :id"),
+            {"id": target.lot_id},
+        ).mappings().first()
+        if row is None or row["product_id"] != target.product_id or row["status"] == "hold":
+            raise ValueError("Electrical measurement lot must belong to the product and not be on hold")
+
+
+def _validate_package_inspection_insert(mapper, connection, target):
+    from sqlalchemy import text
+    for field in ("product_id", "lot_id", "method_document_id", "inspected_by", "profile_id"):
+        _ic_quality_positive_id(getattr(target, field, None), field)
+    if target.equipment_id is not None:
+        _ic_quality_positive_id(target.equipment_id, "equipment_id")
+    for field in ("unit_identifier", "package_type", "inspection_item", "method_version"):
+        value = getattr(target, field, None)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{field} cannot be blank")
+        setattr(target, field, value.strip())
+    if target.result not in {"pass", "fail", "conditional", "not_applicable"}:
+        raise ValueError("Invalid package inspection result")
+    if not isinstance(target.inspection_data, dict):
+        raise ValueError("Package inspection data must be an object")
+    target.disposition = target.disposition or "pending"
+    if target.disposition not in {"pending", "accept", "reject", "rework", "use_as_is"}:
+        raise ValueError("Invalid package inspection disposition")
+    if target.result == "fail":
+        if target.disposition in {"accept", "use_as_is"}:
+            raise ValueError("A failed package inspection cannot be accepted or used as-is")
+        if not isinstance(target.defect_code, str) or not target.defect_code.strip():
+            raise ValueError("A failed package inspection requires a defect code")
+        if not target.evidence_reference and not target.inspection_data:
+            raise ValueError("A failed package inspection requires traceable evidence")
+    for field in ("defect_code", "evidence_reference"):
+        value = getattr(target, field, None)
+        if value is not None:
+            if not isinstance(value, str):
+                raise ValueError(f"{field} must be text")
+            setattr(target, field, value.strip() or None)
+    target.inspected_at = target.inspected_at or utcnow()
+    _ic_quality_aware(target.inspected_at, "inspected_at")
+    row = connection.execute(
+        text("SELECT l.product_id, l.status, p.status AS profile_status, p.package_type AS profile_package_type, p.inspection_items FROM ic_lots l JOIN ic_package_inspection_profiles p ON p.id = :profile_id WHERE l.id = :lot_id"),
+        {"lot_id": target.lot_id, "profile_id": target.profile_id},
+    ).mappings().first()
+    if row is None or row["product_id"] != target.product_id or row["status"] == "hold":
+        raise ValueError("Package inspection lot must belong to the product and not be on hold")
+    if row["profile_status"] != "active" or row["profile_package_type"] != target.package_type:
+        raise ValueError("Package inspection requires an active profile for the exact package type")
+    items = row["inspection_items"] or []
+    if not any(isinstance(item, dict) and (item.get("name") == target.inspection_item or item.get("code") == target.inspection_item) for item in items):
+        raise ValueError("Package inspection item must belong to the approved profile")
+
+
+def _validate_failure_analysis_case_insert(mapper, connection, target):
+    from sqlalchemy import text
+    _ic_quality_positive_id(target.product_id, "product_id")
+    _ic_quality_positive_id(target.created_by, "created_by")
+    if target.lot_id is not None:
+        _ic_quality_positive_id(target.lot_id, "lot_id")
+    if target.source_test_run_id is not None:
+        _ic_quality_positive_id(target.source_test_run_id, "source_test_run_id")
+    if target.owner_user_id is not None:
+        _ic_quality_positive_id(target.owner_user_id, "owner_user_id")
+    for field in ("case_number", "unit_identifier", "failure_symptom"):
+        value = getattr(target, field, None)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{field} cannot be blank")
+        setattr(target, field, value.strip())
+    if len(target.failure_symptom) < 5:
+        raise ValueError("failure_symptom must contain substantive details")
+    target.status = target.status or "open"
+    if target.status != "open" or target.closed_at is not None:
+        raise ValueError("New failure analysis case must start open")
+    if any(getattr(target, field, None) is not None for field in (
+        "failure_mode", "analysis_method", "root_cause", "corrective_action",
+        "effectiveness_verification",
+    )):
+        raise ValueError("New failure analysis case cannot contain completed analysis or closure evidence")
+    target.evidence_references = target.evidence_references or []
+    if not isinstance(target.evidence_references, list):
+        raise ValueError("FA evidence_references must be a list")
+    target.created_at = target.created_at or utcnow()
+    _ic_quality_aware(target.created_at, "created_at")
+    product = connection.execute(
+        text("SELECT id FROM ic_products WHERE id = :id"), {"id": target.product_id}
+    ).first()
+    if product is None:
+        raise ValueError("Failure analysis case requires an existing product")
+    if target.lot_id is not None:
+        lot = connection.execute(
+            text("SELECT product_id FROM ic_lots WHERE id = :id"), {"id": target.lot_id}
+        ).mappings().first()
+        if lot is None or lot["product_id"] != target.product_id:
+            raise ValueError("Failure analysis case lot must belong to the selected product")
+    if target.source_test_run_id is not None:
+        run = connection.execute(
+            text("SELECT r.lot_id, l.product_id FROM ic_test_runs r JOIN ic_lots l ON l.id = r.lot_id WHERE r.id = :id"),
+            {"id": target.source_test_run_id},
+        ).mappings().first()
+        if run is None or run["product_id"] != target.product_id or (target.lot_id is not None and run["lot_id"] != target.lot_id):
+            raise ValueError("Failure analysis source test run must match the selected product and lot")
+
+
 def _guard_reliability_study_update(mapper, connection, target):
     state = inspect(target)
     changed = {
@@ -406,3 +659,10 @@ event.listen(ICReliabilityReport, "before_update", _guard_reliability_report_upd
 event.listen(ICReliabilityReport, "before_delete", _block_semiconductor_evidence_delete)
 event.listen(ICPackageInspectionReport, "before_update", _guard_package_report_update)
 event.listen(ICPackageInspectionReport, "before_delete", _block_semiconductor_evidence_delete)
+
+
+event.listen(ICReliabilityStudy, "before_insert", _validate_reliability_study_insert)
+event.listen(ICReliabilityObservation, "before_insert", _validate_reliability_observation_insert)
+event.listen(ICElectricalMeasurement, "before_insert", _validate_electrical_measurement_insert)
+event.listen(ICPackageInspection, "before_insert", _validate_package_inspection_insert)
+event.listen(ICFailureAnalysisCase, "before_insert", _validate_failure_analysis_case_insert)
