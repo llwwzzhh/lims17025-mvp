@@ -642,10 +642,15 @@ def _guard_reliability_study_update(mapper, connection, target):
     if old_status == "planned" and target.status == "in_progress":
         if changed != {"status", "started_at"} or target.started_at is None or target.completed_at is not None:
             raise ValueError("Starting a reliability study requires a one-time start timestamp")
+        _ic_quality_aware(target.started_at, "started_at")
         return
     if old_status == "in_progress" and target.status == "completed":
         if changed != {"status", "completed_at"} or target.started_at is None or target.completed_at is None:
             raise ValueError("Completing a reliability study requires its original start and a completion timestamp")
+        _ic_quality_aware(target.started_at, "started_at")
+        _ic_quality_aware(target.completed_at, "completed_at")
+        if target.completed_at.astimezone(timezone.utc) <= target.started_at.astimezone(timezone.utc):
+            raise ValueError("Reliability study completion must follow its start time")
         return
     raise ValueError("Reliability study lifecycle permits only planned -> in_progress -> completed")
 
@@ -722,33 +727,76 @@ def _block_semiconductor_evidence_delete(mapper, connection, target):
 
 
 def _guard_reliability_report_update(mapper, connection, target):
+    state = inspect(target)
+    changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
     allowed = {"status", "technical_reviewed_by", "technical_reviewed_at", "approved_by", "approved_at"}
-    changed = {attribute.key for attribute in inspect(target).attrs if attribute.history.has_changes()}
     forbidden = changed - allowed
     if forbidden:
         raise ValueError(
             "ICReliabilityReport snapshot is immutable; cannot change: "
             + ", ".join(sorted(forbidden))
         )
+    history = state.attrs.status.history
+    if not history.has_changes():
+        if changed:
+            raise ValueError("ICReliabilityReport review provenance can only change with a valid status transition")
+        return
+    previous = history.deleted[0] if history.deleted else None
+    if previous == "draft" and target.status == "technical_reviewed":
+        if changed != {"status", "technical_reviewed_by", "technical_reviewed_at"}:
+            raise ValueError("Reliability report technical review requires complete independent provenance")
+        _ic_quality_positive_id(target.technical_reviewed_by, "technical_reviewed_by")
+        if target.technical_reviewed_by == target.created_by:
+            raise ValueError("Reliability report author cannot review their own report")
+        _ic_quality_aware(target.technical_reviewed_at, "technical_reviewed_at")
+        return
+    if previous == "technical_reviewed" and target.status == "approved":
+        if changed != {"status", "approved_by", "approved_at"}:
+            raise ValueError("Reliability report final approval requires complete independent provenance")
+        _ic_quality_positive_id(target.approved_by, "approved_by")
+        if target.approved_by in {target.created_by, target.technical_reviewed_by}:
+            raise ValueError("Reliability report approver must be independent of author and technical reviewer")
+        _ic_quality_aware(target.approved_at, "approved_at")
+        return
+    raise ValueError("Reliability report permits only draft -> technical_reviewed -> approved")
 
 
 def _guard_package_report_update(mapper, connection, target):
-    """Keep the approved report snapshot immutable while allowing its approval trail to advance."""
+    state = inspect(target)
+    changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
     allowed = {
-        "status",
-        "technical_reviewed_by",
-        "technical_reviewed_at",
-        "approved_by",
-        "approved_at",
+        "status", "technical_reviewed_by", "technical_reviewed_at",
+        "approved_by", "approved_at",
     }
-    changed = {attribute.key for attribute in inspect(target).attrs if attribute.history.has_changes()}
     forbidden = changed - allowed
     if forbidden:
         raise ValueError(
             "ICPackageInspectionReport snapshot is immutable; cannot change: "
             + ", ".join(sorted(forbidden))
         )
-
+    history = state.attrs.status.history
+    if not history.has_changes():
+        if changed:
+            raise ValueError("ICPackageInspectionReport review provenance can only change with a valid status transition")
+        return
+    previous = history.deleted[0] if history.deleted else None
+    if previous == "draft" and target.status == "technical_reviewed":
+        if changed != {"status", "technical_reviewed_by", "technical_reviewed_at"}:
+            raise ValueError("Package report technical review requires complete independent provenance")
+        _ic_quality_positive_id(target.technical_reviewed_by, "technical_reviewed_by")
+        if target.technical_reviewed_by == target.created_by:
+            raise ValueError("Package report author cannot review their own report")
+        _ic_quality_aware(target.technical_reviewed_at, "technical_reviewed_at")
+        return
+    if previous == "technical_reviewed" and target.status == "approved":
+        if changed != {"status", "approved_by", "approved_at"}:
+            raise ValueError("Package report final approval requires complete independent provenance")
+        _ic_quality_positive_id(target.approved_by, "approved_by")
+        if target.approved_by in {target.created_by, target.technical_reviewed_by}:
+            raise ValueError("Package report approver must be independent of author and technical reviewer")
+        _ic_quality_aware(target.approved_at, "approved_at")
+        return
+    raise ValueError("Package report permits only draft -> technical_reviewed -> approved")
 
 def _guard_failure_analysis_case_update(mapper, connection, target):
     state = inspect(target)
