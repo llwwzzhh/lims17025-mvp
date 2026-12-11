@@ -311,3 +311,88 @@ def test_method_change_impact_assessment_rejects_partial_review_and_scope_change
     item.reviewed_at = datetime(2026, 12, 9, tzinfo=timezone.utc)
     with pytest.raises(ValueError, match="complete one-time pending review transition"):
         _guard_method_change_assessment_update(None, None, item)
+
+
+
+def test_method_change_assessment_orm_insert_requires_pending_complete_snapshot():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from app.models.method_change_impact import _validate_method_change_assessment_insert
+
+    base = dict(
+        method_document_id=7, created_by=3, change_code="MCH-ORM-001",
+        from_version="1.0", to_version="2.0",
+        change_summary="Revise optocoupler electrical test conditions.",
+        technical_change_details={"changed_parameters": ["temperature"]},
+        impact_evaluation="Evaluate affected test templates, tasks, reports and measurement validity.",
+        evidence_references=["revision-diff.pdf"],
+        affected_template_ids=[1, 2], affected_task_ids=[3], affected_report_ids=[4],
+        status="pending", proposed_disposition=None, review_conclusion=None,
+        reviewed_by=None, reviewed_at=None, created_at=datetime.now(timezone.utc),
+    )
+    _validate_method_change_assessment_insert(None, object(), SimpleNamespace(**base))
+    for field, value in (
+        ("method_document_id", True), ("created_by", 0), ("status", "approved"),
+        ("to_version", "1.0"), ("affected_task_ids", [3, True]),
+        ("affected_report_ids", [4, 4]), ("evidence_references", [" ", "x"]),
+        ("reviewed_by", 9), ("created_at", datetime(2026, 12, 1)),
+    ):
+        with pytest.raises(ValueError):
+            _validate_method_change_assessment_insert(
+                None, object(), SimpleNamespace(**{**base, field: value})
+            )
+
+
+def test_method_change_event_orm_insert_matches_persisted_parent_and_actor():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from app.models.method_change_impact import _validate_method_change_event_insert
+
+    class Result:
+        def mappings(self): return self
+        def first(self):
+            return {
+                "status": "approved", "created_by": 3, "reviewed_by": 4,
+                "proposed_disposition": "revalidation_required",
+                "from_version": "1.0", "to_version": "2.0",
+            }
+
+    class Connection:
+        def execute(self, *args, **kwargs): return Result()
+
+    event = SimpleNamespace(
+        assessment_id=8, actor_id=4, event_type="impact_assessment_reviewed",
+        details={"disposition": "revalidation_required", "review_conclusion": "Independent approval."},
+        created_at=datetime.now(timezone.utc),
+    )
+    _validate_method_change_event_insert(None, Connection(), event)
+
+    event.actor_id = 3
+    with pytest.raises(ValueError, match="independent reviewer"):
+        _validate_method_change_event_insert(None, Connection(), event)
+
+    event.actor_id = 4
+    event.details = {"disposition": "no_impact"}
+    with pytest.raises(ValueError, match="disposition must match"):
+        _validate_method_change_event_insert(None, Connection(), event)
+
+
+def test_method_change_event_orm_insert_rejects_naive_timestamp_and_bool_ids():
+    from datetime import datetime
+    from types import SimpleNamespace
+    from app.models.method_change_impact import _validate_method_change_event_insert
+
+    class Connection:
+        def execute(self, *args, **kwargs):
+            raise AssertionError("Invalid event must be rejected before parent lookup")
+
+    payload = SimpleNamespace(
+        assessment_id=True, actor_id=3, event_type="impact_assessment_created",
+        details={"from_version": "1.0", "to_version": "2.0"},
+        created_at=datetime(2026, 12, 1),
+    )
+    with pytest.raises(ValueError, match="positive integer"):
+        _validate_method_change_event_insert(None, Connection(), payload)
+    payload.assessment_id = 8
+    with pytest.raises(ValueError, match="timezone-aware"):
+        _validate_method_change_event_insert(None, Connection(), payload)
