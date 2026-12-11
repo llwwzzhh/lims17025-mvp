@@ -1,5 +1,6 @@
 """Input validation tests for semiconductor reliability and FA workflows."""
 import unittest
+import pytest
 from types import SimpleNamespace
 
 from fastapi import HTTPException
@@ -507,3 +508,159 @@ class ICReportSnapshotDigestTests(unittest.TestCase):
         content["measurement"] = float("nan")
         with self.assertRaisesRegex(HTTPException, "not valid canonical JSON"):
             _verify_ic_report_snapshot(content)
+
+
+
+def test_reliability_study_orm_insert_matches_product_lot_and_sample_plan():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from app.models.semiconductor_quality import _validate_reliability_study_insert
+
+    class Result:
+        def mappings(self): return self
+        def first(self): return {"product_id": 1, "quantity": 20, "status": "received"}
+    class Connection:
+        def execute(self, *args, **kwargs): return Result()
+
+    base = dict(
+        study_number="REL-ORM-001", product_id=1, lot_id=2,
+        test_standard="IEC 60749", test_type="temperature_cycle",
+        sample_quantity=5, stress_conditions={"temperature_c": 125},
+        planned_duration_hours=100.0, planned_observation_hours=[24.0, 72.0, 100.0],
+        status=None, started_at=None, completed_at=None, equipment_id=3,
+        method_document_id=4, method_version="A", created_by=5,
+        created_at=datetime.now(timezone.utc),
+    )
+    item = SimpleNamespace(**base)
+    _validate_reliability_study_insert(None, Connection(), item)
+    assert item.status == "planned"
+    for field, value in (
+        ("sample_quantity", True), ("planned_duration_hours", float("inf")),
+        ("planned_observation_hours", [24, 24]), ("status", "completed"),
+        ("stress_conditions", {}),
+    ):
+        with pytest.raises(ValueError):
+            _validate_reliability_study_insert(
+                None, Connection(), SimpleNamespace(**{**base, field: value})
+            )
+
+
+def test_reliability_observation_orm_insert_requires_due_approved_checkpoint():
+    from datetime import datetime, timezone, timedelta
+    from types import SimpleNamespace
+    from app.models.semiconductor_quality import _validate_reliability_observation_insert
+
+    started = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    observed = started + timedelta(hours=24)
+    class Result:
+        def __init__(self, row): self.row = row
+        def mappings(self): return self
+        def first(self): return self.row
+    class Connection:
+        def __init__(self):
+            self.rows = [
+                {"status": "in_progress", "started_at": started, "sample_quantity": 2,
+                 "planned_duration_hours": 48.0, "planned_observation_hours": [24.0, 48.0]},
+                {"unit_count": 1},
+            ]
+        def execute(self, *args, **kwargs): return Result(self.rows.pop(0))
+
+    base = dict(
+        study_id=7, recorded_by=8, observation_time_hours=24.0,
+        unit_identifier="U-001", result="pass", measurements={"leakage": 0.1},
+        observed_at=observed, notes=None,
+    )
+    _validate_reliability_observation_insert(None, Connection(), SimpleNamespace(**base))
+    with pytest.raises(ValueError, match="approved checkpoint"):
+        _validate_reliability_observation_insert(
+            None, Connection(), SimpleNamespace(**{**base, "observation_time_hours": 36.0})
+        )
+
+
+def test_electrical_measurement_orm_insert_recomputes_verdict_and_requires_limits():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from app.models.semiconductor_quality import _validate_electrical_measurement_insert
+
+    base = dict(
+        product_id=1, lot_id=None, unit_identifier="U-001",
+        parameter_code="CTR", parameter_name="Current transfer ratio",
+        measured_value=90.0, unit="%", lower_limit=100.0, upper_limit=200.0,
+        specification_revision="R1", verdict="fail", test_conditions={"temperature_c": 25},
+        equipment_id=None, method_document_id=None, method_version=None,
+        recorded_by=8, measured_at=datetime.now(timezone.utc),
+    )
+    item = SimpleNamespace(**base)
+    _validate_electrical_measurement_insert(None, object(), item)
+    with pytest.raises(ValueError, match="verdict must match"):
+        _validate_electrical_measurement_insert(
+            None, object(), SimpleNamespace(**{**base, "verdict": "pass"})
+        )
+    with pytest.raises(ValueError, match="at least one"):
+        _validate_electrical_measurement_insert(
+            None, object(), SimpleNamespace(**{**base, "lower_limit": None, "upper_limit": None})
+        )
+
+
+def test_package_inspection_orm_insert_requires_active_profile_and_matching_lot():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from app.models.semiconductor_quality import _validate_package_inspection_insert
+
+    class Result:
+        def mappings(self): return self
+        def first(self):
+            return {
+                "product_id": 1, "status": "received",
+                "profile_status": "active", "profile_package_type": "DIP-4",
+                "inspection_items": [{"code": "VIS", "name": "Visual inspection"}],
+            }
+    class Connection:
+        def execute(self, *args, **kwargs): return Result()
+
+    base = dict(
+        product_id=1, lot_id=2, inspected_by=8, profile_id=9, method_document_id=4,
+        equipment_id=None, unit_identifier="U-001", package_type="DIP-4",
+        inspection_item="VIS", result="pass", defect_code=None,
+        evidence_reference=None, inspection_data={}, method_version="A",
+        disposition=None, inspected_at=datetime.now(timezone.utc), nonconformity_id=None,
+    )
+    item = SimpleNamespace(**base)
+    _validate_package_inspection_insert(None, Connection(), item)
+    assert item.disposition == "pending"
+    with pytest.raises(ValueError, match="approved profile"):
+        _validate_package_inspection_insert(
+            None, Connection(), SimpleNamespace(**{**base, "inspection_item": "Unlisted"})
+        )
+
+
+def test_failure_analysis_case_orm_insert_requires_matching_product_scope():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from app.models.semiconductor_quality import _validate_failure_analysis_case_insert
+
+    class Result:
+        def __init__(self, row): self.row = row
+        def mappings(self): return self
+        def first(self): return self.row
+        def __bool__(self): return self.row is not None
+    class Connection:
+        def __init__(self, rows): self.rows = list(rows)
+        def execute(self, *args, **kwargs): return Result(self.rows.pop(0))
+
+    base = dict(
+        product_id=1, lot_id=None, source_test_run_id=None, owner_user_id=9,
+        case_number="FA-ORM-001", unit_identifier="U-001",
+        failure_symptom="Intermittent output current failure during test.",
+        status=None, created_by=8, created_at=datetime.now(timezone.utc),
+        closed_at=None, failure_mode=None, analysis_method=None, root_cause=None,
+        corrective_action=None, effectiveness_verification=None, evidence_references=[],
+    )
+    item = SimpleNamespace(**base)
+    _validate_failure_analysis_case_insert(None, Connection([{"id": 1}]), item)
+    assert item.status == "open"
+    with pytest.raises(ValueError, match="failure_symptom"):
+        _validate_failure_analysis_case_insert(
+            None, Connection([{"id": 1}]),
+            SimpleNamespace(**{**base, "failure_symptom": "bad"})
+        )
