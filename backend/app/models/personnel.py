@@ -47,6 +47,105 @@ class PersonnelCompetenceAssessment(Base):
 
 from sqlalchemy import event
 
+def _personnel_positive_id(value, field_name):
+    if type(value) is not int or value <= 0:
+        raise ValueError(f"{field_name} must be a positive integer")
+
+
+def _personnel_aware(value, field_name):
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError(f"{field_name} must be timezone-aware")
+
+
+def _validate_competence_assessment_insert(mapper, connection, target):
+    from sqlalchemy import text
+    _personnel_positive_id(target.user_id, "user_id")
+    _personnel_positive_id(target.assessor_id, "assessor_id")
+    if target.user_id == target.assessor_id:
+        raise ValueError("Personnel competence assessor must be independent of the assessed user")
+    for field in ("test_type", "method_code", "assessment_notes", "evidence_reference"):
+        value = getattr(target, field, None)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{field} cannot be blank")
+        setattr(target, field, value.strip())
+    if target.assessment_type not in {"training", "practical", "witness", "proficiency", "periodic_review"}:
+        raise ValueError("Invalid personnel competence assessment_type")
+    if target.outcome not in {"competent", "not_yet_competent", "restricted"}:
+        raise ValueError("Invalid personnel competence outcome")
+    if len(target.assessment_notes) < 20 or len(target.evidence_reference) < 3:
+        raise ValueError("Personnel competence assessment requires substantive notes and traceable evidence")
+    target.assessed_at = target.assessed_at or utcnow()
+    _personnel_aware(target.assessed_at, "assessed_at")
+    now = utcnow()
+    if target.assessed_at.astimezone(timezone.utc) > now:
+        raise ValueError("assessed_at cannot be in the future")
+    if target.review_due_at is not None:
+        _personnel_aware(target.review_due_at, "review_due_at")
+        if target.review_due_at.astimezone(timezone.utc) <= target.assessed_at.astimezone(timezone.utc):
+            raise ValueError("review_due_at must be later than assessed_at")
+    target.created_at = target.created_at or utcnow()
+    _personnel_aware(target.created_at, "created_at")
+    user = connection.execute(
+        text("SELECT is_active FROM users WHERE id = :id"), {"id": target.user_id}
+    ).mappings().first()
+    if user is None or not user["is_active"]:
+        raise ValueError("Competence assessment requires an active user")
+
+
+def _validate_personnel_authorization_insert(mapper, connection, target):
+    from sqlalchemy import text
+    _personnel_positive_id(target.user_id, "user_id")
+    _personnel_positive_id(target.authorized_by, "authorized_by")
+    if target.user_id == target.authorized_by:
+        raise ValueError("Personnel authorization issuer must be independent of the authorized user")
+    for field in ("test_type", "method_code", "scope_description"):
+        value = getattr(target, field, None)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{field} cannot be blank")
+        setattr(target, field, value.strip())
+    if target.status != "active":
+        raise ValueError("New personnel authorization must start active")
+    _personnel_aware(target.valid_from, "valid_from")
+    if target.valid_until is not None:
+        _personnel_aware(target.valid_until, "valid_until")
+        if target.valid_until.astimezone(timezone.utc) <= target.valid_from.astimezone(timezone.utc):
+            raise ValueError("valid_until must be later than valid_from")
+    if target.evidence_reference is not None:
+        if not isinstance(target.evidence_reference, str):
+            raise ValueError("evidence_reference must be text")
+        target.evidence_reference = target.evidence_reference.strip() or None
+    target.created_at = target.created_at or utcnow()
+    _personnel_aware(target.created_at, "created_at")
+    now = utcnow()
+    user = connection.execute(
+        text("SELECT is_active FROM users WHERE id = :id"), {"id": target.user_id}
+    ).mappings().first()
+    if user is None or not user["is_active"]:
+        raise ValueError("Personnel authorization requires an active user")
+    assessment = connection.execute(
+        text("SELECT outcome, assessed_at, review_due_at FROM personnel_competence_assessments WHERE user_id = :user_id AND test_type = :test_type AND method_code = :method_code ORDER BY assessed_at DESC, id DESC LIMIT 1"),
+        {"user_id": target.user_id, "test_type": target.test_type, "method_code": target.method_code},
+    ).mappings().first()
+    if assessment is None or assessment["outcome"] != "competent":
+        raise ValueError("Personnel authorization requires a current competent assessment")
+    assessed_at = assessment["assessed_at"]
+    if assessed_at.tzinfo is None:
+        raise ValueError("Competence assessment timestamp must be timezone-aware")
+    if assessed_at.astimezone(timezone.utc) > now or assessed_at.astimezone(timezone.utc) > target.valid_from.astimezone(timezone.utc):
+        raise ValueError("Competence assessment must precede the authorization effective period")
+    review_due = assessment["review_due_at"]
+    if review_due is not None:
+        if review_due.tzinfo is None or review_due.astimezone(timezone.utc) <= now or target.valid_from.astimezone(timezone.utc) >= review_due.astimezone(timezone.utc):
+            raise ValueError("Competence assessment must remain current throughout the authorization start")
+    overlapping = connection.execute(
+        text("SELECT id FROM personnel_authorizations WHERE user_id = :user_id AND test_type = :test_type AND method_code = :method_code AND status = 'active' AND (valid_until IS NULL OR valid_until > :valid_from) AND (:valid_until IS NULL OR valid_from < :valid_until) LIMIT 1"),
+        {"user_id": target.user_id, "test_type": target.test_type, "method_code": target.method_code,
+         "valid_from": target.valid_from, "valid_until": target.valid_until},
+    ).first()
+    if overlapping is not None:
+        raise ValueError("Personnel authorization period overlaps an existing active authorization")
+
+
 def _block_competence_assessment_mutation(mapper, connection, target):
     raise ValueError("PersonnelCompetenceAssessment is append-only; create a new assessment")
 
@@ -73,3 +172,7 @@ def _block_authorization_delete(mapper, connection, target):
 
 event.listen(PersonnelAuthorization, "before_update", _guard_authorization_update)
 event.listen(PersonnelAuthorization, "before_delete", _block_authorization_delete)
+
+
+event.listen(PersonnelCompetenceAssessment, "before_insert", _validate_competence_assessment_insert)
+event.listen(PersonnelAuthorization, "before_insert", _validate_personnel_authorization_insert)
