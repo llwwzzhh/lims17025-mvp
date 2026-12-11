@@ -144,10 +144,6 @@ def _guard_external_provider_update(mapper, connection, target):
             raise ValueError("Provider suspension requires a reason")
 
 
-event.listen(LaboratoryExternalProvider, "before_insert", _validate_external_provider_insert)
-event.listen(LaboratoryExternalProvider, "before_update", _guard_external_provider_update)
-event.listen(LaboratoryExternalProviderEvaluation, "before_insert", _validate_external_provider_evaluation_insert)
-
 
 def _block_external_provider_delete(mapper, connection, target):
     raise ValueError("External provider records cannot be deleted; suspend them instead")
