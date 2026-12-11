@@ -275,7 +275,7 @@ def _guard_ic_test_run_update(mapper, connection, target):
     if status_history.has_changes():
         previous = status_history.deleted[0] if status_history.deleted else None
         if previous == "planned" and target.status == "in_progress":
-            if changed != {"status", "operator_user_id", "started_at"}:
+            if changed not in ({"status", "started_at"}, {"status", "operator_user_id", "started_at"}):
                 raise ValueError("Starting an IC test run requires operator and start timestamp")
             _ic_positive_id(target.operator_user_id, "operator_user_id")
             _ic_aware_timestamp(target.started_at, "started_at")
