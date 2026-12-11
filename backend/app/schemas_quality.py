@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class ORMModel(BaseModel):
@@ -22,6 +22,35 @@ class RawDataCreate(BaseModel):
     values: dict[str, Any]
     source_filename: str | None = None
     source_sha256: str | None = Field(default=None, pattern=r"^[0-9a-fA-F]{64}$")
+
+
+    @field_validator("source_filename", mode="before")
+    @classmethod
+    def normalize_source_filename(cls, value):
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("source_filename must be text")
+        value = value.strip()
+        if not value or "/" in value or "\\\\" in value or value in {".", ".."}:
+            raise ValueError("source_filename must be a safe basename")
+        return value
+
+    @field_validator("source_sha256", mode="before")
+    @classmethod
+    def normalize_source_sha256(cls, value):
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("source_sha256 must be text")
+        value = value.strip().lower()
+        return value or None
+
+    @model_validator(mode="after")
+    def require_source_file_pair(self):
+        if (self.source_filename is None) != (self.source_sha256 is None):
+            raise ValueError("source_filename and source_sha256 must be supplied together")
+        return self
 
 
 class RawDataView(ORMModel):
