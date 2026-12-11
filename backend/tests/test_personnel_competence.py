@@ -421,7 +421,7 @@ def test_competence_assessment_orm_insert_requires_independent_active_assessor_a
         ("user_id", True), ("assessor_id", 12), ("assessment_type", "unknown"),
         ("outcome", "approved"), ("assessment_notes", "short"),
         ("evidence_reference", "x"), ("assessed_at", datetime(2026, 12, 1)),
-        ("review_due_at", datetime.now(timezone.utc) - timedelta(days=1)),
+        ("review_due_at", base["assessed_at"] - timedelta(days=1)),
     ):
         with pytest.raises(ValueError):
             _validate_competence_assessment_insert(
