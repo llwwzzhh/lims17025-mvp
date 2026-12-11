@@ -231,7 +231,7 @@ def _guard_ic_lot_update(mapper, connection, target):
             if target.quality_released_by == target.created_by:
                 raise ValueError("IC lot creator cannot authorize final quality release")
             return
-        if (previous, target.status) in {("received", "in_testing"), ("in_testing", "tested")} and changed == {"status"}:
+        if (previous, target.status) in {("received", "in_testing"), ("in_testing", "tested"), ("tested", "in_testing")} and changed == {"status"}:
             return
         raise ValueError("IC lot status transition is not permitted")
     if changed:
