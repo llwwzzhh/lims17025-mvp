@@ -110,5 +110,6 @@ class MethodValidation(Base):
     created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=utcnow)
 
 
-event.listen(MethodValidation, "before_insert", _validate_method_validation_insert)\nevent.listen(MethodValidation, "before_update", _guard_method_validation_update)
+event.listen(MethodValidation, "before_insert", _validate_method_validation_insert)
+event.listen(MethodValidation, "before_update", _guard_method_validation_update)
 event.listen(MethodValidation, "before_delete", _block_method_validation_delete)
