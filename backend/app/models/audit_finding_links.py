@@ -61,5 +61,6 @@ def _block_audit_finding_link_mutation(mapper, connection, target):
 def _block_audit_finding_link_delete(mapper, connection, target):
     raise ValueError("AuditFindingNonconformityLink is append-only and cannot be deleted")
 
-event.listen(AuditFindingNonconformityLink, "before_insert", _validate_audit_finding_link_insert)\nevent.listen(AuditFindingNonconformityLink, "before_update", _block_audit_finding_link_mutation)
+event.listen(AuditFindingNonconformityLink, "before_insert", _validate_audit_finding_link_insert)
+event.listen(AuditFindingNonconformityLink, "before_update", _block_audit_finding_link_mutation)
 event.listen(AuditFindingNonconformityLink, "before_delete", _block_audit_finding_link_delete)
