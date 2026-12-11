@@ -664,3 +664,65 @@ def test_failure_analysis_case_orm_insert_requires_matching_product_scope():
             None, Connection([{"id": 1}]),
             SimpleNamespace(**{**base, "failure_symptom": "bad"})
         )
+
+
+
+def test_fa_evidence_orm_insert_requires_one_matching_open_case_source():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from app.models.semiconductor_quality import _validate_failure_analysis_evidence_insert
+
+    class Result:
+        def __init__(self, row): self.row = row
+        def mappings(self): return self
+        def first(self): return self.row
+    class Connection:
+        def __init__(self, rows): self.rows = list(rows)
+        def execute(self, *args, **kwargs): return Result(self.rows.pop(0))
+
+    base = dict(
+        case_id=4, document_version_id=None, raw_data_record_id=None,
+        reliability_observation_id=None, electrical_measurement_id=12,
+        package_inspection_id=None, description="Electrical measurement source.",
+        linked_by=8, linked_at=datetime.now(timezone.utc),
+    )
+    _validate_failure_analysis_evidence_insert(
+        None,
+        Connection([
+            {"product_id": 1, "lot_id": 2, "unit_identifier": "U-1", "status": "open"},
+            {"product_id": 1, "lot_id": 2, "unit_identifier": "U-1"},
+        ]),
+        SimpleNamespace(**base),
+    )
+    with pytest.raises(ValueError, match="exactly one"):
+        _validate_failure_analysis_evidence_insert(
+            None, object(),
+            SimpleNamespace(**{**base, "document_version_id": 5}),
+        )
+
+
+def test_fa_attachment_orm_insert_requires_safe_content_addressed_metadata():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from app.models.semiconductor_quality import _validate_failure_analysis_attachment_insert
+
+    class Result:
+        def mappings(self): return self
+        def first(self): return {"status": "open"}
+    class Connection:
+        def execute(self, *args, **kwargs): return Result()
+
+    base = dict(
+        case_id=4, original_filename="micrograph.png", media_type="image/png",
+        size_bytes=1024, sha256="a" * 64, storage_key="b" * 32,
+        uploaded_by=8, uploaded_at=datetime.now(timezone.utc),
+    )
+    _validate_failure_analysis_attachment_insert(None, Connection(), SimpleNamespace(**base))
+    for field, value in (
+        ("original_filename", "../micrograph.png"), ("size_bytes", True),
+        ("sha256", "bad"), ("storage_key", "../escape"), ("uploaded_by", False),
+    ):
+        with pytest.raises(ValueError):
+            _validate_failure_analysis_attachment_insert(
+                None, Connection(), SimpleNamespace(**{**base, field: value})
+            )
