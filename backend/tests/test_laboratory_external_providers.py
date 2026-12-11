@@ -331,3 +331,80 @@ def test_provider_evaluation_result_is_restricted_to_controlled_outcomes():
                 next_review_date=date(2027, 1, 1),
                 criteria_summary="Scope and traceability reviewed",
             )
+
+
+def test_external_provider_model_insert_requires_pending_unapproved_record():
+    from types import SimpleNamespace
+    from app.models.laboratory_external_providers import _validate_external_provider_insert
+
+    valid = SimpleNamespace(
+        created_by=10, provider_code="CAL-NEW", provider_name="Calibration Lab",
+        service_category="calibration", supplied_scope="Temperature calibration",
+        evaluation_criteria="Traceability and competence review", risk_level="high",
+        status="pending", approved_by=None, approved_at=None, suspended_by=None,
+        suspended_at=None, suspension_reason=None, created_at=datetime.now(timezone.utc),
+    )
+    _validate_external_provider_insert(None, None, valid)
+    for changes in (
+        {"created_by": True}, {"provider_code": " "}, {"risk_level": "critical"},
+        {"status": "approved"}, {"approved_by": 20},
+        {"created_at": datetime(2026, 12, 1)},
+    ):
+        candidate = SimpleNamespace(**(valid.__dict__ | changes))
+        with pytest.raises(ValueError):
+            _validate_external_provider_insert(None, None, candidate)
+
+
+def test_external_provider_evaluation_model_insert_validates_traceable_review():
+    from types import SimpleNamespace
+    from app.models.laboratory_external_providers import _validate_external_provider_evaluation_insert
+
+    valid = SimpleNamespace(
+        provider_id=1, evaluated_by=2, result="acceptable",
+        evaluation_date=datetime.now(timezone.utc), created_at=datetime.now(timezone.utc),
+        next_review_date=date(2027, 1, 1),
+        criteria_summary="Competence and traceability evidence reviewed",
+        evidence_reference="EV-CAL-2026-001",
+    )
+    _validate_external_provider_evaluation_insert(None, None, valid)
+    for changes in (
+        {"provider_id": True}, {"evaluated_by": 0}, {"result": "pass"},
+        {"evaluation_date": datetime(2026, 12, 1)},
+        {"next_review_date": None}, {"criteria_summary": "x"},
+        {"evidence_reference": " "},
+    ):
+        candidate = SimpleNamespace(**(valid.__dict__ | changes))
+        with pytest.raises(ValueError):
+            _validate_external_provider_evaluation_insert(None, None, candidate)
+
+
+def test_external_provider_orm_approval_requires_independent_actor_and_timezone():
+    from sqlalchemy.orm.attributes import set_committed_value
+    from app.models.laboratory_external_providers import _guard_external_provider_update
+
+    provider = ExternalProviderOrmLifecycleGuardTests()._provider("pending")
+    provider.status = "approved"
+    provider.approved_by = 10
+    provider.approved_at = datetime.now(timezone.utc)
+    with pytest.raises(ValueError, match="cannot approve"):
+        _guard_external_provider_update(None, None, provider)
+
+    provider = ExternalProviderOrmLifecycleGuardTests()._provider("pending")
+    provider.status = "approved"
+    provider.approved_by = 20
+    provider.approved_at = datetime(2026, 12, 1)
+    with pytest.raises(ValueError, match="timezone-aware"):
+        _guard_external_provider_update(None, None, provider)
+
+
+def test_external_provider_suspension_cannot_rewrite_approval_provenance():
+    from app.models.laboratory_external_providers import _guard_external_provider_update
+
+    provider = ExternalProviderOrmLifecycleGuardTests()._provider("approved")
+    provider.status = "suspended"
+    provider.suspended_by = 21
+    provider.suspended_at = datetime.now(timezone.utc)
+    provider.suspension_reason = "Unacceptable monitoring result"
+    provider.approved_by = 99
+    with pytest.raises(ValueError, match="cannot alter approval"):
+        _guard_external_provider_update(None, None, provider)
