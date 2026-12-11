@@ -58,7 +58,8 @@ def _validate_nonconformity_event_insert(mapper, connection, target) -> None:
         "capa_action_implemented", "capa_action_verified", "evidence_uploaded",
         "capa_evidence_linked", "capa_failure_analysis_linked",
         "capa_escalation_reviewed", "capa_due_date_extension_requested",
-        "capa_due_date_extension_reviewed",
+        "capa_due_date_extension_reviewed", "calibration_retest_failure_escalated",
+        "external_provider_report_rejected",
     }
     if target.event_type not in allowed_events:
         raise ValueError("Unsupported nonconformity event type")
