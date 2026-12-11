@@ -301,7 +301,7 @@ def test_sample_disposition_orm_insert_requires_customer_authorization_and_indep
         None,
         Connection([
             {"receipt_status": "accepted", "status": "received"},
-            None, None,
+            None, None, None, None,
         ]),
         item,
     )
@@ -321,7 +321,7 @@ def test_sample_disposition_orm_insert_requires_customer_authorization_and_indep
         None,
         Connection([
             {"receipt_status": "accepted", "status": "received"},
-            None, None,
+            {"is_active": True}, None, None, None,
         ]),
         SimpleNamespace(**destroy),
     )
