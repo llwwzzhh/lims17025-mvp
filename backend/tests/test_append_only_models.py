@@ -545,10 +545,25 @@ class AppendOnlyModelGuardTests(unittest.TestCase):
             _block_append_only_update(None, None, item)
 
     def test_evidence_event_link_can_be_set_once(self):
-        item = NonconformityEvidence()
+        item = NonconformityEvidence(
+            id=7, nonconformity_id=3, uploaded_by=9,
+            original_filename="proof.pdf", sha256="a" * 64,
+        )
         set_committed_value(item, "event_id", None)
         item.event_id = 12
-        _block_append_only_update(None, None, item)
+
+        class Result:
+            def mappings(self): return self
+            def first(self):
+                return {
+                    "nonconformity_id": 3, "event_type": "evidence_uploaded",
+                    "actor_id": 9,
+                    "details": {"evidence_id": 7, "filename": "proof.pdf", "sha256": "a" * 64},
+                }
+        class Connection:
+            def execute(self, *args, **kwargs): return Result()
+
+        _block_append_only_update(None, Connection(), item)
 
     def test_audit_log_update_and_delete_are_rejected(self):
         item = AuditLog()
