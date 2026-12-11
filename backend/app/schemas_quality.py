@@ -96,6 +96,21 @@ class ReviewCreate(BaseModel):
     decision: str = Field(pattern="^(accepted|rejected|needs_correction)$")
     comments: str | None = None
 
+    @field_validator("comments", mode="before")
+    @classmethod
+    def trim_review_comments(cls, value):
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
+
+    @model_validator(mode="after")
+    def require_reason_for_negative_decision(self):
+        if self.decision in {"rejected", "needs_correction"} and (
+            self.comments is None or len(self.comments) < 5
+        ):
+            raise ValueError("Rejected or returned task reviews require substantive comments")
+        return self
+
 
 class ReviewView(ORMModel):
     id: int
