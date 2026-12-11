@@ -40,3 +40,16 @@ def test_workflow_review_cannot_be_updated_or_deleted():
     item = SimpleNamespace()
     with pytest.raises(ValueError, match="append-only"):
         _block_workflow_review_mutation(None, None, item)
+
+
+
+def test_review_schema_requires_substantive_reason_for_rejection_or_return():
+    from pydantic import ValidationError
+    from app.schemas_quality import ReviewCreate
+
+    assert ReviewCreate(decision="accepted", comments="  ").comments is None
+    assert ReviewCreate(decision="rejected", comments="Insufficient evidence.").comments == "Insufficient evidence."
+    for decision in ("rejected", "needs_correction"):
+        for comments in (None, "  ", "bad"):
+            with pytest.raises(ValidationError):
+                ReviewCreate(decision=decision, comments=comments)
