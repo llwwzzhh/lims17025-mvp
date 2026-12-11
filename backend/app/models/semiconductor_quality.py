@@ -479,6 +479,109 @@ def _validate_failure_analysis_case_insert(mapper, connection, target):
             raise ValueError("Failure analysis source test run must match the selected product and lot")
 
 
+
+def _validate_failure_analysis_evidence_insert(mapper, connection, target):
+    from sqlalchemy import text
+    _ic_quality_positive_id(target.case_id, "case_id")
+    _ic_quality_positive_id(target.linked_by, "linked_by")
+    if not isinstance(target.description, str) or not target.description.strip():
+        raise ValueError("FA evidence description cannot be blank")
+    target.description = target.description.strip()
+    target.linked_at = target.linked_at or utcnow()
+    _ic_quality_aware(target.linked_at, "linked_at")
+    fields = (
+        "document_version_id", "raw_data_record_id", "reliability_observation_id",
+        "electrical_measurement_id", "package_inspection_id",
+    )
+    selected = [(field, getattr(target, field, None)) for field in fields if getattr(target, field, None) is not None]
+    if len(selected) != 1:
+        raise ValueError("FA evidence must reference exactly one source record")
+    field, source_id = selected[0]
+    _ic_quality_positive_id(source_id, field)
+    case = connection.execute(
+        text("SELECT product_id, lot_id, unit_identifier, status FROM ic_failure_analysis_cases WHERE id = :id"),
+        {"id": target.case_id},
+    ).mappings().first()
+    if case is None or case["status"] != "open":
+        raise ValueError("FA evidence can only be linked to an existing open case")
+    if field == "document_version_id":
+        source = connection.execute(
+            text("SELECT id FROM document_versions WHERE id = :id"), {"id": source_id}
+        ).first()
+        if source is None:
+            raise ValueError("FA evidence controlled document version does not exist")
+        return
+    if field == "raw_data_record_id":
+        source = connection.execute(
+            text("SELECT id FROM raw_data_records WHERE id = :id"), {"id": source_id}
+        ).first()
+        if source is None:
+            raise ValueError("FA evidence raw data record does not exist")
+        return
+    if field == "reliability_observation_id":
+        source = connection.execute(
+            text("SELECT o.unit_identifier, s.product_id, s.lot_id FROM ic_reliability_observations o JOIN ic_reliability_studies s ON s.id = o.study_id WHERE o.id = :id"),
+            {"id": source_id},
+        ).mappings().first()
+        source_product, source_lot, source_unit = (
+            source["product_id"], source["lot_id"], source["unit_identifier"]
+        ) if source else (None, None, None)
+    elif field == "electrical_measurement_id":
+        source = connection.execute(
+            text("SELECT product_id, lot_id, unit_identifier FROM ic_electrical_measurements WHERE id = :id"),
+            {"id": source_id},
+        ).mappings().first()
+        source_product, source_lot, source_unit = (
+            source["product_id"], source["lot_id"], source["unit_identifier"]
+        ) if source else (None, None, None)
+    else:
+        source = connection.execute(
+            text("SELECT product_id, lot_id, unit_identifier FROM ic_package_inspections WHERE id = :id"),
+            {"id": source_id},
+        ).mappings().first()
+        source_product, source_lot, source_unit = (
+            source["product_id"], source["lot_id"], source["unit_identifier"]
+        ) if source else (None, None, None)
+    if source is None:
+        raise ValueError("FA evidence source record does not exist")
+    if source_product != case["product_id"]:
+        raise ValueError("FA evidence source product does not match the case")
+    if case["lot_id"] is not None and source_lot is not None and source_lot != case["lot_id"]:
+        raise ValueError("FA evidence source lot does not match the case")
+    if source_unit is not None and source_unit != case["unit_identifier"]:
+        raise ValueError("FA evidence source unit does not match the case")
+
+
+def _validate_failure_analysis_attachment_insert(mapper, connection, target):
+    from pathlib import PurePosixPath
+    from sqlalchemy import text
+    _ic_quality_positive_id(target.case_id, "case_id")
+    _ic_quality_positive_id(target.uploaded_by, "uploaded_by")
+    if not isinstance(target.original_filename, str) or not target.original_filename.strip():
+        raise ValueError("FA attachment filename cannot be blank")
+    filename = target.original_filename.strip()
+    if PurePosixPath(filename).name != filename or "/" in filename or "\\\\" in filename or "\\x00" in filename:
+        raise ValueError("FA attachment filename must be a safe basename")
+    target.original_filename = filename
+    if not isinstance(target.media_type, str) or not target.media_type.strip():
+        raise ValueError("FA attachment media_type cannot be blank")
+    if type(target.size_bytes) is not int or target.size_bytes <= 0:
+        raise ValueError("FA attachment size_bytes must be a positive integer")
+    if not isinstance(target.sha256, str) or len(target.sha256) != 64 or any(ch not in "0123456789abcdefABCDEF" for ch in target.sha256):
+        raise ValueError("FA attachment SHA-256 must be a 64-character hexadecimal digest")
+    target.sha256 = target.sha256.lower()
+    if not isinstance(target.storage_key, str) or not target.storage_key.strip() or "/" in target.storage_key or "\\\\" in target.storage_key or target.storage_key in {".", ".."}:
+        raise ValueError("FA attachment storage_key must be a safe single path component")
+    target.uploaded_at = target.uploaded_at or utcnow()
+    _ic_quality_aware(target.uploaded_at, "uploaded_at")
+    case = connection.execute(
+        text("SELECT status FROM ic_failure_analysis_cases WHERE id = :id"),
+        {"id": target.case_id},
+    ).mappings().first()
+    if case is None or case["status"] != "open":
+        raise ValueError("FA attachments can only be added to an existing open case")
+
+
 def _guard_reliability_study_update(mapper, connection, target):
     state = inspect(target)
     changed = {
@@ -667,3 +770,7 @@ event.listen(ICReliabilityObservation, "before_insert", _validate_reliability_ob
 event.listen(ICElectricalMeasurement, "before_insert", _validate_electrical_measurement_insert)
 event.listen(ICPackageInspection, "before_insert", _validate_package_inspection_insert)
 event.listen(ICFailureAnalysisCase, "before_insert", _validate_failure_analysis_case_insert)
+
+
+event.listen(ICFailureAnalysisEvidence, "before_insert", _validate_failure_analysis_evidence_insert)
+event.listen(ICFailureAnalysisAttachment, "before_insert", _validate_failure_analysis_attachment_insert)
