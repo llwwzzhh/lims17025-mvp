@@ -259,6 +259,7 @@ def _validate_package_profile_insert(mapper, connection, target):
     if not isinstance(items, list) or not items:
         raise ValueError("Package profile requires inspection items")
     codes = []
+    normalized_items = []
     for item in items:
         if not isinstance(item, dict):
             raise ValueError("Package profile inspection items must be objects")
@@ -269,10 +270,17 @@ def _validate_package_profile_insert(mapper, connection, target):
         _ic_quality_positive_id(item.get("criteria_document_id"), "criteria_document_id")
         if not isinstance(item.get("acceptance_criteria"), dict) or not item["acceptance_criteria"]:
             raise ValueError("Every package profile item requires acceptance criteria")
-        code = item["code"].strip().casefold()
+        if "required" in item and type(item["required"]) is not bool:
+            raise ValueError("Package profile item required flag must be boolean")
+        normalized_item = dict(item)
+        for field in ("code", "name", "unit", "criteria_document_version"):
+            normalized_item[field] = normalized_item[field].strip()
+        code = normalized_item["code"].casefold()
         if code in codes:
             raise ValueError("Package profile inspection item codes must be unique")
         codes.append(code)
+        normalized_items.append(normalized_item)
+    target.inspection_items = normalized_items
     target.status = target.status or "draft"
     if target.status != "draft" or target.approved_by is not None or target.approved_at is not None:
         raise ValueError("New package inspection profile must start as an unapproved draft")
