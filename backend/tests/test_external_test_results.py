@@ -610,3 +610,23 @@ def test_external_file_orm_insert_binds_storage_and_digest_to_submission():
             _validate_external_result_file_insert(
                 None, Connection(), SimpleNamespace(**{**base, field: value})
             )
+
+
+
+def test_external_result_review_orm_insert_requires_archived_original_file():
+    from types import SimpleNamespace
+    from app.models.external_test_results import _validate_external_review_insert
+
+    class Result:
+        def mappings(self): return self
+        def first(self): return {"received_by": 10, "file_id": None}
+    class Connection:
+        def execute(self, *args, **kwargs): return Result()
+
+    item = SimpleNamespace(
+        submission_id=31, decision="accepted",
+        review_notes="Report reviewed independently.",
+        reviewed_by=11, reviewed_at=datetime.now(timezone.utc),
+    )
+    with pytest.raises(ValueError, match="archived report file"):
+        _validate_external_review_insert(None, Connection(), item)
