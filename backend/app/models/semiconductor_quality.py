@@ -560,7 +560,7 @@ def _validate_failure_analysis_attachment_insert(mapper, connection, target):
     if not isinstance(target.original_filename, str) or not target.original_filename.strip():
         raise ValueError("FA attachment filename cannot be blank")
     filename = target.original_filename.strip()
-    if PurePosixPath(filename).name != filename or "/" in filename or "\\\\" in filename or "\\x00" in filename:
+    if PurePosixPath(filename).name != filename or "/" in filename or "\\\\" in filename or "\x00" in filename:
         raise ValueError("FA attachment filename must be a safe basename")
     target.original_filename = filename
     if not isinstance(target.media_type, str) or not target.media_type.strip():
