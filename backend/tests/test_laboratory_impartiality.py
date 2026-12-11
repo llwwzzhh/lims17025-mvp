@@ -1,4 +1,5 @@
 import unittest
+import pytest
 from fastapi import HTTPException
 
 from app.api.laboratory_governance import (
@@ -234,3 +235,36 @@ class ImpartialityRiskOrmLifecycleGuardTests(unittest.TestCase):
         risk.review_notes = "Decision and status mismatch"
         with self.assertRaisesRegex(ValueError, "match the review decision"):
             _guard_impartiality_risk_update(None, None, risk)
+
+
+
+def test_impartiality_risk_orm_insert_requires_identified_valid_assessment():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from app.models.laboratory_governance import _validate_impartiality_risk_insert
+
+    class Connection: pass
+    base = dict(
+        created_by=3, owner_user_id=4, risk_code="IMP-ORM-001",
+        category="conflict_of_interest", activity_scope="Optocoupler final testing",
+        risk_source="Commercial pressure",
+        risk_description="Customer attempts to influence an independent test conclusion.",
+        affected_party=None, inherent_likelihood=4, inherent_impact=5,
+        existing_controls="Independent technical review and authorization.",
+        proposed_actions=None, residual_likelihood=None, residual_impact=None,
+        status=None, reviewed_by=None, review_decision=None, review_notes=None,
+        reviewed_at=None, created_at=datetime.now(timezone.utc),
+    )
+    payload = SimpleNamespace(**base)
+    _validate_impartiality_risk_insert(None, Connection(), payload)
+    assert payload.status == "identified"
+    for field, value in (
+        ("created_by", True), ("owner_user_id", 0), ("inherent_likelihood", True),
+        ("inherent_impact", 6), ("status", "controlled"),
+        ("reviewed_by", 8), ("created_at", datetime(2026, 12, 1)),
+        ("existing_controls", " "),
+    ):
+        with pytest.raises(ValueError):
+            _validate_impartiality_risk_insert(
+                None, Connection(), SimpleNamespace(**{**base, field: value})
+            )
