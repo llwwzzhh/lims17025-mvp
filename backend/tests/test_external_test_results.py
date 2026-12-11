@@ -510,7 +510,7 @@ def test_external_review_orm_insert_requires_independent_reviewer_and_notes():
 
     class Result:
         def mappings(self): return self
-        def first(self): return {"received_by": 10}
+        def first(self): return {"received_by": 10, "file_id": 55}
     class Connection:
         def execute(self, *args, **kwargs): return Result()
 
