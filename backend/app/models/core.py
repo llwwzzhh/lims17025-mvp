@@ -410,8 +410,17 @@ def _validate_equipment_usage_insert(mapper, connection, target):
         if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
             raise ValueError(f"{field} must be timezone-aware")
     target.created_at = target.created_at or utcnow()
-    if target.created_at.tzinfo is None or target.created_at.utcoffset() is None:
+    if not isinstance(target.created_at, datetime) or target.created_at.tzinfo is None or target.created_at.utcoffset() is None:
         raise ValueError("created_at must be timezone-aware")
+    now = utcnow()
+    started_at = target.started_at.astimezone(timezone.utc)
+    created_at = target.created_at.astimezone(timezone.utc)
+    if started_at > now:
+        raise ValueError("Equipment usage start timestamp cannot be in the future")
+    if created_at > now:
+        raise ValueError("Equipment usage creation timestamp cannot be in the future")
+    if created_at < started_at:
+        raise ValueError("Equipment usage creation timestamp cannot predate its start")
     task = connection.execute(
         text("SELECT equipment_id, assigned_to, status FROM test_tasks WHERE id = :id"),
         {"id": target.task_id},
