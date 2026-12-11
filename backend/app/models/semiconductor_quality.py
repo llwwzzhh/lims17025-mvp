@@ -271,7 +271,8 @@ def _validate_reliability_report_insert(mapper, connection, target):
     if not isinstance(target.report_code, str) or not target.report_code.strip():
         raise ValueError("report_code cannot be blank")
     target.report_code = target.report_code.strip()
-    target.version = target.version or 1
+    if target.version is None:
+        target.version = 1
     if type(target.version) is not int or target.version <= 0:
         raise ValueError("Reliability report version must be a positive integer")
     target.status = target.status or "draft"
