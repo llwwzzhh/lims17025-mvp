@@ -296,21 +296,31 @@ def _guard_ic_test_run_update(mapper, connection, target):
             return
         raise ValueError("IC test run permits only planned -> in_progress -> completed")
     counter_fields = {"tested_quantity", "pass_quantity", "fail_quantity"}
-    if changed != counter_fields:
+    allowed_counter_changes = {
+        frozenset({"tested_quantity"}),
+        frozenset({"tested_quantity", "pass_quantity"}),
+        frozenset({"tested_quantity", "fail_quantity"}),
+    }
+    if frozenset(changed) not in allowed_counter_changes:
         raise ValueError("IC test run updates must record exactly one unit result or a lifecycle transition")
     old = {}
+    new = {}
     for field in counter_fields:
         history = state.attrs[field].history
-        if len(history.deleted) != 1 or len(history.added) != 1:
-            raise ValueError("IC test run counters require complete atomic increments")
-        old[field] = history.deleted[0]
-        new_value = history.added[0]
-        if type(new_value) is not int or new_value < old[field]:
+        if history.has_changes():
+            if len(history.deleted) != 1 or len(history.added) != 1:
+                raise ValueError("IC test run counters require complete atomic increments")
+            old[field] = history.deleted[0]
+            new[field] = history.added[0]
+        else:
+            old[field] = getattr(target, field)
+            new[field] = getattr(target, field)
+        if type(new[field]) is not int or new[field] < old[field]:
             raise ValueError("IC test run counters must be non-negative monotonic integers")
-    if target.status != "in_progress" or target.tested_quantity - old["tested_quantity"] != 1:
+    if target.status != "in_progress" or new["tested_quantity"] - old["tested_quantity"] != 1:
         raise ValueError("Only an in-progress run may record one new unit result")
-    pass_delta = target.pass_quantity - old["pass_quantity"]
-    fail_delta = target.fail_quantity - old["fail_quantity"]
+    pass_delta = new["pass_quantity"] - old["pass_quantity"]
+    fail_delta = new["fail_quantity"] - old["fail_quantity"]
     if (pass_delta, fail_delta) not in {(1, 0), (0, 1), (0, 0)}:
         raise ValueError("IC test run pass/fail counters must correspond to one unit result")
 
