@@ -63,3 +63,64 @@ def test_document_read_assignment_event_is_append_only():
   _block_document_read_event_mutation(None, None, event)
  with pytest.raises(ValueError, match="append-only"):
   _block_document_read_event_delete(None, None, event)
+
+
+def test_document_read_assignment_model_insert_requires_clean_assigned_state():
+ from datetime import datetime, timezone
+ from app.models.document_read_assignments import DocumentReadAssignment, _validate_document_read_assignment_insert
+ now = datetime.now(timezone.utc)
+ item = DocumentReadAssignment(document_version_id=1, user_id=2, assigned_by=3, status="assigned", created_at=now)
+ _validate_document_read_assignment_insert(None, None, item)
+ item.status = "acknowledged"
+ with pytest.raises(ValueError, match="start in assigned"):
+  _validate_document_read_assignment_insert(None, None, item)
+ item.status = "assigned"
+ item.acknowledged_at = now
+ with pytest.raises(ValueError, match="cannot contain acknowledgement"):
+  _validate_document_read_assignment_insert(None, None, item)
+ item.acknowledged_at = None
+ item.user_id = True
+ with pytest.raises(ValueError, match="positive integer"):
+  _validate_document_read_assignment_insert(None, None, item)
+
+
+def test_document_read_assignment_event_insert_matches_parent_actor_and_state():
+ from datetime import datetime, timezone
+ from types import SimpleNamespace
+ from app.models.document_read_assignments import DocumentReadAssignmentEvent, _validate_document_read_assignment_event_insert
+
+ class Result:
+  def __init__(self, row): self.row = row
+  def mappings(self): return self
+  def first(self): return self.row
+ class Connection:
+  def __init__(self, row): self.row = row
+  def execute(self, statement, params): return Result(self.row)
+
+ now = datetime.now(timezone.utc)
+ assigned_parent = {"user_id": 2, "assigned_by": 3, "status": "assigned", "acknowledgement_text": None}
+ assigned = DocumentReadAssignmentEvent(assignment_id=10, event_type="assigned", details={"document_code": "SOP-01", "version": "A"}, actor_id=3, created_at=now)
+ _validate_document_read_assignment_event_insert(None, Connection(assigned_parent), assigned)
+ assigned.actor_id = 2
+ with pytest.raises(ValueError, match="actor and parent state"):
+  _validate_document_read_assignment_event_insert(None, Connection(assigned_parent), assigned)
+
+ acknowledged_parent = {"user_id": 2, "assigned_by": 3, "status": "acknowledged", "acknowledgement_text": "I have read and understood the controlled procedure."}
+ acknowledged = DocumentReadAssignmentEvent(assignment_id=10, event_type="acknowledged", details={"acknowledgement_text": acknowledged_parent["acknowledgement_text"]}, actor_id=2, created_at=now)
+ _validate_document_read_assignment_event_insert(None, Connection(acknowledged_parent), acknowledged)
+ acknowledged.details["acknowledgement_text"] = "different"
+ with pytest.raises(ValueError, match="exactly preserve"):
+  _validate_document_read_assignment_event_insert(None, Connection(acknowledged_parent), acknowledged)
+
+
+def test_document_read_assignment_event_insert_rejects_missing_parent_and_naive_timestamp():
+ from datetime import datetime
+ from app.models.document_read_assignments import DocumentReadAssignmentEvent, _validate_document_read_assignment_event_insert
+ class Result:
+  def mappings(self): return self
+  def first(self): return None
+ class Connection:
+  def execute(self, statement, params): return Result()
+ item = DocumentReadAssignmentEvent(assignment_id=10, event_type="assigned", details={}, actor_id=3, created_at=datetime(2026, 12, 1))
+ with pytest.raises(ValueError, match="timezone-aware"):
+  _validate_document_read_assignment_event_insert(None, Connection(), item)
