@@ -56,31 +56,31 @@ def _validate_method_change_event_insert(mapper, connection, target):
  from sqlalchemy import text
  _method_change_positive_id(target.assessment_id, "assessment_id")
  _method_change_positive_id(target.actor_id, "actor_id")
- if target.event_type not in {"created", "reviewed", "impact_assessment_applied"}:
+ if target.event_type not in {"impact_assessment_created", "impact_assessment_reviewed", "impact_assessment_applied"}:
   raise ValueError("Unsupported method change event type")
  if not isinstance(target.details, dict) or not target.details:
   raise ValueError("Method change event requires traceable details")
  target.created_at = target.created_at or utcnow()
  _method_change_aware_timestamp(target.created_at, "created_at")
  parent = connection.execute(
-  text("SELECT status, created_by, reviewed_by, change_code FROM method_change_impact_assessments WHERE id = :id"),
+  text("SELECT status, created_by, reviewed_by, proposed_disposition, from_version, to_version FROM method_change_impact_assessments WHERE id = :id"),
   {"id": target.assessment_id},
  ).mappings().first()
  if parent is None:
   raise ValueError("Method change event requires an existing assessment")
- if target.event_type == "created":
-  if target.actor_id != parent["created_by"] or target.details.get("change_code") != parent["change_code"]:
-   raise ValueError("Method change creation event must match the assessment creator and code")
- elif target.event_type == "reviewed":
+ if target.event_type == "impact_assessment_created":
+  if target.actor_id != parent["created_by"] or target.details.get("from_version") != parent["from_version"] or target.details.get("to_version") != parent["to_version"]:
+   raise ValueError("Method change creation event must match the assessment creator and versions")
+ elif target.event_type == "impact_assessment_reviewed":
   if parent["status"] not in {"approved", "rejected"} or target.actor_id != parent["reviewed_by"]:
    raise ValueError("Method change review event must match the persisted independent reviewer")
-  if target.details.get("status") != parent["status"]:
-   raise ValueError("Method change review event status must match the assessment")
+  if target.details.get("disposition") != parent["proposed_disposition"]:
+   raise ValueError("Method change review event disposition must match the assessment")
  elif target.event_type == "impact_assessment_applied":
-  if parent["status"] != "approved":
-   raise ValueError("Only an approved method change assessment can be applied")
-  if not isinstance(target.details.get("disposition"), str) or target.details["disposition"] not in {"no_impact", "revalidation_required", "retest_required", "withdraw_method"}:
-   raise ValueError("Applied method change event requires a supported disposition")
+  if parent["status"] != "approved" or target.details.get("applied_by") != target.actor_id:
+   raise ValueError("Only an approved method change assessment can be applied by the recorded actor")
+  if target.details.get("disposition") != parent["proposed_disposition"]:
+   raise ValueError("Applied method change event disposition must match the assessment")
 
 
 def _guard_method_change_assessment_update(mapper, connection, target):
