@@ -28,6 +28,105 @@ class RawDataRecord(Base):
     recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
 
 
+def _canonical_raw_data_digest(values: dict[str, Any]) -> str:
+    import hashlib
+    import json
+    serialized = json.dumps(
+        values, ensure_ascii=False, sort_keys=True,
+        separators=(",", ":"), allow_nan=False,
+    ).encode("utf-8")
+    return hashlib.sha256(serialized).hexdigest()
+
+
+def _quality_positive_id(value, field_name):
+    if type(value) is not int or value <= 0:
+        raise ValueError(f"{field_name} must be a positive integer")
+
+
+def _quality_aware(value, field_name):
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError(f"{field_name} must be timezone-aware")
+
+
+def _validate_raw_data_insert(mapper, connection, target) -> None:
+    from pathlib import PurePosixPath
+    _quality_positive_id(target.task_id, "task_id")
+    _quality_positive_id(target.sample_id, "sample_id")
+    _quality_positive_id(target.recorded_by, "recorded_by")
+    target.record_type = target.record_type or "measurement"
+    if not isinstance(target.record_type, str) or not target.record_type.strip():
+        raise ValueError("Raw data record_type cannot be blank")
+    target.record_type = target.record_type.strip()
+    if len(target.record_type) > 60:
+        raise ValueError("Raw data record_type exceeds 60 characters")
+    if not isinstance(target.values, dict):
+        raise ValueError("Raw data values must be a JSON object")
+    calculated = _canonical_raw_data_digest(target.values)
+    if target.values_sha256 is not None and target.values_sha256 != calculated:
+        raise ValueError("Raw data values_sha256 does not match the immutable measurement values")
+    target.values_sha256 = calculated
+    if (target.source_filename is None) != (target.source_sha256 is None):
+        raise ValueError("Original source filename and SHA-256 must be supplied together")
+    if target.source_filename is not None:
+        if not isinstance(target.source_filename, str) or not target.source_filename.strip():
+            raise ValueError("Raw data source filename cannot be blank")
+        filename = target.source_filename.strip()
+        if PurePosixPath(filename).name != filename or "/" in filename or "\\\\" in filename:
+            raise ValueError("Raw data source filename must be a safe basename")
+        target.source_filename = filename
+        if not isinstance(target.source_sha256, str) or len(target.source_sha256) != 64 or any(ch not in "0123456789abcdefABCDEF" for ch in target.source_sha256):
+            raise ValueError("Raw data source SHA-256 must be a 64-character hexadecimal digest")
+        target.source_sha256 = target.source_sha256.lower()
+    target.recorded_at = target.recorded_at or utcnow()
+    _quality_aware(target.recorded_at, "recorded_at")
+    task = connection.execute(
+        text("SELECT sample_id, status, assigned_to FROM test_tasks WHERE id = :id"),
+        {"id": target.task_id},
+    ).mappings().first()
+    if task is None or task["sample_id"] != target.sample_id or task["status"] not in {"in_progress", "completed"}:
+        raise ValueError("Raw data must match an active or completed test task and its sample")
+    if task["assigned_to"] is not None and task["assigned_to"] != target.recorded_by:
+        raise ValueError("Raw data recorder must match the assigned test technician")
+
+
+def _block_raw_data_mutation(mapper, connection, target) -> None:
+    raise ValueError("RawDataRecord is immutable original evidence; create a separately reviewed DataCorrection")
+
+
+def _validate_data_correction_insert(mapper, connection, target) -> None:
+    from sqlalchemy import text
+    _quality_positive_id(target.raw_data_id, "raw_data_id")
+    _quality_positive_id(target.corrected_by, "corrected_by")
+    if not isinstance(target.reason, str) or len(target.reason.strip()) < 3:
+        raise ValueError("Data correction requires a substantive reason")
+    target.reason = target.reason.strip()
+    if not isinstance(target.previous_values, dict) or not isinstance(target.corrected_values, dict):
+        raise ValueError("Data correction previous and corrected values must be JSON objects")
+    if target.previous_values == target.corrected_values:
+        raise ValueError("Data correction must change at least one recorded value")
+    previous_digest = _canonical_raw_data_digest(target.previous_values)
+    corrected_digest = _canonical_raw_data_digest(target.corrected_values)
+    if target.previous_values_sha256 != previous_digest:
+        raise ValueError("Data correction previous values digest does not match the original values")
+    if target.corrected_values_sha256 != corrected_digest:
+        raise ValueError("Data correction corrected values digest does not match the correction")
+    target.status = target.status or "pending"
+    if target.status != "pending" or any(getattr(target, field, None) is not None for field in (
+        "reviewed_by", "reviewed_at", "review_notes",
+    )):
+        raise ValueError("New data correction must start pending without review provenance")
+    target.corrected_at = target.corrected_at or utcnow()
+    _quality_aware(target.corrected_at, "corrected_at")
+    raw = connection.execute(
+        text("SELECT values, values_sha256 FROM raw_data_records WHERE id = :id"),
+        {"id": target.raw_data_id},
+    ).mappings().first()
+    if raw is None or raw["values"] != target.previous_values:
+        raise ValueError("Data correction previous values must exactly match the immutable raw record")
+    if raw["values_sha256"] is not None and raw["values_sha256"] != previous_digest:
+        raise ValueError("Data correction cannot proceed from a raw record with a mismatched integrity seal")
+
+
 class DataCorrection(Base):
     __tablename__ = "data_corrections"
 
@@ -767,3 +866,10 @@ event.listen(Nonconformity, "before_delete", _block_nonconformity_delete)
 event.listen(CAPAAction, "before_insert", _validate_capa_action_insert)
 event.listen(CAPAAction, "before_update", _guard_capa_action_update)
 event.listen(CAPAAction, "before_delete", _block_capa_action_delete)
+
+
+event.listen(RawDataRecord, "before_insert", _validate_raw_data_insert)
+event.listen(RawDataRecord, "before_update", _block_raw_data_mutation)
+event.listen(RawDataRecord, "before_delete", _block_raw_data_mutation)
+event.listen(DataCorrection, "before_insert", _validate_data_correction_insert)
+event.listen(DataCorrection, "before_delete", _block_raw_data_mutation)
