@@ -129,6 +129,8 @@ def _guard_external_provider_update(mapper, connection, target):
     if new_status == "approved":
         if not changed.issubset({"status", "approved_by", "approved_at", "suspended_by", "suspended_at", "suspension_reason"}):
             raise ValueError("Provider approval cannot modify unrelated qualification data")
+        if target.approved_by is None or target.approved_at is None:
+            raise ValueError("Provider approval requires independent actor and timestamp")
         _provider_positive_id(target.approved_by, "approved_by")
         _provider_aware_timestamp(target.approved_at, "approved_at")
         if target.approved_by == target.created_by:
@@ -138,6 +140,8 @@ def _guard_external_provider_update(mapper, connection, target):
     else:
         if not changed.issubset({"status", "suspended_by", "suspended_at", "suspension_reason"}):
             raise ValueError("Provider suspension cannot alter approval or qualification provenance")
+        if target.suspended_by is None or target.suspended_at is None:
+            raise ValueError("Provider suspension requires actor and timestamp")
         _provider_positive_id(target.suspended_by, "suspended_by")
         _provider_aware_timestamp(target.suspended_at, "suspended_at")
         if not isinstance(target.suspension_reason, str) or not target.suspension_reason.strip():
