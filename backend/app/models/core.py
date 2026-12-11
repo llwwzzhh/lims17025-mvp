@@ -277,19 +277,27 @@ def _validate_equipment_maintenance_insert(mapper, connection, target):
         if not isinstance(value, str) or not value.strip():
             raise ValueError(f"{field} cannot be blank")
         setattr(target, field, value.strip())
+    if not isinstance(target.performed_at, datetime):
+        raise ValueError("Maintenance performed_at is required")
+    if target.created_at is None:
+        target.created_at = utcnow()
     for field in ("performed_at", "next_due_at", "created_at"):
         value = getattr(target, field, None)
-        if value is None and field == "created_at":
-            value = utcnow()
-            setattr(target, field, value)
-        if value is not None and (not isinstance(value, datetime)):
+        if value is None:
+            continue
+        if not isinstance(value, datetime):
             raise ValueError(f"{field} must be a datetime")
-        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+        if value.tzinfo is None or value.utcoffset() is None:
             value = value.replace(tzinfo=timezone.utc)
             setattr(target, field, value)
-    if target.performed_at.astimezone(timezone.utc) > utcnow():
+    now = utcnow()
+    performed_at = target.performed_at.astimezone(timezone.utc)
+    created_at = target.created_at.astimezone(timezone.utc)
+    if performed_at > now:
         raise ValueError("Maintenance date cannot be in the future")
-    if target.next_due_at is not None and target.next_due_at.astimezone(timezone.utc) <= target.performed_at.astimezone(timezone.utc):
+    if created_at > now:
+        raise ValueError("Maintenance creation timestamp cannot be in the future")
+    if target.next_due_at is not None and target.next_due_at.astimezone(timezone.utc) <= performed_at:
         raise ValueError("Next maintenance due date must follow the performed date")
     equipment = connection.execute(
         text("SELECT id FROM equipment WHERE id = :id"), {"id": target.equipment_id}
