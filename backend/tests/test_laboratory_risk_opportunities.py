@@ -216,7 +216,7 @@ def test_risk_opportunity_event_insert_requires_traceable_lifecycle_data():
         LaboratoryRiskOpportunityEvent, _validate_risk_opportunity_event_insert,
     )
     event = LaboratoryRiskOpportunityEvent(
-        risk_opportunity_id=1, actor_id=2, event_type="reviewed",
+        risk_opportunity_id=1, actor_id=3, event_type="reviewed",
         details={
             "from_status": "in_progress", "to_status": "effective",
             "residual_likelihood": 2, "residual_impact": 2,
