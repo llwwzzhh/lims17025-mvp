@@ -25,7 +25,7 @@ def test_workflow_review_requires_independent_reviewer_and_aware_timestamp():
     _validate_workflow_review_insert(None, Connection(), SimpleNamespace(**base))
     for field, value in (
         ("reviewer_id", 10), ("reviewer_id", 11),
-        ("stage", "execution"), ("decision", "pending"), ("comments", " "),
+        ("stage", "execution"), ("decision", "pending"),
         ("reviewed_at", datetime(2026, 12, 1)),
         ("task_id", True),
     ):
@@ -33,6 +33,11 @@ def test_workflow_review_requires_independent_reviewer_and_aware_timestamp():
             _validate_workflow_review_insert(
                 None, Connection(), SimpleNamespace(**{**base, field: value})
             )
+
+    with pytest.raises(ValueError, match="substantive comments"):
+        _validate_workflow_review_insert(
+            None, Connection(), SimpleNamespace(**{**base, "decision": "rejected", "comments": " "})
+        )
 
 
 def test_workflow_review_cannot_be_updated_or_deleted():
