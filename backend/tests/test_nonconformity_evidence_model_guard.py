@@ -105,3 +105,68 @@ def test_nonconformity_evidence_event_link_must_match_persisted_upload_event():
 
     with pytest.raises(ValueError, match="append-only"):
         _block_append_only_update(None, Connection(), item)
+
+
+
+def test_nonconformity_event_creation_and_attachment_events_match_parent_provenance():
+    from app.models.quality import _validate_nonconformity_event_insert
+
+    class Result:
+        def __init__(self, row): self.row = row
+        def mappings(self): return self
+        def first(self): return self.row
+    class Connection:
+        def __init__(self, rows): self.rows = list(rows)
+        def execute(self, *args, **kwargs): return Result(self.rows.pop(0))
+
+    created = SimpleNamespace(
+        nonconformity_id=3, actor_id=8, event_type="created",
+        details={"nc_code": "NC-003"}, created_at=datetime.now(timezone.utc),
+    )
+    _validate_nonconformity_event_insert(None, Connection([{"created_by": 8}]), created)
+    with pytest.raises(ValueError, match="creator"):
+        _validate_nonconformity_event_insert(
+            None, Connection([{"created_by": 8}]),
+            SimpleNamespace(**{**created.__dict__, "actor_id": 9}),
+        )
+
+    upload = SimpleNamespace(
+        nonconformity_id=3, actor_id=9, event_type="evidence_uploaded",
+        details={"evidence_id": 7, "filename": "proof.pdf", "sha256": "a" * 64},
+        created_at=datetime.now(timezone.utc),
+    )
+    _validate_nonconformity_event_insert(
+        None,
+        Connection([
+            {"created_by": 8},
+            {"nonconformity_id": 3, "uploaded_by": 9,
+             "original_filename": "proof.pdf", "sha256": "a" * 64},
+        ]),
+        upload,
+    )
+
+
+def test_capa_evidence_event_requires_exact_persisted_link():
+    from app.models.quality import _validate_nonconformity_event_insert
+
+    class Result:
+        def mappings(self): return self
+        def first(self):
+            return {"nonconformity_id": 3, "linked_by": 9, "link_type": "implementation", "note": "proof"}
+    class Connection:
+        def __init__(self): self.rows = [{"created_by": 8}, Result()]
+        def execute(self, *args, **kwargs):
+            row = self.rows.pop(0)
+            return row if isinstance(row, Result) else ResultWithRow(row)
+
+    class ResultWithRow:
+        def __init__(self, row): self.row = row
+        def mappings(self): return self
+        def first(self): return self.row
+
+    event = SimpleNamespace(
+        nonconformity_id=3, actor_id=9, event_type="capa_evidence_linked",
+        details={"action_id": 11, "evidence_id": 22, "link_type": "implementation"},
+        created_at=datetime.now(timezone.utc),
+    )
+    _validate_nonconformity_event_insert(None, Connection(), event)
