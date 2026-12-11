@@ -48,6 +48,63 @@ def _quality_aware(value, field_name):
         raise ValueError(f"{field_name} must be timezone-aware")
 
 
+def _validate_nonconformity_event_insert(mapper, connection, target) -> None:
+    _quality_positive_id(target.nonconformity_id, "nonconformity_id")
+    _quality_positive_id(target.actor_id, "actor_id")
+    allowed_events = {
+        "created", "effectiveness_verified", "reopened",
+        "structured_failure_analysis_submitted", "structured_failure_analysis_reviewed",
+        "updated", "capa_action_proposed", "capa_action_reviewed",
+        "capa_action_implemented", "capa_action_verified", "evidence_uploaded",
+        "capa_evidence_linked", "capa_failure_analysis_linked",
+        "capa_escalation_reviewed", "capa_due_date_extension_requested",
+        "capa_due_date_extension_reviewed",
+    }
+    if target.event_type not in allowed_events:
+        raise ValueError("Unsupported nonconformity event type")
+    if not isinstance(target.details, dict) or not target.details:
+        raise ValueError("Nonconformity event requires structured audit details")
+    target.created_at = target.created_at or utcnow()
+    _quality_aware(target.created_at, "created_at")
+    nc = connection.execute(
+        text("SELECT created_by FROM nonconformities WHERE id = :id"),
+        {"id": target.nonconformity_id},
+    ).mappings().first()
+    if nc is None:
+        raise ValueError("Nonconformity event requires an existing parent record")
+    if target.event_type == "created" and target.actor_id != nc["created_by"]:
+        raise ValueError("Nonconformity creation event actor must match its creator")
+    if target.event_type == "evidence_uploaded":
+        evidence_id = target.details.get("evidence_id")
+        _quality_positive_id(evidence_id, "evidence_id")
+        evidence = connection.execute(
+            text("SELECT nonconformity_id, uploaded_by, original_filename, sha256 FROM nonconformity_evidence WHERE id = :id"),
+            {"id": evidence_id},
+        ).mappings().first()
+        if (
+            evidence is None or evidence["nonconformity_id"] != target.nonconformity_id
+            or evidence["uploaded_by"] != target.actor_id
+            or target.details.get("filename") != evidence["original_filename"]
+            or target.details.get("sha256") != evidence["sha256"]
+        ):
+            raise ValueError("Evidence upload event must match the exact persisted attachment and uploader")
+    if target.event_type == "capa_evidence_linked":
+        action_id = target.details.get("action_id")
+        evidence_id = target.details.get("evidence_id")
+        _quality_positive_id(action_id, "action_id")
+        _quality_positive_id(evidence_id, "evidence_id")
+        link = connection.execute(
+            text("SELECT a.nonconformity_id, l.linked_by, l.link_type, l.note FROM capa_evidence_links l JOIN capa_actions a ON a.id = l.action_id WHERE l.action_id = :action_id AND l.evidence_id = :evidence_id"),
+            {"action_id": action_id, "evidence_id": evidence_id},
+        ).mappings().first()
+        if (
+            link is None or link["nonconformity_id"] != target.nonconformity_id
+            or link["linked_by"] != target.actor_id
+            or target.details.get("link_type") != link["link_type"]
+        ):
+            raise ValueError("CAPA evidence event must match the exact persisted evidence link and actor")
+
+
 def _validate_nonconformity_evidence_insert(mapper, connection, target) -> None:
     from pathlib import PurePosixPath
     _quality_positive_id(target.nonconformity_id, "nonconformity_id")
@@ -1019,3 +1076,6 @@ event.listen(WorkflowReview, "before_delete", _block_workflow_review_mutation)
 
 event.listen(NonconformityEvidence, "before_insert", _validate_nonconformity_evidence_insert)
 event.listen(CAPAEvidenceLink, "before_insert", _validate_capa_evidence_link_insert)
+
+
+event.listen(NonconformityEvent, "before_insert", _validate_nonconformity_event_insert)
