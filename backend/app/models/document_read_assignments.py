@@ -62,3 +62,58 @@ def _block_document_read_assignment_delete(mapper, connection, target):
 
 event.listen(DocumentReadAssignment, "before_update", _guard_document_read_assignment_update)
 event.listen(DocumentReadAssignment, "before_delete", _block_document_read_assignment_delete)
+
+
+def _positive_id(value, field_name):
+    if type(value) is not int or value <= 0:
+        raise ValueError(f"{field_name} must be a positive integer")
+
+
+def _aware_timestamp(value, field_name):
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError(f"{field_name} must be timezone-aware")
+
+
+def _validate_document_read_assignment_insert(mapper, connection, target):
+    for field_name in ("document_version_id", "user_id", "assigned_by"):
+        _positive_id(getattr(target, field_name, None), field_name)
+    if target.status != "assigned":
+        raise ValueError("DocumentReadAssignment must start in assigned status")
+    if target.acknowledged_at is not None or target.acknowledgement_text is not None:
+        raise ValueError("A new reading assignment cannot contain acknowledgement provenance")
+    _aware_timestamp(target.created_at or utcnow(), "created_at")
+    if target.due_at is not None:
+        _aware_timestamp(target.due_at, "due_at")
+
+
+def _validate_document_read_assignment_event_insert(mapper, connection, target):
+    _positive_id(target.assignment_id, "assignment_id")
+    _positive_id(target.actor_id, "actor_id")
+    _aware_timestamp(target.created_at or utcnow(), "created_at")
+    if not isinstance(target.details, dict):
+        raise ValueError("Document reading event details must be an object")
+    if target.event_type not in {"assigned", "acknowledged"}:
+        raise ValueError("Unsupported document reading event type")
+    from sqlalchemy import text
+    parent = connection.execute(
+        text("SELECT user_id, assigned_by, status, acknowledgement_text FROM document_read_assignments WHERE id = :id"),
+        {"id": target.assignment_id},
+    ).mappings().first()
+    if parent is None:
+        raise ValueError("Document reading event must reference an existing assignment")
+    if target.event_type == "assigned":
+        if target.actor_id != parent["assigned_by"] or parent["status"] != "assigned":
+            raise ValueError("Assignment event actor and parent state must match the assignment provenance")
+        if not isinstance(target.details.get("document_code"), str) or not target.details["document_code"].strip():
+            raise ValueError("Assignment event must preserve the controlled document code")
+        if not isinstance(target.details.get("version"), str) or not target.details["version"].strip():
+            raise ValueError("Assignment event must preserve the controlled document version")
+    else:
+        if target.actor_id != parent["user_id"] or parent["status"] != "acknowledged":
+            raise ValueError("Acknowledgement event actor and parent state must match the assigned user")
+        if not isinstance(parent["acknowledgement_text"], str) or target.details.get("acknowledgement_text") != parent["acknowledgement_text"]:
+            raise ValueError("Acknowledgement event must exactly preserve the parent acknowledgement")
+
+
+event.listen(DocumentReadAssignment, "before_insert", _validate_document_read_assignment_insert)
+event.listen(DocumentReadAssignmentEvent, "before_insert", _validate_document_read_assignment_event_insert)
