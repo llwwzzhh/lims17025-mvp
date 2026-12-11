@@ -45,3 +45,33 @@ def test_sample_orm_insert_requires_accepted_customer_contract_and_traceability(
 def test_sample_delete_is_blocked_as_traceability_root():
     with pytest.raises(ValueError, match="cannot be deleted"):
         _block_sample_delete(None, None, SimpleNamespace())
+
+
+
+def test_sample_event_orm_insert_requires_supported_timeline_and_valid_actor():
+    from app.models.core import _validate_sample_event_insert
+
+    class EventResult:
+        def mappings(self): return self
+        def first(self): return {"created_by": 7}
+    class EventConnection:
+        def execute(self, *args, **kwargs): return EventResult()
+
+    base = dict(
+        sample_id=4, event_type="received", location="Receiving",
+        notes="Sample registered.", actor_user_id=7,
+        occurred_at=datetime.now(timezone.utc),
+    )
+    _validate_sample_event_insert(None, EventConnection(), SimpleNamespace(**base))
+    for field, value in (
+        ("sample_id", True), ("actor_user_id", 0),
+        ("event_type", "unknown"), ("occurred_at", datetime(2026, 12, 1)),
+    ):
+        with pytest.raises(ValueError):
+            _validate_sample_event_insert(
+                None, EventConnection(), SimpleNamespace(**{**base, field: value})
+            )
+    with pytest.raises(ValueError, match="registrar"):
+        _validate_sample_event_insert(
+            None, EventConnection(), SimpleNamespace(**{**base, "actor_user_id": 8})
+        )
