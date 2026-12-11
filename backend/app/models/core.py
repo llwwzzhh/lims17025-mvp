@@ -129,6 +129,41 @@ class SampleEvent(Base):
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
 
 
+def _validate_sample_event_insert(mapper, connection, target):
+    from sqlalchemy import text
+    for field in ("sample_id", "actor_user_id"):
+        value = getattr(target, field, None)
+        if type(value) is not int or value <= 0:
+            raise ValueError(f"{field} must be a positive integer")
+    allowed = {
+        "received", "receipt_inspection", "sample_disposition_rejected",
+        "sample_disposition_approved", "retention_plan_approved",
+        "retention_release_requested", "retention_released",
+        "retention_release_rejected", "aliquot_prepared", "aliquot_approved",
+        "custody_transfer_dispatched", "custody_transfer_accepted",
+        "custody_transfer_rejected",
+    }
+    if target.event_type not in allowed:
+        raise ValueError("Unsupported sample timeline event type")
+    for field in ("location", "notes"):
+        value = getattr(target, field, None)
+        if value is not None:
+            if not isinstance(value, str):
+                raise ValueError(f"{field} must be text")
+            setattr(target, field, value.strip() or None)
+    target.occurred_at = target.occurred_at or utcnow()
+    if target.occurred_at.tzinfo is None or target.occurred_at.utcoffset() is None:
+        raise ValueError("occurred_at must be timezone-aware")
+    sample = connection.execute(
+        text("SELECT created_by FROM samples WHERE id = :id"),
+        {"id": target.sample_id},
+    ).mappings().first()
+    if sample is None:
+        raise ValueError("Sample timeline event requires an existing sample")
+    if target.event_type == "received" and target.actor_user_id != sample["created_by"]:
+        raise ValueError("Initial sample receipt event actor must match sample registrar")
+
+
 def _block_sample_event_update(mapper, connection, target) -> None:
     raise ValueError("SampleEvent is append-only; create a new sample timeline event instead")
 
@@ -1091,6 +1126,7 @@ def _guard_sample_custody_transfer_update(mapper, connection, target):
 
 
 # Sample custody and lifecycle history is evidence and must remain append-only.
+event.listen(SampleEvent, "before_insert", _validate_sample_event_insert)
 event.listen(SampleEvent, "before_update", _block_sample_event_update)
 event.listen(SampleEvent, "before_delete", _block_sample_event_delete)
 
