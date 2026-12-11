@@ -245,3 +245,37 @@ def test_report_model_delete_is_blocked():
     item = _report_for_model_guard()
     with unittest.TestCase().assertRaisesRegex(ValueError, "cannot be deleted"):
         _block_report_delete(None, None, item)
+
+
+
+def test_report_supersession_orm_guard_requires_exact_successor_lineage():
+    from sqlalchemy.orm.attributes import set_committed_value
+    from app.models.quality import _protect_report_snapshot_update
+
+    class Result:
+        def mappings(self): return self
+        def first(self):
+            return {
+                "report_code": "R-077", "task_id": 8, "version": 2,
+                "status": "draft",
+                "content": {"source_snapshot_parent_report_id": 77},
+            }
+    class Connection:
+        def execute(self, *args, **kwargs): return Result()
+
+    item = _report_for_model_guard()
+    for column in item.__table__.columns:
+        set_committed_value(item, column.key, getattr(item, column.key))
+    set_committed_value(item, "status", "approved")
+    item.status = "superseded"
+    item.superseded_by_report_id = 78
+    _protect_report_snapshot_update(None, Connection(), item)
+
+    item = _report_for_model_guard()
+    for column in item.__table__.columns:
+        set_committed_value(item, column.key, getattr(item, column.key))
+    set_committed_value(item, "status", "approved")
+    item.status = "superseded"
+    item.superseded_by_report_id = True
+    with unittest.TestCase().assertRaisesRegex(ValueError, "immutable"):
+        _protect_report_snapshot_update(None, Connection(), item)
