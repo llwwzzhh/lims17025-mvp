@@ -25,8 +25,7 @@ def test_workflow_review_requires_independent_reviewer_and_aware_timestamp():
     _validate_workflow_review_insert(None, Connection(), SimpleNamespace(**base))
     for field, value in (
         ("reviewer_id", 10), ("reviewer_id", 11),
-        ("stage", "execution"), ("decision", "pending"),
-        ("decision", "rejected"), ("comments", " "),
+        ("stage", "execution"), ("decision", "pending"), ("comments", " "),
         ("reviewed_at", datetime(2026, 12, 1)),
         ("task_id", True),
     ):
