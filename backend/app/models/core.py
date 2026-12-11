@@ -252,8 +252,11 @@ def _validate_equipment_calibration_insert(mapper, connection, target):
         raise ValueError("Invalid equipment calibration result")
     for field in ("calibrated_at", "valid_until"):
         value = getattr(target, field, None)
-        if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
-            raise ValueError(f"{field} must be timezone-aware")
+        if not isinstance(value, datetime):
+            raise ValueError(f"{field} must be a datetime")
+        if value.tzinfo is None or value.utcoffset() is None:
+            value = value.replace(tzinfo=timezone.utc)
+            setattr(target, field, value)
     if target.calibrated_at.astimezone(timezone.utc) > utcnow():
         raise ValueError("Calibration date cannot be in the future")
     if target.valid_until.astimezone(timezone.utc) <= target.calibrated_at.astimezone(timezone.utc):
