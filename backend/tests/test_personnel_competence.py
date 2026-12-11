@@ -1,5 +1,6 @@
 """Validation tests for personnel competence records."""
 import unittest
+import pytest
 from datetime import datetime, timedelta, timezone
 from pydantic import ValidationError
 from app.schemas_personnel import AuthorizationCreate, CompetenceAssessmentCreate
@@ -393,3 +394,112 @@ def test_authorization_persisted_period_is_normalized_to_utc():
     assert end == datetime(2026, 12, 1, 10, 0, 0, tzinfo=timezone.utc)
     assert start.tzinfo == timezone.utc
     assert end.tzinfo == timezone.utc
+
+
+
+def test_competence_assessment_orm_insert_requires_independent_active_assessor_and_evidence():
+    from types import SimpleNamespace
+    from app.models.personnel import _validate_competence_assessment_insert
+
+    class Result:
+        def mappings(self): return self
+        def first(self): return {"is_active": True}
+    class Connection:
+        def execute(self, *args, **kwargs): return Result()
+
+    base = dict(
+        user_id=12, assessor_id=9, test_type="final", method_code="OPTO-FINAL-01",
+        assessment_type="practical", outcome="competent",
+        assessment_notes="Assessor observed the full controlled final test procedure and verified decisions.",
+        evidence_reference="COMP-2026-001.pdf",
+        assessed_at=datetime.now(timezone.utc) - timedelta(days=1),
+        review_due_at=datetime.now(timezone.utc) + timedelta(days=365),
+        created_at=datetime.now(timezone.utc),
+    )
+    _validate_competence_assessment_insert(None, Connection(), SimpleNamespace(**base))
+    for field, value in (
+        ("user_id", True), ("assessor_id", 12), ("assessment_type", "unknown"),
+        ("outcome", "approved"), ("assessment_notes", "short"),
+        ("evidence_reference", "x"), ("assessed_at", datetime(2026, 12, 1)),
+        ("review_due_at", datetime.now(timezone.utc) - timedelta(days=1)),
+    ):
+        with pytest.raises(ValueError):
+            _validate_competence_assessment_insert(
+                None, Connection(), SimpleNamespace(**{**base, field: value})
+            )
+
+
+def test_personnel_authorization_orm_insert_requires_current_competence_and_no_overlap():
+    from types import SimpleNamespace
+    from app.models.personnel import _validate_personnel_authorization_insert
+
+    class Result:
+        def __init__(self, row): self.row = row
+        def mappings(self): return self
+        def first(self): return self.row
+    class Connection:
+        def __init__(self, rows): self.rows = list(rows)
+        def execute(self, *args, **kwargs): return Result(self.rows.pop(0))
+    now = datetime.now(timezone.utc)
+    base = dict(
+        user_id=12, test_type="final", method_code="OPTO-FINAL-01",
+        scope_description="Optocoupler final electrical test",
+        status="active", valid_from=now + timedelta(days=1),
+        valid_until=now + timedelta(days=365), authorized_by=9,
+        evidence_reference="AUTH-2026-001.pdf", created_at=now,
+    )
+    rows = [
+        {"is_active": True},
+        {"outcome": "competent", "assessed_at": now - timedelta(days=2), "review_due_at": now + timedelta(days=400)},
+        None,
+    ]
+    _validate_personnel_authorization_insert(None, Connection(rows), SimpleNamespace(**base))
+
+    for field, value in (
+        ("user_id", True), ("authorized_by", 12), ("status", "revoked"),
+        ("valid_from", datetime(2026, 12, 1)),
+    ):
+        with pytest.raises(ValueError):
+            _validate_personnel_authorization_insert(
+                None,
+                Connection([
+                    {"is_active": True},
+                    {"outcome": "competent", "assessed_at": now - timedelta(days=2), "review_due_at": now + timedelta(days=400)},
+                    None,
+                ]),
+                SimpleNamespace(**{**base, field: value}),
+            )
+
+
+def test_personnel_authorization_orm_insert_rejects_missing_competence_and_overlapping_period():
+    from types import SimpleNamespace
+    from app.models.personnel import _validate_personnel_authorization_insert
+
+    class Result:
+        def __init__(self, row): self.row = row
+        def mappings(self): return self
+        def first(self): return self.row
+    class Connection:
+        def __init__(self, rows): self.rows = list(rows)
+        def execute(self, *args, **kwargs): return Result(self.rows.pop(0))
+    now = datetime.now(timezone.utc)
+    base = dict(
+        user_id=12, test_type="final", method_code="OPTO-FINAL-01",
+        scope_description="Optocoupler final electrical test",
+        status="active", valid_from=now + timedelta(days=1),
+        valid_until=None, authorized_by=9, evidence_reference=None, created_at=now,
+    )
+    with pytest.raises(ValueError, match="competent assessment"):
+        _validate_personnel_authorization_insert(
+            None, Connection([{"is_active": True}, None]), SimpleNamespace(**base)
+        )
+    with pytest.raises(ValueError, match="overlaps"):
+        _validate_personnel_authorization_insert(
+            None,
+            Connection([
+                {"is_active": True},
+                {"outcome": "competent", "assessed_at": now - timedelta(days=2), "review_due_at": None},
+                {"id": 88},
+            ]),
+            SimpleNamespace(**base),
+        )
