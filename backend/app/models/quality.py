@@ -109,7 +109,7 @@ def _validate_nonconformity_evidence_insert(mapper, connection, target) -> None:
     from pathlib import PurePosixPath
     _quality_positive_id(target.nonconformity_id, "nonconformity_id")
     _quality_positive_id(target.uploaded_by, "uploaded_by")
-    if target.event_id is not None:
+    if getattr(target, "event_id", None) is not None:
         raise ValueError("Nonconformity evidence event link must be assigned only after its upload event is persisted")
     if not isinstance(target.original_filename, str) or not target.original_filename.strip():
         raise ValueError("Nonconformity evidence filename cannot be blank")
