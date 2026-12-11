@@ -246,6 +246,40 @@ def _ic_quality_finite(value, field_name, *, positive=False, nonnegative=False):
         raise ValueError(f"{field_name} must be non-negative")
 
 
+def _validate_package_profile_insert(mapper, connection, target):
+    _ic_quality_positive_id(target.created_by, "created_by")
+    for field in ("profile_code", "revision", "package_type", "change_reason"):
+        value = getattr(target, field, None)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{field} cannot be blank")
+        setattr(target, field, value.strip())
+    if len(target.change_reason) < 5:
+        raise ValueError("Package profile change_reason must contain substantive details")
+    items = target.inspection_items
+    if not isinstance(items, list) or not items:
+        raise ValueError("Package profile requires inspection items")
+    codes = []
+    for item in items:
+        if not isinstance(item, dict):
+            raise ValueError("Package profile inspection items must be objects")
+        for field in ("code", "name", "unit", "criteria_document_version"):
+            value = item.get(field)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"Package profile item {field} cannot be blank")
+        _ic_quality_positive_id(item.get("criteria_document_id"), "criteria_document_id")
+        if not isinstance(item.get("acceptance_criteria"), dict) or not item["acceptance_criteria"]:
+            raise ValueError("Every package profile item requires acceptance criteria")
+        code = item["code"].strip().casefold()
+        if code in codes:
+            raise ValueError("Package profile inspection item codes must be unique")
+        codes.append(code)
+    target.status = target.status or "draft"
+    if target.status != "draft" or target.approved_by is not None or target.approved_at is not None:
+        raise ValueError("New package inspection profile must start as an unapproved draft")
+    target.created_at = target.created_at or utcnow()
+    _ic_quality_aware(target.created_at, "created_at")
+
+
 def _validate_reliability_study_insert(mapper, connection, target):
     import math
     from sqlalchemy import text
@@ -652,8 +686,9 @@ def _guard_package_profile_update(mapper, connection, target):
     if old_status == "draft" and target.status == "active":
         if changed != {"status", "approved_by", "approved_at"}:
             raise ValueError("Package profile activation requires a complete one-time approval")
-        if target.approved_by is None or target.approved_by == target.created_by or target.approved_at is None:
+        if type(target.approved_by) is not int or target.approved_by <= 0 or target.approved_by == target.created_by or target.approved_at is None:
             raise ValueError("Package profile activation requires an independent approver and timestamp")
+        _ic_quality_aware(target.approved_at, "approved_at")
         return
     if old_status == "active" and target.status == "superseded":
         if changed != {"status"} or target.approved_by is None or target.approved_at is None:
@@ -774,3 +809,6 @@ event.listen(ICFailureAnalysisCase, "before_insert", _validate_failure_analysis_
 
 event.listen(ICFailureAnalysisEvidence, "before_insert", _validate_failure_analysis_evidence_insert)
 event.listen(ICFailureAnalysisAttachment, "before_insert", _validate_failure_analysis_attachment_insert)
+
+
+event.listen(ICPackageInspectionProfile, "before_insert", _validate_package_profile_insert)
