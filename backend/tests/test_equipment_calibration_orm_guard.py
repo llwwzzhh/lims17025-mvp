@@ -122,7 +122,7 @@ def test_equipment_maintenance_orm_insert_requires_chronological_dates_and_exist
     naive = SimpleNamespace(**{**base, "performed_at": datetime(2026, 12, 1)})
     _validate_equipment_maintenance_insert(None, Connection([{"id": 4}]), naive)
     assert naive.performed_at.tzinfo is timezone.utc
-    with pytest.raises(ValueError, match="after the performed"):
+    with pytest.raises(ValueError, match="follow the performed"):
         _validate_equipment_maintenance_insert(
             None, Connection([{"id": 4}]),
             SimpleNamespace(**{**base, "next_due_at": now - timedelta(days=2)})
