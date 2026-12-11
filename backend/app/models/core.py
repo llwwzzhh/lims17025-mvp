@@ -239,6 +239,73 @@ class EquipmentUsageRecord(Base):
 
 
 
+def _validate_equipment_check_insert(mapper, connection, target):
+    from sqlalchemy import text
+    for field in ("equipment_id", "performed_by"):
+        value = getattr(target, field, None)
+        if type(value) is not int or value <= 0:
+            raise ValueError(f"{field} must be a positive integer")
+    for field in ("check_type", "observations"):
+        value = getattr(target, field, None)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{field} cannot be blank")
+        setattr(target, field, value.strip())
+    if target.result not in {"pass", "fail", "conditional"}:
+        raise ValueError("Invalid equipment check result")
+    if target.reviewed_by is not None:
+        raise ValueError("New equipment check cannot contain review provenance")
+    target.checked_at = target.checked_at or utcnow()
+    if target.checked_at.tzinfo is None or target.checked_at.utcoffset() is None:
+        target.checked_at = target.checked_at.replace(tzinfo=timezone.utc)
+    if target.checked_at.astimezone(timezone.utc) > utcnow():
+        raise ValueError("Equipment check timestamp cannot be in the future")
+    equipment = connection.execute(
+        text("SELECT id FROM equipment WHERE id = :id"), {"id": target.equipment_id}
+    ).first()
+    if equipment is None:
+        raise ValueError("Equipment check requires an existing equipment item")
+
+
+def _validate_equipment_maintenance_insert(mapper, connection, target):
+    from sqlalchemy import text
+    for field in ("equipment_id", "performed_by"):
+        value = getattr(target, field, None)
+        if type(value) is not int or value <= 0:
+            raise ValueError(f"{field} must be a positive integer")
+    for field in ("maintenance_type", "description"):
+        value = getattr(target, field, None)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{field} cannot be blank")
+        setattr(target, field, value.strip())
+    for field in ("performed_at", "next_due_at", "created_at"):
+        value = getattr(target, field, None)
+        if value is None and field == "created_at":
+            value = utcnow()
+            setattr(target, field, value)
+        if value is not None and (not isinstance(value, datetime)):
+            raise ValueError(f"{field} must be a datetime")
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+            value = value.replace(tzinfo=timezone.utc)
+            setattr(target, field, value)
+    if target.performed_at.astimezone(timezone.utc) > utcnow():
+        raise ValueError("Maintenance date cannot be in the future")
+    if target.next_due_at is not None and target.next_due_at.astimezone(timezone.utc) <= target.performed_at.astimezone(timezone.utc):
+        raise ValueError("Next maintenance due date must follow the performed date")
+    equipment = connection.execute(
+        text("SELECT id FROM equipment WHERE id = :id"), {"id": target.equipment_id}
+    ).first()
+    if equipment is None:
+        raise ValueError("Maintenance record requires an existing equipment item")
+
+
+def _block_equipment_check_mutation(mapper, connection, target):
+    raise ValueError("Equipment check records are immutable; create a new check record for corrections")
+
+
+def _block_equipment_maintenance_mutation(mapper, connection, target):
+    raise ValueError("Equipment maintenance records are immutable; create a new maintenance record for corrections")
+
+
 def _validate_equipment_calibration_insert(mapper, connection, target):
     from sqlalchemy import text
     for field in ("equipment_id", "recorded_by"):
@@ -1527,3 +1594,11 @@ event.listen(EquipmentCalibration, "before_delete", _block_equipment_calibration
 event.listen(EquipmentCalibrationCertificateFile, "before_insert", _validate_calibration_certificate_file_insert)
 event.listen(EquipmentCalibrationCertificateFile, "before_update", _block_calibration_certificate_file_mutation)
 event.listen(EquipmentCalibrationCertificateFile, "before_delete", _block_calibration_certificate_file_mutation)
+
+
+event.listen(EquipmentCheck, "before_insert", _validate_equipment_check_insert)
+event.listen(EquipmentCheck, "before_update", _block_equipment_check_mutation)
+event.listen(EquipmentCheck, "before_delete", _block_equipment_check_mutation)
+event.listen(EquipmentMaintenance, "before_insert", _validate_equipment_maintenance_insert)
+event.listen(EquipmentMaintenance, "before_update", _block_equipment_maintenance_mutation)
+event.listen(EquipmentMaintenance, "before_delete", _block_equipment_maintenance_mutation)
