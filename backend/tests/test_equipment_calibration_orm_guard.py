@@ -129,3 +129,28 @@ def test_equipment_maintenance_orm_insert_requires_chronological_dates_and_exist
         )
     with pytest.raises(ValueError, match="immutable"):
         _block_equipment_maintenance_mutation(None, None, SimpleNamespace())
+
+
+def test_equipment_maintenance_orm_insert_rejects_missing_or_future_timestamps():
+    from app.models.core import _validate_equipment_maintenance_insert
+
+    now = datetime.now(timezone.utc)
+    base = dict(
+        equipment_id=4, maintenance_type="preventive",
+        description="Cleaned fixture, inspected wiring and verified safety interlocks.",
+        performed_at=now - timedelta(days=1), next_due_at=None,
+        performed_by=9, created_at=now,
+    )
+    with pytest.raises(ValueError, match="performed_at is required"):
+        _validate_equipment_maintenance_insert(
+            None, Connection([{"id": 4}]), SimpleNamespace(**{**base, "performed_at": None})
+        )
+    with pytest.raises(ValueError, match="creation timestamp cannot be in the future"):
+        _validate_equipment_maintenance_insert(
+            None, Connection([{"id": 4}]),
+            SimpleNamespace(**{**base, "created_at": now + timedelta(minutes=1)})
+        )
+    with pytest.raises(ValueError, match="next_due_at must be a datetime"):
+        _validate_equipment_maintenance_insert(
+            None, Connection([{"id": 4}]), SimpleNamespace(**{**base, "next_due_at": "2027-01-01"})
+        )
