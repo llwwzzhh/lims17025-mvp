@@ -885,6 +885,8 @@ async def review_task(task_id: int, payload: ReviewCreate, actor: Annotated[User
         raise HTTPException(404, "Task not found")
     if task.status not in {"completed", "under_review"}:
         raise HTTPException(409, "Task must be completed before review")
+    if actor.id in {task.created_by, task.assigned_to}:
+        raise HTTPException(403, "Technical reviewer must be independent of task creator and assigned technician")
     item = WorkflowReview(task_id=task.id, stage="technical", decision=payload.decision, comments=payload.comments, reviewer_id=actor.id)
     task.status = "reviewed" if payload.decision == "accepted" else "in_progress" if payload.decision == "needs_correction" else "rejected"
     db.add(item)
