@@ -172,6 +172,72 @@ def _validate_ic_test_result_insert(mapper, connection, target):
 
 
 
+def _guard_ic_lot_update(mapper, connection, target):
+    from sqlalchemy import text
+    state = inspect(target)
+    changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
+    immutable = {
+        "lot_number", "product_id", "wafer_lot", "assembly_lot", "wafer_id",
+        "sample_stage", "quantity", "received_at", "traceability_data", "created_by",
+    }
+    if changed & immutable:
+        raise ValueError("IC lot identity, quantity and traceability snapshot are immutable")
+    status_history = state.attrs.status.history
+    if status_history.has_changes():
+        previous = status_history.deleted[0] if status_history.deleted else None
+        if target.status == "hold":
+            required = {"status", "hold_previous_status", "hold_reason", "hold_nc_id", "held_by", "held_at"}
+            if changed != required or previous not in {"received", "in_testing", "tested", "released"}:
+                raise ValueError("IC lot hold requires a complete controlled hold transition")
+            if target.hold_previous_status != previous:
+                raise ValueError("IC lot hold must preserve its exact previous status")
+            if not isinstance(target.hold_reason, str) or not target.hold_reason.strip():
+                raise ValueError("IC lot hold requires a reason")
+            _ic_positive_id(target.hold_nc_id, "hold_nc_id")
+            _ic_positive_id(target.held_by, "held_by")
+            _ic_aware_timestamp(target.held_at, "held_at")
+            nc = connection.execute(
+                text("SELECT n.status, t.lot_id AS test_lot_id, s.lot_id AS reliability_lot_id FROM nonconformities n LEFT JOIN ic_optocoupler_test_records t ON t.id = n.optocoupler_test_record_id LEFT JOIN ic_reliability_observations o ON o.id = n.reliability_observation_id LEFT JOIN ic_reliability_studies s ON s.id = o.study_id WHERE n.id = :id"),
+                {"id": target.hold_nc_id},
+            ).mappings().first()
+            if nc is None or nc["status"] == "closed" or target.id not in {nc["test_lot_id"], nc["reliability_lot_id"]}:
+                raise ValueError("IC lot hold requires an open nonconformity linked to the same lot")
+            return
+        if previous == "hold" and target.status == target.hold_previous_status:
+            required = {"status", "release_reason", "released_by", "released_at"}
+            if changed != required:
+                raise ValueError("IC lot hold release requires a complete independent release record")
+            if not isinstance(target.release_reason, str) or not target.release_reason.strip():
+                raise ValueError("IC lot hold release requires a reason")
+            _ic_positive_id(target.released_by, "released_by")
+            _ic_aware_timestamp(target.released_at, "released_at")
+            nc = connection.execute(
+                text("SELECT status, created_by, closed_by FROM nonconformities WHERE id = :id"),
+                {"id": target.hold_nc_id},
+            ).mappings().first()
+            if nc is None or nc["status"] != "closed" or nc["closed_by"] is None:
+                raise ValueError("IC lot hold cannot be released before its linked nonconformity is closed")
+            if target.released_by in {nc["created_by"], nc["closed_by"]}:
+                raise ValueError("IC lot release approver must be independent of nonconformity creator and closer")
+            return
+        if previous == "tested" and target.status == "released":
+            required = {"status", "quality_release_reason", "quality_released_by", "quality_released_at"}
+            if changed != required:
+                raise ValueError("IC lot quality release requires a complete approval record")
+            if not isinstance(target.quality_release_reason, str) or not target.quality_release_reason.strip():
+                raise ValueError("IC lot quality release requires a reason")
+            _ic_positive_id(target.quality_released_by, "quality_released_by")
+            _ic_aware_timestamp(target.quality_released_at, "quality_released_at")
+            if target.quality_released_by == target.created_by:
+                raise ValueError("IC lot creator cannot authorize final quality release")
+            return
+        if (previous, target.status) in {("received", "in_testing"), ("in_testing", "tested")} and changed == {"status"}:
+            return
+        raise ValueError("IC lot status transition is not permitted")
+    if changed:
+        raise ValueError("IC lot control metadata can only change with a valid status transition")
+
+
 def _guard_ic_product_lifecycle_update(mapper, connection, target):
     state = inspect(target)
     changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
@@ -482,3 +548,7 @@ event.listen(ICTestRun, "before_update", _guard_ic_test_run_update)
 event.listen(ICTestRun, "before_delete", _block_ic_history_delete)
 event.listen(ICTestResult, "before_update", _block_ic_history_delete)
 event.listen(ICTestResult, "before_delete", _block_ic_history_delete)
+
+
+event.listen(ICLot, "before_update", _guard_ic_lot_update)
+event.listen(ICLot, "before_delete", _block_ic_history_delete)
