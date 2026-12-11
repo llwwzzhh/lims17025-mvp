@@ -1,5 +1,5 @@
 import pytest
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from types import SimpleNamespace
 
 from app.models.core import _validate_sample_insert, _block_sample_delete
@@ -216,4 +216,59 @@ def test_sample_aliquot_orm_insert_rejects_unapproved_method_or_open_lifecycle_r
     with pytest.raises(ValueError, match="independently approved"):
         _validate_sample_aliquot_insert(
             None, Connection(prefix + [bad_method]), SimpleNamespace(**base)
+        )
+
+
+
+def test_sample_retention_plan_orm_insert_requires_accepted_sample_and_sequential_revision():
+    from app.models.core import _validate_sample_retention_plan_insert
+
+    class Result:
+        def __init__(self, row): self.row = row
+        def mappings(self): return self
+        def first(self): return self.row
+    class Connection:
+        def __init__(self, rows): self.rows = list(rows)
+        def execute(self, *args, **kwargs): return Result(self.rows.pop(0))
+
+    created = datetime.now(timezone.utc)
+    base = dict(
+        sample_id=4, aliquot_id=None, revision=1,
+        retention_until=created + timedelta(days=365),
+        storage_location="Controlled ESD cabinet A",
+        storage_conditions="Dry, temperature controlled, ESD protected.",
+        responsible_user_id=8, change_reason="Initial retention plan for qualification samples.",
+        status=None, created_by=7, created_at=created,
+        approved_by=None, approved_at=None, release_requested_by=None,
+        release_requested_at=None, release_request_reason=None,
+        release_request_evidence=None, released_by=None, released_at=None,
+        release_approval_evidence=None,
+    )
+    item = SimpleNamespace(**base)
+    _validate_sample_retention_plan_insert(
+        None,
+        Connection([
+            {"receipt_status": "accepted", "status": "received"},
+            {"max_revision": 0, "draft_count": 0, "pending_release_count": 0},
+        ]),
+        item,
+    )
+    assert item.status == "draft"
+    with pytest.raises(ValueError, match="sequential revision"):
+        _validate_sample_retention_plan_insert(
+            None,
+            Connection([
+                {"receipt_status": "accepted", "status": "received"},
+                {"max_revision": 1, "draft_count": 0, "pending_release_count": 0},
+            ]),
+            SimpleNamespace(**{**base, "revision": 1}),
+        )
+    with pytest.raises(ValueError, match="pending"):
+        _validate_sample_retention_plan_insert(
+            None,
+            Connection([
+                {"receipt_status": "accepted", "status": "received"},
+                {"max_revision": 1, "draft_count": 1, "pending_release_count": 0},
+            ]),
+            SimpleNamespace(**{**base, "revision": 2}),
         )
