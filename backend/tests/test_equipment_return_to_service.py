@@ -195,6 +195,21 @@ class EquipmentStatusTransitionTests(unittest.TestCase):
 
 
 class EquipmentReturnActiveUsageTests(unittest.TestCase):
+    def test_active_usage_query_locks_only_open_sessions_for_the_equipment(self):
+        from sqlalchemy.dialects import postgresql
+        from app.api.equipment import _active_equipment_usage_query
+
+        sql = str(
+            _active_equipment_usage_query(7).compile(
+                dialect=postgresql.dialect(),
+                compile_kwargs={"literal_binds": True},
+            )
+        ).lower()
+        self.assertIn("equipment_usage_records", sql)
+        self.assertIn("equipment_id = 7", sql)
+        self.assertIn("ended_at is null", sql)
+        self.assertIn("for update", sql)
+
     def test_return_to_service_rejects_an_open_task_usage_record(self):
         from app.api.equipment import _validate_no_active_equipment_usage
 
