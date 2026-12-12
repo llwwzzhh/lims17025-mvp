@@ -19,6 +19,7 @@ from app.api.equipment import (
     _latest_equipment_calibration_query,
     _latest_equipment_check_query,
     _latest_equipment_maintenance_query,
+    _validate_equipment_not_in_use,
 )
 
 
@@ -486,6 +487,17 @@ class EquipmentReturnCalibrationCertificateArchiveTests(unittest.TestCase):
                     certificate_file=item, storage_root=root,
                 )
             self.assertEqual(raised.exception.status_code, 409)
+
+
+class EquipmentEvidenceUseStateTests(unittest.TestCase):
+    def test_calibration_check_and_maintenance_evidence_block_in_use_equipment(self):
+        with self.assertRaises(HTTPException) as raised:
+            _validate_equipment_not_in_use("in_use")
+        self.assertEqual(raised.exception.status_code, 409)
+
+    def test_evidence_can_be_recorded_for_non_in_use_equipment_states(self):
+        for status in ("available", "out_of_service", "maintenance", "retired"):
+            _validate_equipment_not_in_use(status)
 
 
 if __name__ == "__main__":
