@@ -1039,9 +1039,7 @@ async def upload_calibration_certificate(
     actor: Annotated[User, Depends(require_permission("equipment.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    equipment = await db.scalar(
-        select(Equipment).where(Equipment.id == equipment_id).with_for_update()
-    )
+    equipment = await db.scalar(_locked_equipment_query(equipment_id))
     if equipment is None:
         raise HTTPException(404, "Equipment not found")
     calibration = await db.scalar(select(EquipmentCalibration).where(
@@ -1146,6 +1144,11 @@ async def download_calibration_certificate(
     )
     await db.commit()
     return FileResponse(archived, media_type="application/pdf", filename=item.file_name)
+
+
+def _locked_equipment_query(equipment_id: int):
+    """Acquire the equipment parent lock before changing calibration evidence."""
+    return select(Equipment).where(Equipment.id == equipment_id).with_for_update()
 
 
 def _active_equipment_usage_query(equipment_id: int):
