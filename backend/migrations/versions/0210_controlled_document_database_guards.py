@@ -20,7 +20,7 @@ def upgrade() -> None:
 
     op.execute("""
         CREATE FUNCTION guard_controlled_document_update()
-        RETURNS trigger LANGUAGE plpgsql AS $
+        RETURNS trigger LANGUAGE plpgsql AS $$
         DECLARE version_changed boolean;
         BEGIN
             IF (to_jsonb(NEW) - ARRAY['status', 'current_version'])
@@ -47,7 +47,7 @@ def upgrade() -> None:
             END IF;
             RETURN NEW;
         END;
-        $;
+        $$;
     """)
     op.execute("""
         CREATE TRIGGER trg_controlled_documents_guard_update
@@ -62,7 +62,7 @@ def upgrade() -> None:
 
     op.execute("""
         CREATE FUNCTION verify_controlled_document_activation()
-        RETURNS trigger LANGUAGE plpgsql AS $
+        RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
             IF NEW.status = 'active' AND OLD.status IS DISTINCT FROM NEW.status
                AND NOT EXISTS (
@@ -73,7 +73,7 @@ def upgrade() -> None:
             END IF;
             RETURN NEW;
         END;
-        $;
+        $$;
     """)
     op.execute("""
         CREATE CONSTRAINT TRIGGER trg_controlled_documents_activation_approved
