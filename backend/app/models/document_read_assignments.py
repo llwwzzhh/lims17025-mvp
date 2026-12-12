@@ -48,9 +48,16 @@ def _guard_document_read_assignment_update(mapper, connection, target):
         and changed.issubset(allowed)
         and status_history.deleted == ["assigned"]
         and status_history.added == ["acknowledged"]
-        and target.acknowledged_at is not None
+        and isinstance(target.acknowledged_at, datetime)
+        and target.acknowledged_at.tzinfo is not None
+        and target.acknowledged_at.utcoffset() is not None
+        and target.acknowledged_at.astimezone(timezone.utc) <= utcnow()
+        and isinstance(target.created_at, datetime)
+        and target.created_at.tzinfo is not None
+        and target.created_at.utcoffset() is not None
+        and target.acknowledged_at.astimezone(timezone.utc) >= target.created_at.astimezone(timezone.utc)
         and isinstance(target.acknowledgement_text, str)
-        and bool(target.acknowledgement_text.strip())
+        and len(target.acknowledgement_text.strip()) >= 15
     ):
         return
     raise ValueError("DocumentReadAssignment is immutable except for one complete assigned-to-acknowledged transition")
