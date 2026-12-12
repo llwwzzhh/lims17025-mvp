@@ -522,3 +522,39 @@ def test_competence_assessment_schema_requires_timezone_aware_assessment_dates()
         CompetenceAssessmentCreate(**{
             **values, "review_due_at": datetime(2027, 1, 1),
         })
+
+
+def test_competence_assessment_requires_active_assessor_and_nonfuture_creation_timestamp():
+    from types import SimpleNamespace
+    from app.models.personnel import _validate_competence_assessment_insert
+
+    now = datetime.now(timezone.utc)
+    base = dict(
+        user_id=12, assessor_id=9, test_type="reliability", method_code="OPTO-HTRB-01",
+        assessment_type="witness", outcome="competent",
+        assessment_notes="Observed setup, execution, data review and acceptance decision.",
+        evidence_reference="WITNESS-2026-001.pdf",
+        assessed_at=now - timedelta(days=1), review_due_at=now + timedelta(days=90),
+        created_at=now,
+    )
+
+    class Result:
+        def __init__(self, row): self.row = row
+        def mappings(self): return self
+        def first(self): return self.row
+
+    class Connection:
+        def __init__(self, rows): self.rows = list(rows)
+        def execute(self, *args, **kwargs): return Result(self.rows.pop(0))
+
+    with pytest.raises(ValueError, match="active independent assessor"):
+        _validate_competence_assessment_insert(
+            None, Connection([{"is_active": True}, {"is_active": False}]),
+            SimpleNamespace(**base),
+        )
+
+    with pytest.raises(ValueError, match="created_at cannot be in the future"):
+        _validate_competence_assessment_insert(
+            None, Connection([{"is_active": True}, {"is_active": True}]),
+            SimpleNamespace(**{**base, "created_at": now + timedelta(minutes=1)}),
+        )
