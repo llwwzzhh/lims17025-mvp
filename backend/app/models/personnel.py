@@ -130,6 +130,11 @@ def _validate_personnel_authorization_insert(mapper, connection, target):
     ).mappings().first()
     if user is None or not user["is_active"]:
         raise ValueError("Personnel authorization requires an active user")
+    issuer = connection.execute(
+        text("SELECT is_active FROM users WHERE id = :id"), {"id": target.authorized_by}
+    ).mappings().first()
+    if issuer is None or not issuer["is_active"]:
+        raise ValueError("Personnel authorization requires an active independent issuer")
     assessment = connection.execute(
         text("SELECT outcome, assessed_at, review_due_at FROM personnel_competence_assessments WHERE user_id = :user_id AND test_type = :test_type AND method_code = :method_code ORDER BY assessed_at DESC, id DESC LIMIT 1"),
         {"user_id": target.user_id, "test_type": target.test_type, "method_code": target.method_code},
