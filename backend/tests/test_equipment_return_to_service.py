@@ -20,6 +20,7 @@ from app.api.equipment import (
     _latest_equipment_check_query,
     _latest_equipment_maintenance_query,
     _validate_equipment_not_in_use,
+    _locked_equipment_query as _locked_equipment_query_for_certificate_upload,
 )
 
 
@@ -498,6 +499,14 @@ class EquipmentEvidenceUseStateTests(unittest.TestCase):
     def test_evidence_can_be_recorded_for_non_in_use_equipment_states(self):
         for status in ("available", "out_of_service", "maintenance", "retired"):
             _validate_equipment_not_in_use(status)
+
+
+class EquipmentCertificateUploadLockTests(unittest.TestCase):
+    def test_certificate_upload_locks_equipment_parent_before_calibration(self):
+        statement = _locked_equipment_query_for_certificate_upload(27)
+        compiled = str(statement.compile(dialect=postgresql.dialect()))
+        self.assertIn("equipment.id = %(id_1)s", compiled)
+        self.assertIn("FOR UPDATE", compiled)
 
 
 if __name__ == "__main__":
