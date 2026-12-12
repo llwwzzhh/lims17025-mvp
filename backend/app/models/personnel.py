@@ -85,11 +85,18 @@ def _validate_competence_assessment_insert(mapper, connection, target):
             raise ValueError("review_due_at must be later than assessed_at")
     target.created_at = target.created_at or utcnow()
     _personnel_aware(target.created_at, "created_at")
+    if target.created_at.astimezone(timezone.utc) > utcnow():
+        raise ValueError("created_at cannot be in the future")
     user = connection.execute(
         text("SELECT is_active FROM users WHERE id = :id"), {"id": target.user_id}
     ).mappings().first()
     if user is None or not user["is_active"]:
         raise ValueError("Competence assessment requires an active user")
+    assessor = connection.execute(
+        text("SELECT is_active FROM users WHERE id = :id"), {"id": target.assessor_id}
+    ).mappings().first()
+    if assessor is None or not assessor["is_active"]:
+        raise ValueError("Competence assessment requires an active independent assessor")
 
 
 def _validate_personnel_authorization_insert(mapper, connection, target):
