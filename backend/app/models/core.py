@@ -376,6 +376,8 @@ def _validate_calibration_certificate_file_insert(mapper, connection, target):
     target.uploaded_at = target.uploaded_at or utcnow()
     if target.uploaded_at.tzinfo is None or target.uploaded_at.utcoffset() is None:
         raise ValueError("uploaded_at must be timezone-aware")
+    if target.uploaded_at.astimezone(timezone.utc) > utcnow():
+        raise ValueError("uploaded_at cannot be in the future")
     calibration = connection.execute(
         text("SELECT equipment_id FROM equipment_calibrations WHERE id = :id"),
         {"id": target.calibration_id},
