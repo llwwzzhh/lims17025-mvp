@@ -450,6 +450,7 @@ def test_personnel_authorization_orm_insert_requires_current_competence_and_no_o
     )
     rows = [
         {"is_active": True},
+        {"is_active": True},
         {"outcome": "competent", "assessed_at": now - timedelta(days=2), "review_due_at": now + timedelta(days=400)},
         None,
     ]
@@ -465,7 +466,7 @@ def test_personnel_authorization_orm_insert_requires_current_competence_and_no_o
             _validate_personnel_authorization_insert(
                 None,
                 Connection([
-                    {"is_active": True},
+                    {"is_active": True}, {"is_active": True},
                     {"outcome": "competent", "assessed_at": now - timedelta(days=2), "review_due_at": now + timedelta(days=400)},
                     None,
                 ]),
@@ -493,13 +494,13 @@ def test_personnel_authorization_orm_insert_rejects_missing_competence_and_overl
     )
     with pytest.raises(ValueError, match="competent assessment"):
         _validate_personnel_authorization_insert(
-            None, Connection([{"is_active": True}, None]), SimpleNamespace(**base)
+            None, Connection([{"is_active": True}, {"is_active": True}, None]), SimpleNamespace(**base)
         )
     with pytest.raises(ValueError, match="overlaps"):
         _validate_personnel_authorization_insert(
             None,
             Connection([
-                {"is_active": True},
+                {"is_active": True}, {"is_active": True},
                 {"outcome": "competent", "assessed_at": now - timedelta(days=2), "review_due_at": None},
                 {"id": 88},
             ]),
@@ -557,4 +558,30 @@ def test_competence_assessment_requires_active_assessor_and_nonfuture_creation_t
         _validate_competence_assessment_insert(
             None, Connection([{"is_active": True}, {"is_active": True}]),
             SimpleNamespace(**{**base, "created_at": now + timedelta(minutes=1)}),
+        )
+
+
+def test_personnel_authorization_orm_insert_requires_active_issuer():
+    from types import SimpleNamespace
+    from app.models.personnel import _validate_personnel_authorization_insert
+
+    class Result:
+        def __init__(self, row): self.row = row
+        def mappings(self): return self
+        def first(self): return self.row
+    class Connection:
+        def __init__(self, rows): self.rows = list(rows)
+        def execute(self, *args, **kwargs): return Result(self.rows.pop(0))
+
+    now = datetime.now(timezone.utc)
+    item = SimpleNamespace(
+        user_id=12, authorized_by=9, test_type="final", method_code="OPTO-FINAL-01",
+        scope_description="Optocoupler final electrical test", status="active",
+        valid_from=now + timedelta(days=1), valid_until=None,
+        evidence_reference=None, created_at=now,
+    )
+    with pytest.raises(ValueError, match="active independent issuer"):
+        _validate_personnel_authorization_insert(
+            None, Connection([{"is_active": True}, {"is_active": False}]),
+            item,
         )
