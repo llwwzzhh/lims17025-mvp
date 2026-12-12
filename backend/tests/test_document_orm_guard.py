@@ -98,7 +98,7 @@ def test_controlled_document_update_only_allows_version_or_lifecycle_changes():
 
     item = committed_document(status="active")
     item.current_version = "C"
-    with pytest.raises(ValueError, match="draft status"):
+    with pytest.raises(ValueError, match="lifecycle permits activation"):
         _guard_controlled_document_update(None, None, item)
 
     item = committed_document(status="active")
