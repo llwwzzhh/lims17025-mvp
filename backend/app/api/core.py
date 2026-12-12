@@ -161,6 +161,13 @@ def _validate_task_assignee(assigned_to: int | None, actor_id: int) -> None:
     if assigned_to is not None and assigned_to != actor_id:
         raise HTTPException(403, "Only the assigned task executor can perform this task action")
 
+def _validate_task_assignee_active(*, assigned_to: int | None, person_exists: bool, person_active: bool) -> None:
+    """Reject assignment to a missing or deactivated laboratory user."""
+    if assigned_to is not None and (not person_exists or not person_active):
+        raise HTTPException(409, "A task can only be assigned to an active laboratory user")
+
+
+
 
 def _validate_task_result_matches_execution(*, record, task, template, now: datetime) -> None:
     """Recheck immutable result identity and measurement time before closing its task."""
@@ -2068,6 +2075,23 @@ async def create_task(payload: TaskCreate, actor: Annotated[User, Depends(requir
         raise HTTPException(422, "An external delivery deadline can only be set for an outsourced task")
     if payload.external_due_at is not None and payload.external_due_at.tzinfo is None:
         payload.external_due_at = payload.external_due_at.replace(tzinfo=timezone.utc)
+    if payload.assigned_to is not None:
+        assignee = await db.scalar(select(User).where(User.id == payload.assigned_to).with_for_update())
+        _validate_task_assignee_active(
+            assigned_to=payload.assigned_to,
+            person_exists=assignee is not None,
+            person_active=bool(assignee.is_active) if assignee is not None else False,
+        )
+        if payload.external_provider_id is None:
+            if template.method_document_id is None:
+                raise HTTPException(409, "An internally assigned task must reference its controlled test method")
+            method_document = await db.get(ControlledDocument, template.method_document_id)
+            if method_document is None or method_document.status != "active":
+                raise HTTPException(409, "The assigned task's controlled method must be active")
+            await _require_task_executor_authorization(
+                db, actor_id=payload.assigned_to, template=template,
+                method_document=method_document, at=datetime.now(timezone.utc),
+            )
     if payload.external_provider_id is not None:
         provider = await db.scalar(select(LaboratoryExternalProvider).where(LaboratoryExternalProvider.id == payload.external_provider_id).with_for_update())
         if provider is None:
