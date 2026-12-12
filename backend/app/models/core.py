@@ -589,7 +589,7 @@ def _guard_test_task_lifecycle(mapper, connection, target):
     if target.status != "planned" and any(
         state.attrs[name].history.has_changes() for name in protected
     ):
-        raise ValueError("TestTask execution and terminal evidence are immutable")
+        raise ValueError("TestTask execution is immutable; terminal evidence is immutable")
 
 
 event.listen(TestTask, "before_update", _guard_test_task_lifecycle)
