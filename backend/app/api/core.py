@@ -1711,9 +1711,17 @@ async def add_document_version(document_id: int, payload: DocumentVersionCreate,
 
 @router.post("/documents/{document_id}/versions/{version_id}/approve", response_model=DocumentVersionView)
 async def approve_document_version(document_id: int, version_id: int, actor: Annotated[User, Depends(require_permission("documents.approve"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    item = await db.scalar(select(DocumentVersion).where(DocumentVersion.id == version_id).with_for_update())
+    # Lock the parent first, matching version creation and required-reading assignment.
+    # A single lock order prevents deadlocks when concurrent lifecycle operations target
+    # the same controlled document and one of its versions.
     document = await db.scalar(select(ControlledDocument).where(ControlledDocument.id == document_id).with_for_update())
-    if item is None or document is None or item.document_id != document_id:
+    if document is None:
+        raise HTTPException(404, "Document version not found")
+    item = await db.scalar(select(DocumentVersion).where(
+        DocumentVersion.id == version_id,
+        DocumentVersion.document_id == document_id,
+    ).with_for_update())
+    if item is None:
         raise HTTPException(404, "Document version not found")
     _validate_document_version_approval(
         document_current_version=document.current_version,
