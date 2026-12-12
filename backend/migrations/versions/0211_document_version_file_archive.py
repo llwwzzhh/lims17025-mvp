@@ -30,7 +30,7 @@ def upgrade() -> None:
             sa.CheckConstraint("sha256 ~ '^[0-9a-f]{64}$'", name="ck_document_version_file_sha256"),
             sa.CheckConstraint("storage_key ~ '^[0-9a-f]{32}$'", name="ck_document_version_file_storage_key"),
         )
-    if not sa.inspect(op.get_bind()).has_index("ix_document_version_files_document_version_id", table_name="document_version_files"):
+    if not sa.inspect(op.get_bind()).has_index("document_version_files", "ix_document_version_files_document_version_id"):
         op.create_index("ix_document_version_files_document_version_id", "document_version_files", ["document_version_id"])
 
     op.execute("""
