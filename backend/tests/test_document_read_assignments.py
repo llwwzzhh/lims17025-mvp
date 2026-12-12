@@ -68,20 +68,49 @@ def test_document_read_assignment_event_is_append_only():
 def test_document_read_assignment_model_insert_requires_clean_assigned_state():
  from datetime import datetime, timezone
  from app.models.document_read_assignments import DocumentReadAssignment, _validate_document_read_assignment_insert
+ class Result:
+  def __init__(self, row): self.row = row
+  def first(self): return self.row
+ class Connection:
+  def __init__(self, row): self.row = row
+  def execute(self, statement, params): return Result(self.row)
  now = datetime.now(timezone.utc)
+ eligible = ("approved", "active", "A", "A", True)
+ connection = Connection(eligible)
  item = DocumentReadAssignment(document_version_id=1, user_id=2, assigned_by=3, status="assigned", created_at=now)
- _validate_document_read_assignment_insert(None, None, item)
+ _validate_document_read_assignment_insert(None, connection, item)
  item.status = "acknowledged"
  with pytest.raises(ValueError, match="start in assigned"):
-  _validate_document_read_assignment_insert(None, None, item)
+  _validate_document_read_assignment_insert(None, connection, item)
  item.status = "assigned"
  item.acknowledged_at = now
  with pytest.raises(ValueError, match="cannot contain acknowledgement"):
-  _validate_document_read_assignment_insert(None, None, item)
+  _validate_document_read_assignment_insert(None, connection, item)
  item.acknowledged_at = None
  item.user_id = True
  with pytest.raises(ValueError, match="positive integer"):
-  _validate_document_read_assignment_insert(None, None, item)
+  _validate_document_read_assignment_insert(None, connection, item)
+
+
+def test_document_read_assignment_insert_rejects_unapproved_stale_or_inactive_records():
+ from datetime import datetime, timezone
+ from app.models.document_read_assignments import DocumentReadAssignment, _validate_document_read_assignment_insert
+ class Result:
+  def __init__(self, row): self.row = row
+  def first(self): return self.row
+ class Connection:
+  def __init__(self, row): self.row = row
+  def execute(self, statement, params): return Result(self.row)
+ item = DocumentReadAssignment(document_version_id=1, user_id=2, assigned_by=3, status="assigned", created_at=datetime.now(timezone.utc))
+ for row, message in (
+  (None, "existing document version and user"),
+  (("draft", "active", "A", "A", True), "current approved version"),
+  (("approved", "draft", "A", "A", True), "current approved version"),
+  (("approved", "active", "B", "A", True), "current approved version"),
+  (("approved", "active", "A", "A", False), "active user"),
+ ):
+  with pytest.raises(ValueError, match=message):
+   _validate_document_read_assignment_insert(None, Connection(row), item)
 
 
 def test_document_read_assignment_event_insert_matches_parent_actor_and_state():
