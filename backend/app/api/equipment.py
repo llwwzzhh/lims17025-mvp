@@ -933,6 +933,7 @@ async def add_calibration(
     equipment = await db.get(Equipment, equipment_id, with_for_update=True)
     if equipment is None:
         raise HTTPException(404, "Equipment not found")
+    _validate_equipment_not_in_use(equipment.status)
     await _ensure_no_active_equipment_usage(db, equipment_id=equipment.id)
     latest_calibration = await db.scalar(
         select(EquipmentCalibration)
@@ -1159,6 +1160,12 @@ async def _ensure_no_active_equipment_usage(db: AsyncSession, *, equipment_id: i
     """Serialize maintenance/evidence recording against an active test task session."""
     active_usage_id = await db.scalar(_active_equipment_usage_query(equipment_id))
     _validate_no_active_equipment_usage(active_usage_id)
+
+
+def _validate_equipment_not_in_use(status: str) -> None:
+    """Reject calibration, check or maintenance evidence while equipment is marked in use."""
+    if status == "in_use":
+        raise HTTPException(409, "Equipment evidence cannot be recorded while the equipment is marked in use")
 
 
 def _validate_no_active_equipment_usage(active_usage_id: int | None) -> None:
@@ -1516,6 +1523,7 @@ async def add_check(
     equipment = await db.get(Equipment, equipment_id, with_for_update=True)
     if equipment is None:
         raise HTTPException(404, "Equipment not found")
+    _validate_equipment_not_in_use(equipment.status)
     await _ensure_no_active_equipment_usage(db, equipment_id=equipment.id)
     item = EquipmentCheck(equipment_id=equipment.id, performed_by=actor.id, checked_at=payload.checked_at or datetime.now(timezone.utc), **payload.model_dump(exclude={"checked_at"}))
     db.add(item)
@@ -1550,6 +1558,7 @@ async def add_maintenance(
     equipment = await db.get(Equipment, equipment_id, with_for_update=True)
     if equipment is None:
         raise HTTPException(404, "Equipment not found")
+    _validate_equipment_not_in_use(equipment.status)
     await _ensure_no_active_equipment_usage(db, equipment_id=equipment.id)
     latest_maintenance = await db.scalar(
         select(EquipmentMaintenance)
