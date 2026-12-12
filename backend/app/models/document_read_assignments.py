@@ -37,6 +37,22 @@ event.listen(DocumentReadAssignmentEvent, "before_update", _block_document_read_
 event.listen(DocumentReadAssignmentEvent, "before_delete", _block_document_read_event_delete)
 
 
+def _validate_document_read_acknowledgement_values(target):
+    if (
+        not isinstance(target.acknowledged_at, datetime)
+        or target.acknowledged_at.tzinfo is None
+        or target.acknowledged_at.utcoffset() is None
+        or target.acknowledged_at.astimezone(timezone.utc) > utcnow()
+        or not isinstance(target.created_at, datetime)
+        or target.created_at.tzinfo is None
+        or target.created_at.utcoffset() is None
+        or target.acknowledged_at.astimezone(timezone.utc) < target.created_at.astimezone(timezone.utc)
+        or not isinstance(target.acknowledgement_text, str)
+        or len(target.acknowledgement_text.strip()) < 15
+    ):
+        raise ValueError("Document acknowledgement requires substantive text and a valid non-future timestamp")
+
+
 def _guard_document_read_assignment_update(mapper, connection, target):
     from sqlalchemy import inspect
     state = inspect(target)
@@ -48,17 +64,8 @@ def _guard_document_read_assignment_update(mapper, connection, target):
         and changed.issubset(allowed)
         and status_history.deleted == ["assigned"]
         and status_history.added == ["acknowledged"]
-        and isinstance(target.acknowledged_at, datetime)
-        and target.acknowledged_at.tzinfo is not None
-        and target.acknowledged_at.utcoffset() is not None
-        and target.acknowledged_at.astimezone(timezone.utc) <= utcnow()
-        and isinstance(target.created_at, datetime)
-        and target.created_at.tzinfo is not None
-        and target.created_at.utcoffset() is not None
-        and target.acknowledged_at.astimezone(timezone.utc) >= target.created_at.astimezone(timezone.utc)
-        and isinstance(target.acknowledgement_text, str)
-        and len(target.acknowledgement_text.strip()) >= 15
     ):
+        _validate_document_read_acknowledgement_values(target)
         return
     raise ValueError("DocumentReadAssignment is immutable except for one complete assigned-to-acknowledged transition")
 
