@@ -199,3 +199,17 @@ def test_document_read_assignment_orm_rejects_past_due_date():
  )
  with pytest.raises(ValueError, match="due date must be in the future"):
   _validate_document_read_assignment_insert(None, Connection(), item)
+
+
+def test_overdue_document_reading_query_filters_only_unacknowledged_past_due_assignments():
+ from datetime import datetime, timezone
+ from sqlalchemy.dialects import postgresql
+ from app.api.document_read_assignments import _overdue_document_read_assignments_query
+
+ statement = _overdue_document_read_assignments_query(at=datetime(2026, 12, 12, 12, tzinfo=timezone.utc))
+ compiled = str(statement.compile(dialect=postgresql.dialect())).lower()
+ assert "document_read_assignments.status = 'assigned'" in compiled
+ assert "document_read_assignments.due_at is not null" in compiled
+ assert "document_read_assignments.due_at <=" in compiled
+ assert "order by document_read_assignments.due_at asc" in compiled
+ assert "limit" in compiled
