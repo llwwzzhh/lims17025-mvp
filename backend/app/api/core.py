@@ -5,7 +5,9 @@ import hashlib
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, File, UploadFile
+from fastapi.responses import FileResponse
+import uuid
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,7 +15,7 @@ from app.core.audit import write_audit
 from app.core.security import current_user, require_permission
 from app.db import get_db
 from app.core.config import settings
-from app.models.core import Contract, ControlledDocument, Customer, DocumentVersion, Equipment, Sample, SampleEvent, SampleReceiptInspection, SampleCustodyTransfer, SampleAliquot, SampleRetentionPlan, SampleDisposition, TestTask, TestTemplate, EquipmentUsageRecord, EquipmentCalibration, EquipmentCalibrationCertificateFile, EquipmentCalibrationImpactAssessment
+from app.models.core import Contract, ControlledDocument, Customer, DocumentVersion, Equipment, Sample, SampleEvent, SampleReceiptInspection, SampleCustodyTransfer, SampleAliquot, SampleRetentionPlan, SampleDisposition, TestTask, TestTemplate, EquipmentUsageRecord, EquipmentCalibration, EquipmentCalibrationCertificateFile, EquipmentCalibrationImpactAssessment, DocumentVersionFile
 from app.models.laboratory_reliability import LaboratoryReliabilityStudy
 from app.models.method_change_impact import MethodChangeImpactAssessment
 from app.models.method_validation import MethodValidation
@@ -1671,6 +1673,134 @@ async def create_document(payload: DocumentCreate, actor: Annotated[User, Depend
     await db.commit()
     await db.refresh(item)
     return item
+
+
+
+@router.post("/documents/{document_id}/versions/{version_id}/file", status_code=201)
+async def upload_document_version_file(
+    document_id: int,
+    version_id: int,
+    file: Annotated[UploadFile, File(...)],
+    actor: Annotated[User, Depends(require_permission("documents.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    document = await db.scalar(select(ControlledDocument).where(
+        ControlledDocument.id == document_id
+    ).with_for_update())
+    if document is None:
+        raise HTTPException(404, "Controlled document not found")
+    version = await db.scalar(select(DocumentVersion).where(
+        DocumentVersion.id == version_id,
+        DocumentVersion.document_id == document_id,
+    ).with_for_update())
+    if version is None:
+        raise HTTPException(404, "Controlled document version not found")
+    if version.status != "draft" or document.current_version != version.version:
+        raise HTTPException(409, "A file can only be attached to the current draft version")
+    existing = await db.scalar(select(DocumentVersionFile.id).where(
+        DocumentVersionFile.document_version_id == version.id
+    ).limit(1))
+    if existing is not None:
+        raise HTTPException(409, "This document version already has an archived file")
+    file_name = file.filename or ""
+    if (not file_name or len(file_name) > 255 or Path(file_name).name != file_name
+        or "/" in file_name or chr(92) in file_name or not file_name.lower().endswith(".pdf")):
+        raise HTTPException(422, "Controlled document must be uploaded as a PDF with a plain filename")
+    root = Path(settings.attachment_storage_root).expanduser().resolve() / "controlled-documents"
+    root.mkdir(parents=True, exist_ok=True)
+    storage_key = uuid.uuid4().hex
+    destination = root / storage_key
+    digest = hashlib.sha256()
+    size_bytes = 0
+    committed = False
+    try:
+        with destination.open("xb") as output:
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                size_bytes += len(chunk)
+                if size_bytes > settings.attachment_max_bytes:
+                    raise HTTPException(413, "Controlled document exceeds the configured attachment size limit")
+                digest.update(chunk)
+                output.write(chunk)
+        with destination.open("rb") as archived:
+            if archived.read(5) != b"%PDF-":
+                raise HTTPException(422, "Uploaded controlled document is not a valid PDF file")
+        if size_bytes <= 0:
+            raise HTTPException(422, "Controlled document file is empty")
+        item = DocumentVersionFile(
+            document_version_id=version.id, storage_key=storage_key,
+            file_name=file_name, content_type="application/pdf",
+            size_bytes=size_bytes, sha256=digest.hexdigest(), uploaded_by=actor.id,
+        )
+        db.add(item)
+        await db.flush()
+        await write_audit(
+            db, actor_user_id=actor.id, action="document.version.file_upload",
+            entity_type="document_version_file", entity_id=str(item.id),
+            details={"document_id": document_id, "version_id": version.id,
+                     "version": version.version, "file_name": file_name,
+                     "size_bytes": size_bytes, "sha256": item.sha256},
+        )
+        await db.commit()
+        committed = True
+        await db.refresh(item)
+        return {
+            "id": item.id, "document_version_id": item.document_version_id,
+            "file_name": item.file_name, "content_type": item.content_type,
+            "size_bytes": item.size_bytes, "sha256": item.sha256,
+            "uploaded_by": item.uploaded_by, "uploaded_at": item.uploaded_at,
+        }
+    except Exception:
+        if not committed:
+            await db.rollback()
+            destination.unlink(missing_ok=True)
+        raise
+    finally:
+        await file.close()
+
+
+@router.get("/documents/{document_id}/versions/{version_id}/file")
+async def download_document_version_file(
+    document_id: int,
+    version_id: int,
+    _: Annotated[User, Depends(require_permission("documents.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    version = await db.scalar(select(DocumentVersion).where(
+        DocumentVersion.id == version_id,
+        DocumentVersion.document_id == document_id,
+    ))
+    if version is None:
+        raise HTTPException(404, "Controlled document version not found")
+    archive = await db.scalar(select(DocumentVersionFile).where(
+        DocumentVersionFile.document_version_id == version.id
+    ))
+    if archive is None:
+        raise HTTPException(404, "No file is archived for this controlled document version")
+    if (not isinstance(archive.storage_key, str) or len(archive.storage_key) != 32
+        or any(ch not in "0123456789abcdef" for ch in archive.storage_key)):
+        raise HTTPException(409, "Controlled document archive metadata is invalid")
+    root = (Path(settings.attachment_storage_root).expanduser().resolve() / "controlled-documents").resolve()
+    archived = (root / archive.storage_key).resolve()
+    if archived.parent != root or not archived.is_file():
+        raise HTTPException(409, "Controlled document archive is missing or outside its storage area")
+    if archived.stat().st_size != archive.size_bytes:
+        raise HTTPException(409, "Controlled document archive size does not match its recorded evidence")
+    digest = hashlib.sha256()
+    with archived.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    if digest.hexdigest() != archive.sha256:
+        raise HTTPException(409, "Controlled document archive failed its SHA-256 integrity check")
+    await write_audit(
+        db, actor_user_id=_.id, action="document.version.file_download",
+        entity_type="document_version_file", entity_id=str(archive.id),
+        details={"document_id": document_id, "version_id": version.id, "sha256": archive.sha256},
+    )
+    await db.commit()
+    return FileResponse(archived, media_type="application/pdf", filename=archive.file_name)
 
 
 @router.get("/documents", response_model=list[DocumentView])
