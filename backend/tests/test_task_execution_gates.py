@@ -633,3 +633,42 @@ def test_task_start_allows_calibration_without_uploaded_pdf_archive():
     from app.api.core import _verify_task_calibration_certificate_archive
 
     _verify_task_calibration_certificate_archive(None, storage_root=Path("/nonexistent"))
+
+
+def test_task_executor_authorization_gate_uses_current_method_scope(monkeypatch):
+    import asyncio
+    import app.api.core as core
+
+    calls = []
+    async def allowed(db, *, user_id, test_type, method_code, at=None):
+        calls.append((db, user_id, test_type, method_code, at))
+        return SimpleNamespace(id=44)
+
+    monkeypatch.setattr(core, "require_current_authorization", allowed)
+    db = object()
+    template = SimpleNamespace(test_type="reliability")
+    method = SimpleNamespace(document_code="OPTO-HTRB-01")
+    at = datetime(2026, 12, 12, 14, 0, tzinfo=timezone.utc)
+
+    asyncio.run(core._require_task_executor_authorization(
+        db, actor_id=17, template=template, method_document=method, at=at,
+    ))
+    assert calls == [(db, 17, "reliability", "OPTO-HTRB-01", at)]
+
+
+def test_task_executor_authorization_gate_propagates_expired_or_revoked_authorization(monkeypatch):
+    import asyncio
+    import app.api.core as core
+
+    async def denied(*args, **kwargs):
+        raise HTTPException(403, "No current authorization supported by a current competent assessment")
+
+    monkeypatch.setattr(core, "require_current_authorization", denied)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(core._require_task_executor_authorization(
+            object(), actor_id=17,
+            template=SimpleNamespace(test_type="final"),
+            method_document=SimpleNamespace(document_code="OPTO-FINAL-01"),
+            at=datetime.now(timezone.utc),
+        ))
+    assert exc.value.status_code == 403
