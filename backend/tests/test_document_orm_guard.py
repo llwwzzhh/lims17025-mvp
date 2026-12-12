@@ -83,6 +83,7 @@ def test_controlled_document_insert_requires_draft_and_traceable_identity():
         ("status", "active"),
         ("created_by", True),
         ("created_at", datetime(2026, 12, 1)),
+        ("created_at", datetime.now(timezone.utc).replace(year=2030)),
     ):
         with pytest.raises(ValueError):
             _validate_controlled_document_insert(
@@ -179,3 +180,19 @@ def test_document_version_content_and_approval_provenance_are_immutable():
 
     with pytest.raises(ValueError, match="cannot be deleted"):
         _block_document_version_delete(None, None, SimpleNamespace())
+
+def test_document_version_approval_timestamp_must_follow_creation_and_not_be_future():
+    item = committed_version()
+    item.status = "approved"
+    item.approved_by = 9
+    item.approved_at = item.created_at.replace(year=item.created_at.year - 1)
+    with pytest.raises(ValueError, match="cannot precede creation"):
+        _guard_document_version_update(None, Connection([("B",)]), item)
+
+    item = committed_version()
+    item.status = "approved"
+    item.approved_by = 9
+    item.approved_at = datetime.now(timezone.utc).replace(year=2030)
+    with pytest.raises(ValueError, match="cannot be in the future"):
+        _guard_document_version_update(None, Connection([("B",)]), item)
+
