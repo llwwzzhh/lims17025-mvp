@@ -1713,8 +1713,8 @@ def _validate_equipment_status_transition(*, old_status: str, new_status: str, a
 
 
 def _equipment_status_after_task_usage_close(*, current_status: str, end_status: str) -> str:
-    """Keep an equipment quarantine in force when an adverse event interrupts a task."""
-    if current_status in {"in_use", "available"}:
+    """Release only equipment still marked in-use; never repair a broken status invariant implicitly."""
+    if current_status == "in_use":
         return "available"
     if current_status == "out_of_service" and end_status == "cancelled":
         return "out_of_service"
