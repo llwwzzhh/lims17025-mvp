@@ -528,6 +528,15 @@ class TestTask(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+def _validate_task_lifecycle_timestamp(value, field_name):
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError(f"TestTask {field_name} must be a timezone-aware datetime")
+    normalized = value.astimezone(timezone.utc)
+    if normalized > utcnow():
+        raise ValueError(f"TestTask {field_name} cannot be in the future")
+    return normalized
+
+
 def _guard_test_task_lifecycle(mapper, connection, target):
     state = inspect(target)
     immutable = (
@@ -547,27 +556,33 @@ def _guard_test_task_lifecycle(mapper, connection, target):
         }
         if current not in allowed.get(previous, set()):
             raise ValueError("TestTask status transition is not permitted")
-        if current == "completed" and (
-            target.started_at is None or target.completed_at is None
-            or not (target.completion_evidence or "").strip()
-        ):
-            raise ValueError("Completed TestTask requires start time, completion time and evidence")
-        if current == "cancelled" and (
-            target.cancelled_at is None or len((target.cancellation_reason or "").strip()) < 10
-        ):
-            raise ValueError("Cancelled TestTask requires cancellation time and a meaningful reason")
+        started_at = None
+        if current == "in_progress" or target.started_at is not None:
+            started_at = _validate_task_lifecycle_timestamp(target.started_at, "started_at")
+        if current == "completed":
+            if target.completed_at is None or not (target.completion_evidence or "").strip():
+                raise ValueError("Completed TestTask requires start time, completion time and evidence")
+            completed_at = _validate_task_lifecycle_timestamp(target.completed_at, "completed_at")
+            if started_at is None or completed_at < started_at:
+                raise ValueError("TestTask completion time cannot precede its start time")
+        if current == "cancelled":
+            if target.cancelled_at is None or len((target.cancellation_reason or "").strip()) < 10:
+                raise ValueError("Cancelled TestTask requires cancellation time and a meaningful reason")
+            cancelled_at = _validate_task_lifecycle_timestamp(target.cancelled_at, "cancelled_at")
+            if started_at is not None and cancelled_at < started_at:
+                raise ValueError("TestTask cancellation time cannot precede its start time")
         if current == "completed" and (target.cancelled_at is not None or target.cancellation_reason is not None):
             raise ValueError("A completed TestTask cannot contain cancellation metadata")
         if current == "cancelled" and (target.completed_at is not None or target.completion_evidence is not None):
             raise ValueError("A cancelled TestTask cannot contain completion metadata")
         return
     protected = (
-        "completed_at", "completion_evidence", "cancelled_at", "cancellation_reason",
+        "started_at", "completed_at", "completion_evidence", "cancelled_at", "cancellation_reason",
     )
-    if target.status in {"completed", "cancelled"} and any(
+    if target.status != "planned" and any(
         state.attrs[name].history.has_changes() for name in protected
     ):
-        raise ValueError("Terminal TestTask evidence is immutable")
+        raise ValueError("TestTask execution and terminal evidence are immutable")
 
 
 event.listen(TestTask, "before_update", _guard_test_task_lifecycle)
