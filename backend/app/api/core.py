@@ -1,6 +1,8 @@
 """Core business endpoints for customer, contract, sample, method, equipment and task records."""
 
 from datetime import datetime, timezone, timedelta
+import hashlib
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -10,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
 from app.core.security import current_user, require_permission
 from app.db import get_db
+from app.core.config import settings
 from app.models.core import Contract, ControlledDocument, Customer, DocumentVersion, Equipment, Sample, SampleEvent, SampleReceiptInspection, SampleCustodyTransfer, SampleAliquot, SampleRetentionPlan, SampleDisposition, TestTask, TestTemplate, EquipmentUsageRecord, EquipmentCalibration, EquipmentCalibrationCertificateFile, EquipmentCalibrationImpactAssessment
 from app.models.laboratory_reliability import LaboratoryReliabilityStudy
 from app.models.method_change_impact import MethodChangeImpactAssessment
@@ -236,6 +239,39 @@ def _validate_latest_calibration_for_testing(*, calibration_result: str | None, 
         raise HTTPException(409, "The latest equipment calibration certificate is expired")
     if certificate_due != equipment_due:
         raise HTTPException(409, "Equipment calibration schedule does not match the latest calibration certificate")
+
+
+def _verify_task_calibration_certificate_archive(certificate_file, *, storage_root: Path) -> None:
+    """Reject a present-but-corrupt calibration certificate archive before task execution."""
+    if certificate_file is None:
+        return
+    storage_key = certificate_file.storage_key
+    if (
+        not isinstance(storage_key, str) or not storage_key
+        or Path(storage_key).name != storage_key or "/" in storage_key or chr(92) in storage_key
+        or type(certificate_file.size_bytes) is not int or certificate_file.size_bytes <= 0
+        or not isinstance(certificate_file.sha256, str)
+        or len(certificate_file.sha256) != 64
+        or any(character not in "0123456789abcdef" for character in certificate_file.sha256)
+    ):
+        raise HTTPException(409, "The archived calibration certificate metadata is invalid")
+    try:
+        root = storage_root.expanduser().resolve()
+        archived = (root / storage_key).resolve()
+        if archived.parent != root or not archived.is_file():
+            raise HTTPException(409, "The archived calibration certificate is missing or outside its storage area")
+        if archived.stat().st_size != certificate_file.size_bytes:
+            raise HTTPException(409, "The archived calibration certificate size does not match its recorded evidence")
+        digest = hashlib.sha256()
+        with archived.open("rb") as source:
+            for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                digest.update(chunk)
+        if digest.hexdigest() != certificate_file.sha256:
+            raise HTTPException(409, "The archived calibration certificate failed its SHA-256 integrity check")
+    except HTTPException:
+        raise
+    except (OSError, ValueError, TypeError):
+        raise HTTPException(409, "The archived calibration certificate could not be verified")
 
 
 def _equipment_calibration_start_snapshot(*, equipment, calibration=None, certificate_file=None) -> dict:
@@ -1976,6 +2012,10 @@ async def start_task(task_id: int, actor: Annotated[User, Depends(require_permis
             .where(EquipmentCalibrationCertificateFile.calibration_id == latest_calibration.id)
             .with_for_update()
         ) if latest_calibration is not None else None
+        _verify_task_calibration_certificate_archive(
+            certificate_file,
+            storage_root=Path(settings.attachment_storage_root).expanduser().resolve() / "equipment-calibration",
+        )
         calibration_snapshot = _equipment_calibration_start_snapshot(
             equipment=equipment, calibration=latest_calibration,
             certificate_file=certificate_file,
