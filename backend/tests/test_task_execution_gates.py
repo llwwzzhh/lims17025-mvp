@@ -1,6 +1,7 @@
 import pytest
 from datetime import date, datetime, timezone
 from types import SimpleNamespace
+from pathlib import Path
 from fastapi import HTTPException
 
 from app.api.core import (
@@ -587,3 +588,48 @@ def test_task_start_calibration_validity_comparison_normalizes_naive_database_ti
         equipment_calibration_due_at=due,
         now=now,
     )
+
+
+def test_task_start_verifies_archived_calibration_certificate_sha256(tmp_path):
+    import hashlib
+    from app.api.core import _verify_task_calibration_certificate_archive
+
+    content = b"verified calibration certificate"
+    (tmp_path / "certificate.pdf").write_bytes(content)
+    item = SimpleNamespace(
+        storage_key="certificate.pdf",
+        size_bytes=len(content),
+        sha256=hashlib.sha256(content).hexdigest(),
+    )
+    _verify_task_calibration_certificate_archive(item, storage_root=tmp_path)
+
+
+@pytest.mark.parametrize("mutation", ["missing", "size", "digest", "path"])
+def test_task_start_rejects_corrupt_calibration_certificate_archive(tmp_path, mutation):
+    import hashlib
+    from app.api.core import _verify_task_calibration_certificate_archive
+
+    content = b"verified calibration certificate"
+    (tmp_path / "certificate.pdf").write_bytes(content)
+    item = SimpleNamespace(
+        storage_key="certificate.pdf",
+        size_bytes=len(content),
+        sha256=hashlib.sha256(content).hexdigest(),
+    )
+    if mutation == "missing":
+        (tmp_path / "certificate.pdf").unlink()
+    elif mutation == "size":
+        item.size_bytes += 1
+    elif mutation == "digest":
+        item.sha256 = "0" * 64
+    else:
+        item.storage_key = "../certificate.pdf"
+    with pytest.raises(HTTPException) as exc:
+        _verify_task_calibration_certificate_archive(item, storage_root=tmp_path)
+    assert exc.value.status_code == 409
+
+
+def test_task_start_allows_calibration_without_uploaded_pdf_archive():
+    from app.api.core import _verify_task_calibration_certificate_archive
+
+    _verify_task_calibration_certificate_archive(None, storage_root=Path("/nonexistent"))
