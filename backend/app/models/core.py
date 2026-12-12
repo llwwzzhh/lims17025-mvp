@@ -283,7 +283,8 @@ def _guard_document_version_update(mapper, connection, target):
     if not changed or not changed.issubset({"status", "approved_by", "approved_at"}):
         raise ValueError("Controlled document version content and identity are immutable")
     status_history = state.attrs.status.history
-    if not status_history.has_changes() or status_history.deleted[0] != "draft" or target.status != "approved":
+    old_status = status_history.deleted[0] if status_history.deleted else None
+    if not status_history.has_changes() or old_status != "draft" or target.status != "approved":
         raise ValueError("Only a draft controlled document version can transition to approved")
     if type(target.approved_by) is not int or target.approved_by <= 0:
         raise ValueError("Document version approver must be a positive integer")
