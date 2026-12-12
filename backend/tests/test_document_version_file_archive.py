@@ -44,3 +44,46 @@ def test_document_version_file_requires_server_key_pdf_and_sha256():
 def test_document_version_file_archive_cannot_be_updated_or_deleted():
     with pytest.raises(ValueError, match="immutable"):
         _block_document_version_file_mutation(None, None, valid_archive())
+
+
+def test_document_version_archive_verifies_size_and_sha256(tmp_path):
+    import hashlib
+    from app.api.core import _verify_document_version_archive
+
+    root = tmp_path / "controlled-documents"
+    root.mkdir()
+    payload = b"%PDF-1.7\ncontrolled procedure"
+    key = "c" * 32
+    (root / key).write_bytes(payload)
+    archive = valid_archive(
+        storage_key=key,
+        size_bytes=len(payload),
+        sha256=hashlib.sha256(payload).hexdigest(),
+    )
+    assert _verify_document_version_archive(archive, storage_root=tmp_path) == root / key
+
+
+def test_document_version_archive_rejects_tampering_and_missing_file(tmp_path):
+    import hashlib
+    from fastapi import HTTPException
+    from app.api.core import _verify_document_version_archive
+
+    root = tmp_path / "controlled-documents"
+    root.mkdir()
+    payload = b"%PDF-1.7\noriginal"
+    key = "d" * 32
+    path = root / key
+    path.write_bytes(payload)
+    archive = valid_archive(
+        storage_key=key,
+        size_bytes=len(payload),
+        sha256=hashlib.sha256(payload).hexdigest(),
+    )
+    path.write_bytes(b"%PDF-1.7\nmodified")
+    with pytest.raises(HTTPException) as error:
+        _verify_document_version_archive(archive, storage_root=tmp_path)
+    assert error.value.status_code == 409
+    path.unlink()
+    with pytest.raises(HTTPException) as missing:
+        _verify_document_version_archive(archive, storage_root=tmp_path)
+    assert missing.value.status_code == 409
