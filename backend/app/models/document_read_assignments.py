@@ -88,9 +88,14 @@ def _validate_document_read_assignment_insert(mapper, connection, target):
         raise ValueError("DocumentReadAssignment must start in assigned status")
     if target.acknowledged_at is not None or target.acknowledgement_text is not None:
         raise ValueError("A new reading assignment cannot contain acknowledgement provenance")
-    _aware_timestamp(target.created_at or utcnow(), "created_at")
+    created_at = target.created_at or utcnow()
+    _aware_timestamp(created_at, "created_at")
+    if created_at.astimezone(timezone.utc) > utcnow():
+        raise ValueError("Document reading assignment creation timestamp cannot be in the future")
     if target.due_at is not None:
         _aware_timestamp(target.due_at, "due_at")
+        if target.due_at.astimezone(timezone.utc) <= utcnow():
+            raise ValueError("Required-reading due date must be in the future")
     # Enforce the same eligibility rules below the API layer as well: direct ORM
     # writes must not assign obsolete, draft, inactive-document, or inactive-user records.
     from sqlalchemy import text
