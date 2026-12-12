@@ -155,42 +155,29 @@ def test_document_read_assignment_event_insert_rejects_missing_parent_and_naive_
   _validate_document_read_assignment_event_insert(None, Connection(), item)
 
 
+
 def test_document_read_acknowledgement_requires_valid_time_and_substantive_text():
  from datetime import datetime, timezone, timedelta
- from sqlalchemy import inspect
- from app.models.document_read_assignments import DocumentReadAssignment, _guard_document_read_assignment_update
+ from types import SimpleNamespace
+ from app.models.document_read_assignments import _validate_document_read_acknowledgement_values
 
  now = datetime.now(timezone.utc)
- item = DocumentReadAssignment(
-  id=1, document_version_id=2, user_id=3, assigned_by=4,
-  status="assigned", created_at=now - timedelta(minutes=5),
+ valid = SimpleNamespace(
+  created_at=now - timedelta(minutes=5),
+  acknowledged_at=now,
+  acknowledgement_text="I have read and understood this controlled procedure.",
  )
- state = inspect(item)
- state.attrs.status.history.added[:] if False else None
- # Build real SQLAlchemy attribute history through committed baseline values.
- from sqlalchemy.orm.attributes import set_committed_value
- set_committed_value(item, "status", "assigned")
- set_committed_value(item, "acknowledged_at", None)
- set_committed_value(item, "acknowledgement_text", None)
- item.status = "acknowledged"
- item.acknowledged_at = now
- item.acknowledgement_text = "I have read and understood this controlled procedure."
- _guard_document_read_assignment_update(None, None, item)
-
+ _validate_document_read_acknowledgement_values(valid)
  for ack_at, text in (
   (now + timedelta(minutes=1), "I have read and understood this controlled procedure."),
   (now - timedelta(minutes=10), "I have read and understood this controlled procedure."),
   (now, "ok"),
+  (datetime(2026, 12, 1, 12), "I have read and understood this controlled procedure."),
  ):
-  candidate = DocumentReadAssignment(
-   id=1, document_version_id=2, user_id=3, assigned_by=4,
-   status="assigned", created_at=now - timedelta(minutes=5),
+  candidate = SimpleNamespace(
+   created_at=now - timedelta(minutes=5),
+   acknowledged_at=ack_at,
+   acknowledgement_text=text,
   )
-  set_committed_value(candidate, "status", "assigned")
-  set_committed_value(candidate, "acknowledged_at", None)
-  set_committed_value(candidate, "acknowledgement_text", None)
-  candidate.status = "acknowledged"
-  candidate.acknowledged_at = ack_at
-  candidate.acknowledgement_text = text
-  with pytest.raises(ValueError, match="one complete"):
-   _guard_document_read_assignment_update(None, None, candidate)
+  with pytest.raises(ValueError, match="substantive text"):
+   _validate_document_read_acknowledgement_values(candidate)
