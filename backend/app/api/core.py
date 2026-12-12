@@ -218,6 +218,26 @@ def _validate_equipment_available_for_testing(*, status: str, calibration_due_at
         raise HTTPException(409, "Equipment maintenance is overdue")
 
 
+def _validate_latest_calibration_for_testing(*, calibration_result: str | None, calibration_valid_until: datetime | None, equipment_calibration_due_at: datetime | None, now: datetime) -> None:
+    """Require the latest certificate outcome and equipment schedule to agree before testing."""
+    def as_utc(value: datetime | None) -> datetime | None:
+        if value is None:
+            return None
+        return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+    if calibration_result != "pass":
+        raise HTTPException(409, "The latest equipment calibration must have a passing result before testing")
+    certificate_due = as_utc(calibration_valid_until)
+    equipment_due = as_utc(equipment_calibration_due_at)
+    current = as_utc(now)
+    if certificate_due is None or equipment_due is None:
+        raise HTTPException(409, "A current calibration certificate validity date is required before testing")
+    if certificate_due <= current or equipment_due <= current:
+        raise HTTPException(409, "The latest equipment calibration certificate is expired")
+    if certificate_due != equipment_due:
+        raise HTTPException(409, "Equipment calibration schedule does not match the latest calibration certificate")
+
+
 def _equipment_calibration_start_snapshot(*, equipment, calibration=None, certificate_file=None) -> dict:
     """Capture the calibration evidence visible when a laboratory task starts."""
     def iso(value):
@@ -1944,6 +1964,12 @@ async def start_task(task_id: int, actor: Annotated[User, Depends(require_permis
             .order_by(EquipmentCalibration.calibrated_at.desc(), EquipmentCalibration.id.desc())
             .limit(1)
             .with_for_update()
+        )
+        _validate_latest_calibration_for_testing(
+            calibration_result=latest_calibration.result if latest_calibration is not None else None,
+            calibration_valid_until=latest_calibration.valid_until if latest_calibration is not None else None,
+            equipment_calibration_due_at=equipment.calibration_due_at,
+            now=now,
         )
         certificate_file = await db.scalar(
             select(EquipmentCalibrationCertificateFile)
