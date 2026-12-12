@@ -225,9 +225,22 @@ def _guard_controlled_document_update(mapper, connection, target):
         raise ValueError("Controlled document identity and creation provenance are immutable")
     if target.status not in {"draft", "active"}:
         raise ValueError("Controlled document status must remain draft or active")
+    status_history = state.attrs.status.history
+    if status_history.has_changes():
+        old_status = status_history.deleted[0] if status_history.deleted else None
+        if old_status == "draft" and target.status == "active":
+            pass
+        elif old_status == "active" and target.status == "draft" and "current_version" in changed:
+            pass
+        else:
+            raise ValueError("Controlled document lifecycle permits activation by approval or return to draft with a new version")
     if "current_version" in changed:
+        version_history = state.attrs.current_version.history
+        old_version = version_history.deleted[0] if version_history.deleted else None
         if not isinstance(target.current_version, str) or not target.current_version.strip():
             raise ValueError("Controlled document current_version cannot be blank")
+        if target.current_version.strip() == old_version:
+            raise ValueError("A controlled document revision must use a new version identifier")
         if target.status != "draft":
             raise ValueError("A new controlled document version must return the document to draft status")
         target.current_version = target.current_version.strip()
