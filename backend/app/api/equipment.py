@@ -980,6 +980,22 @@ def _verify_calibration_certificate_file(*, item, storage_root: Path) -> bool:
         return False
 
 
+
+def _require_calibration_certificate_archive_integrity(*, certificate_file, storage_root: Path) -> dict:
+    """Require any archived certificate to remain byte-for-byte verifiable before equipment release."""
+    if certificate_file is None:
+        return {"archive_status": "not_archived", "file_id": None, "sha256": None}
+    if not _verify_calibration_certificate_file(item=certificate_file, storage_root=storage_root):
+        raise HTTPException(409, "The archived calibration certificate failed its integrity check; resolve the archive issue before returning equipment to service")
+    return {
+        "archive_status": "verified",
+        "file_id": certificate_file.id,
+        "file_name": certificate_file.file_name,
+        "size_bytes": certificate_file.size_bytes,
+        "sha256": certificate_file.sha256,
+    }
+
+
 async def _calibration_certificate_evidence_snapshot(db: AsyncSession, *, calibration_id: int) -> dict:
     """Return verified certificate archive metadata without confusing it with a text reference."""
     archived = await db.scalar(select(EquipmentCalibrationCertificateFile).where(
@@ -1182,6 +1198,15 @@ async def return_equipment_to_service(
     )
     _validate_no_active_equipment_usage(active_usage_id)
     calibration = await db.scalar(_latest_equipment_calibration_query(equipment_id))
+    certificate_file = await db.scalar(
+        select(EquipmentCalibrationCertificateFile)
+        .where(EquipmentCalibrationCertificateFile.calibration_id == calibration.id)
+        .with_for_update()
+    ) if calibration is not None else None
+    certificate_archive_evidence = _require_calibration_certificate_archive_integrity(
+        certificate_file=certificate_file,
+        storage_root=Path(settings.attachment_storage_root).expanduser().resolve() / "equipment-calibration",
+    )
     check = await db.scalar(_latest_equipment_check_query(equipment_id))
     maintenance = await db.scalar(_latest_equipment_maintenance_query(equipment_id))
     pending_impact_ids = list((await db.scalars(
@@ -1223,6 +1248,7 @@ async def return_equipment_to_service(
             "check_id": check.id if check else None,
             "maintenance_id": maintenance.id if maintenance else None,
             "calibration_valid_until": calibration.valid_until.isoformat() if calibration else None,
+            "calibration_certificate_archive": certificate_archive_evidence,
             "pending_calibration_impact_assessment_ids": pending_impact_ids,
         },
     )
