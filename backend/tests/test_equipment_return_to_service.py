@@ -60,6 +60,14 @@ class EquipmentUsageQuarantineClosureTests(unittest.TestCase):
             "available",
         )
 
+    def test_active_usage_cannot_be_closed_if_equipment_was_already_marked_available(self):
+        from app.api.core import _equipment_status_after_task_usage_close
+        with self.assertRaises(HTTPException) as raised:
+            _equipment_status_after_task_usage_close(
+                current_status="available", end_status="completed",
+            )
+        self.assertEqual(raised.exception.status_code, 409)
+
 
 class PendingCalibrationImpactReleaseTests(unittest.TestCase):
     def test_return_to_service_is_blocked_until_all_impact_assessments_are_reviewed(self):
