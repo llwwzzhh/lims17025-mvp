@@ -35,7 +35,7 @@ def upgrade() -> None:
 
     op.execute("""
         CREATE FUNCTION validate_document_version_file_archive()
-        RETURNS trigger LANGUAGE plpgsql AS $
+        RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
             IF NOT EXISTS (
                 SELECT 1
@@ -50,7 +50,7 @@ def upgrade() -> None:
             END IF;
             RETURN NEW;
         END;
-        $;
+        $$;
     """)
     op.execute("""
         CREATE TRIGGER trg_document_version_file_archive_insert
