@@ -181,3 +181,21 @@ def test_document_read_acknowledgement_requires_valid_time_and_substantive_text(
   )
   with pytest.raises(ValueError, match="substantive text"):
    _validate_document_read_acknowledgement_values(candidate)
+
+
+def test_document_read_assignment_orm_rejects_past_due_date():
+ from datetime import datetime, timezone, timedelta
+ from app.models.document_read_assignments import DocumentReadAssignment, _validate_document_read_assignment_insert
+
+ class Result:
+  def first(self): return ("approved", "active", "A", "A", True)
+ class Connection:
+  def execute(self, statement, params): return Result()
+
+ now = datetime.now(timezone.utc)
+ item = DocumentReadAssignment(
+  document_version_id=1, user_id=2, assigned_by=3, status="assigned",
+  created_at=now, due_at=now - timedelta(seconds=1),
+ )
+ with pytest.raises(ValueError, match="due date must be in the future"):
+  _validate_document_read_assignment_insert(None, Connection(), item)
