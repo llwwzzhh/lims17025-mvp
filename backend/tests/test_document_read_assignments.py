@@ -207,7 +207,7 @@ def test_overdue_document_reading_query_filters_only_unacknowledged_past_due_ass
  from app.api.document_read_assignments import _overdue_document_read_assignments_query
 
  statement = _overdue_document_read_assignments_query(at=datetime(2026, 12, 12, 12, tzinfo=timezone.utc))
- compiled = str(statement.compile(dialect=postgresql.dialect())).lower()
+ compiled = str(statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})).lower()
  assert "document_read_assignments.status = 'assigned'" in compiled
  assert "document_read_assignments.due_at is not null" in compiled
  assert "document_read_assignments.due_at <=" in compiled
