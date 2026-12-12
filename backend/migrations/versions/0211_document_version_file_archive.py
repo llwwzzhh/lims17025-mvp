@@ -30,6 +30,31 @@ def upgrade() -> None:
         sa.CheckConstraint("storage_key ~ '^[0-9a-f]{32}$'", name="ck_document_version_file_storage_key"),
     )
     op.create_index("ix_document_version_files_document_version_id", "document_version_files", ["document_version_id"])
+
+    op.execute("""
+        CREATE FUNCTION validate_document_version_file_archive()
+        RETURNS trigger LANGUAGE plpgsql AS $
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1
+                FROM document_versions v
+                JOIN controlled_documents d ON d.id = v.document_id
+                WHERE v.id = NEW.document_version_id
+                  AND v.status = 'draft'
+                  AND d.status = 'draft'
+                  AND d.current_version = v.version
+            ) THEN
+                RAISE EXCEPTION 'A file may only be archived against the current draft controlled document version';
+            END IF;
+            RETURN NEW;
+        END;
+        $;
+    """)
+    op.execute("""
+        CREATE TRIGGER trg_document_version_file_archive_insert
+        BEFORE INSERT ON document_version_files
+        FOR EACH ROW EXECUTE FUNCTION validate_document_version_file_archive();
+    """)
     op.execute("""
         CREATE FUNCTION guard_document_version_file_archive()
         RETURNS trigger LANGUAGE plpgsql AS $$
@@ -46,6 +71,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("DROP TRIGGER IF EXISTS trg_document_version_file_archive_insert ON document_version_files")
+    op.execute("DROP FUNCTION IF EXISTS validate_document_version_file_archive()")
     op.execute("DROP TRIGGER IF EXISTS trg_document_version_file_archive_immutable ON document_version_files")
     op.execute("DROP FUNCTION IF EXISTS guard_document_version_file_archive()")
     op.drop_index("ix_document_version_files_document_version_id", table_name="document_version_files")
