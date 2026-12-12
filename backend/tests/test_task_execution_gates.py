@@ -513,3 +513,31 @@ def test_test_task_orm_guard_validates_cancellation_timestamp_and_freezes_start(
     active.started_at = now - timedelta(minutes=5)
     with pytest.raises(ValueError, match="execution and terminal evidence are immutable"):
         _guard_test_task_lifecycle(None, None, active)
+
+
+
+def test_test_task_orm_guard_rejects_execution_evidence_while_still_planned():
+    from app.models.core import _guard_test_task_lifecycle
+
+    item = _task_with_committed_lifecycle_state()
+    item.started_at = datetime.now(timezone.utc)
+    with pytest.raises(ValueError, match="planned TestTask cannot contain execution"):
+        _guard_test_task_lifecycle(None, None, item)
+
+    item = _task_with_committed_lifecycle_state()
+    item.completed_at = datetime.now(timezone.utc)
+    with pytest.raises(ValueError, match="planned TestTask cannot contain execution"):
+        _guard_test_task_lifecycle(None, None, item)
+
+
+def test_test_task_orm_guard_rejects_start_time_on_pre_execution_cancellation():
+    from app.models.core import _guard_test_task_lifecycle
+
+    now = datetime.now(timezone.utc)
+    item = _task_with_committed_lifecycle_state()
+    item.status = "cancelled"
+    item.started_at = now - timedelta(minutes=1)
+    item.cancelled_at = now
+    item.cancellation_reason = "Task cancelled before execution due to a sample handling issue"
+    with pytest.raises(ValueError, match="cancelled before execution"):
+        _guard_test_task_lifecycle(None, None, item)
