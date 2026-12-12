@@ -216,6 +216,8 @@ def _validate_controlled_document_insert(mapper, connection, target):
     target.created_at = target.created_at or utcnow()
     if not isinstance(target.created_at, datetime) or target.created_at.tzinfo is None or target.created_at.utcoffset() is None:
         raise ValueError("Controlled document created_at must be timezone-aware")
+    if target.created_at.astimezone(timezone.utc) > utcnow():
+        raise ValueError("Controlled document created_at cannot be in the future")
 
 
 def _guard_controlled_document_update(mapper, connection, target):
@@ -268,6 +270,8 @@ def _validate_document_version_insert(mapper, connection, target):
     target.created_at = target.created_at or utcnow()
     if not isinstance(target.created_at, datetime) or target.created_at.tzinfo is None or target.created_at.utcoffset() is None:
         raise ValueError("DocumentVersion created_at must be timezone-aware")
+    if target.created_at.astimezone(timezone.utc) > utcnow():
+        raise ValueError("DocumentVersion created_at cannot be in the future")
     document = connection.execute(
         text("SELECT id FROM controlled_documents WHERE id = :id"),
         {"id": target.document_id},
@@ -292,6 +296,12 @@ def _guard_document_version_update(mapper, connection, target):
         raise ValueError("Document version author cannot independently approve the version")
     if not isinstance(target.approved_at, datetime) or target.approved_at.tzinfo is None or target.approved_at.utcoffset() is None:
         raise ValueError("Document version approval timestamp must be timezone-aware")
+    if target.approved_at.astimezone(timezone.utc) > utcnow():
+        raise ValueError("Document version approval timestamp cannot be in the future")
+    if not isinstance(target.created_at, datetime) or target.created_at.tzinfo is None or target.created_at.utcoffset() is None:
+        raise ValueError("Document version creation timestamp must be timezone-aware before approval")
+    if target.approved_at.astimezone(timezone.utc) < target.created_at.astimezone(timezone.utc):
+        raise ValueError("Document version approval timestamp cannot precede creation")
     document = connection.execute(
         text("SELECT current_version FROM controlled_documents WHERE id = :id"),
         {"id": target.document_id},
