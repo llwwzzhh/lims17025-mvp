@@ -374,8 +374,8 @@ def _validate_calibration_certificate_file_insert(mapper, connection, target):
     if not isinstance(target.storage_key, str) or not target.storage_key.strip() or "/" in target.storage_key or "\\\\" in target.storage_key or target.storage_key in {".", ".."}:
         raise ValueError("Calibration certificate storage_key must be a safe single path component")
     target.uploaded_at = target.uploaded_at or utcnow()
-    if target.uploaded_at.tzinfo is None or target.uploaded_at.utcoffset() is None:
-        raise ValueError("uploaded_at must be timezone-aware")
+    if not isinstance(target.uploaded_at, datetime) or target.uploaded_at.tzinfo is None or target.uploaded_at.utcoffset() is None:
+        raise ValueError("uploaded_at must be a timezone-aware datetime")
     if target.uploaded_at.astimezone(timezone.utc) > utcnow():
         raise ValueError("uploaded_at cannot be in the future")
     calibration = connection.execute(
