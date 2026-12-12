@@ -400,5 +400,93 @@ class EquipmentReturnToServiceTests(unittest.TestCase):
         ))
 
 
+class EquipmentReturnCalibrationCertificateArchiveTests(unittest.TestCase):
+    def test_return_allows_calibration_without_uploaded_certificate_archive(self):
+        from pathlib import Path
+        from app.api.equipment import _require_calibration_certificate_archive_integrity
+
+        result = _require_calibration_certificate_archive_integrity(
+            certificate_file=None, storage_root=Path("/nonexistent/calibration-archive"),
+        )
+        self.assertEqual(result["archive_status"], "not_archived")
+        self.assertIsNone(result["file_id"])
+
+    def test_return_requires_archived_certificate_bytes_to_match_recorded_digest(self):
+        import hashlib
+        import tempfile
+        from pathlib import Path
+        from types import SimpleNamespace
+        from app.api.equipment import _require_calibration_certificate_archive_integrity
+
+        content = b"%PDF-1.7\\ncalibration certificate\\n"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "certificate.bin").write_bytes(content)
+            item = SimpleNamespace(
+                id=52, storage_key="certificate.bin", size_bytes=len(content),
+                sha256=hashlib.sha256(content).hexdigest(),
+                file_name="CAL-2026-041.pdf",
+            )
+            result = _require_calibration_certificate_archive_integrity(
+                certificate_file=item, storage_root=root,
+            )
+            self.assertEqual(result["archive_status"], "verified")
+            self.assertEqual(result["file_id"], 52)
+            self.assertEqual(result["sha256"], item.sha256)
+
+    def test_return_blocks_missing_or_corrupted_archived_certificate(self):
+        import hashlib
+        import tempfile
+        from pathlib import Path
+        from types import SimpleNamespace
+        from app.api.equipment import _require_calibration_certificate_archive_integrity
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            content = b"%PDF-1.7\\nvalid certificate\\n"
+            (root / "certificate.bin").write_bytes(content)
+            base = dict(
+                id=53, storage_key="certificate.bin", size_bytes=len(content),
+                sha256=hashlib.sha256(content).hexdigest(),
+                file_name="CAL-2026-042.pdf",
+            )
+            (root / "certificate.bin").write_bytes(b"%PDF-1.7\\ncorrupted\\n")
+            with self.assertRaises(HTTPException) as corrupted:
+                _require_calibration_certificate_archive_integrity(
+                    certificate_file=SimpleNamespace(**base), storage_root=root,
+                )
+            self.assertEqual(corrupted.exception.status_code, 409)
+
+            (root / "certificate.bin").unlink()
+            with self.assertRaises(HTTPException) as missing:
+                _require_calibration_certificate_archive_integrity(
+                    certificate_file=SimpleNamespace(**base), storage_root=root,
+                )
+            self.assertEqual(missing.exception.status_code, 409)
+
+    def test_return_blocks_certificate_archive_path_traversal(self):
+        import hashlib
+        import tempfile
+        from pathlib import Path
+        from types import SimpleNamespace
+        from app.api.equipment import _require_calibration_certificate_archive_integrity
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "archive"
+            root.mkdir()
+            outside = Path(directory) / "outside.pdf"
+            outside.write_bytes(b"%PDF-1.7\\n")
+            item = SimpleNamespace(
+                id=54, storage_key="../outside.pdf", size_bytes=outside.stat().st_size,
+                sha256=hashlib.sha256(outside.read_bytes()).hexdigest(),
+                file_name="CAL-2026-043.pdf",
+            )
+            with self.assertRaises(HTTPException) as raised:
+                _require_calibration_certificate_archive_integrity(
+                    certificate_file=item, storage_root=root,
+                )
+            self.assertEqual(raised.exception.status_code, 409)
+
+
 if __name__ == "__main__":
     unittest.main()
