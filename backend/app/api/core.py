@@ -166,6 +166,11 @@ def _validate_task_assignee_active(*, assigned_to: int | None, person_exists: bo
     if assigned_to is not None and (not person_exists or not person_active):
         raise HTTPException(409, "A task can only be assigned to an active laboratory user")
 
+def _validate_task_reassignment_state(*, status: str, started_at: datetime | None) -> None:
+    """Reassignment is permitted only before any execution has started."""
+    if status != "planned" or started_at is not None:
+        raise HTTPException(409, "A task can only be reassigned before execution starts")
+
 
 
 
@@ -2132,8 +2137,7 @@ async def reassign_task(
     item = await db.scalar(select(TestTask).where(TestTask.id == task_id).with_for_update())
     if item is None:
         raise HTTPException(404, "Task not found")
-    if item.status != "planned" or item.started_at is not None:
-        raise HTTPException(409, "A task can only be reassigned before execution starts")
+    _validate_task_reassignment_state(status=item.status, started_at=item.started_at)
     previous_assignee = item.assigned_to
     if previous_assignee == payload.assigned_to:
         raise HTTPException(409, "The new assignee must differ from the current assignee")
