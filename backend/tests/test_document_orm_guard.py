@@ -103,7 +103,13 @@ def test_controlled_document_update_only_allows_version_or_lifecycle_changes():
 
     item = committed_document(status="active")
     item.status = "draft"
+    item.current_version = "B"
     _guard_controlled_document_update(None, None, item)
+
+    unchanged_revision = committed_document(status="active")
+    unchanged_revision.status = "draft"
+    with pytest.raises(ValueError, match="with a new version"):
+        _guard_controlled_document_update(None, None, unchanged_revision)
 
 
 def test_controlled_document_cannot_be_deleted():
