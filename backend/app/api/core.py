@@ -146,6 +146,17 @@ def _validate_external_provider_for_task(provider_status: str | None, latest_res
         raise HTTPException(409, "External test provider evaluation is overdue; re-evaluation is required")
 
 
+async def _require_task_executor_authorization(db: AsyncSession, *, actor_id: int, template, method_document, at: datetime) -> None:
+    """Apply the same live method authorization gate at task start and completion."""
+    await require_current_authorization(
+        db,
+        user_id=actor_id,
+        test_type=template.test_type,
+        method_code=method_document.document_code,
+        at=at,
+    )
+
+
 def _validate_task_assignee(assigned_to: int | None, actor_id: int) -> None:
     if assigned_to is not None and assigned_to != actor_id:
         raise HTTPException(403, "Only the assigned task executor can perform this task action")
@@ -2140,11 +2151,9 @@ async def start_task(task_id: int, actor: Annotated[User, Depends(require_permis
         ))
         if approved_validation is None:
             raise HTTPException(409, "This test template requires an approved method verification/validation record for the exact controlled method revision, test stage and product family")
-    await require_current_authorization(
-        db,
-        user_id=actor.id,
-        test_type=template.test_type,
-        method_code=method_document.document_code,
+    await _require_task_executor_authorization(
+        db, actor_id=actor.id, template=template, method_document=method_document,
+        at=datetime.now(timezone.utc),
     )
     now = datetime.now(timezone.utc)
     if _template_requires_equipment(template) and item.equipment_id is None:
@@ -2248,12 +2257,8 @@ async def complete_task(
         disposition=assessment.proposed_disposition if assessment is not None else None,
     )
     # Authorization must remain valid through completion, not merely at task start.
-    await require_current_authorization(
-        db,
-        user_id=actor.id,
-        test_type=template.test_type,
-        method_code=method_document.document_code,
-        at=now,
+    await _require_task_executor_authorization(
+        db, actor_id=actor.id, template=template, method_document=method_document, at=now,
     )
     evidence_ids: list[int] = []
     if item.external_provider_id is not None:
