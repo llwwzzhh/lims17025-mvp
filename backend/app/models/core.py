@@ -568,6 +568,8 @@ def _guard_test_task_lifecycle(mapper, connection, target):
         if current == "cancelled":
             if target.cancelled_at is None or len((target.cancellation_reason or "").strip()) < 10:
                 raise ValueError("Cancelled TestTask requires cancellation time and a meaningful reason")
+            if previous == "planned" and target.started_at is not None:
+                raise ValueError("A task cancelled before execution cannot contain a start time")
             cancelled_at = _validate_task_lifecycle_timestamp(target.cancelled_at, "cancelled_at")
             if started_at is not None and cancelled_at < started_at:
                 raise ValueError("TestTask cancellation time cannot precede its start time")
@@ -579,6 +581,11 @@ def _guard_test_task_lifecycle(mapper, connection, target):
     protected = (
         "started_at", "completed_at", "completion_evidence", "cancelled_at", "cancellation_reason",
     )
+    if target.status == "planned" and (
+        any(getattr(target, name) is not None for name in protected)
+        or any(state.attrs[name].history.has_changes() for name in protected)
+    ):
+        raise ValueError("A planned TestTask cannot contain execution or terminal evidence")
     if target.status != "planned" and any(
         state.attrs[name].history.has_changes() for name in protected
     ):
