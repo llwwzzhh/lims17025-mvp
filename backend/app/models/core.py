@@ -723,6 +723,44 @@ class EquipmentCalibration(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+
+class DocumentVersionFile(Base):
+    """Immutable, server-hashed archive for one controlled document version."""
+    __tablename__ = "document_version_files"
+    __table_args__ = (UniqueConstraint("document_version_id", name="uq_document_version_file_version"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    document_version_id: Mapped[int] = mapped_column(ForeignKey("document_versions.id", ondelete="RESTRICT"), index=True)
+    storage_key: Mapped[str] = mapped_column(String(80), unique=True)
+    file_name: Mapped[str] = mapped_column(String(255))
+    content_type: Mapped[str] = mapped_column(String(160))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    uploaded_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+def _validate_document_version_file_insert(mapper, connection, target):
+    if type(target.document_version_id) is not int or target.document_version_id <= 0:
+        raise ValueError("Document version file requires a positive document_version_id")
+    if not isinstance(target.storage_key, str) or len(target.storage_key) != 32 or any(ch not in "0123456789abcdef" for ch in target.storage_key):
+        raise ValueError("Document version file storage_key must be a server-generated UUID hex key")
+    if not isinstance(target.file_name, str) or not target.file_name.strip() or len(target.file_name) > 255:
+        raise ValueError("Document version file name is invalid")
+    if target.content_type != "application/pdf":
+        raise ValueError("Controlled document archive must be a PDF")
+    if type(target.size_bytes) is not int or target.size_bytes <= 0:
+        raise ValueError("Document version file size must be positive")
+    if not isinstance(target.sha256, str) or len(target.sha256) != 64 or any(ch not in "0123456789abcdef" for ch in target.sha256):
+        raise ValueError("Document version file SHA-256 must be lowercase hexadecimal")
+    if type(target.uploaded_by) is not int or target.uploaded_by <= 0:
+        raise ValueError("Document version file uploader must be a positive integer")
+
+
+def _block_document_version_file_mutation(mapper, connection, target):
+    raise ValueError("Controlled document version file archives are immutable")
+
+
 class EquipmentCalibrationCertificateFile(Base):
     """Immutable, server-hashed PDF certificate attached to one calibration record."""
     __tablename__ = "equipment_calibration_certificate_files"
@@ -1771,6 +1809,9 @@ event.listen(ControlledDocument, "before_delete", _block_controlled_document_del
 event.listen(DocumentVersion, "before_insert", _validate_document_version_insert)
 event.listen(DocumentVersion, "before_update", _guard_document_version_update)
 event.listen(DocumentVersion, "before_delete", _block_document_version_delete)
+event.listen(DocumentVersionFile, "before_insert", _validate_document_version_file_insert)
+event.listen(DocumentVersionFile, "before_update", _block_document_version_file_mutation)
+event.listen(DocumentVersionFile, "before_delete", _block_document_version_file_mutation)
 
 
 event.listen(EquipmentMaintenance, "before_delete", _block_equipment_maintenance_mutation)
