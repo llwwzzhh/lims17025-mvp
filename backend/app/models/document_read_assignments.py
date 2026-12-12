@@ -84,6 +84,25 @@ def _validate_document_read_assignment_insert(mapper, connection, target):
     _aware_timestamp(target.created_at or utcnow(), "created_at")
     if target.due_at is not None:
         _aware_timestamp(target.due_at, "due_at")
+    # Enforce the same eligibility rules below the API layer as well: direct ORM
+    # writes must not assign obsolete, draft, inactive-document, or inactive-user records.
+    from sqlalchemy import text
+    eligibility = connection.execute(
+        text(
+            "SELECT dv.status, cd.status, cd.current_version, dv.version, u.is_active "
+            "FROM document_versions dv "
+            "JOIN controlled_documents cd ON cd.id = dv.document_id "
+            "JOIN users u ON u.id = :user_id "
+            "WHERE dv.id = :version_id"
+        ),
+        {"version_id": target.document_version_id, "user_id": target.user_id},
+    ).first()
+    if eligibility is None:
+        raise ValueError("Required reading must reference an existing document version and user")
+    if eligibility[0] != "approved" or eligibility[1] != "active" or eligibility[2] != eligibility[3]:
+        raise ValueError("Required reading must reference the current approved version of an active document")
+    if not eligibility[4]:
+        raise ValueError("Required reading assignee must be an active user")
 
 
 def _validate_document_read_assignment_event_insert(mapper, connection, target):
