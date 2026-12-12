@@ -1765,6 +1765,37 @@ async def upload_document_version_file(
         await file.close()
 
 
+def _verify_document_version_archive(archive: DocumentVersionFile, *, storage_root: Path) -> Path:
+    """Verify archive metadata, containment, size and digest before serving a controlled PDF."""
+    if (
+        not isinstance(archive.storage_key, str) or len(archive.storage_key) != 32
+        or any(ch not in "0123456789abcdef" for ch in archive.storage_key)
+        or type(archive.size_bytes) is not int or archive.size_bytes <= 0
+        or archive.content_type != "application/pdf"
+        or not isinstance(archive.sha256, str) or len(archive.sha256) != 64
+        or any(ch not in "0123456789abcdef" for ch in archive.sha256)
+    ):
+        raise HTTPException(409, "Controlled document archive metadata is invalid")
+    try:
+        root = (storage_root.expanduser().resolve() / "controlled-documents").resolve()
+        archived = (root / archive.storage_key).resolve()
+        if archived.parent != root or not archived.is_file():
+            raise HTTPException(409, "Controlled document archive is missing or outside its storage area")
+        if archived.stat().st_size != archive.size_bytes:
+            raise HTTPException(409, "Controlled document archive size does not match its recorded evidence")
+        digest = hashlib.sha256()
+        with archived.open("rb") as source:
+            for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                digest.update(chunk)
+        if digest.hexdigest() != archive.sha256:
+            raise HTTPException(409, "Controlled document archive failed its SHA-256 integrity check")
+        return archived
+    except HTTPException:
+        raise
+    except (OSError, ValueError, TypeError):
+        raise HTTPException(409, "Controlled document archive could not be verified")
+
+
 @router.get("/documents/{document_id}/versions/{version_id}/file")
 async def download_document_version_file(
     document_id: int,
@@ -1783,21 +1814,7 @@ async def download_document_version_file(
     ))
     if archive is None:
         raise HTTPException(404, "No file is archived for this controlled document version")
-    if (not isinstance(archive.storage_key, str) or len(archive.storage_key) != 32
-        or any(ch not in "0123456789abcdef" for ch in archive.storage_key)):
-        raise HTTPException(409, "Controlled document archive metadata is invalid")
-    root = (Path(settings.attachment_storage_root).expanduser().resolve() / "controlled-documents").resolve()
-    archived = (root / archive.storage_key).resolve()
-    if archived.parent != root or not archived.is_file():
-        raise HTTPException(409, "Controlled document archive is missing or outside its storage area")
-    if archived.stat().st_size != archive.size_bytes:
-        raise HTTPException(409, "Controlled document archive size does not match its recorded evidence")
-    digest = hashlib.sha256()
-    with archived.open("rb") as source:
-        for chunk in iter(lambda: source.read(1024 * 1024), b""):
-            digest.update(chunk)
-    if digest.hexdigest() != archive.sha256:
-        raise HTTPException(409, "Controlled document archive failed its SHA-256 integrity check")
+    archived = _verify_document_version_archive(archive, storage_root=Path(settings.attachment_storage_root))
     await write_audit(
         db, actor_user_id=_.id, action="document.version.file_download",
         entity_type="document_version_file", entity_id=str(archive.id),
