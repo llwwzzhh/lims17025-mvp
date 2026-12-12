@@ -69,6 +69,7 @@ def test_calibration_certificate_archive_orm_insert_requires_safe_pdf_digest():
         ("sha256", "bad"), ("storage_key", "../escape"),
         ("uploaded_at", datetime(2026, 12, 1)),
         ("uploaded_at", now + timedelta(days=1)),
+        ("uploaded_at", "2026-12-12T00:00:00Z"),
     ):
         with pytest.raises(ValueError):
             _validate_calibration_certificate_file_insert(
