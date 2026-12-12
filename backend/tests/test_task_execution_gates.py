@@ -436,3 +436,80 @@ def test_outsourced_task_deadline_requires_explicit_timezone():
     for value in ("2026-12-20T10:00:00", "2026-12-20"):
         with pytest.raises(ValidationError):
             TaskCreate(**(base | {"external_due_at": value}))
+
+
+
+def _task_with_committed_lifecycle_state(status="planned", **changes):
+    from app.models.core import TestTask
+    from sqlalchemy.orm.attributes import set_committed_value
+
+    values = dict(
+        id=91, task_code="TASK-91", sample_id=5, template_id=8,
+        created_by=17, status=status,
+    )
+    values.update(changes)
+    item = TestTask(**values)
+    for column in item.__table__.columns:
+        set_committed_value(item, column.key, getattr(item, column.key))
+    set_committed_value(item, "status", status)
+    return item
+
+
+def test_test_task_orm_guard_rejects_naive_or_future_start_time():
+    from app.models.core import _guard_test_task_lifecycle
+
+    for value, message in (
+        (datetime(2026, 12, 12, 10, 0), "timezone-aware"),
+        (datetime.now(timezone.utc) + timedelta(minutes=5), "cannot be in the future"),
+    ):
+        item = _task_with_committed_lifecycle_state()
+        item.status = "in_progress"
+        item.started_at = value
+        with pytest.raises(ValueError, match=message):
+            _guard_test_task_lifecycle(None, None, item)
+
+
+def test_test_task_orm_guard_validates_completion_timestamp_order_and_timezone():
+    from app.models.core import _guard_test_task_lifecycle
+
+    now = datetime.now(timezone.utc)
+    invalid = (
+        (datetime(2026, 12, 12, 10, 0), "timezone-aware"),
+        (now + timedelta(minutes=5), "cannot be in the future"),
+        (now - timedelta(minutes=20), "cannot precede its start"),
+    )
+    for completed_at, message in invalid:
+        item = _task_with_committed_lifecycle_state(
+            status="in_progress", started_at=now - timedelta(minutes=10),
+        )
+        item.status = "completed"
+        item.completed_at = completed_at
+        item.completion_evidence = "All required test results were reviewed"
+        with pytest.raises(ValueError, match=message):
+            _guard_test_task_lifecycle(None, None, item)
+
+
+def test_test_task_orm_guard_validates_cancellation_timestamp_and_freezes_start():
+    from app.models.core import _guard_test_task_lifecycle
+
+    now = datetime.now(timezone.utc)
+    for cancelled_at, message in (
+        (datetime(2026, 12, 12, 10, 0), "timezone-aware"),
+        (now + timedelta(minutes=5), "cannot be in the future"),
+        (now - timedelta(minutes=20), "cannot precede its start"),
+    ):
+        item = _task_with_committed_lifecycle_state(
+            status="in_progress", started_at=now - timedelta(minutes=10),
+        )
+        item.status = "cancelled"
+        item.cancelled_at = cancelled_at
+        item.cancellation_reason = "A documented test interruption requiring cancellation"
+        with pytest.raises(ValueError, match=message):
+            _guard_test_task_lifecycle(None, None, item)
+
+    active = _task_with_committed_lifecycle_state(
+        status="in_progress", started_at=now - timedelta(minutes=10),
+    )
+    active.started_at = now - timedelta(minutes=5)
+    with pytest.raises(ValueError, match="execution and terminal evidence are immutable"):
+        _guard_test_task_lifecycle(None, None, active)
