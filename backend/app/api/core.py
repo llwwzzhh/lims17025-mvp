@@ -2247,6 +2247,14 @@ async def complete_task(
         assessment_status=assessment.status if assessment is not None else None,
         disposition=assessment.proposed_disposition if assessment is not None else None,
     )
+    # Authorization must remain valid through completion, not merely at task start.
+    await require_current_authorization(
+        db,
+        user_id=actor.id,
+        test_type=template.test_type,
+        method_code=method_document.document_code,
+        at=now,
+    )
     evidence_ids: list[int] = []
     if item.external_provider_id is not None:
         submission = await db.scalar(select(ExternalTestResultSubmission).where(
