@@ -688,3 +688,29 @@ def test_task_creation_rejects_missing_or_inactive_assignee():
                 assigned_to=17, person_exists=exists, person_active=active,
             )
         assert exc.value.status_code == 409
+
+def test_task_reassignment_is_limited_to_planned_unstarted_tasks():
+    from app.api.core import _validate_task_reassignment_state
+
+    assert _validate_task_reassignment_state(status="planned", started_at=None) is None
+    for status, started_at in (
+        ("in_progress", datetime.now(timezone.utc)),
+        ("completed", datetime.now(timezone.utc)),
+        ("planned", datetime.now(timezone.utc)),
+        ("cancelled", None),
+    ):
+        with pytest.raises(HTTPException) as exc:
+            _validate_task_reassignment_state(status=status, started_at=started_at)
+        assert exc.value.status_code == 409
+
+
+def test_task_reassignment_schema_requires_a_meaningful_reason_and_integer_assignee():
+    from pydantic import ValidationError
+    from app.schemas_core import TaskReassign
+
+    payload = TaskReassign(assigned_to=None, reason="  Personnel unavailable  ")
+    assert payload.reason == "Personnel unavailable"
+    with pytest.raises(ValidationError):
+        TaskReassign(assigned_to=True, reason="Personnel unavailable")
+    with pytest.raises(ValidationError):
+        TaskReassign(assigned_to=12, reason="short")
