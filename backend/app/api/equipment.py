@@ -1126,9 +1126,8 @@ async def download_calibration_certificate(
     return FileResponse(archived, media_type="application/pdf", filename=item.file_name)
 
 
-async def _ensure_no_active_equipment_usage(db: AsyncSession, *, equipment_id: int) -> None:
-    """Serialize maintenance/evidence recording against an active test task session."""
-    active_usage_id = await db.scalar(
+def _active_equipment_usage_query(equipment_id: int):
+    return (
         select(EquipmentUsageRecord.id)
         .where(
             EquipmentUsageRecord.equipment_id == equipment_id,
@@ -1138,6 +1137,11 @@ async def _ensure_no_active_equipment_usage(db: AsyncSession, *, equipment_id: i
         .limit(1)
         .with_for_update()
     )
+
+
+async def _ensure_no_active_equipment_usage(db: AsyncSession, *, equipment_id: int) -> None:
+    """Serialize maintenance/evidence recording against an active test task session."""
+    active_usage_id = await db.scalar(_active_equipment_usage_query(equipment_id))
     _validate_no_active_equipment_usage(active_usage_id)
 
 
