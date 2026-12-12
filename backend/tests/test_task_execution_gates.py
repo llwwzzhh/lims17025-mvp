@@ -7,6 +7,7 @@ from app.api.core import (
     _task_environmental_requirements,
     _validate_task_assignee,
     _validate_equipment_available_for_testing,
+    _validate_latest_calibration_for_testing,
     _validate_external_provider_for_task,
     _validate_task_method_revision,
     _validate_no_pending_custody_transfer,
@@ -541,3 +542,48 @@ def test_test_task_orm_guard_rejects_start_time_on_pre_execution_cancellation():
     item.cancellation_reason = "Task cancelled before execution due to a sample handling issue"
     with pytest.raises(ValueError, match="cancelled before execution"):
         _guard_test_task_lifecycle(None, None, item)
+
+
+@pytest.mark.parametrize(
+    "result,valid_until,equipment_due",
+    [
+        ("fail", datetime(2027, 1, 1, tzinfo=timezone.utc), datetime(2027, 1, 1, tzinfo=timezone.utc)),
+        ("limited", datetime(2027, 1, 1, tzinfo=timezone.utc), datetime(2027, 1, 1, tzinfo=timezone.utc)),
+        (None, None, None),
+        ("pass", None, None),
+        ("pass", datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc), datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)),
+        ("pass", datetime(2027, 1, 1, tzinfo=timezone.utc), datetime(2027, 1, 2, tzinfo=timezone.utc)),
+    ],
+)
+def test_task_start_requires_latest_passing_calibration_and_matching_validity(result, valid_until, equipment_due):
+    now = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
+    with pytest.raises(HTTPException) as exc:
+        _validate_latest_calibration_for_testing(
+            calibration_result=result,
+            calibration_valid_until=valid_until,
+            equipment_calibration_due_at=equipment_due,
+            now=now,
+        )
+    assert exc.value.status_code == 409
+
+
+def test_task_start_accepts_latest_passing_calibration_when_certificate_and_schedule_match():
+    now = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
+    due = datetime(2027, 1, 1, tzinfo=timezone.utc)
+    _validate_latest_calibration_for_testing(
+        calibration_result="pass",
+        calibration_valid_until=due,
+        equipment_calibration_due_at=due,
+        now=now,
+    )
+
+
+def test_task_start_calibration_validity_comparison_normalizes_naive_database_timestamp():
+    now = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
+    due = datetime(2027, 1, 1, tzinfo=timezone.utc)
+    _validate_latest_calibration_for_testing(
+        calibration_result="pass",
+        calibration_valid_until=datetime(2027, 1, 1),
+        equipment_calibration_due_at=due,
+        now=now,
+    )
