@@ -1125,6 +1125,11 @@ async def download_calibration_certificate(
     return FileResponse(archived, media_type="application/pdf", filename=item.file_name)
 
 
+def _validate_no_active_equipment_usage(active_usage_id: int | None) -> None:
+    if active_usage_id is not None:
+        raise HTTPException(409, "Equipment cannot return to service while an active test task usage record remains; complete or cancel the task first")
+
+
 def _validate_no_pending_calibration_impact_assessments(*, assessment_ids: list[int]) -> None:
     """Do not release equipment while an adverse calibration assessment is unresolved."""
     if assessment_ids:
@@ -1146,6 +1151,16 @@ async def return_equipment_to_service(
     equipment = await db.get(Equipment, equipment_id, with_for_update=True)
     if equipment is None:
         raise HTTPException(404, "Equipment not found")
+    active_usage_id = await db.scalar(
+        select(EquipmentUsageRecord.id)
+        .where(
+            EquipmentUsageRecord.equipment_id == equipment_id,
+            EquipmentUsageRecord.ended_at.is_(None),
+        )
+        .limit(1)
+        .with_for_update()
+    )
+    _validate_no_active_equipment_usage(active_usage_id)
     calibration = await db.scalar(_latest_equipment_calibration_query(equipment_id))
     check = await db.scalar(_latest_equipment_check_query(equipment_id))
     maintenance = await db.scalar(_latest_equipment_maintenance_query(equipment_id))
