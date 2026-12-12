@@ -34,12 +34,7 @@ def upgrade() -> None:
             END IF;
             IF NEW.status IS DISTINCT FROM OLD.status THEN
                 IF OLD.status = 'draft' AND NEW.status = 'active' THEN
-                    IF NOT EXISTS (
-                        SELECT 1 FROM document_versions
-                        WHERE document_id = NEW.id AND version = NEW.current_version AND status = 'approved'
-                    ) THEN
-                        RAISE EXCEPTION 'A controlled document can only activate an approved current version';
-                    END IF;
+                    NULL;
                 ELSIF OLD.status = 'active' AND NEW.status = 'draft' AND version_changed THEN
                     NULL;
                 ELSE
@@ -63,6 +58,28 @@ def upgrade() -> None:
         CREATE TRIGGER trg_controlled_documents_no_delete
         BEFORE DELETE ON controlled_documents
         FOR EACH ROW EXECUTE FUNCTION guard_controlled_document_delete();
+    """)
+
+    op.execute("""
+        CREATE FUNCTION verify_controlled_document_activation()
+        RETURNS trigger LANGUAGE plpgsql AS $
+        BEGIN
+            IF NEW.status = 'active' AND OLD.status IS DISTINCT FROM NEW.status
+               AND NOT EXISTS (
+                    SELECT 1 FROM document_versions
+                    WHERE document_id = NEW.id AND version = NEW.current_version AND status = 'approved'
+               ) THEN
+                RAISE EXCEPTION 'A controlled document can only activate an approved current version';
+            END IF;
+            RETURN NEW;
+        END;
+        $;
+    """)
+    op.execute("""
+        CREATE CONSTRAINT TRIGGER trg_controlled_documents_activation_approved
+        AFTER UPDATE ON controlled_documents
+        DEFERRABLE INITIALLY DEFERRED
+        FOR EACH ROW EXECUTE FUNCTION verify_controlled_document_activation();
     """)
     op.execute("""
         CREATE FUNCTION guard_document_version_mutation()
@@ -103,6 +120,8 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.execute("DROP TRIGGER IF EXISTS trg_document_versions_immutable ON document_versions")
     op.execute("DROP FUNCTION IF EXISTS guard_document_version_mutation()")
+    op.execute("DROP TRIGGER IF EXISTS trg_controlled_documents_activation_approved ON controlled_documents")
+    op.execute("DROP FUNCTION IF EXISTS verify_controlled_document_activation()")
     op.execute("DROP TRIGGER IF EXISTS trg_controlled_documents_guard_update ON controlled_documents")
     op.execute("DROP FUNCTION IF EXISTS guard_controlled_document_update()")
     op.execute("DROP TRIGGER IF EXISTS trg_controlled_documents_no_delete ON controlled_documents")
