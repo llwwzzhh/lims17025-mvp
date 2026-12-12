@@ -29,7 +29,7 @@ from app.schemas_core import (
     ContractCreate, ContractReview, ContractView, CustomerCreate, CustomerView,
     DocumentCreate, DocumentVersionCreate, DocumentVersionView, DocumentView,
     EquipmentCreate, EquipmentStatusUpdate, EquipmentView, SampleCreate,
-    SampleEventCreate, SampleEventView, SampleReceiptInspectionCreate, SampleReceiptInspectionView, SampleCustodyTransferCreate, SampleCustodyTransferDecision, SampleCustodyTransferView, SampleCustodianView, SampleAliquotCreate, SampleAliquotView, SamplePreparationMethodView, SampleRetentionPlanCreate, SampleRetentionPlanView, SampleRetentionReleaseRequest, SampleRetentionReleaseApproval, SampleRetentionReleaseRejection, SampleDispositionCreate, SampleDispositionComplete, SampleDispositionReject, SampleDispositionView, SampleView, TaskCreate, TaskComplete, TaskCancel, TaskView,
+    SampleEventCreate, SampleEventView, SampleReceiptInspectionCreate, SampleReceiptInspectionView, SampleCustodyTransferCreate, SampleCustodyTransferDecision, SampleCustodyTransferView, SampleCustodianView, SampleAliquotCreate, SampleAliquotView, SamplePreparationMethodView, SampleRetentionPlanCreate, SampleRetentionPlanView, SampleRetentionReleaseRequest, SampleRetentionReleaseApproval, SampleRetentionReleaseRejection, SampleDispositionCreate, SampleDispositionComplete, SampleDispositionReject, SampleDispositionView, SampleView, TaskCreate, TaskReassign, TaskComplete, TaskCancel, TaskView,
     TemplateCreate, TemplateView,
 )
 
@@ -2117,6 +2117,56 @@ async def create_task(payload: TaskCreate, actor: Annotated[User, Depends(requir
     db.add(item)
     await db.flush()
     await write_audit(db, actor_user_id=actor.id, action="task.create", entity_type="test_task", entity_id=str(item.id))
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.post("/tasks/{task_id}/reassign", response_model=TaskView)
+async def reassign_task(
+    task_id: int,
+    payload: TaskReassign,
+    actor: Annotated[User, Depends(require_permission("tasks.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    item = await db.scalar(select(TestTask).where(TestTask.id == task_id).with_for_update())
+    if item is None:
+        raise HTTPException(404, "Task not found")
+    if item.status != "planned" or item.started_at is not None:
+        raise HTTPException(409, "A task can only be reassigned before execution starts")
+    previous_assignee = item.assigned_to
+    if previous_assignee == payload.assigned_to:
+        raise HTTPException(409, "The new assignee must differ from the current assignee")
+    if payload.assigned_to is not None:
+        assignee = await db.scalar(select(User).where(User.id == payload.assigned_to).with_for_update())
+        _validate_task_assignee_active(
+            assigned_to=payload.assigned_to,
+            person_exists=assignee is not None,
+            person_active=bool(assignee.is_active) if assignee is not None else False,
+        )
+        if item.external_provider_id is None:
+            template = await db.scalar(select(TestTemplate).where(TestTemplate.id == item.template_id).with_for_update())
+            if template is None or not template.is_active or template.method_document_id is None:
+                raise HTTPException(409, "An active controlled test template and method are required for reassignment")
+            method_document = await db.get(ControlledDocument, template.method_document_id)
+            if method_document is None or method_document.status != "active":
+                raise HTTPException(409, "The reassigned task's controlled method is not active")
+            await _require_task_executor_authorization(
+                db, actor_id=payload.assigned_to, template=template,
+                method_document=method_document, at=datetime.now(timezone.utc),
+            )
+    item.assigned_to = payload.assigned_to
+    await write_audit(
+        db, actor_user_id=actor.id, action="task.reassign",
+        entity_type="test_task", entity_id=str(item.id),
+        details={
+            "task_code": item.task_code,
+            "previous_assigned_to": previous_assignee,
+            "new_assigned_to": payload.assigned_to,
+            "reason": payload.reason,
+            "status": item.status,
+        },
+    )
     await db.commit()
     await db.refresh(item)
     return item
