@@ -203,6 +203,93 @@ class DocumentVersion(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+def _validate_controlled_document_insert(mapper, connection, target):
+    for field in ("document_code", "title", "document_type", "current_version"):
+        value = getattr(target, field, None)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"Controlled document {field} cannot be blank")
+        setattr(target, field, value.strip())
+    if target.status != "draft":
+        raise ValueError("New controlled documents must start in draft status")
+    if type(target.created_by) is not int or target.created_by <= 0:
+        raise ValueError("Controlled document created_by must be a positive integer")
+    target.created_at = target.created_at or utcnow()
+    if not isinstance(target.created_at, datetime) or target.created_at.tzinfo is None or target.created_at.utcoffset() is None:
+        raise ValueError("Controlled document created_at must be timezone-aware")
+
+
+def _guard_controlled_document_update(mapper, connection, target):
+    state = inspect(target)
+    changed = {attr.key for attr in state.attrs if attr.history.has_changes()}
+    if not changed or not changed.issubset({"current_version", "status"}):
+        raise ValueError("Controlled document identity and creation provenance are immutable")
+    if target.status not in {"draft", "active"}:
+        raise ValueError("Controlled document status must remain draft or active")
+    if "current_version" in changed:
+        if not isinstance(target.current_version, str) or not target.current_version.strip():
+            raise ValueError("Controlled document current_version cannot be blank")
+        if target.status != "draft":
+            raise ValueError("A new controlled document version must return the document to draft status")
+        target.current_version = target.current_version.strip()
+
+
+def _block_controlled_document_delete(mapper, connection, target):
+    raise ValueError("Controlled document records cannot be deleted; retire or supersede them through controlled document lifecycle")
+
+
+def _validate_document_version_insert(mapper, connection, target):
+    from sqlalchemy import text
+    for field in ("document_id", "created_by"):
+        value = getattr(target, field, None)
+        if type(value) is not int or value <= 0:
+            raise ValueError(f"DocumentVersion {field} must be a positive integer")
+    for field in ("version", "change_summary"):
+        value = getattr(target, field, None)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"DocumentVersion {field} cannot be blank")
+        setattr(target, field, value.strip())
+    if target.status != "draft":
+        raise ValueError("New controlled document versions must start in draft status")
+    if target.approved_by is not None or target.approved_at is not None:
+        raise ValueError("New controlled document versions cannot contain approval provenance")
+    target.created_at = target.created_at or utcnow()
+    if not isinstance(target.created_at, datetime) or target.created_at.tzinfo is None or target.created_at.utcoffset() is None:
+        raise ValueError("DocumentVersion created_at must be timezone-aware")
+    document = connection.execute(
+        text("SELECT id FROM controlled_documents WHERE id = :id"),
+        {"id": target.document_id},
+    ).first()
+    if document is None:
+        raise ValueError("DocumentVersion requires an existing controlled document")
+
+
+def _guard_document_version_update(mapper, connection, target):
+    from sqlalchemy import text
+    state = inspect(target)
+    changed = {attr.key for attr in state.attrs if attr.history.has_changes()}
+    if not changed or not changed.issubset({"status", "approved_by", "approved_at"}):
+        raise ValueError("Controlled document version content and identity are immutable")
+    status_history = state.attrs.status.history
+    if not status_history.has_changes() or status_history.deleted[0] != "draft" or target.status != "approved":
+        raise ValueError("Only a draft controlled document version can transition to approved")
+    if type(target.approved_by) is not int or target.approved_by <= 0:
+        raise ValueError("Document version approver must be a positive integer")
+    if target.approved_by == target.created_by:
+        raise ValueError("Document version author cannot independently approve the version")
+    if not isinstance(target.approved_at, datetime) or target.approved_at.tzinfo is None or target.approved_at.utcoffset() is None:
+        raise ValueError("Document version approval timestamp must be timezone-aware")
+    document = connection.execute(
+        text("SELECT current_version FROM controlled_documents WHERE id = :id"),
+        {"id": target.document_id},
+    ).first()
+    if document is None or document[0] != target.version:
+        raise ValueError("Only the current controlled document version can be approved")
+
+
+def _block_document_version_delete(mapper, connection, target):
+    raise ValueError("Controlled document version history is immutable and cannot be deleted")
+
+
 class Equipment(Base):
     __tablename__ = "equipment"
 
@@ -1654,4 +1741,12 @@ event.listen(EquipmentCheck, "before_update", _block_equipment_check_mutation)
 event.listen(EquipmentCheck, "before_delete", _block_equipment_check_mutation)
 event.listen(EquipmentMaintenance, "before_insert", _validate_equipment_maintenance_insert)
 event.listen(EquipmentMaintenance, "before_update", _block_equipment_maintenance_mutation)
+event.listen(ControlledDocument, "before_insert", _validate_controlled_document_insert)
+event.listen(ControlledDocument, "before_update", _guard_controlled_document_update)
+event.listen(ControlledDocument, "before_delete", _block_controlled_document_delete)
+event.listen(DocumentVersion, "before_insert", _validate_document_version_insert)
+event.listen(DocumentVersion, "before_update", _guard_document_version_update)
+event.listen(DocumentVersion, "before_delete", _block_document_version_delete)
+
+
 event.listen(EquipmentMaintenance, "before_delete", _block_equipment_maintenance_mutation)
