@@ -2,7 +2,7 @@ import pytest
 from datetime import datetime, timezone, timedelta
 from types import SimpleNamespace
 
-from app.models.core import _validate_equipment_usage_insert
+from app.models.core import _validate_equipment_usage_closure, _validate_equipment_usage_insert
 
 
 class Result:
@@ -104,4 +104,32 @@ def test_equipment_usage_orm_insert_rejects_future_or_inconsistent_timestamps():
                 started_at=now,
                 created_at=now - __import__("datetime").timedelta(minutes=1),
             )
+        )
+
+
+
+def test_equipment_usage_closure_rejects_invalid_or_future_end_timestamp():
+    now = datetime.now(timezone.utc)
+    base = dict(
+        started_at=now - timedelta(minutes=10),
+        ended_at=now,
+        end_status="completed",
+    )
+    _validate_equipment_usage_closure(SimpleNamespace(**base))
+
+    with pytest.raises(ValueError, match="ended_at must be a datetime"):
+        _validate_equipment_usage_closure(
+            SimpleNamespace(**{**base, "ended_at": "2026-12-12T10:00:00Z"})
+        )
+    with pytest.raises(ValueError, match="timezone-aware"):
+        _validate_equipment_usage_closure(
+            SimpleNamespace(**{**base, "ended_at": datetime(2026, 12, 12, 10, 0)})
+        )
+    with pytest.raises(ValueError, match="end timestamp cannot be in the future"):
+        _validate_equipment_usage_closure(
+            SimpleNamespace(**{**base, "ended_at": now + timedelta(minutes=5)})
+        )
+    with pytest.raises(ValueError, match="valid terminal status"):
+        _validate_equipment_usage_closure(
+            SimpleNamespace(**{**base, "end_status": "in_progress"})
         )
