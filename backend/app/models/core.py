@@ -227,6 +227,8 @@ def _guard_controlled_document_update(mapper, connection, target):
         raise ValueError("Controlled document identity and creation provenance are immutable")
     if target.status not in {"draft", "active"}:
         raise ValueError("Controlled document status must remain draft or active")
+    if state.attrs.assigned_to.history.has_changes() and target.status != "planned":
+        raise ValueError("A TestTask assignee is immutable after execution starts")
     status_history = state.attrs.status.history
     if status_history.has_changes():
         old_status = status_history.deleted[0] if status_history.deleted else None
