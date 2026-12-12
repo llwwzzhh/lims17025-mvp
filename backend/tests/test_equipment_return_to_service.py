@@ -194,6 +194,17 @@ class EquipmentStatusTransitionTests(unittest.TestCase):
         self.assertIn("for update", sql)
 
 
+class EquipmentReturnActiveUsageTests(unittest.TestCase):
+    def test_return_to_service_rejects_an_open_task_usage_record(self):
+        from app.api.equipment import _validate_no_active_equipment_usage
+
+        _validate_no_active_equipment_usage(None)
+        with self.assertRaises(HTTPException) as raised:
+            _validate_no_active_equipment_usage(73)
+        self.assertEqual(raised.exception.status_code, 409)
+        self.assertIn("active test task usage", raised.exception.detail)
+
+
 class EquipmentReturnEvidenceLockTests(unittest.TestCase):
     def test_return_to_service_locks_latest_evidence_with_deterministic_tiebreakers(self):
         statements = [
