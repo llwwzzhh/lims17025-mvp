@@ -87,3 +87,35 @@ def test_document_version_archive_rejects_tampering_and_missing_file(tmp_path):
     with pytest.raises(HTTPException) as missing:
         _verify_document_version_archive(archive, storage_root=tmp_path)
     assert missing.value.status_code == 409
+
+
+def test_document_version_archive_rejects_symlink_escape(tmp_path):
+    import hashlib
+    from fastapi import HTTPException
+    from app.api.core import _verify_document_version_archive
+
+    root = tmp_path / "controlled-documents"
+    root.mkdir()
+    outside = tmp_path / "outside.pdf"
+    payload = b"%PDF-1.7\\noutside"
+    outside.write_bytes(payload)
+    key = "e" * 32
+    (root / key).symlink_to(outside)
+    archive = valid_archive(
+        storage_key=key,
+        size_bytes=len(payload),
+        sha256=hashlib.sha256(payload).hexdigest(),
+    )
+    with pytest.raises(HTTPException) as error:
+        _verify_document_version_archive(archive, storage_root=tmp_path)
+    assert error.value.status_code == 409
+
+
+def test_document_version_archive_rejects_invalid_content_type_metadata(tmp_path):
+    from fastapi import HTTPException
+    from app.api.core import _verify_document_version_archive
+
+    archive = valid_archive(content_type="application/octet-stream")
+    with pytest.raises(HTTPException) as error:
+        _verify_document_version_archive(archive, storage_root=tmp_path)
+    assert error.value.status_code == 409
