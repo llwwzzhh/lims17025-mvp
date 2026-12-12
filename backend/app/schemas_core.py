@@ -589,6 +589,21 @@ class TaskCreate(BaseModel):
     notes: str | None = None
 
 
+class TaskReassign(BaseModel):
+    @field_validator("assigned_to", mode="before")
+    @classmethod
+    def reject_boolean_assignee_id(cls, value):
+        return _reject_boolean_integer(value)
+
+    assigned_to: int | None
+    reason: str = Field(min_length=10, max_length=4000)
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def trim_reason(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
 class TaskComplete(BaseModel):
     completion_evidence: str = Field(min_length=10, max_length=4000)
 
