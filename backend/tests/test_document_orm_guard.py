@@ -196,3 +196,14 @@ def test_document_version_approval_timestamp_must_follow_creation_and_not_be_fut
     with pytest.raises(ValueError, match="cannot be in the future"):
         _guard_document_version_update(None, Connection([("B",)]), item)
 
+
+
+
+def test_document_version_approval_requires_archived_pdf():
+    from fastapi import HTTPException
+    from app.api.core import _validate_document_version_archive_for_approval
+
+    _validate_document_version_archive_for_approval(True)
+    with pytest.raises(HTTPException) as error:
+        _validate_document_version_archive_for_approval(False)
+    assert error.value.status_code == 409
