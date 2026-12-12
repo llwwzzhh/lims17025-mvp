@@ -511,7 +511,7 @@ def test_test_task_orm_guard_validates_cancellation_timestamp_and_freezes_start(
         status="in_progress", started_at=now - timedelta(minutes=10),
     )
     active.started_at = now - timedelta(minutes=5)
-    with pytest.raises(ValueError, match="execution and terminal evidence are immutable"):
+    with pytest.raises(ValueError, match="execution is immutable"):
         _guard_test_task_lifecycle(None, None, active)
 
 
