@@ -17,6 +17,48 @@ def upgrade() -> None:
         END;
         $$;
     """)
+
+    op.execute("""
+        CREATE FUNCTION guard_controlled_document_update()
+        RETURNS trigger LANGUAGE plpgsql AS $
+        DECLARE version_changed boolean;
+        BEGIN
+            IF (to_jsonb(NEW) - ARRAY['status', 'current_version'])
+               IS DISTINCT FROM
+               (to_jsonb(OLD) - ARRAY['status', 'current_version']) THEN
+                RAISE EXCEPTION 'Controlled document identity and creation provenance are immutable';
+            END IF;
+            version_changed := NEW.current_version IS DISTINCT FROM OLD.current_version;
+            IF NEW.status NOT IN ('draft', 'active') THEN
+                RAISE EXCEPTION 'Controlled document status must remain draft or active';
+            END IF;
+            IF NEW.status IS DISTINCT FROM OLD.status THEN
+                IF OLD.status = 'draft' AND NEW.status = 'active' THEN
+                    IF NOT EXISTS (
+                        SELECT 1 FROM document_versions
+                        WHERE document_id = NEW.id AND version = NEW.current_version AND status = 'approved'
+                    ) THEN
+                        RAISE EXCEPTION 'A controlled document can only activate an approved current version';
+                    END IF;
+                ELSIF OLD.status = 'active' AND NEW.status = 'draft' AND version_changed THEN
+                    NULL;
+                ELSE
+                    RAISE EXCEPTION 'Invalid controlled document lifecycle transition';
+                END IF;
+            END IF;
+            IF version_changed AND (NEW.status <> 'draft' OR btrim(NEW.current_version) = ''
+                                    OR NEW.current_version = OLD.current_version) THEN
+                RAISE EXCEPTION 'A new controlled document version must return the document to draft';
+            END IF;
+            RETURN NEW;
+        END;
+        $;
+    """)
+    op.execute("""
+        CREATE TRIGGER trg_controlled_documents_guard_update
+        BEFORE UPDATE ON controlled_documents
+        FOR EACH ROW EXECUTE FUNCTION guard_controlled_document_update();
+    """)
     op.execute("""
         CREATE TRIGGER trg_controlled_documents_no_delete
         BEFORE DELETE ON controlled_documents
@@ -61,5 +103,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.execute("DROP TRIGGER IF EXISTS trg_document_versions_immutable ON document_versions")
     op.execute("DROP FUNCTION IF EXISTS guard_document_version_mutation()")
+    op.execute("DROP TRIGGER IF EXISTS trg_controlled_documents_guard_update ON controlled_documents")
+    op.execute("DROP FUNCTION IF EXISTS guard_controlled_document_update()")
     op.execute("DROP TRIGGER IF EXISTS trg_controlled_documents_no_delete ON controlled_documents")
     op.execute("DROP FUNCTION IF EXISTS guard_controlled_document_delete()")
