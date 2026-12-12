@@ -933,6 +933,7 @@ async def add_calibration(
     equipment = await db.get(Equipment, equipment_id, with_for_update=True)
     if equipment is None:
         raise HTTPException(404, "Equipment not found")
+    await _ensure_no_active_equipment_usage(db, equipment_id=equipment.id)
     latest_calibration = await db.scalar(
         select(EquipmentCalibration)
         .where(EquipmentCalibration.equipment_id == equipment.id)
@@ -1123,6 +1124,21 @@ async def download_calibration_certificate(
     )
     await db.commit()
     return FileResponse(archived, media_type="application/pdf", filename=item.file_name)
+
+
+async def _ensure_no_active_equipment_usage(db: AsyncSession, *, equipment_id: int) -> None:
+    """Serialize maintenance/evidence recording against an active test task session."""
+    active_usage_id = await db.scalar(
+        select(EquipmentUsageRecord.id)
+        .where(
+            EquipmentUsageRecord.equipment_id == equipment_id,
+            EquipmentUsageRecord.ended_at.is_(None),
+        )
+        .order_by(EquipmentUsageRecord.id)
+        .limit(1)
+        .with_for_update()
+    )
+    _validate_no_active_equipment_usage(active_usage_id)
 
 
 def _validate_no_active_equipment_usage(active_usage_id: int | None) -> None:
@@ -1470,6 +1486,7 @@ async def add_check(
     equipment = await db.get(Equipment, equipment_id, with_for_update=True)
     if equipment is None:
         raise HTTPException(404, "Equipment not found")
+    await _ensure_no_active_equipment_usage(db, equipment_id=equipment.id)
     item = EquipmentCheck(equipment_id=equipment.id, performed_by=actor.id, checked_at=payload.checked_at or datetime.now(timezone.utc), **payload.model_dump(exclude={"checked_at"}))
     db.add(item)
     if payload.result != "pass":
@@ -1503,6 +1520,7 @@ async def add_maintenance(
     equipment = await db.get(Equipment, equipment_id, with_for_update=True)
     if equipment is None:
         raise HTTPException(404, "Equipment not found")
+    await _ensure_no_active_equipment_usage(db, equipment_id=equipment.id)
     latest_maintenance = await db.scalar(
         select(EquipmentMaintenance)
         .where(EquipmentMaintenance.equipment_id == equipment.id)
