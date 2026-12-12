@@ -880,6 +880,10 @@ async def approve_sample_disposition(
         witness = await db.scalar(_locked_disposition_witness_query(item.witness_user_id))
         if witness is None or not witness.is_active or witness.id in {item.requested_by, actor.id}:
             raise HTTPException(409, "A distinct active witness is required")
+    archived_file_id = await db.scalar(select(DocumentVersionFile.id).where(
+        DocumentVersionFile.document_version_id == item.id
+    ).limit(1))
+    _validate_document_version_archive_for_approval(archived_file_id is not None)
     item.status = "approved"
     item.approved_by = actor.id
     item.approved_at = datetime.now(timezone.utc)
@@ -1806,6 +1810,11 @@ async def download_document_version_file(
 @router.get("/documents", response_model=list[DocumentView])
 async def list_documents(_: Annotated[User, Depends(require_permission("documents.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
     return list((await db.scalars(select(ControlledDocument).order_by(ControlledDocument.id.desc()))).all())
+
+
+def _validate_document_version_archive_for_approval(has_archive: bool) -> None:
+    if not has_archive:
+        raise HTTPException(409, "A controlled document PDF must be archived before the version can be approved")
 
 
 def _validate_document_version_approval(*, document_current_version: str, version: str,
