@@ -1039,6 +1039,11 @@ async def upload_calibration_certificate(
     actor: Annotated[User, Depends(require_permission("equipment.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
+    equipment = await db.scalar(
+        select(Equipment).where(Equipment.id == equipment_id).with_for_update()
+    )
+    if equipment is None:
+        raise HTTPException(404, "Equipment not found")
     calibration = await db.scalar(select(EquipmentCalibration).where(
         EquipmentCalibration.id == calibration_id,
         EquipmentCalibration.equipment_id == equipment_id,
