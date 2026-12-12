@@ -443,6 +443,26 @@ def _validate_equipment_usage_insert(mapper, connection, target):
         raise ValueError("Equipment already has an active usage record")
 
 
+def _validate_equipment_usage_closure(target):
+    if target.end_status not in {"completed", "cancelled"}:
+        raise ValueError("Equipment usage closure requires a valid terminal status")
+    if not isinstance(target.ended_at, datetime):
+        raise ValueError("Equipment usage ended_at must be a datetime")
+    if not isinstance(target.started_at, datetime):
+        raise ValueError("Equipment usage started_at must be a datetime")
+    if (
+        target.ended_at.tzinfo is None or target.ended_at.utcoffset() is None
+        or target.started_at.tzinfo is None or target.started_at.utcoffset() is None
+    ):
+        raise ValueError("Equipment usage closure timestamps must be timezone-aware")
+    ended_at = target.ended_at.astimezone(timezone.utc)
+    started_at = target.started_at.astimezone(timezone.utc)
+    if ended_at <= started_at:
+        raise ValueError("Equipment usage end time must follow its start time")
+    if ended_at > utcnow():
+        raise ValueError("Equipment usage end timestamp cannot be in the future")
+
+
 def _guard_equipment_usage_update(mapper, connection, target):
     state = inspect(target)
     immutable = ("equipment_id", "task_id", "operator_user_id", "started_at", "purpose", "created_at")
@@ -457,15 +477,7 @@ def _guard_equipment_usage_update(mapper, connection, target):
             raise ValueError("Equipment usage can only be closed once")
         if not ended_history.has_changes() or not status_history.has_changes():
             raise ValueError("Equipment usage closure requires both end time and terminal status")
-        if target.end_status not in {"completed", "cancelled"}:
-            raise ValueError("Equipment usage closure requires a valid terminal status")
-        if (
-            target.ended_at.tzinfo is None or target.ended_at.utcoffset() is None
-            or target.started_at.tzinfo is None or target.started_at.utcoffset() is None
-        ):
-            raise ValueError("Equipment usage closure timestamps must be timezone-aware")
-        if target.ended_at.astimezone(timezone.utc) <= target.started_at.astimezone(timezone.utc):
-            raise ValueError("Equipment usage end time must follow its start time")
+        _validate_equipment_usage_closure(target)
 
 
 def _block_equipment_usage_delete(mapper, connection, target):
