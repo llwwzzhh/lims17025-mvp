@@ -672,3 +672,19 @@ def test_task_executor_authorization_gate_propagates_expired_or_revoked_authoriz
             at=datetime.now(timezone.utc),
         ))
     assert exc.value.status_code == 403
+
+def test_task_creation_rejects_missing_or_inactive_assignee():
+    from app.api.core import _validate_task_assignee_active
+
+    assert _validate_task_assignee_active(
+        assigned_to=None, person_exists=False, person_active=False,
+    ) is None
+    assert _validate_task_assignee_active(
+        assigned_to=17, person_exists=True, person_active=True,
+    ) is None
+    for exists, active in ((False, False), (True, False)):
+        with pytest.raises(HTTPException) as exc:
+            _validate_task_assignee_active(
+                assigned_to=17, person_exists=exists, person_active=active,
+            )
+        assert exc.value.status_code == 409
