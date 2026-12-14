@@ -742,3 +742,35 @@ def test_in_progress_internal_task_risk_review_marks_authorization_for_live_chec
     assert _task_execution_risk_codes(
         assigned_to=17, assignee_active=True, external_provider_id=4,
     ) == []
+
+
+def test_supervisor_hold_requires_in_progress_task_and_valid_state_transition():
+    from app.api.core import _validate_task_supervisor_hold_state
+
+    assert _validate_task_supervisor_hold_state(
+        status_value="in_progress", currently_held=False, action="hold",
+    ) is None
+    assert _validate_task_supervisor_hold_state(
+        status_value="in_progress", currently_held=True, action="resume",
+    ) is None
+    for status, held, action in (
+        ("planned", False, "hold"),
+        ("completed", False, "hold"),
+        ("in_progress", True, "hold"),
+        ("in_progress", False, "resume"),
+        ("cancelled", True, "resume"),
+    ):
+        with pytest.raises(HTTPException) as exc:
+            _validate_task_supervisor_hold_state(
+                status_value=status, currently_held=held, action=action,
+            )
+        assert exc.value.status_code == 409
+
+
+def test_supervisor_intervention_reason_is_required_and_trimmed():
+    from pydantic import ValidationError
+    from app.schemas_core import TaskExecutionIntervention
+
+    assert TaskExecutionIntervention(reason="  Review personnel authorization  ").reason == "Review personnel authorization"
+    with pytest.raises(ValidationError):
+        TaskExecutionIntervention(reason="  short  ")
