@@ -714,3 +714,28 @@ def test_task_reassignment_schema_requires_a_meaningful_reason_and_integer_assig
         TaskReassign(assigned_to=True, reason="Personnel unavailable")
     with pytest.raises(ValidationError):
         TaskReassign(assigned_to=12, reason="short")
+
+
+def test_in_progress_task_risk_review_flags_missing_or_inactive_executor():
+    from app.api.core import _task_execution_risk_codes
+
+    assert _task_execution_risk_codes(
+        assigned_to=None, assignee_active=None, external_provider_id=None,
+    ) == ["executor_unassigned"]
+    assert _task_execution_risk_codes(
+        assigned_to=17, assignee_active=False, external_provider_id=None,
+    ) == ["executor_inactive_or_missing"]
+    assert _task_execution_risk_codes(
+        assigned_to=17, assignee_active=None, external_provider_id=4,
+    ) == ["executor_inactive_or_missing"]
+
+
+def test_in_progress_internal_task_risk_review_marks_authorization_for_live_check():
+    from app.api.core import _task_execution_risk_codes
+
+    assert _task_execution_risk_codes(
+        assigned_to=17, assignee_active=True, external_provider_id=None,
+    ) == ["method_authorization_check_required"]
+    assert _task_execution_risk_codes(
+        assigned_to=17, assignee_active=True, external_provider_id=4,
+    ) == []
