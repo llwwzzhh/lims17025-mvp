@@ -3002,3 +3002,38 @@ class ReportLiveRetestProvenanceTests(unittest.TestCase):
                         "complaint_id": 20,
                         "linkage_reason": "Linked customer dispute to controlled quality records",
                     } | {field: True}))
+
+
+class ReportSignerSnapshotTests(unittest.TestCase):
+    def test_signer_snapshot_captures_identity_roles_and_effective_permissions(self):
+        from datetime import datetime, timezone
+        from types import SimpleNamespace
+        from app.api.laboratory_opto_reports import _report_signer_snapshot
+
+        actor = SimpleNamespace(
+            id=42, username="reviewer", full_name="Technical Reviewer", is_active=True,
+            roles=[
+                SimpleNamespace(id=3, key="report_reviewer", name="报告技术审核", permissions=["reports.review", "reports.read"]),
+                SimpleNamespace(id=1, key="laboratory", name="实验室", permissions=["reports.read", "laboratory.opto_tests.read"]),
+            ],
+        )
+        captured_at = datetime(2026, 12, 14, 9, 30, tzinfo=timezone.utc)
+        snapshot = _report_signer_snapshot(actor, decision="technical_review:accepted", captured_at=captured_at)
+
+        self.assertEqual(snapshot["user_id"], 42)
+        self.assertEqual(snapshot["username"], "reviewer")
+        self.assertEqual(snapshot["full_name"], "Technical Reviewer")
+        self.assertTrue(snapshot["is_active"])
+        self.assertEqual(snapshot["decision"], "technical_review:accepted")
+        self.assertEqual(snapshot["captured_at"], captured_at.isoformat())
+        self.assertEqual([role["key"] for role in snapshot["roles"]], ["laboratory", "report_reviewer"])
+        self.assertEqual(snapshot["effective_role_permissions"], ["laboratory.opto_tests.read", "reports.read", "reports.review"])
+
+    def test_signer_snapshot_handles_actor_without_roles(self):
+        from types import SimpleNamespace
+        from app.api.laboratory_opto_reports import _report_signer_snapshot
+
+        actor = SimpleNamespace(id=8, username="approver", full_name="Approver", is_active=True, roles=[])
+        snapshot = _report_signer_snapshot(actor, decision="report_approval")
+        self.assertEqual(snapshot["roles"], [])
+        self.assertEqual(snapshot["effective_role_permissions"], [])
