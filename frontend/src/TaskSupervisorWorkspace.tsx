@@ -61,10 +61,10 @@ export default function TaskSupervisorWorkspace({
       <div><h2>执行中任务风险复核</h2><p>复核人员状态、方法授权和主管暂停状态</p></div>
       <button className="text-button" onClick={() => void load()}>刷新</button>
     </div>
-    {error && <p className="form-error" role="alert">{error}</p>}
+    {error && <p className="error-banner" role="alert">{error}</p>}
     {review && <>
       <div className="attention-list">
-        <div><span className="attention-icon purple">i</span><p><b>{review.in_progress_count} 项执行中任务</b><small>最近复核：{new Date(review.reviewed_at).toLocaleString()}</small></p></div>
+        <div><span className="attention-icon amber">i</span><p><b>{review.in_progress_count} 项执行中任务</b><small>最近复核：{new Date(review.reviewed_at).toLocaleString()}</small></p></div>
         <div><span className="attention-icon amber">!</span><p><b>{review.at_risk_count} 项需要主管关注</b><small>风险检查为只读，不会改写执行历史</small></p></div>
       </div>
       {review.items.length === 0 ? <p className="muted">当前没有执行中的任务。</p> : <div className="table-wrap"><table>
@@ -78,7 +78,7 @@ export default function TaskSupervisorWorkspace({
           <td>{item.risk_codes.length ? item.risk_codes.join('、') : '无'}</td>
           {canManage && <td><div className="inline-actions">
             {!item.execution_held
-              ? <button className="button-secondary" disabled={busyTask === item.task_id} onClick={() => void intervene(item, 'hold')}>主管暂停</button>
+              ? <button className="secondary" disabled={busyTask === item.task_id} onClick={() => void intervene(item, 'hold')}>主管暂停</button>
               : <button className="button-secondary" disabled={busyTask === item.task_id || !item.assignee_active || item.authorization_valid === false} onClick={() => void intervene(item, 'resume')}>恢复执行</button>}
           </div></td>}
         </tr>)}</tbody>
