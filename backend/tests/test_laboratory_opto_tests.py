@@ -27,8 +27,14 @@ class OptocouplerMeasurementAuditTests(unittest.TestCase):
             specification_revision="R3", recorded_by=66, measured_at=measured_at,
         )
 
+        qualification = {
+            "user_id": 66, "method_code": "IEC-60747",
+            "captured_at": measured_at.isoformat(),
+            "scopes": [{"test_type": "final", "authorization": {"id": 9}, "competence_assessment": {"id": 12}}],
+        }
         details = _opto_test_record_audit_details(
             item, sample_code="SAMPLE-001", test_type="final",
+            personnel_qualification_snapshot=qualification,
         )
 
         self.assertEqual(details["sample_code"], "SAMPLE-001")
@@ -42,6 +48,7 @@ class OptocouplerMeasurementAuditTests(unittest.TestCase):
         self.assertEqual(details["method_version"], "B")
         self.assertEqual(details["specification_revision"], "R3")
         self.assertEqual(details["measured_at"], measured_at.isoformat())
+        self.assertEqual(details["personnel_qualification_snapshot"], qualification)
 
 
 class IndependentLaboratoryOptocouplerTests(unittest.TestCase):
