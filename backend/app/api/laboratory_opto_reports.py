@@ -645,6 +645,27 @@ def check_technical_review(*, status: str, created_by: int, actor_id: int) -> No
         raise HTTPException(403, "The report author cannot technically review their own report")
 
 
+def _report_signer_snapshot(actor: User, *, decision: str, captured_at: datetime | None = None) -> dict[str, Any]:
+    """Capture immutable identity and RBAC context for each controlled report decision."""
+    roles = sorted(
+        ({"role_id": role.id, "key": role.key, "name": role.name,
+          "permissions": sorted(set(role.permissions or []))}
+         for role in (actor.roles or [])),
+        key=lambda item: (item["key"], item["role_id"]),
+    )
+    permissions = sorted({permission for role in roles for permission in role["permissions"]})
+    return {
+        "user_id": actor.id,
+        "username": actor.username,
+        "full_name": actor.full_name,
+        "is_active": actor.is_active,
+        "decision": decision,
+        "captured_at": (captured_at or datetime.now(timezone.utc)).isoformat(),
+        "roles": roles,
+        "effective_role_permissions": permissions,
+    }
+
+
 def _validate_report_technical_review_snapshot(report: LaboratoryOptocouplerReport) -> None:
     """Require an intact, reassessment-complete snapshot before independent review."""
     _verify_report_snapshot(report)
@@ -2809,6 +2830,7 @@ async def technically_review_report(
     await _validate_report_live_source_provenance(db, item)
     if payload.decision not in {"accepted", "rejected"}:
         raise HTTPException(422, "Technical review decision must be accepted or rejected")
+    signer_snapshot = _report_signer_snapshot(actor, decision=f"technical_review:{payload.decision}")
     if payload.decision == "rejected":
         item.status = "draft"
         item.revision_reason = payload.notes
@@ -2817,7 +2839,7 @@ async def technically_review_report(
         item.technical_reviewed_by = actor.id
         item.technical_reviewed_at = datetime.now(timezone.utc)
         item.revision_reason = payload.notes
-    await write_audit(db, actor_user_id=actor.id, action="laboratory.optocoupler_report.technical_review", entity_type="laboratory_optocoupler_report", entity_id=str(item.id), details={"decision": payload.decision, "notes": payload.notes})
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.optocoupler_report.technical_review", entity_type="laboratory_optocoupler_report", entity_id=str(item.id), details={"decision": payload.decision, "notes": payload.notes, "signer_snapshot": signer_snapshot})
     await db.commit()
     await db.refresh(item)
     return item
@@ -2949,9 +2971,11 @@ async def approve_report(
     await _validate_report_live_source_provenance(db, item)
     if _has_pending_scope_reassessment(item.content or {}):
         raise HTTPException(409, "A corrected observation requires a fresh internal technical-scope assessment before report approval")
+    approval_time = datetime.now(timezone.utc)
+    signer_snapshot = _report_signer_snapshot(actor, decision="report_approval", captured_at=approval_time)
     item.status = "approved"
     item.approved_by = actor.id
-    item.approved_at = datetime.now(timezone.utc)
+    item.approved_at = approval_time
     if item.supersedes_report_id is not None:
         predecessor = await db.scalar(select(LaboratoryOptocouplerReport).where(LaboratoryOptocouplerReport.id == item.supersedes_report_id).with_for_update())
         if predecessor is None:
@@ -2979,7 +3003,7 @@ async def approve_report(
         )
         predecessor.status = "superseded"
         await write_audit(db, actor_user_id=actor.id, action="laboratory.optocoupler_report.supersede", entity_type="laboratory_optocoupler_report", entity_id=str(predecessor.id), details={"superseded_by_report_id": item.id, "report_code": predecessor.report_code, "version": predecessor.version})
-    await write_audit(db, actor_user_id=actor.id, action="laboratory.optocoupler_report.approve", entity_type="laboratory_optocoupler_report", entity_id=str(item.id), details={"report_code": item.report_code, "version": item.version, "supersedes_report_id": item.supersedes_report_id})
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.optocoupler_report.approve", entity_type="laboratory_optocoupler_report", entity_id=str(item.id), details={"report_code": item.report_code, "version": item.version, "supersedes_report_id": item.supersedes_report_id, "signer_snapshot": signer_snapshot})
     await db.commit()
     await db.refresh(item)
     return item
