@@ -175,9 +175,9 @@ def _validate_task_reassignment_state(*, status: str, started_at: datetime | Non
 def _task_execution_risk_codes(*, assigned_to: int | None, assignee_active: bool | None, external_provider_id: int | None) -> list[str]:
     """Classify immediate personnel risks without changing task or personnel history."""
     risks = []
-    if assigned_to is None:
+    if assigned_to is None and external_provider_id is None:
         risks.append("executor_unassigned")
-    elif assignee_active is not True:
+    elif assigned_to is not None and assignee_active is not True:
         risks.append("executor_inactive_or_missing")
     if external_provider_id is None and assigned_to is not None and assignee_active is True:
         # Method authorization is checked separately against the live personnel register.
