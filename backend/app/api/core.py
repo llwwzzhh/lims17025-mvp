@@ -2231,6 +2231,9 @@ async def review_in_progress_task_execution_risks(
                 risks.append("method_authorization_missing_expired_or_revoked")
             elif authorization_valid is True and "method_authorization_check_required" in risks:
                 risks.remove("method_authorization_check_required")
+        execution_held = await _task_has_active_supervisor_hold(db, task.id)
+        if execution_held:
+            risks.append("supervisor_hold_active")
         findings.append({
             "task_id": task.id,
             "task_code": task.task_code,
@@ -2241,6 +2244,7 @@ async def review_in_progress_task_execution_risks(
             "started_at": task.started_at.isoformat() if task.started_at else None,
             "method_code": method_document.document_code if method_document else None,
             "authorization_valid": authorization_valid,
+            "execution_held": execution_held,
             "risk_codes": sorted(set(risks)),
             "requires_supervisor_review": bool(risks),
         })
