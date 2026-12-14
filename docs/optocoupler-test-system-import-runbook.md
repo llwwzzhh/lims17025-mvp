@@ -69,3 +69,11 @@ The source-download response includes `X-Content-SHA256`. The server verifies th
 4. Investigate duplicate-file and duplicate-device / parameter conflicts rather than bypassing them.
 5. Retain the original export and batch record under the laboratory's approved record-retention and backup procedure.
 6. Treat this runbook as an operational aid, not as evidence that the LIMS is validated for intended use. Complete the laboratory's approved system-validation protocol and user acceptance testing before controlled production use.
+
+## 7. Personnel qualification and report decision traceability
+
+- Each internal measurement record writes an append-only audit event containing the executor's personnel qualification snapshot captured at measurement time. The snapshot identifies the user, method code, applicable test scopes, active authorization and competence-assessment evidence, and capture time.
+- Report preparation reads the immutable measurement audit events and embeds the matching personnel qualification snapshot into each report observation. Report preparation fails closed if the snapshot is missing or belongs to a different executor.
+- Technical review and report approval each write an append-only signer snapshot into the corresponding audit event. It captures user ID, username, displayed name, active status, assigned roles, role names, and the permissions represented by those roles at the decision time.
+- The report's technical_reviewed_by, technical_reviewed_at, approved_by, and approved_at fields remain the authoritative workflow references. The audit snapshots provide additional historical identity and authorization context; they do not replace controlled competence assessment, impartiality, independent review, or approval procedures.
+- During an audit, compare the report observation's personnel qualification snapshot with the original test-record audit event, then inspect the separate technical-review and approval audit events. Do not infer a person's current qualification from a historical snapshot.
