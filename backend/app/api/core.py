@@ -21,7 +21,7 @@ from app.models.method_change_impact import MethodChangeImpactAssessment
 from app.models.method_validation import MethodValidation
 from app.models.optocoupler import LaboratoryOptocouplerTestRecord
 from app.models.external_test_results import ExternalTestResultSubmission, ExternalTestResultReview
-from app.models.identity import User
+from app.models.identity import AuditLog, User
 from app.models.environmental_conditions import EnvironmentalConditionLimit, EnvironmentalConditionReading
 from app.models.laboratory_external_providers import LaboratoryExternalProvider, LaboratoryExternalProviderEvaluation
 from app.api.personnel import require_current_authorization
@@ -29,7 +29,7 @@ from app.schemas_core import (
     ContractCreate, ContractReview, ContractView, CustomerCreate, CustomerView,
     DocumentCreate, DocumentVersionCreate, DocumentVersionView, DocumentView,
     EquipmentCreate, EquipmentStatusUpdate, EquipmentView, SampleCreate,
-    SampleEventCreate, SampleEventView, SampleReceiptInspectionCreate, SampleReceiptInspectionView, SampleCustodyTransferCreate, SampleCustodyTransferDecision, SampleCustodyTransferView, SampleCustodianView, SampleAliquotCreate, SampleAliquotView, SamplePreparationMethodView, SampleRetentionPlanCreate, SampleRetentionPlanView, SampleRetentionReleaseRequest, SampleRetentionReleaseApproval, SampleRetentionReleaseRejection, SampleDispositionCreate, SampleDispositionComplete, SampleDispositionReject, SampleDispositionView, SampleView, TaskCreate, TaskReassign, TaskComplete, TaskCancel, TaskView,
+    SampleEventCreate, SampleEventView, SampleReceiptInspectionCreate, SampleReceiptInspectionView, SampleCustodyTransferCreate, SampleCustodyTransferDecision, SampleCustodyTransferView, SampleCustodianView, SampleAliquotCreate, SampleAliquotView, SamplePreparationMethodView, SampleRetentionPlanCreate, SampleRetentionPlanView, SampleRetentionReleaseRequest, SampleRetentionReleaseApproval, SampleRetentionReleaseRejection, SampleDispositionCreate, SampleDispositionComplete, SampleDispositionReject, SampleDispositionView, SampleView, TaskCreate, TaskReassign, TaskExecutionIntervention, TaskComplete, TaskCancel, TaskView,
     TemplateCreate, TemplateView,
 )
 
@@ -2372,6 +2372,92 @@ async def start_task(task_id: int, actor: Annotated[User, Depends(require_permis
 
 
 
+def _validate_task_supervisor_hold_state(*, status_value: str, currently_held: bool, action: str) -> None:
+    if status_value != "in_progress":
+        raise HTTPException(409, "Supervisor intervention is only available for in-progress tasks")
+    if action == "hold" and currently_held:
+        raise HTTPException(409, "Task is already under supervisor hold")
+    if action == "resume" and not currently_held:
+        raise HTTPException(409, "Task is not under supervisor hold")
+
+
+async def _task_has_active_supervisor_hold(db: AsyncSession, task_id: int) -> bool:
+    latest = await db.scalar(
+        select(AuditLog).where(
+            AuditLog.entity_type == "test_task",
+            AuditLog.entity_id == str(task_id),
+            AuditLog.action.in_(["task.execution_hold", "task.execution_resume"]),
+        ).order_by(AuditLog.created_at.desc(), AuditLog.id.desc()).limit(1)
+    )
+    return latest is not None and latest.action == "task.execution_hold"
+
+
+@router.post("/tasks/{task_id}/supervisor-hold")
+async def place_task_supervisor_hold(
+    task_id: int,
+    payload: TaskExecutionIntervention,
+    actor: Annotated[User, Depends(require_permission("tasks.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    item = await db.scalar(_locked_task_query(task_id))
+    if item is None:
+        raise HTTPException(404, "Task not found")
+    held = await _task_has_active_supervisor_hold(db, item.id)
+    _validate_task_supervisor_hold_state(status_value=item.status, currently_held=held, action="hold")
+    now = datetime.now(timezone.utc)
+    await write_audit(
+        db, actor_user_id=actor.id, action="task.execution_hold",
+        entity_type="test_task", entity_id=str(item.id),
+        details={"task_code": item.task_code, "assigned_to": item.assigned_to,
+                 "reason": payload.reason, "held_at": now.isoformat()},
+    )
+    await db.commit()
+    return {"task_id": item.id, "task_code": item.task_code, "status": item.status,
+            "execution_held": True, "held_at": now.isoformat(), "reason": payload.reason}
+
+
+@router.post("/tasks/{task_id}/supervisor-resume")
+async def resume_task_after_supervisor_hold(
+    task_id: int,
+    payload: TaskExecutionIntervention,
+    actor: Annotated[User, Depends(require_permission("tasks.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    item = await db.scalar(_locked_task_query(task_id))
+    if item is None:
+        raise HTTPException(404, "Task not found")
+    held = await _task_has_active_supervisor_hold(db, item.id)
+    _validate_task_supervisor_hold_state(status_value=item.status, currently_held=held, action="resume")
+    if item.assigned_to is None:
+        raise HTTPException(409, "A task without an assigned executor cannot resume")
+    template = await db.scalar(select(TestTemplate).where(TestTemplate.id == item.template_id).with_for_update())
+    if template is None or template.method_document_id is None:
+        raise HTTPException(409, "A controlled method is required before task resumption")
+    method_document = await db.scalar(select(ControlledDocument).where(
+        ControlledDocument.id == template.method_document_id
+    ).with_for_update())
+    if method_document is None or method_document.status != "active":
+        raise HTTPException(409, "The controlled method is not active")
+    if item.external_provider_id is None:
+        await _require_task_executor_authorization(
+            db, actor_id=item.assigned_to, template=template,
+            method_document=method_document, at=datetime.now(timezone.utc),
+        )
+    assignee = await db.get(User, item.assigned_to, with_for_update=True)
+    if assignee is None or not assignee.is_active:
+        raise HTTPException(409, "The assigned executor is inactive; resolve personnel eligibility before resuming")
+    now = datetime.now(timezone.utc)
+    await write_audit(
+        db, actor_user_id=actor.id, action="task.execution_resume",
+        entity_type="test_task", entity_id=str(item.id),
+        details={"task_code": item.task_code, "assigned_to": item.assigned_to,
+                 "reason": payload.reason, "resumed_at": now.isoformat()},
+    )
+    await db.commit()
+    return {"task_id": item.id, "task_code": item.task_code, "status": item.status,
+            "execution_held": False, "resumed_at": now.isoformat(), "reason": payload.reason}
+
+
 @router.post("/tasks/{task_id}/complete", response_model=TaskView)
 async def complete_task(
     task_id: int,
@@ -2384,6 +2470,8 @@ async def complete_task(
         raise HTTPException(404, "Task not found")
     if item.status != "in_progress" or item.started_at is None:
         raise HTTPException(409, "Only an in-progress task with a recorded start time can be completed")
+    if await _task_has_active_supervisor_hold(db, item.id):
+        raise HTTPException(409, "Task is under supervisor hold and cannot be completed")
     _validate_task_assignee(item.assigned_to, actor.id)
     sample = await db.scalar(_locked_sample_query(item.sample_id))
     if sample is None or sample.receipt_status != "accepted" or sample.status not in {"accepted_for_testing", "in_testing"}:
