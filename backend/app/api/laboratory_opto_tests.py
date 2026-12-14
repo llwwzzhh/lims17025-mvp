@@ -13,12 +13,28 @@ from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
 from app.models.core import Contract, ControlledDocument, DocumentVersion, Equipment, Sample, TestTask, TestTemplate
-from app.models.identity import User
+from app.models.identity import AuditLog, User
 from app.models.optocoupler import ICOptocouplerSpecification, LaboratoryOptocouplerRetest, LaboratoryOptocouplerTestRecord
 from app.models.quality import Nonconformity
 from app.models.semiconductor import ICProduct
 
 router = APIRouter(prefix="/api/laboratory/optocoupler-tests", tags=["independent laboratory optocoupler testing"])
+
+
+def _validate_task_not_supervisor_held(is_held: bool) -> None:
+    if is_held:
+        raise HTTPException(409, "Task is under supervisor hold; new internal measurements are blocked")
+
+
+async def _task_has_active_supervisor_hold(db: AsyncSession, task_id: int) -> bool:
+    latest = await db.scalar(
+        select(AuditLog).where(
+            AuditLog.entity_type == "test_task",
+            AuditLog.entity_id == str(task_id),
+            AuditLog.action.in_(["task.execution_hold", "task.execution_resume"]),
+        ).order_by(AuditLog.created_at.desc(), AuditLog.id.desc()).limit(1)
+    )
+    return latest is not None and latest.action == "task.execution_hold"
 
 
 def _opto_test_record_audit_details(item, *, sample_code: str, test_type: str) -> dict:
@@ -319,6 +335,9 @@ async def create_laboratory_optocoupler_test(
         task = await db.scalar(select(TestTask).where(TestTask.id == payload.task_id).with_for_update())
         if task is None:
             raise HTTPException(409, "The linked laboratory test task no longer exists")
+        _validate_task_not_supervisor_held(await _task_has_active_supervisor_hold(db, task.id))
+        if task.status != "in_progress":
+            raise HTTPException(409, "Internal measurements require an in-progress task")
     sample = await db.scalar(select(Sample).where(Sample.id == payload.sample_id).with_for_update())
     product = await db.get(ICProduct, payload.product_id)
     if sample is None or product is None:
