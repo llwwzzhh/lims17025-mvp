@@ -77,7 +77,7 @@ async def _capture_personnel_qualification_snapshot(
     return {"user_id": user_id, "method_code": method_code, "captured_at": at.isoformat(), "scopes": evidence}
 
 
-def _opto_test_record_audit_details(item, *, sample_code: str, test_type: str, personnel_qualification_snapshot: dict) -> dict:
+def _opto_test_record_audit_details(item, *, sample_code: str, test_type: str, personnel_qualification_snapshot: dict | None = None) -> dict:
     """Capture the controlled measurement context in the immutable audit event."""
     return {
         "sample_id": item.sample_id,
