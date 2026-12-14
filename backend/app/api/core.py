@@ -2396,6 +2396,30 @@ async def _task_has_active_supervisor_hold(db: AsyncSession, task_id: int) -> bo
     return latest is not None and latest.action == "task.execution_hold"
 
 
+@router.get("/tasks/{task_id}/supervisor-interventions")
+async def list_task_supervisor_interventions(
+    task_id: int,
+    _: Annotated[User, Depends(require_permission("tasks.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    item = await db.get(TestTask, task_id)
+    if item is None:
+        raise HTTPException(404, "Task not found")
+    entries = (await db.scalars(
+        select(AuditLog).where(
+            AuditLog.entity_type == "test_task",
+            AuditLog.entity_id == str(task_id),
+            AuditLog.action.in_(["task.execution_hold", "task.execution_resume"]),
+        ).order_by(AuditLog.created_at, AuditLog.id)
+    )).all()
+    return [{
+        "action": entry.action,
+        "actor_user_id": entry.actor_user_id,
+        "occurred_at": entry.created_at.isoformat(),
+        "details": entry.details,
+    } for entry in entries]
+
+
 @router.post("/tasks/{task_id}/supervisor-hold")
 async def place_task_supervisor_hold(
     task_id: int,
