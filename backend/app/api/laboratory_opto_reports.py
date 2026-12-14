@@ -1622,6 +1622,22 @@ async def _validate_report_live_source_provenance(db: AsyncSession, report) -> N
         .order_by(LaboratoryOptocouplerImportBatch.id)
     )).all()) if batch_ids else []
     _validate_report_live_source_links(report=report, records=records, batches=batches)
+    audit_by_record = {
+        int(entry.entity_id): entry
+        for entry in await db.scalars(
+            select(AuditLog).where(
+                AuditLog.entity_type == "laboratory_optocoupler_test_record",
+                AuditLog.entity_id.in_([str(value) for value in record_ids]),
+                AuditLog.action == "laboratory.optocoupler_test.record",
+            )
+        )
+    }
+    for observation, record in zip(observations, records, strict=True):
+        frozen = observation.get("personnel_qualification_snapshot")
+        audit = audit_by_record.get(record.id)
+        audited = (audit.details or {}).get("personnel_qualification_snapshot") if audit else None
+        if not isinstance(frozen, dict) or frozen != audited or frozen.get("user_id") != record.recorded_by:
+            raise HTTPException(409, f"Report personnel qualification evidence does not match immutable test record #{record.id}")
     retest_links = list((await db.scalars(
         select(LaboratoryOptocouplerRetest)
         .where(
@@ -1892,7 +1908,21 @@ async def create_report(
     observations = []
     verified_import_batch_ids: set[int] = set()
     records_by_id = {item.id: item for item in records}
+    record_audits = list((await db.scalars(
+        select(AuditLog).where(
+            AuditLog.entity_type == "laboratory_optocoupler_test_record",
+            AuditLog.entity_id.in_([str(item.id) for item in records]),
+            AuditLog.action == "laboratory.optocoupler_test.record",
+        ).order_by(AuditLog.id)
+    )).all())
+    qualification_by_record = {
+        int(entry.entity_id): (entry.details or {}).get("personnel_qualification_snapshot")
+        for entry in record_audits
+    }
     for row in records:
+        qualification_snapshot = qualification_by_record.get(row.id)
+        if not isinstance(qualification_snapshot, dict) or qualification_snapshot.get("user_id") != row.recorded_by:
+            raise HTTPException(409, f"Test record #{row.id} has no matching immutable personnel qualification snapshot")
         method = methods_by_id.get(row.method_document_id)
         method_version_record = await db.scalar(select(DocumentVersion).where(
             DocumentVersion.document_id == row.method_document_id,
@@ -2042,6 +2072,7 @@ async def create_report(
             } if method_revalidation is not None else None),
             "specification_revision": row.specification_revision,
             "recorded_by": row.recorded_by,
+            "personnel_qualification_snapshot": qualification_snapshot,
             "measured_at": row.measured_at.isoformat() if row.measured_at else None,
         })
 
