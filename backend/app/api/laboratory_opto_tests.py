@@ -15,6 +15,7 @@ from app.db import get_db
 from app.models.core import Contract, ControlledDocument, DocumentVersion, Equipment, Sample, TestTask, TestTemplate
 from app.models.identity import AuditLog, User
 from app.models.optocoupler import ICOptocouplerSpecification, LaboratoryOptocouplerRetest, LaboratoryOptocouplerTestRecord
+from app.models.personnel import PersonnelCompetenceAssessment
 from app.models.quality import Nonconformity
 from app.models.semiconductor import ICProduct
 
@@ -37,7 +38,46 @@ async def _task_has_active_supervisor_hold(db: AsyncSession, task_id: int) -> bo
     return latest is not None and latest.action == "task.execution_hold"
 
 
-def _opto_test_record_audit_details(item, *, sample_code: str, test_type: str) -> dict:
+async def _capture_personnel_qualification_snapshot(
+    db: AsyncSession, *, user_id: int, test_types: tuple[str, ...], method_code: str, at: datetime,
+) -> dict:
+    """Freeze authorization and supporting competence evidence at measurement time."""
+    evidence = []
+    for test_type in test_types:
+        authorization = await require_current_authorization(
+            db, user_id=user_id, test_type=test_type, method_code=method_code, at=at,
+        )
+        assessment = await db.scalar(
+            select(PersonnelCompetenceAssessment).where(
+                PersonnelCompetenceAssessment.user_id == user_id,
+                PersonnelCompetenceAssessment.test_type == test_type,
+                PersonnelCompetenceAssessment.method_code == method_code,
+            ).order_by(
+                PersonnelCompetenceAssessment.assessed_at.desc(),
+                PersonnelCompetenceAssessment.id.desc(),
+            ).limit(1)
+        )
+        if assessment is None or assessment.outcome != "competent":
+            raise HTTPException(409, "A current competence assessment is required for the measurement evidence snapshot")
+        evidence.append({
+            "test_type": test_type,
+            "authorization": {
+                "id": authorization.id, "status": authorization.status,
+                "valid_from": authorization.valid_from.isoformat(),
+                "valid_until": authorization.valid_until.isoformat() if authorization.valid_until else None,
+                "authorized_by": authorization.authorized_by,
+            },
+            "competence_assessment": {
+                "id": assessment.id, "assessment_type": assessment.assessment_type,
+                "outcome": assessment.outcome, "assessed_at": assessment.assessed_at.isoformat(),
+                "review_due_at": assessment.review_due_at.isoformat() if assessment.review_due_at else None,
+                "assessor_id": assessment.assessor_id, "evidence_reference": assessment.evidence_reference,
+            },
+        })
+    return {"user_id": user_id, "method_code": method_code, "captured_at": at.isoformat(), "scopes": evidence}
+
+
+def _opto_test_record_audit_details(item, *, sample_code: str, test_type: str, personnel_qualification_snapshot: dict) -> dict:
     """Capture the controlled measurement context in the immutable audit event."""
     return {
         "sample_id": item.sample_id,
@@ -61,6 +101,7 @@ def _opto_test_record_audit_details(item, *, sample_code: str, test_type: str) -
         "specification_revision": item.specification_revision,
         "recorded_by": item.recorded_by,
         "measured_at": item.measured_at.isoformat() if item.measured_at else None,
+        "personnel_qualification_snapshot": personnel_qualification_snapshot,
     }
 
 
@@ -373,8 +414,10 @@ async def create_laboratory_optocoupler_test(
         raise HTTPException(409, "Recorded unit count cannot exceed the quantity received from the customer")
     method = await _active_method(db, payload.method_document_id, payload.method_version)
     authorization_test_types = _required_authorization_test_types(payload.parameter_code, payload.test_type)
-    for authorization_test_type in authorization_test_types:
-        await require_current_authorization(db, user_id=actor.id, test_type=authorization_test_type, method_code=method.document_code)
+    qualification_snapshot = await _capture_personnel_qualification_snapshot(
+        db, user_id=actor.id, test_types=authorization_test_types,
+        method_code=method.document_code, at=datetime.now(timezone.utc),
+    )
     authorization_test_type = authorization_test_types[0]
     equipment = await db.scalar(_locked_opto_equipment_query(payload.equipment_id))
     now = datetime.now(timezone.utc)
@@ -423,7 +466,7 @@ async def create_laboratory_optocoupler_test(
     )
     db.add(item)
     await db.flush()
-    await write_audit(db, actor_user_id=actor.id, action="laboratory.optocoupler_test.record", entity_type="laboratory_optocoupler_test_record", entity_id=str(item.id), details=_opto_test_record_audit_details(item, sample_code=sample.sample_code, test_type=authorization_test_type))
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.optocoupler_test.record", entity_type="laboratory_optocoupler_test_record", entity_id=str(item.id), details=_opto_test_record_audit_details(item, sample_code=sample.sample_code, test_type=authorization_test_type, personnel_qualification_snapshot=qualification_snapshot))
     if verdict == "fail":
         nc = Nonconformity(
             nc_code=f"LAB-OPTO-NC-{item.id:08d}",
