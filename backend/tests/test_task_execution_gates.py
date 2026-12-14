@@ -728,6 +728,9 @@ def test_in_progress_task_risk_review_flags_missing_or_inactive_executor():
     assert _task_execution_risk_codes(
         assigned_to=17, assignee_active=None, external_provider_id=4,
     ) == ["executor_inactive_or_missing"]
+    assert _task_execution_risk_codes(
+        assigned_to=None, assignee_active=None, external_provider_id=4,
+    ) == []
 
 
 def test_in_progress_internal_task_risk_review_marks_authorization_for_live_check():
