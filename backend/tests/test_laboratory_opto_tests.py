@@ -347,10 +347,12 @@ class LaboratoryTaskLinkAndEquipmentGateTests(unittest.TestCase):
             self.assertEqual(raised.exception.status_code, 409)
 
 
-def test_internal_measurement_is_blocked_during_supervisor_hold():
-    from app.api.laboratory_opto_tests import _validate_task_not_supervisor_held
+class SupervisorHoldMeasurementGateTests(unittest.TestCase):
+    def test_internal_measurement_is_blocked_during_supervisor_hold(self):
+        from fastapi import HTTPException
+        from app.api.laboratory_opto_tests import _validate_task_not_supervisor_held
 
-    assert _validate_task_not_supervisor_held(False) is None
-    with pytest.raises(HTTPException) as exc:
-        _validate_task_not_supervisor_held(True)
-    assert exc.value.status_code == 409
+        self.assertIsNone(_validate_task_not_supervisor_held(False))
+        with self.assertRaises(HTTPException) as raised:
+            _validate_task_not_supervisor_held(True)
+        self.assertEqual(raised.exception.status_code, 409)
