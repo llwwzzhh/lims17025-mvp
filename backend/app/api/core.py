@@ -172,6 +172,19 @@ def _validate_task_reassignment_state(*, status: str, started_at: datetime | Non
         raise HTTPException(409, "A task can only be reassigned before execution starts")
 
 
+def _task_execution_risk_codes(*, assigned_to: int | None, assignee_active: bool | None, external_provider_id: int | None) -> list[str]:
+    """Classify immediate personnel risks without changing task or personnel history."""
+    risks = []
+    if assigned_to is None:
+        risks.append("executor_unassigned")
+    elif assignee_active is not True:
+        risks.append("executor_inactive_or_missing")
+    if external_provider_id is None and assigned_to is not None and assignee_active is True:
+        # Method authorization is checked separately against the live personnel register.
+        risks.append("method_authorization_check_required")
+    return risks
+
+
 
 
 def _validate_task_result_matches_execution(*, record, task, template, now: datetime) -> None:
@@ -2174,6 +2187,69 @@ async def reassign_task(
     await db.commit()
     await db.refresh(item)
     return item
+
+
+@router.get("/tasks/execution-risk-review")
+async def review_in_progress_task_execution_risks(
+    _: Annotated[User, Depends(require_permission("tasks.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    """Read-only review of in-progress tasks whose personnel eligibility needs attention."""
+    rows = (await db.execute(
+        select(TestTask, User, TestTemplate, ControlledDocument)
+        .outerjoin(User, User.id == TestTask.assigned_to)
+        .outerjoin(TestTemplate, TestTemplate.id == TestTask.template_id)
+        .outerjoin(ControlledDocument, ControlledDocument.id == TestTemplate.method_document_id)
+        .where(TestTask.status == "in_progress")
+        .order_by(TestTask.id)
+    )).all()
+    now = datetime.now(timezone.utc)
+    findings = []
+    for task, assignee, template, method_document in rows:
+        risks = _task_execution_risk_codes(
+            assigned_to=task.assigned_to,
+            assignee_active=(assignee.is_active if assignee is not None else None),
+            external_provider_id=task.external_provider_id,
+        )
+        authorization_valid = None
+        if task.external_provider_id is None:
+            if assignee is None or not assignee.is_active:
+                authorization_valid = False
+            elif template is None or method_document is None or not method_document.is_active:
+                authorization_valid = False
+                risks.append("controlled_method_unavailable")
+            else:
+                try:
+                    await _require_task_executor_authorization(
+                        db, actor_id=assignee.id, template=template,
+                        method_document=method_document, at=now,
+                    )
+                    authorization_valid = True
+                except HTTPException:
+                    authorization_valid = False
+            if authorization_valid is False:
+                risks.append("method_authorization_missing_expired_or_revoked")
+            elif authorization_valid is True and "method_authorization_check_required" in risks:
+                risks.remove("method_authorization_check_required")
+        findings.append({
+            "task_id": task.id,
+            "task_code": task.task_code,
+            "sample_id": task.sample_id,
+            "assigned_to": task.assigned_to,
+            "assignee_active": bool(assignee and assignee.is_active),
+            "external_provider_id": task.external_provider_id,
+            "started_at": task.started_at.isoformat() if task.started_at else None,
+            "method_code": method_document.document_code if method_document else None,
+            "authorization_valid": authorization_valid,
+            "risk_codes": sorted(set(risks)),
+            "requires_supervisor_review": bool(risks),
+        })
+    return {
+        "reviewed_at": now.isoformat(),
+        "in_progress_count": len(rows),
+        "at_risk_count": sum(1 for item in findings if item["requires_supervisor_review"]),
+        "items": findings,
+    }
 
 
 @router.get("/tasks", response_model=list[TaskView])
