@@ -75,6 +75,24 @@ def _management_review_approval_audit_details(item: ManagementReview, source_evi
     return details
 
 
+async def _load_complete_management_review_rows(
+    db: AsyncSession, query, *, batch_size: int = 500
+) -> list:
+    """Load a deterministically ordered source query in complete bounded pages."""
+    if type(batch_size) is not int or not 1 <= batch_size <= 500:
+        raise ValueError("Management review source page size must be between 1 and 500")
+    rows = []
+    offset = 0
+    while True:
+        page = list((await db.scalars(
+            query.limit(batch_size).offset(offset)
+        )).all())
+        rows.extend(page)
+        if len(page) < batch_size:
+            return rows
+        offset += len(page)
+
+
 def _management_review_source_evidence_manifest(
     sources: dict[str, dict], captured_at: datetime
 ) -> dict:
@@ -501,8 +519,8 @@ async def _capture_management_review_governance_inputs(
     impartiality_query, confidentiality_query = _management_review_governance_queries(
         review.period_start, review.period_end
     )
-    risks = list((await db.scalars(impartiality_query)).all())
-    records = list((await db.scalars(confidentiality_query)).all())
+    risks = await _load_complete_management_review_rows(db, impartiality_query)
+    records = await _load_complete_management_review_rows(db, confidentiality_query)
     return {
         "impartiality_and_confidentiality": _management_review_governance_snapshot(
             risks, records
@@ -729,7 +747,7 @@ async def _capture_management_review_result_validity_inputs(
     queries = _management_review_result_validity_queries(
         review.period_start, review.period_end
     )
-    results = [list((await db.scalars(query)).all()) for query in queries]
+    results = [await _load_complete_management_review_rows(db, query) for query in queries]
     return {
         "measurement_and_result_validity": _management_review_result_validity_snapshot(
             *results
@@ -746,12 +764,12 @@ async def _capture_management_review_provider_and_equipment_inputs(
             review.period_start, review.period_end
         )
     )
-    evaluations = list((await db.scalars(evaluation_query)).all())
-    providers = list((await db.scalars(provider_query)).all())
-    equipment = list((await db.scalars(equipment_query)).all())
-    calibrations = list((await db.scalars(calibration_query)).all())
-    checks = list((await db.scalars(check_query)).all())
-    maintenance = list((await db.scalars(maintenance_query)).all())
+    evaluations = await _load_complete_management_review_rows(db, evaluation_query)
+    providers = await _load_complete_management_review_rows(db, provider_query)
+    equipment = await _load_complete_management_review_rows(db, equipment_query)
+    calibrations = await _load_complete_management_review_rows(db, calibration_query)
+    checks = await _load_complete_management_review_rows(db, check_query)
+    maintenance = await _load_complete_management_review_rows(db, maintenance_query)
     return {
         "external_provider_control": _management_review_provider_snapshot(
             providers, evaluations
@@ -768,13 +786,13 @@ async def _capture_management_review_complaint_and_personnel_inputs(
     complaint_query, complaint_event_query = _management_review_complaint_queries(
         review.period_start, review.period_end
     )
-    complaints = list((await db.scalars(complaint_query)).all())
-    complaint_events = list((await db.scalars(complaint_event_query)).all())
+    complaints = await _load_complete_management_review_rows(db, complaint_query)
+    complaint_events = await _load_complete_management_review_rows(db, complaint_event_query)
     assessment_query, authorization_query = _management_review_personnel_queries(
         review.period_start, review.period_end
     )
-    assessments = list((await db.scalars(assessment_query)).all())
-    authorizations = list((await db.scalars(authorization_query)).all())
+    assessments = await _load_complete_management_review_rows(db, assessment_query)
+    authorizations = await _load_complete_management_review_rows(db, authorization_query)
     return {
         "customer_complaints_feedback": _management_review_complaint_snapshot(
             complaints, complaint_events
