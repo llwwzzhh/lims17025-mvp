@@ -424,6 +424,9 @@ async def review_evaluation(program_id: int, evaluation_id: int, payload: Review
         ProficiencyTestingEvaluation.id == evaluation_id,
         ProficiencyTestingEvaluation.program_id == program_id).with_for_update())
     if not item: raise HTTPException(404, "Evaluation not found")
+    if await db.scalar(select(ProficiencyTestingSubmission.id).where(
+        ProficiencyTestingSubmission.supersedes_submission_id == item.submission_id)):
+        raise HTTPException(409, "Superseded evaluations are historical records and cannot be newly reviewed")
     if item.evaluated_by == actor.id: raise HTTPException(409, "Evaluator cannot independently review own evaluation")
     if await db.scalar(select(ProficiencyTestingReview.id).where(ProficiencyTestingReview.evaluation_id == evaluation_id)):
         raise HTTPException(409, "Evaluation already reviewed")
@@ -448,6 +451,9 @@ async def link_nc(program_id: int, evaluation_id: int, payload: NCLinkCreate,
         ProficiencyTestingEvaluation.program_id == program_id).with_for_update())
     nc = await db.scalar(select(Nonconformity).where(Nonconformity.id == payload.nonconformity_id))
     if not evaluation or not nc: raise HTTPException(404, "Evaluation or nonconformity not found")
+    if await db.scalar(select(ProficiencyTestingSubmission.id).where(
+        ProficiencyTestingSubmission.supersedes_submission_id == evaluation.submission_id)):
+        raise HTTPException(409, "Superseded evaluations are historical records and cannot receive new NC links")
     if evaluation.outcome != "unsatisfactory": raise HTTPException(409, "Only unsatisfactory PT/ILC results require mandatory NC linkage")
     if not await db.scalar(select(ProficiencyTestingReview.id).where(ProficiencyTestingReview.evaluation_id == evaluation_id)): raise HTTPException(409, "Independent technical review is required before NC linkage")
     if await db.scalar(select(ProficiencyTestingNCLink.id).where(ProficiencyTestingNCLink.evaluation_id == evaluation_id)):
@@ -495,12 +501,18 @@ async def list_evaluations(program_id: int,
     rows = list((await db.scalars(select(ProficiencyTestingEvaluation).where(
         ProficiencyTestingEvaluation.program_id == program_id
     ).order_by(ProficiencyTestingEvaluation.evaluated_at.asc(), ProficiencyTestingEvaluation.id.asc()))).all())
+    submissions = list((await db.scalars(select(ProficiencyTestingSubmission).where(
+        ProficiencyTestingSubmission.program_id == program_id))).all())
+    superseded_ids = {item.supersedes_submission_id for item in submissions
+        if item.supersedes_submission_id is not None}
+    current_submission_ids = {item.id for item in submissions if item.id not in superseded_ids}
     reviews = list((await db.scalars(select(ProficiencyTestingReview).where(
         ProficiencyTestingReview.evaluation_id.in_([item.id for item in rows])
     ))).all()) if rows else []
     review_by_evaluation = {review.evaluation_id: review for review in reviews}
     return [{"id": item.id, "program_id": item.program_id, "submission_id": item.submission_id,
         "score": item.score, "outcome": item.outcome, "evaluated_by": item.evaluated_by,
+        "is_current": item.submission_id in current_submission_ids,
         "reviewed_by": review_by_evaluation[item.id].reviewed_by if item.id in review_by_evaluation else None,
         "review_notes": review_by_evaluation[item.id].review_notes if item.id in review_by_evaluation else None} for item in rows]
 
@@ -605,7 +617,7 @@ def _ptilc_evidence_integrity(program, submissions, evaluations, reviews, events
     if program.status == "closed" and not any(item.event_type == "closed" for item in events):
         issues.append({"code": "closure_event_missing", "severity": "critical"})
     if program.status == "closed" and any(
-        item.outcome == "unsatisfactory" and item.id not in link_by_eval for item in evaluations
+        item.outcome == "unsatisfactory" and item.id not in link_by_eval for item in current_evaluations
     ):
         issues.append({"code": "closed_with_unlinked_unsatisfactory_result", "severity": "critical"})
     event_types = [item.event_type for item in events]
