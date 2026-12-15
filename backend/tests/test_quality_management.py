@@ -1992,3 +1992,31 @@ def test_management_review_flags_unregistered_pt_ilc_provider_report_file():
     assert result["provider_report_count"] == 0
     assert result["provider_report_integrity_issue_count"] == 1
     assert result["traceability_status"] == "attention_required"
+
+
+def test_management_review_uses_latest_independent_pt_ilc_strategy_review():
+    from types import SimpleNamespace
+    from app.api.quality_management import _management_review_pt_ilc_snapshot
+    period_end = datetime(2026, 12, 31, tzinfo=timezone.utc)
+    programs = [SimpleNamespace(id=1, program_type="pt", status="planned", due_at=period_end,
+        created_by=8, risk_level="low",
+        participation_rationale="Initial plan covers an electrical measurand.",
+        participation_frequency_months=24,
+        interim_monitoring_plan="Initial interim controls use reference samples and trend review.",
+        strategy_review_due_at=period_end+timedelta(days=180))]
+    events = [SimpleNamespace(id=55, program_id=1, event_type="strategy_reviewed",
+        actor_user_id=9, occurred_at=period_end-timedelta(days=2), notes="Independent strategy review completed.",
+        event_data={"risk_level":"high",
+            "participation_rationale":"High impact characteristic now requires more frequent external comparison.",
+            "participation_frequency_months":6,
+            "interim_monitoring_plan":"Use reference samples, duplicate testing and monthly trend analysis.",
+            "strategy_review_due_at":(period_end+timedelta(days=15)).isoformat()})]
+    result = _management_review_pt_ilc_snapshot(
+        programs, [], [], [], events, [], [], set(), period_end
+    )
+    assert result["risk_level_counts"] == {"low":0,"medium":0,"high":1}
+    assert result["risk_plan_missing_count"] == 0
+    assert result["strategy_review_count"] == 1
+    assert result["strategy_review_integrity_issue_count"] == 0
+    assert result["strategy_review_due_soon_count"] == 1
+    assert result["strategy_reviews"][0]["reviewed_by"] == 9
