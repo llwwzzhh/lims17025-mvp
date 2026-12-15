@@ -900,3 +900,88 @@ def test_management_review_provider_and_equipment_queries_are_period_bounded():
     assert "equipment_calibrations.calibrated_at >=" in compiled[3]
     assert "equipment_checks.checked_at >=" in compiled[4]
     assert "equipment_maintenance.performed_at >=" in compiled[5]
+
+
+
+def test_management_review_measurement_validity_snapshot_counts_outcomes_and_preserves_lineage():
+    from types import SimpleNamespace
+    from app.api.quality_management import _management_review_result_validity_snapshot
+
+    measurements = [SimpleNamespace(
+        id=1, sample_id=10, task_id=20, unit_identifier="U-001",
+        parameter_code="CTR", measured_value=125.0, unit="%", lower_limit=100.0,
+        upper_limit=120.0, verdict="fail", source_verdict="fail",
+        failure_category="out_of_spec", equipment_id=30, method_version="2.1",
+        specification_revision="A", import_batch_id=40, source_file_row=8,
+        measured_at=datetime(2026, 11, 2, tzinfo=timezone.utc),
+        method_document_id=50,
+    )]
+    studies = [SimpleNamespace(
+        id=60, study_number="REL-060", sample_id=10, test_type="HTOL",
+        test_standard="IEC 60749-6", status="completed",
+        started_at=datetime(2026, 10, 1, tzinfo=timezone.utc),
+        completed_at=datetime(2026, 11, 20, tzinfo=timezone.utc),
+        equipment_id=30, method_version="3.0",
+    )]
+    observations = [SimpleNamespace(
+        id=61, study_id=60, unit_identifier="U-001",
+        observation_time_hours=500.0, result="fail",
+        measurements={"CTR": 125.0}, measurement_time_basis="recorded_at_import",
+        import_batch_id=62, source_file_row=12,
+        observed_at=datetime(2026, 11, 3, tzinfo=timezone.utc),
+    )]
+    events = [SimpleNamespace(
+        id=63, study_id=60, event_type="completed", reason="Study completed",
+        event_data={"observations": 1}, actor_user_id=70,
+        created_at=datetime(2026, 11, 20, tzinfo=timezone.utc),
+    )]
+    reports = [SimpleNamespace(
+        id=64, report_code="REL-RPT-064", version=1, study_id=60,
+        status="approved", snapshot_sha256="a" * 64,
+        created_at=datetime(2026, 11, 21, tzinfo=timezone.utc),
+        technical_reviewed_by=71, approved_by=72,
+        approved_at=datetime(2026, 11, 22, tzinfo=timezone.utc),
+    )]
+    submissions = [SimpleNamespace(
+        id=80, task_id=20, provider_id=90, report_number="EXT-80",
+        report_date=datetime(2026, 11, 4, tzinfo=timezone.utc),
+        file_name="external-report.pdf", file_sha256="b" * 64,
+        result_summary="External test result received.", received_by=73,
+        received_at=datetime(2026, 11, 5, tzinfo=timezone.utc),
+    )]
+    reviews = [SimpleNamespace(
+        id=81, submission_id=80, decision="rejected",
+        review_notes="Scope and method evidence do not support acceptance.",
+        reviewed_by=74, reviewed_at=datetime(2026, 11, 6, tzinfo=timezone.utc),
+    )]
+    result = _management_review_result_validity_snapshot(
+        measurements, studies, observations, events, reports, submissions, reviews
+    )
+    assert result["measurement_record_count"] == 1
+    assert result["measurement_verdict_counts"] == {"fail": 1}
+    assert result["failed_measurement_count"] == 1
+    assert result["reliability_observation_count"] == 1
+    assert result["failed_reliability_observation_count"] == 1
+    assert result["reliability_report_count"] == 1
+    assert result["external_result_submission_count"] == 1
+    assert result["rejected_external_result_count"] == 1
+    assert result["measurements"][0]["import_batch_id"] == 40
+    assert result["measurements"][0]["source_file_row"] == 8
+    assert result["traceability_status"] == "consistent"
+
+
+def test_management_review_measurement_validity_queries_are_period_bounded():
+    from sqlalchemy.dialects import postgresql
+    from app.api.quality_management import _management_review_result_validity_queries
+
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    end = datetime(2026, 12, 31, 23, 59, tzinfo=timezone.utc)
+    queries = _management_review_result_validity_queries(start, end)
+    compiled = [str(query.compile(dialect=postgresql.dialect())).lower() for query in queries]
+    assert "laboratory_optocoupler_test_records.measured_at >=" in compiled[0]
+    assert "laboratory_reliability_studies.created_at <=" in compiled[1]
+    assert "laboratory_reliability_observations.observed_at >=" in compiled[2]
+    assert "laboratory_reliability_events.created_at >=" in compiled[3]
+    assert "laboratory_reliability_reports.created_at >=" in compiled[4]
+    assert "external_test_result_submissions.received_at >=" in compiled[5]
+    assert "external_test_result_reviews.reviewed_at >=" in compiled[6]
