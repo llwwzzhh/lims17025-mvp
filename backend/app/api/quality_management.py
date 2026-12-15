@@ -17,6 +17,8 @@ from app.models.identity import AuditLog, User
 from app.models.quality_management import InternalAudit, ManagementReview
 from app.models.laboratory_complaints import LaboratoryComplaint, LaboratoryComplaintEvent
 from app.models.personnel import PersonnelAuthorization, PersonnelCompetenceAssessment
+from app.models.laboratory_external_providers import LaboratoryExternalProvider, LaboratoryExternalProviderEvaluation
+from app.models.core import Equipment, EquipmentCalibration, EquipmentCheck, EquipmentMaintenance
 from app.api.management_review_actions import management_review_action_traceability
 from app.models.audit_finding_links import AuditFindingNonconformityLink
 from app.schemas_quality_management import AuditCreate, AuditComplete, AuditView, ManagementReviewCreate, ManagementReviewView
@@ -235,6 +237,187 @@ def _management_review_personnel_snapshot(assessments: list, authorizations: lis
     }
 
 
+def _management_review_provider_and_equipment_queries(period_start: datetime, period_end: datetime):
+    evaluations = (
+        select(LaboratoryExternalProviderEvaluation)
+        .where(
+            LaboratoryExternalProviderEvaluation.evaluation_date >= period_start,
+            LaboratoryExternalProviderEvaluation.evaluation_date <= period_end,
+        )
+        .order_by(
+            LaboratoryExternalProviderEvaluation.evaluation_date.asc(),
+            LaboratoryExternalProviderEvaluation.id.asc(),
+        )
+    )
+    providers = (
+        select(LaboratoryExternalProvider)
+        .where(LaboratoryExternalProvider.created_at <= period_end)
+        .order_by(LaboratoryExternalProvider.provider_code.asc(), LaboratoryExternalProvider.id.asc())
+    )
+    equipment = select(Equipment).order_by(Equipment.equipment_code.asc(), Equipment.id.asc())
+    calibrations = (
+        select(EquipmentCalibration)
+        .where(
+            EquipmentCalibration.calibrated_at >= period_start,
+            EquipmentCalibration.calibrated_at <= period_end,
+        )
+        .order_by(EquipmentCalibration.calibrated_at.asc(), EquipmentCalibration.id.asc())
+    )
+    checks = (
+        select(EquipmentCheck)
+        .where(
+            EquipmentCheck.checked_at >= period_start,
+            EquipmentCheck.checked_at <= period_end,
+        )
+        .order_by(EquipmentCheck.checked_at.asc(), EquipmentCheck.id.asc())
+    )
+    maintenance = (
+        select(EquipmentMaintenance)
+        .where(
+            EquipmentMaintenance.performed_at >= period_start,
+            EquipmentMaintenance.performed_at <= period_end,
+        )
+        .order_by(EquipmentMaintenance.performed_at.asc(), EquipmentMaintenance.id.asc())
+    )
+    return evaluations, providers, equipment, calibrations, checks, maintenance
+
+
+def _management_review_provider_snapshot(providers: list, evaluations: list) -> dict:
+    provider_items = [{
+        "provider_id": item.id,
+        "provider_code": item.provider_code,
+        "provider_name": item.provider_name,
+        "service_category": item.service_category,
+        "supplied_scope": item.supplied_scope,
+        "risk_level": item.risk_level,
+        "status_at_capture": item.status,
+        "approved_at": item.approved_at,
+        "suspended_at": item.suspended_at,
+        "suspension_reason": item.suspension_reason,
+    } for item in providers]
+    evaluation_items = [{
+        "evaluation_id": item.id,
+        "provider_id": item.provider_id,
+        "result": item.result,
+        "evaluation_date": item.evaluation_date,
+        "next_review_date": item.next_review_date,
+        "criteria_summary": item.criteria_summary,
+        "evidence_reference": item.evidence_reference,
+        "evaluated_by": item.evaluated_by,
+    } for item in evaluations]
+    result_counts: dict[str, int] = {}
+    for item in evaluations:
+        result_counts[item.result] = result_counts.get(item.result, 0) + 1
+    return {
+        "provider_count": len(provider_items),
+        "evaluation_count": len(evaluation_items),
+        "provider_status_counts_at_capture": {
+            status: sum(item.status == status for item in providers)
+            for status in ("pending", "approved", "suspended")
+        },
+        "evaluation_result_counts": result_counts,
+        "unacceptable_or_conditional_evaluation_count": sum(
+            item.result != "acceptable" for item in evaluations
+        ),
+        "providers": provider_items,
+        "evaluations": evaluation_items,
+        "traceability_status": "consistent" if all(
+            item.provider_id > 0 and item.evaluated_by > 0 and bool(item.criteria_summary.strip())
+            for item in evaluations
+        ) else "attention_required",
+    }
+
+
+def _management_review_equipment_snapshot(
+    equipment: list, calibrations: list, checks: list, maintenance: list
+) -> dict:
+    equipment_items = [{
+        "equipment_id": item.id,
+        "equipment_code": item.equipment_code,
+        "name": item.name,
+        "model": item.model,
+        "status_at_capture": item.status,
+        "calibration_due_at": item.calibration_due_at,
+        "maintenance_due_at": item.maintenance_due_at,
+    } for item in equipment]
+    calibration_items = [{
+        "calibration_id": item.id,
+        "equipment_id": item.equipment_id,
+        "certificate_number": item.certificate_number,
+        "calibrated_at": item.calibrated_at,
+        "valid_until": item.valid_until,
+        "result": item.result,
+        "certificate_reference": item.certificate_reference,
+    } for item in calibrations]
+    check_items = [{
+        "check_id": item.id,
+        "equipment_id": item.equipment_id,
+        "check_type": item.check_type,
+        "checked_at": item.checked_at,
+        "result": item.result,
+        "observations": item.observations,
+        "performed_by": item.performed_by,
+        "reviewed_by": item.reviewed_by,
+    } for item in checks]
+    maintenance_items = [{
+        "maintenance_id": item.id,
+        "equipment_id": item.equipment_id,
+        "maintenance_type": item.maintenance_type,
+        "description": item.description,
+        "performed_at": item.performed_at,
+        "next_due_at": item.next_due_at,
+        "performed_by": item.performed_by,
+    } for item in maintenance]
+    return {
+        "equipment_count": len(equipment_items),
+        "calibration_count": len(calibration_items),
+        "equipment_check_count": len(check_items),
+        "maintenance_count": len(maintenance_items),
+        "equipment_status_counts_at_capture": {
+            status: sum(item.status == status for item in equipment)
+            for status in sorted({item.status for item in equipment})
+        },
+        "failed_or_conditional_check_count": sum(
+            item.result != "pass" for item in checks
+        ),
+        "adverse_calibration_count": sum(
+            item.result not in {"pass", "conforming", "符合"} for item in calibrations
+        ),
+        "equipment": equipment_items,
+        "calibrations": calibration_items,
+        "checks": check_items,
+        "maintenance": maintenance_items,
+        "traceability_status": "consistent" if all(
+            item.equipment_id > 0 for item in calibrations + checks + maintenance
+        ) else "attention_required",
+    }
+
+
+async def _capture_management_review_provider_and_equipment_inputs(
+    db: AsyncSession, review: ManagementReview
+) -> dict:
+    (evaluation_query, provider_query, equipment_query,
+     calibration_query, check_query, maintenance_query) = (
+        _management_review_provider_and_equipment_queries(
+            review.period_start, review.period_end
+        )
+    )
+    evaluations = list((await db.scalars(evaluation_query)).all())
+    providers = list((await db.scalars(provider_query)).all())
+    equipment = list((await db.scalars(equipment_query)).all())
+    calibrations = list((await db.scalars(calibration_query)).all())
+    checks = list((await db.scalars(check_query)).all())
+    maintenance = list((await db.scalars(maintenance_query)).all())
+    return {
+        "external_provider_control": _management_review_provider_snapshot(
+            providers, evaluations
+        ),
+        "equipment_resources": _management_review_equipment_snapshot(
+            equipment, calibrations, checks, maintenance
+        ),
+    }
+
+
 async def _capture_management_review_complaint_and_personnel_inputs(
     db: AsyncSession, review: ManagementReview
 ) -> dict:
@@ -266,6 +449,7 @@ async def _capture_management_review_source_evidence(
     audit = await management_review_audit_input_snapshot(review.id, actor, db)
     risk = await management_review_risk_input_snapshot(review.id, actor, db)
     additional_inputs = await _capture_management_review_complaint_and_personnel_inputs(db, review)
+    provider_equipment_inputs = await _capture_management_review_provider_and_equipment_inputs(db, review)
 
     nc_first = await management_review_nonconformity_capa_input(
         review.id, actor, db, limit=500, offset=0
@@ -298,6 +482,7 @@ async def _capture_management_review_source_evidence(
         "nonconformity_capa": jsonable_encoder(nc),
         "risk_opportunities": jsonable_encoder(risk),
         **jsonable_encoder(additional_inputs),
+        **jsonable_encoder(provider_equipment_inputs),
     }
     return _management_review_source_evidence_manifest(sources, datetime.now(timezone.utc))
 
