@@ -20,6 +20,7 @@ from app.models.quality import Nonconformity
 from app.models.laboratory_proficiency_testing import (
     ProficiencyTestingProgram, ProficiencyTestingSubmission,
     ProficiencyTestingEvaluation, ProficiencyTestingReview, ProficiencyTestingEvent, ProficiencyTestingNCLink,
+    ProficiencyTestingEvidenceFile,
 )
 
 router = APIRouter(prefix="/api/laboratory/proficiency-testing", tags=["PT/ILC"])
