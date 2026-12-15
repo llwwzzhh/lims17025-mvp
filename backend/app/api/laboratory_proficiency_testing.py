@@ -75,7 +75,6 @@ class EvaluationCreate(BaseModel):
     submission_id: int = Field(gt=0)
     assigned_value: float
     proficiency_sd: float = Field(gt=0)
-    provider_criteria: dict
     @field_validator("assigned_value")
     @classmethod
     def assigned_finite(cls, value):
@@ -182,13 +181,13 @@ async def evaluate_result(program_id: int, payload: EvaluationCreate,
         raise HTTPException(409, "Submission already evaluated")
     try:
         score, outcome = _evaluate_z_score(
-            submission.result_value, payload.assigned_value, payload.proficiency_sd, payload.provider_criteria
+            submission.result_value, payload.assigned_value, payload.proficiency_sd, program.evaluation_criteria
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     item = ProficiencyTestingEvaluation(program_id=program_id, submission_id=submission.id,
         assigned_value=payload.assigned_value, proficiency_sd=payload.proficiency_sd,
-        score=score, outcome=outcome, provider_criteria=payload.provider_criteria, evaluated_by=actor.id)
+        score=score, outcome=outcome, provider_criteria=program.evaluation_criteria, evaluated_by=actor.id)
     db.add(item)
     program.status = "evaluated"
     db.add(ProficiencyTestingEvent(program_id=program_id, event_type="evaluated",
