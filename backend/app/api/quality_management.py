@@ -770,7 +770,7 @@ def _management_review_environmental_audit_query(
     )
 
 
-def _management_review_environmental_snapshot(limits: list, readings: list, audit_events: list, period_end: datetime) -> dict:
+def _management_review_environmental_snapshot(limits: list, readings: list, audit_events: list, period_end: datetime, impact_events: list | None = None) -> dict:
     events_by_entity: dict[tuple[str, str], list] = {}
     for event in sorted(audit_events, key=lambda item: (item.created_at, item.id or 0)):
         if event.created_at <= period_end:
@@ -807,6 +807,11 @@ def _management_review_environmental_snapshot(limits: list, readings: list, audi
         })
     reading_items = []
     missing_reading_audit_ids = []
+    impact_events = impact_events or []
+    impact_events_by_nc: dict[int, list] = {}
+    for event in sorted(impact_events, key=lambda item: (item.created_at, item.id or 0)):
+        if event.created_at <= period_end:
+            impact_events_by_nc.setdefault(event.nonconformity_id, []).append(event)
     excursion_nc_ids = sorted({item.nonconformity_id for item in readings if item.nonconformity_id is not None})
     for reading in readings:
         events = events_by_entity.get(("environmental_reading", str(reading.id)), [])
@@ -834,6 +839,15 @@ def _management_review_environmental_snapshot(limits: list, readings: list, audi
         "environmental_excursion_count": sum(not item.within_limits for item in readings),
         "environmental_excursion_nonconformity_count": len(excursion_nc_ids),
         "environmental_excursion_nonconformity_ids": excursion_nc_ids,
+        "environmental_impact_assessment_event_count": sum(len(impact_events_by_nc.get(nc_id, [])) for nc_id in excursion_nc_ids),
+        "environmental_impact_assessment_events": [{
+            "event_id": event.id,
+            "nonconformity_id": event.nonconformity_id,
+            "event_type": event.event_type,
+            "details": dict(event.details or {}),
+            "actor_id": event.actor_id,
+            "created_at": event.created_at,
+        } for nc_id in excursion_nc_ids for event in impact_events_by_nc.get(nc_id, [])],
         "environmental_limits": limit_items,
         "environmental_readings": reading_items,
         "missing_limit_audit_ids": missing_limit_audit_ids,
@@ -852,9 +866,21 @@ async def _capture_management_review_environmental_inputs(db: AsyncSession, revi
         [item.id for item in limits], [item.id for item in readings], review.period_end
     )
     audit_events = await _load_complete_management_review_rows(db, audit_query)
+    excursion_nc_ids = sorted({item.nonconformity_id for item in readings if item.nonconformity_id is not None})
+    impact_query = (
+        select(NonconformityEvent)
+        .where(
+            NonconformityEvent.nonconformity_id.in_(excursion_nc_ids),
+            NonconformityEvent.event_type == "environmental_impact_assessment_reviewed",
+            NonconformityEvent.created_at <= review.period_end,
+        )
+        .order_by(NonconformityEvent.created_at.asc(), NonconformityEvent.id.asc())
+        if excursion_nc_ids else select(NonconformityEvent).where(False)
+    )
+    impact_events = await _load_complete_management_review_rows(db, impact_query)
     return {
         "environmental_conditions": _management_review_environmental_snapshot(
-            limits, readings, audit_events, review.period_end
+            limits, readings, audit_events, review.period_end, impact_events
         )
     }
 
