@@ -37,6 +37,7 @@ class ProficiencyTestingSubmission(Base):
     evidence_filename: Mapped[str] = mapped_column(String(240))
     evidence_sha256: Mapped[str] = mapped_column(String(64))
     evidence_reference: Mapped[str] = mapped_column(String(500))
+    evidence_file_id: Mapped[int | None] = mapped_column(ForeignKey("proficiency_testing_evidence_files.id", ondelete="RESTRICT"))
     result_note: Mapped[str] = mapped_column(Text)
 
 class ProficiencyTestingEvaluation(Base):
