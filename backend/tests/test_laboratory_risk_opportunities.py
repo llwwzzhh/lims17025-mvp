@@ -454,6 +454,7 @@ def test_risk_opportunity_owner_reassignment_model_guard_is_narrow():
         LaboratoryRiskOpportunity, _validate_risk_opportunity_update,
     )
     from sqlalchemy import inspect
+    from sqlalchemy.orm.session import make_transient_to_detached
     item = LaboratoryRiskOpportunity(
         id=7, record_code="RISK-OWNER-002", record_type="risk",
         process_area="reliability", source="source",
@@ -465,7 +466,7 @@ def test_risk_opportunity_owner_reassignment_model_guard_is_narrow():
         effectiveness_evidence=None, reviewed_by=None, reviewed_at=None,
         created_at=datetime.now(timezone.utc),
     )
-    item.owner_id = 9
+    make_transient_to_detached(item)
     assert inspect(item).attrs.owner_id.history.has_changes() is False
     item.owner_id = 10
     assert inspect(item).attrs.owner_id.history.has_changes() is True
