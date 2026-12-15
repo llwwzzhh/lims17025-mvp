@@ -866,6 +866,7 @@ def _management_review_pt_ilc_snapshot(programs, submissions, evaluations, revie
         "traceability_status": "attention_required" if (
             any(item.outcome == "unsatisfactory" and item.id not in link_by_evaluation for item in evaluations)
             or any(item.id not in review_by_evaluation for item in evaluations)
+            or missing_evidence_file_count > 0
         ) else "consistent",
     }
 
