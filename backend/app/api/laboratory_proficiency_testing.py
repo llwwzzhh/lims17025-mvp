@@ -437,6 +437,8 @@ async def create_strategy_review(program_id: int, payload: StrategyReviewCreate,
         raise HTTPException(404, "PT/ILC program not found")
     if actor.id == program.created_by:
         raise HTTPException(409, "PT/ILC participation strategy must be reviewed by someone other than the plan creator")
+    if payload.strategy_review_due_at <= program.planned_at:
+        raise HTTPException(422, "Strategy review due date must follow the planned date")
     event = ProficiencyTestingEvent(program_id=program_id, event_type="strategy_reviewed",
         actor_user_id=actor.id, notes=payload.review_notes,
         event_data={"risk_level": payload.risk_level,
