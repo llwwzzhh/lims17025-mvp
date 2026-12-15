@@ -2,7 +2,7 @@
 from datetime import datetime, timedelta, timezone
 import pytest
 from pydantic import ValidationError
-from app.api.laboratory_proficiency_testing import ProgramCreate, SubmissionCreate, SubmissionCorrectionCreate, EvaluationCreate, ProgramClose, ProviderReportCreate, StrategyReviewCreate, _evaluate_z_score, _ptilc_closure_blockers
+from app.api.laboratory_proficiency_testing import ProgramCreate, SubmissionCreate, SubmissionCorrectionCreate, EvaluationCreate, ProgramClose, ProviderReportCreate, StrategyReviewCreate, EvaluationCreate, _evaluate_en_score, _evaluate_z_score, _ptilc_closure_blockers
 
 def _program(**overrides):
     data = dict(program_code="PT-2026-01", program_type="pt", provider_name="PT provider",
@@ -647,3 +647,43 @@ async def test_ptilc_dashboard_uses_latest_strategy_review_for_risk_due_indicato
     assert result["risk_plan_missing_count"] == 0
     assert result["strategy_review_due_soon_count"] == 1
     assert result["overdue_strategy_review_count"] == 0
+
+
+def test_ptilc_en_score_uses_combined_expanded_uncertainty_and_provider_bands():
+    criteria = {"en_score_bands":{"satisfactory":1.0,"warning":2.0}}
+    score, outcome = _evaluate_en_score(102.0, 100.0, 1.2, 1.6, 2.0, criteria)
+    assert score == pytest.approx(1.0)
+    assert outcome == "satisfactory"
+    score, outcome = _evaluate_en_score(103.0, 100.0, 1.2, 1.6, 2.0, criteria)
+    assert score == pytest.approx(1.5)
+    assert outcome == "warning"
+    score, outcome = _evaluate_en_score(104.0, 100.0, 1.2, 1.6, 2.0, criteria)
+    assert score == pytest.approx(2.0)
+    assert outcome == "unsatisfactory"
+
+
+def test_ptilc_en_score_rejects_invalid_uncertainty_and_provider_bands():
+    criteria = {"en_score_bands":{"satisfactory":1.0,"warning":2.0}}
+    with pytest.raises(ValueError):
+        _evaluate_en_score(102.0, 100.0, 0, 1.6, 2.0, criteria)
+    with pytest.raises(ValueError):
+        _evaluate_en_score(102.0, 100.0, 1.2, 1.6, float("nan"), criteria)
+    with pytest.raises(ValueError):
+        _evaluate_en_score(102.0, 100.0, 1.2, 1.6, 2.0, {"en_score_bands":{"satisfactory":2,"warning":1}})
+
+
+def test_ptilc_evaluation_schema_requires_method_specific_inputs():
+    en = EvaluationCreate(submission_id=1, assigned_value=100, evaluation_method="en_score",
+        lab_expanded_uncertainty=1.2, provider_expanded_uncertainty=1.6, common_coverage_factor=2)
+    assert en.evaluation_method == "en_score"
+    with pytest.raises(ValidationError):
+        EvaluationCreate(submission_id=1, assigned_value=100, evaluation_method="en_score",
+            lab_expanded_uncertainty=1.2, common_coverage_factor=2)
+    with pytest.raises(ValidationError):
+        EvaluationCreate(submission_id=1, assigned_value=100, evaluation_method="z_score")
+
+
+def test_ptilc_program_accepts_provider_defined_en_score_bands():
+    criteria = {"en_score_bands":{"satisfactory":1.0,"warning":2.0}}
+    program = ProgramCreate(**_program(evaluation_criteria=criteria))
+    assert program.evaluation_criteria == criteria
