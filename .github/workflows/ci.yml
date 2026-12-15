@@ -110,4 +110,16 @@ jobs:
           MANIFEST="$(find backups -maxdepth 1 -type f -name 'lims-backup-*.manifest' -print -quit)"
           [[ -n "$MANIFEST" ]]
           bash scripts/verify-lims-backup.sh "$MANIFEST"
+          DB_NAME="$(awk -F= '$1 == "database_file" {print $2}' "$MANIFEST")"
+          ATTACH_NAME="$(awk -F= '$1 == "attachments_file" {print $2}' "$MANIFEST")"
+          RESTORE_DB="lims_restore_check"
+          docker compose exec -T db sh -ec 'createdb -U "$POSTGRES_USER" lims_restore_check'
+          docker compose exec -T db sh -ec 'pg_restore --exit-on-error --no-owner --no-acl --username="$POSTGRES_USER" --dbname=lims_restore_check' < "backups/$DB_NAME"
+          RESTORED_REVISION="$(docker compose exec -T db sh -ec 'psql -U "$POSTGRES_USER" -d lims_restore_check -Atc "SELECT version_num FROM alembic_version"')"
+          [[ -n "$RESTORED_REVISION" ]]
+          RESTORE_VOLUME="lims-ci-restore-attachments"
+          docker volume create "$RESTORE_VOLUME" >/dev/null
+          docker run --rm -i -v "$RESTORE_VOLUME:/restore" alpine:3.21 tar -xzf - -C /restore < "backups/$ATTACH_NAME"
+          docker run --rm -v "$RESTORE_VOLUME:/restore" alpine:3.21 sh -ec 'test "$(cat /restore/ci-backup-check/probe.txt)" = backup-check'
+          docker volume rm "$RESTORE_VOLUME" >/dev/null
           [[ -n "$(docker compose ps --status running -q api)" ]]
