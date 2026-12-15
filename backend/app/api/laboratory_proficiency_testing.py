@@ -407,7 +407,7 @@ async def dashboard(_: Annotated[User, Depends(require_permission("laboratory.pt
         "read_only": True}
 
 
-def _ptilc_evidence_integrity(program, submissions, evaluations, reviews, events, links):
+def _ptilc_evidence_integrity(program, submissions, evaluations, reviews, events, links, evidence_files=None):
     review_by_eval = {item.evaluation_id: item for item in reviews}
     link_by_eval = {item.evaluation_id: item for item in links}
     submission_by_id = {item.id: item for item in submissions}
@@ -422,6 +422,13 @@ def _ptilc_evidence_integrity(program, submissions, evaluations, reviews, events
             issues.append({"code": "invalid_source_digest", "submission_id": item.id, "severity": "critical"})
         if item.program_id != program.id:
             issues.append({"code": "submission_program_mismatch", "submission_id": item.id, "severity": "critical"})
+        evidence = evidence_by_id.get(item.evidence_file_id)
+        if evidence is None or evidence.program_id != program.id:
+            issues.append({"code": "archived_evidence_missing_or_mismatched", "submission_id": item.id, "severity": "critical"})
+        elif (evidence.sha256 != item.evidence_sha256 or evidence.file_name != item.evidence_filename
+              or item.evidence_reference != f"ptilc-evidence:{evidence.id}"
+              or not _verify_ptilc_evidence_file(evidence, _ptilc_evidence_root())):
+            issues.append({"code": "archived_evidence_integrity_failed", "submission_id": item.id, "severity": "critical"})
     for item in evaluations:
         submission = submission_by_id.get(item.submission_id)
         if submission is None or item.program_id != program.id or submission.program_id != program.id:
@@ -475,7 +482,7 @@ def _ptilc_evidence_integrity(program, submissions, evaluations, reviews, events
         "event_count": len(events),
         "nc_link_count": len(links),
         "issues": issues,
-        "limitations": ["SHA-256 is checked for format and event consistency; this endpoint does not retrieve the archived file bytes or independently recompute the digest."],
+        "limitations": ["Archive verification reads the stored file bytes and recomputes SHA-256 at query time; storage durability and backup restoration remain infrastructure controls."],
     }
 
 
@@ -509,6 +516,9 @@ async def program_evidence_integrity(program_id: int,
     evaluations = list((await db.scalars(select(ProficiencyTestingEvaluation).where(
         ProficiencyTestingEvaluation.program_id == program_id
     ).order_by(ProficiencyTestingEvaluation.id.asc()))).all())
+    evidence_files = list((await db.scalars(select(ProficiencyTestingEvidenceFile).where(
+        ProficiencyTestingEvidenceFile.program_id == program_id
+    ).order_by(ProficiencyTestingEvidenceFile.id.asc()))).all())
     evaluation_ids = [item.id for item in evaluations]
     reviews = list((await db.scalars(select(ProficiencyTestingReview).where(
         ProficiencyTestingReview.evaluation_id.in_(evaluation_ids)
@@ -519,4 +529,4 @@ async def program_evidence_integrity(program_id: int,
     events = list((await db.scalars(select(ProficiencyTestingEvent).where(
         ProficiencyTestingEvent.program_id == program_id
     ).order_by(ProficiencyTestingEvent.occurred_at.asc(), ProficiencyTestingEvent.id.asc()))).all())
-    return _ptilc_evidence_integrity(program, submissions, evaluations, reviews, events, links)
+    return _ptilc_evidence_integrity(program, submissions, evaluations, reviews, events, links, evidence_files)
