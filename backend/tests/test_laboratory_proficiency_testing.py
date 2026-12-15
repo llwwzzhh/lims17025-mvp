@@ -107,6 +107,7 @@ def test_ptilc_integrity_accepts_consistent_reviewed_and_nc_linked_evidence(monk
     link = SimpleNamespace(evaluation_id=3, nonconformity_id=99)
     events = [
         SimpleNamespace(event_type="planned", event_data={}),
+        SimpleNamespace(event_type="evidence_file_uploaded", event_data={"evidence_file_id":8,"sha256":"c"*64}),
         SimpleNamespace(event_type="result_submitted", event_data={"submission_sha256":"c"*64}),
         SimpleNamespace(event_type="evaluated", event_data={"submission_id":2}),
         SimpleNamespace(event_type="reviewed", event_data={"evaluation_id":3}),
