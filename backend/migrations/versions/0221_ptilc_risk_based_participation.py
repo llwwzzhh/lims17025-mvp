@@ -30,8 +30,9 @@ def upgrade() -> None:
       CREATE FUNCTION validate_ptilc_program_insert() RETURNS trigger LANGUAGE plpgsql AS $function$
       DECLARE actor_active boolean;
       BEGIN
-        IF NEW.risk_level NOT IN ('low','medium','high')
+        IF NEW.risk_level IS NULL OR NEW.risk_level NOT IN ('low','medium','high')
            OR length(trim(COALESCE(NEW.participation_rationale,''))) < 20
+           OR NEW.participation_frequency_months IS NULL
            OR NEW.participation_frequency_months NOT BETWEEN 1 AND 60
            OR length(trim(COALESCE(NEW.interim_monitoring_plan,''))) < 20
            OR NEW.strategy_review_due_at IS NULL
