@@ -3037,3 +3037,56 @@ class ReportSignerSnapshotTests(unittest.TestCase):
         snapshot = _report_signer_snapshot(actor, decision="report_approval")
         self.assertEqual(snapshot["roles"], [])
         self.assertEqual(snapshot["effective_role_permissions"], [])
+
+    def test_report_signer_traceability_reconciles_review_and_approval_audit_snapshots(self):
+        from datetime import datetime, timezone
+        from types import SimpleNamespace
+        from app.api.laboratory_opto_reports import _report_signer_traceability
+
+        report = SimpleNamespace(id=17, technical_reviewed_by=21, approved_by=22)
+        logs = [
+            SimpleNamespace(
+                entity_type="laboratory_optocoupler_report", entity_id="17",
+                action="laboratory.optocoupler_report.technical_review",
+                actor_user_id=21, created_at=datetime(2026, 12, 14, tzinfo=timezone.utc),
+                details={"decision": "accepted", "notes": "Reviewed",
+                         "signer_snapshot": {"user_id": 21, "decision": "technical_review:accepted"}},
+            ),
+            SimpleNamespace(
+                entity_type="laboratory_optocoupler_report", entity_id="17",
+                action="laboratory.optocoupler_report.approve",
+                actor_user_id=22, created_at=datetime(2026, 12, 15, tzinfo=timezone.utc),
+                details={"signer_snapshot": {"user_id": 22, "decision": "report_approval"}},
+            ),
+        ]
+        result = _report_signer_traceability(report, logs)
+        self.assertEqual(result["integrity_status"], "consistent")
+        self.assertEqual(result["warnings"], [])
+        self.assertEqual(result["technical_review_events"][0]["signer_snapshot"]["user_id"], 21)
+        self.assertEqual(result["approval_events"][0]["signer_snapshot"]["user_id"], 22)
+
+    def test_report_signer_traceability_flags_missing_or_mismatched_snapshots(self):
+        from types import SimpleNamespace
+        from app.api.laboratory_opto_reports import _report_signer_traceability
+
+        report = SimpleNamespace(id=18, technical_reviewed_by=31, approved_by=32)
+        logs = [
+            SimpleNamespace(
+                entity_type="laboratory_optocoupler_report", entity_id="18",
+                action="laboratory.optocoupler_report.technical_review",
+                actor_user_id=31, created_at=None,
+                details={"decision": "accepted", "signer_snapshot": {"user_id": 99}},
+            ),
+            SimpleNamespace(
+                entity_type="laboratory_optocoupler_report", entity_id="18",
+                action="laboratory.optocoupler_report.approve",
+                actor_user_id=32, created_at=None, details={},
+            ),
+        ]
+        result = _report_signer_traceability(report, logs)
+        self.assertEqual(result["integrity_status"], "attention_required")
+        self.assertEqual(
+            {warning["code"] for warning in result["warnings"]},
+            {"technical_reviewer_signer_snapshot_missing_or_mismatched",
+             "approver_signer_snapshot_missing_or_mismatched"},
+        )
