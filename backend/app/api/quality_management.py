@@ -901,13 +901,21 @@ def _management_review_pt_ilc_snapshot(programs, submissions, evaluations, revie
             planned_event = next((event for event in events
                 if getattr(event, "event_type", None) == "planned" and event.program_id == program.id), None)
             planned_review_due = getattr(program, "strategy_review_due_at", None)
-            planned_review_due_iso = planned_review_due.isoformat() if hasattr(planned_review_due, "isoformat") else None
+            event_review_due = None
+            if planned_event is not None and isinstance(planned_event.event_data.get("strategy_review_due_at"), str):
+                try:
+                    event_review_due = datetime.fromisoformat(planned_event.event_data["strategy_review_due_at"])
+                except ValueError:
+                    event_review_due = None
+            due_matches = (planned_review_due is not None and event_review_due is not None
+                and planned_review_due.tzinfo is not None and event_review_due.tzinfo is not None
+                and planned_review_due.astimezone(timezone.utc) == event_review_due.astimezone(timezone.utc))
             if (planned_event is None
                 or planned_event.event_data.get("risk_level") != getattr(program, "risk_level", None)
                 or planned_event.event_data.get("participation_rationale") != getattr(program, "participation_rationale", None)
                 or planned_event.event_data.get("participation_frequency_months") != getattr(program, "participation_frequency_months", None)
                 or planned_event.event_data.get("interim_monitoring_plan") != getattr(program, "interim_monitoring_plan", None)
-                or planned_event.event_data.get("strategy_review_due_at") != planned_review_due_iso):
+                or not due_matches):
                 strategy_review_integrity_issue_count += 1
     for event in strategy_review_events:
         data = event.event_data
