@@ -282,3 +282,116 @@ async def dashboard(_: Annotated[User, Depends(require_permission("laboratory.pt
         "outcome_counts": {key: sum(e.outcome == key for e in evaluations) for key in ("satisfactory","warning","unsatisfactory")},
         "unsatisfactory_without_nc": sum(e.outcome == "unsatisfactory" and e.id not in {x.evaluation_id for x in links} for e in evaluations),
         "read_only": True}
+
+
+def _ptilc_evidence_integrity(program, submissions, evaluations, reviews, events, links):
+    review_by_eval = {item.evaluation_id: item for item in reviews}
+    link_by_eval = {item.evaluation_id: item for item in links}
+    submission_by_id = {item.id: item for item in submissions}
+    issues = []
+    if len(submissions) > 1:
+        issues.append({"code": "duplicate_submission", "severity": "critical"})
+    if len(evaluations) > 1:
+        issues.append({"code": "duplicate_evaluation", "severity": "critical"})
+    for item in submissions:
+        if (len(item.evidence_sha256 or "") != 64
+            or any(ch not in "0123456789abcdefABCDEF" for ch in (item.evidence_sha256 or ""))):
+            issues.append({"code": "invalid_source_digest", "submission_id": item.id, "severity": "critical"})
+        if item.program_id != program.id:
+            issues.append({"code": "submission_program_mismatch", "submission_id": item.id, "severity": "critical"})
+    for item in evaluations:
+        submission = submission_by_id.get(item.submission_id)
+        if submission is None or item.program_id != program.id or submission.program_id != program.id:
+            issues.append({"code": "evaluation_source_missing_or_mismatched", "evaluation_id": item.id, "severity": "critical"})
+            continue
+        try:
+            score, outcome = _evaluate_z_score(
+                submission.result_value, item.assigned_value, item.proficiency_sd, item.provider_criteria
+            )
+            if abs(score - item.score) > 1e-9 or outcome != item.outcome:
+                issues.append({"code": "evaluation_calculation_mismatch", "evaluation_id": item.id, "severity": "critical"})
+            if item.provider_criteria != program.evaluation_criteria:
+                issues.append({"code": "provider_criteria_mismatch", "evaluation_id": item.id, "severity": "critical"})
+        except (ValueError, TypeError):
+            issues.append({"code": "evaluation_inputs_invalid", "evaluation_id": item.id, "severity": "critical"})
+        review = review_by_eval.get(item.id)
+        if review and review.reviewed_by == item.evaluated_by:
+            issues.append({"code": "reviewer_not_independent", "evaluation_id": item.id, "severity": "critical"})
+        if item.outcome == "unsatisfactory" and item.id not in link_by_eval:
+            issues.append({"code": "unsatisfactory_without_nc", "evaluation_id": item.id, "severity": "major"})
+    if program.status in {"evaluated", "closed"} and not evaluations:
+        issues.append({"code": "status_without_evaluation", "severity": "major"})
+    if program.status == "closed" and any(
+        item.outcome == "unsatisfactory" and item.id not in link_by_eval for item in evaluations
+    ):
+        issues.append({"code": "closed_with_unlinked_unsatisfactory_result", "severity": "critical"})
+    event_types = [item.event_type for item in events]
+    if "planned" not in event_types:
+        issues.append({"code": "plan_event_missing", "severity": "major"})
+    for item in submissions:
+        if not any(event.event_type == "result_submitted" and event.event_data.get("submission_sha256") == item.evidence_sha256 for event in events):
+            issues.append({"code": "submission_event_missing_or_mismatched", "submission_id": item.id, "severity": "major"})
+    for item in evaluations:
+        if not any(event.event_type == "evaluated" and event.event_data.get("submission_id") == item.submission_id for event in events):
+            issues.append({"code": "evaluation_event_missing", "evaluation_id": item.id, "severity": "major"})
+        if item.id in review_by_eval and not any(
+            event.event_type == "reviewed" and event.event_data.get("evaluation_id") == item.id for event in events
+        ):
+            issues.append({"code": "review_event_missing", "evaluation_id": item.id, "severity": "major"})
+    return {
+        "program_id": program.id,
+        "status": "consistent" if not issues else "attention_required",
+        "issue_count": len(issues),
+        "critical_issue_count": sum(item["severity"] == "critical" for item in issues),
+        "major_issue_count": sum(item["severity"] == "major" for item in issues),
+        "submission_count": len(submissions),
+        "evaluation_count": len(evaluations),
+        "review_count": len(reviews),
+        "event_count": len(events),
+        "nc_link_count": len(links),
+        "issues": issues,
+        "limitations": ["SHA-256 is checked for format and event consistency; this endpoint does not retrieve the archived file bytes or independently recompute the digest."],
+    }
+
+
+@router.get("/{program_id}/events")
+async def list_program_events(program_id: int, limit: int = 100, offset: int = 0,
+    _: Annotated[User, Depends(require_permission("laboratory.pt_ilc.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)]):
+    if limit < 1 or limit > 500 or offset < 0:
+        raise HTTPException(422, "limit must be 1..500 and offset must be non-negative")
+    if not await db.scalar(select(ProficiencyTestingProgram.id).where(ProficiencyTestingProgram.id == program_id)):
+        raise HTTPException(404, "PT/ILC program not found")
+    rows = list((await db.scalars(select(ProficiencyTestingEvent).where(
+        ProficiencyTestingEvent.program_id == program_id
+    ).order_by(ProficiencyTestingEvent.occurred_at.desc(), ProficiencyTestingEvent.id.desc())
+      .offset(offset).limit(limit))).all())
+    return {"items": [{"id": item.id, "event_type": item.event_type, "actor_user_id": item.actor_user_id,
+        "notes": item.notes, "event_data": item.event_data, "occurred_at": item.occurred_at} for item in rows],
+        "limit": limit, "offset": offset, "returned": len(rows)}
+
+
+@router.get("/{program_id}/evidence-integrity")
+async def program_evidence_integrity(program_id: int,
+    _: Annotated[User, Depends(require_permission("laboratory.pt_ilc.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)]):
+    program = await db.scalar(select(ProficiencyTestingProgram).where(ProficiencyTestingProgram.id == program_id))
+    if not program:
+        raise HTTPException(404, "PT/ILC program not found")
+    submissions = list((await db.scalars(select(ProficiencyTestingSubmission).where(
+        ProficiencyTestingSubmission.program_id == program_id
+    ).order_by(ProficiencyTestingSubmission.id.asc()))).all())
+    evaluations = list((await db.scalars(select(ProficiencyTestingEvaluation).where(
+        ProficiencyTestingEvaluation.program_id == program_id
+    ).order_by(ProficiencyTestingEvaluation.id.asc()))).all())
+    evaluation_ids = [item.id for item in evaluations]
+    reviews = list((await db.scalars(select(ProficiencyTestingReview).where(
+        ProficiencyTestingReview.evaluation_id.in_(evaluation_ids)
+    ).order_by(ProficiencyTestingReview.id.asc()))).all()) if evaluation_ids else []
+    links = list((await db.scalars(select(ProficiencyTestingNCLink).where(
+        ProficiencyTestingNCLink.evaluation_id.in_(evaluation_ids)
+    ).order_by(ProficiencyTestingNCLink.id.asc()))).all()) if evaluation_ids else []
+    events = list((await db.scalars(select(ProficiencyTestingEvent).where(
+        ProficiencyTestingEvent.program_id == program_id
+    ).order_by(ProficiencyTestingEvent.occurred_at.asc(), ProficiencyTestingEvent.id.asc()))).all())
+    return _ptilc_evidence_integrity(program, submissions, evaluations, reviews, events, links)
