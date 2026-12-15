@@ -92,7 +92,7 @@ def _validate_external_assessment_event_insert(mapper, connection, target):
         raise ValueError("External assessment event requires a positive assessment ID")
     if type(target.actor_user_id) is not int or target.actor_user_id <= 0:
         raise ValueError("External assessment event requires a positive actor ID")
-    if target.event_type != "recorded":
+    if target.event_type not in {"recorded", "finding_linked"}:
         raise ValueError("Unsupported external assessment event type")
     if not isinstance(target.notes, str) or len(target.notes.strip()) < 5:
         raise ValueError("External assessment event requires substantive notes")
