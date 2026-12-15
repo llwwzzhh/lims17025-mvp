@@ -4,6 +4,7 @@ import pytest
 from datetime import datetime, timedelta, timezone
 from pydantic import ValidationError
 from app.schemas_quality_management import AuditCreate, AuditComplete, ManagementReviewCreate
+from app.api.quality_management import _quality_objective_corrective_action_traceability_status
 
 
 class QualityManagementSchemaTests(unittest.TestCase):
@@ -688,3 +689,11 @@ def test_management_review_quality_objective_queries_overlap_period_and_bound_me
     assert "quality_objective_measurements.objective_id in" in measurement_sql
     assert "quality_objective_measurements.measured_at >=" in measurement_sql
     assert "quality_objective_measurements.measured_at <=" in measurement_sql
+
+
+
+def test_kpi_corrective_action_traceability_flags_unlinked_follow_up():
+    assert _quality_objective_corrective_action_traceability_status(False, False) == "linkage_not_recorded"
+    assert _quality_objective_corrective_action_traceability_status(True, True) == "linkage_not_recorded"
+    assert _quality_objective_corrective_action_traceability_status(True, False) == "not_required"
+    assert _quality_objective_corrective_action_traceability_status(None, False) == "not_required"
