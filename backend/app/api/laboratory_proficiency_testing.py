@@ -717,6 +717,8 @@ async def dashboard(_: Annotated[User, Depends(require_permission("laboratory.pt
                 value = datetime.fromisoformat(value)
             except ValueError:
                 return None
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+            return None
         return value
     now = datetime.now(timezone.utc)
     risk_levels = ("low", "medium", "high")
