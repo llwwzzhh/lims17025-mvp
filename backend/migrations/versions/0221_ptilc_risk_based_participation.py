@@ -36,7 +36,8 @@ def upgrade() -> None:
            OR NEW.participation_frequency_months NOT BETWEEN 1 AND 60
            OR length(trim(COALESCE(NEW.interim_monitoring_plan,''))) < 20
            OR NEW.strategy_review_due_at IS NULL
-           OR NEW.strategy_review_due_at <= NEW.planned_at THEN
+           OR NEW.strategy_review_due_at <= NEW.planned_at
+           OR NEW.strategy_review_due_at <= now() THEN
           RAISE EXCEPTION 'PT/ILC round requires a complete risk-based participation and interim monitoring plan';
         END IF;
         SELECT is_active INTO actor_active FROM users WHERE id=NEW.created_by FOR UPDATE;
