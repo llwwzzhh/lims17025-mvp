@@ -857,8 +857,11 @@ def _management_review_pt_ilc_snapshot(programs, submissions, evaluations, revie
     provider_report_events = [event for event in events
         if getattr(event, "event_type", None) == "provider_report_received"]
     provider_report_integrity_issue_count = 0
+    registered_provider_report_ids = set()
     for event in provider_report_events:
         file_id = event.event_data.get("evidence_file_id")
+        if type(file_id) is int:
+            registered_provider_report_ids.add(file_id)
         evidence = evidence_by_id.get(file_id) if type(file_id) is int else None
         if (evidence is None or evidence.program_id != event.program_id
             or getattr(evidence, "evidence_type", None) != "provider_report"
@@ -867,6 +870,10 @@ def _management_review_pt_ilc_snapshot(programs, submissions, evaluations, revie
             or len((event.event_data.get("report_reference") or "").strip()) < 2
             or len((event.event_data.get("issued_at") or "").strip()) < 10):
             provider_report_integrity_issue_count += 1
+    provider_report_integrity_issue_count += sum(
+        getattr(item, "evidence_type", None) == "provider_report" and item.id not in registered_provider_report_ids
+        for item in evidence_files
+    )
     correction_lineage_issue_count = 0
     for item in submissions:
         parent_id = getattr(item, "supersedes_submission_id", None)
