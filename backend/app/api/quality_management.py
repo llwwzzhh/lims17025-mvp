@@ -19,6 +19,9 @@ from app.models.laboratory_complaints import LaboratoryComplaint, LaboratoryComp
 from app.models.personnel import PersonnelAuthorization, PersonnelCompetenceAssessment
 from app.models.laboratory_external_providers import LaboratoryExternalProvider, LaboratoryExternalProviderEvaluation
 from app.models.core import Equipment, EquipmentCalibration, EquipmentCheck, EquipmentMaintenance
+from app.models.laboratory_reliability import LaboratoryReliabilityStudy, LaboratoryReliabilityObservation, LaboratoryReliabilityEvent, LaboratoryReliabilityReport
+from app.models.external_test_results import ExternalTestResultSubmission, ExternalTestResultReview
+from app.models.optocoupler import LaboratoryOptocouplerTestRecord
 from app.api.management_review_actions import management_review_action_traceability
 from app.models.audit_finding_links import AuditFindingNonconformityLink
 from app.schemas_quality_management import AuditCreate, AuditComplete, AuditView, ManagementReviewCreate, ManagementReviewView
@@ -393,6 +396,226 @@ def _management_review_equipment_snapshot(
     }
 
 
+def _management_review_result_validity_queries(period_start: datetime, period_end: datetime):
+    measurements = (
+        select(LaboratoryOptocouplerTestRecord)
+        .where(
+            LaboratoryOptocouplerTestRecord.measured_at >= period_start,
+            LaboratoryOptocouplerTestRecord.measured_at <= period_end,
+        )
+        .order_by(
+            LaboratoryOptocouplerTestRecord.measured_at.asc(),
+            LaboratoryOptocouplerTestRecord.id.asc(),
+        )
+    )
+    reliability_studies = (
+        select(LaboratoryReliabilityStudy)
+        .where(LaboratoryReliabilityStudy.created_at <= period_end)
+        .order_by(LaboratoryReliabilityStudy.created_at.asc(), LaboratoryReliabilityStudy.id.asc())
+    )
+    reliability_observations = (
+        select(LaboratoryReliabilityObservation)
+        .where(
+            LaboratoryReliabilityObservation.observed_at >= period_start,
+            LaboratoryReliabilityObservation.observed_at <= period_end,
+        )
+        .order_by(
+            LaboratoryReliabilityObservation.observed_at.asc(),
+            LaboratoryReliabilityObservation.id.asc(),
+        )
+    )
+    reliability_events = (
+        select(LaboratoryReliabilityEvent)
+        .where(
+            LaboratoryReliabilityEvent.created_at >= period_start,
+            LaboratoryReliabilityEvent.created_at <= period_end,
+        )
+        .order_by(
+            LaboratoryReliabilityEvent.created_at.asc(),
+            LaboratoryReliabilityEvent.id.asc(),
+        )
+    )
+    reliability_reports = (
+        select(LaboratoryReliabilityReport)
+        .where(
+            LaboratoryReliabilityReport.created_at >= period_start,
+            LaboratoryReliabilityReport.created_at <= period_end,
+        )
+        .order_by(
+            LaboratoryReliabilityReport.created_at.asc(),
+            LaboratoryReliabilityReport.id.asc(),
+        )
+    )
+    external_submissions = (
+        select(ExternalTestResultSubmission)
+        .where(
+            ExternalTestResultSubmission.received_at >= period_start,
+            ExternalTestResultSubmission.received_at <= period_end,
+        )
+        .order_by(
+            ExternalTestResultSubmission.received_at.asc(),
+            ExternalTestResultSubmission.id.asc(),
+        )
+    )
+    external_reviews = (
+        select(ExternalTestResultReview)
+        .where(
+            ExternalTestResultReview.reviewed_at >= period_start,
+            ExternalTestResultReview.reviewed_at <= period_end,
+        )
+        .order_by(
+            ExternalTestResultReview.reviewed_at.asc(),
+            ExternalTestResultReview.id.asc(),
+        )
+    )
+    return (
+        measurements, reliability_studies, reliability_observations,
+        reliability_events, reliability_reports, external_submissions, external_reviews,
+    )
+
+
+def _management_review_result_validity_snapshot(
+    measurements: list, studies: list, observations: list, events: list,
+    reports: list, submissions: list, reviews: list,
+) -> dict:
+    measurement_items = [{
+        "record_id": item.id,
+        "sample_id": item.sample_id,
+        "task_id": item.task_id,
+        "unit_identifier": item.unit_identifier,
+        "parameter_code": item.parameter_code,
+        "measured_value": item.measured_value,
+        "unit": item.unit,
+        "lower_limit": item.lower_limit,
+        "upper_limit": item.upper_limit,
+        "verdict": item.verdict,
+        "source_verdict": item.source_verdict,
+        "failure_category": item.failure_category,
+        "equipment_id": item.equipment_id,
+        "method_version": item.method_version,
+        "specification_revision": item.specification_revision,
+        "import_batch_id": item.import_batch_id,
+        "source_file_row": item.source_file_row,
+        "measured_at": item.measured_at,
+    } for item in measurements]
+    study_items = [{
+        "study_id": item.id,
+        "study_number": item.study_number,
+        "sample_id": item.sample_id,
+        "test_type": item.test_type,
+        "test_standard": item.test_standard,
+        "status_at_capture": item.status,
+        "started_at": item.started_at,
+        "completed_at": item.completed_at,
+        "equipment_id": item.equipment_id,
+        "method_version": item.method_version,
+    } for item in studies]
+    observation_items = [{
+        "observation_id": item.id,
+        "study_id": item.study_id,
+        "unit_identifier": item.unit_identifier,
+        "observation_time_hours": item.observation_time_hours,
+        "result": item.result,
+        "measurements": item.measurements,
+        "measurement_time_basis": item.measurement_time_basis,
+        "import_batch_id": item.import_batch_id,
+        "source_file_row": item.source_file_row,
+        "observed_at": item.observed_at,
+    } for item in observations]
+    event_items = [{
+        "event_id": item.id,
+        "study_id": item.study_id,
+        "event_type": item.event_type,
+        "reason": item.reason,
+        "event_data": item.event_data,
+        "actor_user_id": item.actor_user_id,
+        "created_at": item.created_at,
+    } for item in events]
+    report_items = [{
+        "report_id": item.id,
+        "report_code": item.report_code,
+        "version": item.version,
+        "study_id": item.study_id,
+        "status_at_capture": item.status,
+        "snapshot_sha256": item.snapshot_sha256,
+        "created_at": item.created_at,
+        "technical_reviewed_by": item.technical_reviewed_by,
+        "approved_by": item.approved_by,
+        "approved_at": item.approved_at,
+    } for item in reports]
+    submission_items = [{
+        "submission_id": item.id,
+        "task_id": item.task_id,
+        "provider_id": item.provider_id,
+        "report_number": item.report_number,
+        "report_date": item.report_date,
+        "file_name": item.file_name,
+        "file_sha256": item.file_sha256,
+        "result_summary": item.result_summary,
+        "received_by": item.received_by,
+        "received_at": item.received_at,
+    } for item in submissions]
+    review_items = [{
+        "review_id": item.id,
+        "submission_id": item.submission_id,
+        "decision": item.decision,
+        "review_notes": item.review_notes,
+        "reviewed_by": item.reviewed_by,
+        "reviewed_at": item.reviewed_at,
+    } for item in reviews]
+    verdict_counts: dict[str, int] = {}
+    for item in measurements:
+        verdict_counts[item.verdict] = verdict_counts.get(item.verdict, 0) + 1
+    observation_result_counts: dict[str, int] = {}
+    for item in observations:
+        observation_result_counts[item.result] = observation_result_counts.get(item.result, 0) + 1
+    external_decision_counts: dict[str, int] = {}
+    for item in reviews:
+        external_decision_counts[item.decision] = external_decision_counts.get(item.decision, 0) + 1
+    return {
+        "measurement_record_count": len(measurement_items),
+        "measurement_verdict_counts": verdict_counts,
+        "reliability_study_count": len(study_items),
+        "reliability_observation_count": len(observation_items),
+        "reliability_event_count": len(event_items),
+        "reliability_report_count": len(report_items),
+        "reliability_observation_result_counts": observation_result_counts,
+        "external_result_submission_count": len(submission_items),
+        "external_result_review_count": len(review_items),
+        "external_result_decision_counts": external_decision_counts,
+        "failed_measurement_count": sum(item.verdict not in {"pass", "passed"} for item in measurements),
+        "failed_reliability_observation_count": sum(item.result not in {"pass", "passed"} for item in observations),
+        "rejected_external_result_count": sum(item.decision == "rejected" for item in reviews),
+        "measurements": measurement_items,
+        "reliability_studies": study_items,
+        "reliability_observations": observation_items,
+        "reliability_events": event_items,
+        "reliability_reports": report_items,
+        "external_result_submissions": submission_items,
+        "external_result_reviews": review_items,
+        "traceability_status": "consistent" if all(
+            item.equipment_id > 0 and item.method_version and item.method_document_id > 0
+            for item in measurements
+        ) and all(
+            item.study_id > 0 and item.actor_user_id > 0 for item in events
+        ) else "attention_required",
+    }
+
+
+async def _capture_management_review_result_validity_inputs(
+    db: AsyncSession, review: ManagementReview
+) -> dict:
+    queries = _management_review_result_validity_queries(
+        review.period_start, review.period_end
+    )
+    results = [list((await db.scalars(query)).all()) for query in queries]
+    return {
+        "measurement_and_result_validity": _management_review_result_validity_snapshot(
+            *results
+        )
+    }
+
+
 async def _capture_management_review_provider_and_equipment_inputs(
     db: AsyncSession, review: ManagementReview
 ) -> dict:
@@ -450,6 +673,7 @@ async def _capture_management_review_source_evidence(
     risk = await management_review_risk_input_snapshot(review.id, actor, db)
     additional_inputs = await _capture_management_review_complaint_and_personnel_inputs(db, review)
     provider_equipment_inputs = await _capture_management_review_provider_and_equipment_inputs(db, review)
+    validity_inputs = await _capture_management_review_result_validity_inputs(db, review)
 
     nc_first = await management_review_nonconformity_capa_input(
         review.id, actor, db, limit=500, offset=0
@@ -483,6 +707,7 @@ async def _capture_management_review_source_evidence(
         "risk_opportunities": jsonable_encoder(risk),
         **jsonable_encoder(additional_inputs),
         **jsonable_encoder(provider_equipment_inputs),
+        **jsonable_encoder(validity_inputs),
     }
     return _management_review_source_evidence_manifest(sources, datetime.now(timezone.utc))
 
