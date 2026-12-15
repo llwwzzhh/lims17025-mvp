@@ -88,6 +88,13 @@ class EvaluationCreate(BaseModel):
     assigned_value: float
     proficiency_sd: float = Field(gt=0)
 
+    @field_validator("assigned_value")
+    @classmethod
+    def assigned_finite(cls, value):
+        if not math.isfinite(value): raise ValueError("Assigned value must be finite")
+        return value
+
+
 class SubmissionCorrectionCreate(BaseModel):
     result_value: float
     result_unit: str = Field(min_length=1, max_length=80)
@@ -102,11 +109,7 @@ class SubmissionCorrectionCreate(BaseModel):
             raise ValueError("Corrected result must be finite")
         return value
 
-    @field_validator("assigned_value")
-    @classmethod
-    def assigned_finite(cls, value):
-        if not math.isfinite(value): raise ValueError("Assigned value must be finite")
-        return value
+
 class ReviewCreate(BaseModel):
     review_notes: str = Field(min_length=10, max_length=3000)
 
