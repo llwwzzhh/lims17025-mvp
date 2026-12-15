@@ -3043,20 +3043,20 @@ class ReportSignerSnapshotTests(unittest.TestCase):
         from types import SimpleNamespace
         from app.api.laboratory_opto_reports import _report_signer_traceability
 
-        report = SimpleNamespace(id=17, technical_reviewed_by=21, approved_by=22)
+        report = SimpleNamespace(id=17, created_by=20, technical_reviewed_by=21, approved_by=22)
         logs = [
             SimpleNamespace(
                 entity_type="laboratory_optocoupler_report", entity_id="17",
                 action="laboratory.optocoupler_report.technical_review",
                 actor_user_id=21, created_at=datetime(2026, 12, 14, tzinfo=timezone.utc),
                 details={"decision": "accepted", "notes": "Reviewed",
-                         "signer_snapshot": {"user_id": 21, "decision": "technical_review:accepted"}},
+                         "signer_snapshot": {"user_id": 21, "decision": "technical_review:accepted", "is_active": True, "effective_role_permissions": ["reports.review"]}},
             ),
             SimpleNamespace(
                 entity_type="laboratory_optocoupler_report", entity_id="17",
                 action="laboratory.optocoupler_report.approve",
                 actor_user_id=22, created_at=datetime(2026, 12, 15, tzinfo=timezone.utc),
-                details={"signer_snapshot": {"user_id": 22, "decision": "report_approval"}},
+                details={"signer_snapshot": {"user_id": 22, "decision": "report_approval", "is_active": True, "effective_role_permissions": ["reports.approve"]}},
             ),
         ]
         result = _report_signer_traceability(report, logs)
@@ -3090,3 +3090,37 @@ class ReportSignerSnapshotTests(unittest.TestCase):
             {"technical_reviewer_signer_snapshot_missing_or_mismatched",
              "approver_signer_snapshot_missing_or_mismatched"},
         )
+
+    def test_report_signer_traceability_flags_missing_permissions_and_non_independent_decisions(self):
+        from types import SimpleNamespace
+        from app.api.laboratory_opto_reports import _report_signer_traceability
+
+        report = SimpleNamespace(id=19, created_by=41, technical_reviewed_by=41, approved_by=41)
+        logs = [
+            SimpleNamespace(
+                entity_type="laboratory_optocoupler_report", entity_id="19",
+                action="laboratory.optocoupler_report.technical_review",
+                actor_user_id=41, created_at=None,
+                details={"decision": "accepted", "signer_snapshot": {
+                    "user_id": 41, "decision": "technical_review:accepted",
+                    "is_active": True, "effective_role_permissions": [],
+                }},
+            ),
+            SimpleNamespace(
+                entity_type="laboratory_optocoupler_report", entity_id="19",
+                action="laboratory.optocoupler_report.approve",
+                actor_user_id=41, created_at=None,
+                details={"signer_snapshot": {
+                    "user_id": 41, "decision": "report_approval",
+                    "is_active": True, "effective_role_permissions": [],
+                }},
+            ),
+        ]
+        result = _report_signer_traceability(report, logs)
+        codes = {warning["code"] for warning in result["warnings"]}
+        self.assertIn("technical_reviewer_permission_snapshot_missing", codes)
+        self.assertIn("approver_permission_snapshot_missing", codes)
+        self.assertIn("report_reviewer_and_approver_not_independent", codes)
+        self.assertIn("report_author_is_technical_reviewer", codes)
+        self.assertIn("report_author_is_approver", codes)
+        self.assertEqual(result["integrity_status"], "attention_required")
