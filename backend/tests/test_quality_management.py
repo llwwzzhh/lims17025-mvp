@@ -1134,3 +1134,72 @@ def test_management_review_source_loader_reads_all_rows_in_bounded_pages():
         asyncio.run(_load_complete_management_review_rows(
             db, select(literal_column("1")), batch_size=0
         ))
+
+
+
+def test_management_review_external_assessment_snapshot_tracks_nc_finding_links_and_events():
+    from types import SimpleNamespace
+    from app.api.quality_management import _management_review_external_assessment_snapshot
+
+    assessments = [SimpleNamespace(
+        id=5, assessment_code="EXT-ASMT-005", assessment_type="accreditation",
+        assessing_organization="Accreditation body", assessment_reference="ACC-2026-005",
+        assessment_date=datetime(2026, 11, 10, tzinfo=timezone.utc),
+        scope="Optocoupler final and reliability testing",
+        criteria="ISO/IEC 17025:2017", outcome="major_findings",
+        summary="Major finding on raw data traceability.",
+        findings=[
+            {"finding_code": "F-01", "classification": "major_nc", "description": "Original data traceability gap"},
+            {"finding_code": "F-02", "classification": "observation", "description": "Improve equipment log"},
+        ],
+    )]
+    events = [
+        SimpleNamespace(id=1, assessment_id=5, event_type="recorded",
+                        occurred_at=datetime(2026, 11, 11, tzinfo=timezone.utc)),
+        SimpleNamespace(id=2, assessment_id=5, event_type="finding_linked",
+                        occurred_at=datetime(2026, 11, 12, tzinfo=timezone.utc)),
+    ]
+    links = [SimpleNamespace(
+        id=7, assessment_id=5, finding_code="F-01", nonconformity_id=9,
+    )]
+    result = _management_review_external_assessment_snapshot(assessments, events, links)
+    assert result["assessment_count"] == 1
+    assert result["outcome_counts"] == {"major_findings": 1}
+    assert result["finding_count"] == 2
+    assert result["formal_nc_finding_count"] == 1
+    assert result["missing_nc_link_count"] == 0
+    assert result["event_count"] == 2
+    assert result["traceability_status"] == "consistent"
+    assert result["items"][0]["findings"][0]["nonconformity_id"] == 9
+
+
+def test_management_review_external_assessment_snapshot_flags_missing_nc_link_or_record_event():
+    from types import SimpleNamespace
+    from app.api.quality_management import _management_review_external_assessment_snapshot
+
+    assessment = SimpleNamespace(
+        id=8, assessment_code="EXT-ASMT-008", assessment_type="customer",
+        assessing_organization="Customer audit team", assessment_reference=None,
+        assessment_date=datetime(2026, 11, 15, tzinfo=timezone.utc),
+        scope="Reliability and final test operations", criteria="Customer quality requirements",
+        outcome="findings_raised", summary="A finding requires formal corrective action.",
+        findings=[{"finding_code": "F-08", "classification": "minor_nc", "description": "Missing review evidence"}],
+    )
+    result = _management_review_external_assessment_snapshot([assessment], [], [])
+    assert result["traceability_status"] == "attention_required"
+    assert result["missing_nc_link_count"] == 1
+    assert result["missing_record_event_assessment_codes"] == ["EXT-ASMT-008"]
+
+
+def test_management_review_external_assessment_queries_are_period_bounded():
+    from sqlalchemy.dialects import postgresql
+    from app.api.quality_management import _management_review_external_assessment_queries
+
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    end = datetime(2026, 12, 31, 23, 59, tzinfo=timezone.utc)
+    assessments, events = _management_review_external_assessment_queries(start, end)
+    assessment_sql = str(assessments.compile(dialect=postgresql.dialect())).lower()
+    event_sql = str(events.compile(dialect=postgresql.dialect())).lower()
+    assert "laboratory_external_assessments.assessment_date >=" in assessment_sql
+    assert "laboratory_external_assessments.assessment_date <=" in assessment_sql
+    assert "laboratory_external_assessment_events.occurred_at <=" in event_sql
