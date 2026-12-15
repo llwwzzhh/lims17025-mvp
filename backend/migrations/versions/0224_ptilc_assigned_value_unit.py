@@ -214,7 +214,8 @@ def downgrade() -> None:
               RETURN NEW;
             END;
             $function$
-    """)    op.execute("""
+    """)
+    op.execute("""
       ALTER TABLE proficiency_testing_evaluations
         DROP CONSTRAINT IF EXISTS ck_ptilc_assigned_unit,
         DROP COLUMN IF EXISTS assigned_unit
