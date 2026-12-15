@@ -108,7 +108,8 @@ def _validate_program(mapper, connection, target):
     if not isinstance(target.interim_monitoring_plan, str) or len(target.interim_monitoring_plan.strip()) < 20:
         raise ValueError("Interim monitoring plan must be substantive")
     if (not target.strategy_review_due_at or target.strategy_review_due_at.tzinfo is None
-        or target.strategy_review_due_at.utcoffset() is None or target.strategy_review_due_at <= target.planned_at):
+        or target.strategy_review_due_at.utcoffset() is None or target.strategy_review_due_at <= target.planned_at
+        or target.strategy_review_due_at <= utcnow()):
         raise ValueError("PT/ILC strategy review due date must be timezone-aware and follow the planned date")
 
 def _protect_program_update(mapper, connection, target):
