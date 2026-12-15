@@ -21,6 +21,11 @@ class ProficiencyTestingProgram(Base):
     planned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     evaluation_criteria: Mapped[dict] = mapped_column(JSON)
+    risk_level: Mapped[str | None] = mapped_column(String(16))
+    participation_rationale: Mapped[str | None] = mapped_column(Text)
+    participation_frequency_months: Mapped[int | None] = mapped_column(Integer)
+    interim_monitoring_plan: Mapped[str | None] = mapped_column(Text)
+    strategy_review_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     notes: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(24), default="planned", index=True)
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
@@ -94,6 +99,17 @@ def _validate_program(mapper, connection, target):
         raise ValueError("Provider evaluation criteria are required")
     if not isinstance(target.notes, str) or len(target.notes.strip()) < 5:
         raise ValueError("Program notes are required")
+    if target.risk_level not in {"low", "medium", "high"}:
+        raise ValueError("PT/ILC participation risk level is required")
+    if not isinstance(target.participation_rationale, str) or len(target.participation_rationale.strip()) < 20:
+        raise ValueError("PT/ILC participation rationale must be substantive")
+    if type(target.participation_frequency_months) is not int or not 1 <= target.participation_frequency_months <= 60:
+        raise ValueError("PT/ILC participation frequency must be between 1 and 60 months")
+    if not isinstance(target.interim_monitoring_plan, str) or len(target.interim_monitoring_plan.strip()) < 20:
+        raise ValueError("Interim monitoring plan must be substantive")
+    if (not target.strategy_review_due_at or target.strategy_review_due_at.tzinfo is None
+        or target.strategy_review_due_at.utcoffset() is None or target.strategy_review_due_at <= target.planned_at):
+        raise ValueError("PT/ILC strategy review due date must be timezone-aware and follow the planned date")
 
 def _protect_program_update(mapper, connection, target):
     from sqlalchemy import inspect
