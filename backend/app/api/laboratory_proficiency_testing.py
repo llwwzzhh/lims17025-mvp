@@ -75,9 +75,7 @@ class ProgramCreate(BaseModel):
 class SubmissionCreate(BaseModel):
     result_value: float
     result_unit: str = Field(min_length=1, max_length=80)
-    evidence_filename: str = Field(min_length=1, max_length=240)
-    evidence_sha256: str = Field(pattern="^[a-fA-F0-9]{64}$")
-    evidence_reference: str = Field(min_length=1, max_length=500)
+    evidence_file_id: int = Field(gt=0)
     result_note: str = Field(min_length=5, max_length=3000)
     @field_validator("result_value")
     @classmethod
@@ -423,7 +421,7 @@ def _ptilc_evidence_integrity(program, submissions, evaluations, reviews, events
             issues.append({"code": "invalid_source_digest", "submission_id": item.id, "severity": "critical"})
         if item.program_id != program.id:
             issues.append({"code": "submission_program_mismatch", "submission_id": item.id, "severity": "critical"})
-        evidence = evidence_by_id.get(item.evidence_file_id)
+        evidence = evidence_by_id.get(getattr(item, "evidence_file_id", None))
         if evidence is None or evidence.program_id != program.id:
             issues.append({"code": "archived_evidence_missing_or_mismatched", "submission_id": item.id, "severity": "critical"})
         elif (evidence.sha256 != item.evidence_sha256 or evidence.file_name != item.evidence_filename
