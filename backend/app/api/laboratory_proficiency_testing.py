@@ -98,9 +98,10 @@ class ProgramCreate(BaseModel):
             raise ValueError("Provider must define z_score_bands and/or en_score_bands")
         for method_key in configured_methods:
             bands = self.evaluation_criteria.get(method_key)
-            satisfactory, warning = bands.get("satisfactory"), bands.get("warning") if isinstance(bands, dict) else (None, None)
-            if (not isinstance(bands, dict)
-                or not isinstance(satisfactory, (int, float)) or isinstance(satisfactory, bool)
+            if not isinstance(bands, dict):
+                raise ValueError(f"Provider {method_key} must be an object")
+            satisfactory, warning = bands.get("satisfactory"), bands.get("warning")
+            if (not isinstance(satisfactory, (int, float)) or isinstance(satisfactory, bool)
                 or not isinstance(warning, (int, float)) or isinstance(warning, bool)
                 or not math.isfinite(satisfactory) or not math.isfinite(warning)
                 or satisfactory <= 0 or warning <= satisfactory):
