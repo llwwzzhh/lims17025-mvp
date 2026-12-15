@@ -54,6 +54,14 @@ class ProficiencyTestingEvaluation(Base):
     review_notes: Mapped[str | None] = mapped_column(Text)
     evaluated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
+class ProficiencyTestingReview(Base):
+    __tablename__ = "proficiency_testing_reviews"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    evaluation_id: Mapped[int] = mapped_column(ForeignKey("proficiency_testing_evaluations.id", ondelete="RESTRICT"), unique=True)
+    reviewed_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    review_notes: Mapped[str] = mapped_column(Text)
+    reviewed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
 class ProficiencyTestingEvent(Base):
     __tablename__ = "proficiency_testing_events"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -104,7 +112,7 @@ def _protect_program_update(mapper, connection, target):
     if target.status not in allowed.get(previous, set()):
         raise ValueError("Invalid PT/ILC program status transition")
 
-for cls in (ProficiencyTestingSubmission, ProficiencyTestingEvaluation, ProficiencyTestingEvent, ProficiencyTestingNCLink):
+for cls in (ProficiencyTestingSubmission, ProficiencyTestingEvaluation, ProficiencyTestingReview, ProficiencyTestingEvent, ProficiencyTestingNCLink):
     event.listen(cls, "before_update", _immutable)
     event.listen(cls, "before_delete", _immutable)
 event.listen(ProficiencyTestingProgram, "before_insert", _validate_program)
