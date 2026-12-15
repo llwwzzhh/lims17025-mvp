@@ -141,7 +141,7 @@ def test_ptilc_archived_file_verification_recomputes_sha256_and_rejects_path_esc
     import hashlib
     from app.api.laboratory_proficiency_testing import _verify_ptilc_evidence_file
     payload = b"PT/ILC source result evidence"
-    (tmp_path / "a"*32).write_bytes(payload)
+    (tmp_path / ("a"*32)).write_bytes(payload)
     item = SimpleNamespace(storage_key="a"*32, size_bytes=len(payload), sha256=hashlib.sha256(payload).hexdigest())
     assert _verify_ptilc_evidence_file(item, tmp_path)
     item.sha256 = "0"*64
