@@ -64,7 +64,8 @@ class ProgramCreate(BaseModel):
         for value in (self.planned_at, self.due_at, self.strategy_review_due_at):
             if value.tzinfo is None or value.utcoffset() is None:
                 raise ValueError("PT/ILC dates must include timezone")
-        if self.due_at <= self.planned_at or self.strategy_review_due_at <= self.planned_at or not self.evaluation_criteria:
+        if (self.due_at <= self.planned_at or self.strategy_review_due_at <= self.planned_at
+            or self.strategy_review_due_at <= datetime.now(timezone.utc) or not self.evaluation_criteria):
             raise ValueError("Due date and provider criteria are required")
         bands = self.evaluation_criteria.get("z_score_bands")
         if not isinstance(bands, dict):
