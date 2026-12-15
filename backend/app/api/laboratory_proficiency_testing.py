@@ -23,7 +23,7 @@ router = APIRouter(prefix="/api/laboratory/proficiency-testing", tags=["PT/ILC"]
 def _evaluate_z_score(result_value: float, assigned_value: float, proficiency_sd: float, criteria: dict) -> tuple[float, str]:
     if not all(math.isfinite(value) for value in (result_value, assigned_value, proficiency_sd)) or proficiency_sd <= 0:
         raise ValueError("PT/ILC numeric values must be finite and proficiency SD must be positive")
-    bands = criteria.get("z_score_bands", {"satisfactory": 2.0, "warning": 3.0})
+    bands = criteria.get("z_score_bands")
     satisfactory = bands.get("satisfactory") if isinstance(bands, dict) else None
     warning = bands.get("warning") if isinstance(bands, dict) else None
     if (not isinstance(satisfactory, (int, float)) or isinstance(satisfactory, bool)
