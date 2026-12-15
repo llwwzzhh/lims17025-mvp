@@ -80,12 +80,6 @@ class EvaluationCreate(BaseModel):
     def assigned_finite(cls, value):
         if not math.isfinite(value): raise ValueError("Assigned value must be finite")
         return value
-    @model_validator(mode="after")
-    def criteria(self):
-        if not isinstance(self.provider_criteria, dict) or not self.provider_criteria:
-            raise ValueError("Provider-specific criteria are required")
-        return self
-
 class ReviewCreate(BaseModel):
     review_notes: str = Field(min_length=10, max_length=3000)
 
