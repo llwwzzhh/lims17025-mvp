@@ -365,3 +365,39 @@ async def test_risk_event_history_is_bounded_and_reports_pagination_metadata():
     assert result["offset"] == 0
     assert result["has_more"] is True
     assert [item["id"] for item in result["items"]] == [2, 3]
+
+
+@pytest.mark.asyncio
+async def test_risk_register_paged_endpoint_returns_stable_page_metadata():
+    from types import SimpleNamespace
+    from app.api.laboratory_risk import list_records_paged
+
+    row = SimpleNamespace(id=12, record_code="RISK-PAGE-012")
+    class FakeDB:
+        async def scalar(self, statement):
+            return 4
+        async def scalars(self, statement):
+            return SimpleNamespace(all=lambda: [row])
+
+    result = await list_records_paged(None, FakeDB(), limit=2, offset=2)
+    assert result["total"] == 4
+    assert result["limit"] == 2
+    assert result["offset"] == 2
+    assert result["has_more"] is False
+    assert result["items"] == [row]
+
+
+@pytest.mark.asyncio
+async def test_risk_register_paged_endpoint_rejects_invalid_filters():
+    from fastapi import HTTPException
+    from app.api.laboratory_risk import list_records_paged
+
+    class FakeDB:
+        async def scalar(self, statement):
+            return 0
+        async def scalars(self, statement):
+            return SimpleNamespace(all=lambda: [])
+
+    with pytest.raises(HTTPException) as invalid_type:
+        await list_records_paged(None, FakeDB(), record_type="invalid")
+    assert invalid_type.value.status_code == 422
