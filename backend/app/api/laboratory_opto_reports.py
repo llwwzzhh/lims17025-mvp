@@ -645,6 +645,57 @@ def check_technical_review(*, status: str, created_by: int, actor_id: int) -> No
         raise HTTPException(403, "The report author cannot technically review their own report")
 
 
+def _report_signer_traceability(report: LaboratoryOptocouplerReport, audit_logs: list[Any]) -> dict[str, Any]:
+    """Reconcile persisted report decision fields with immutable signer audit snapshots."""
+    report_logs = [
+        entry for entry in audit_logs
+        if entry.entity_type == "laboratory_optocoupler_report"
+        and entry.entity_id == str(report.id)
+    ]
+    review_events = [entry for entry in report_logs
+                     if entry.action == "laboratory.optocoupler_report.technical_review"]
+    approval_events = [entry for entry in report_logs
+                       if entry.action == "laboratory.optocoupler_report.approve"]
+    warnings: list[dict[str, Any]] = []
+    accepted_reviews = [entry for entry in review_events
+                        if (entry.details or {}).get("decision") == "accepted"]
+    if report.technical_reviewed_by is not None:
+        matching = [entry for entry in accepted_reviews
+                    if entry.actor_user_id == report.technical_reviewed_by
+                    and isinstance((entry.details or {}).get("signer_snapshot"), dict)
+                    and (entry.details or {})["signer_snapshot"].get("user_id") == report.technical_reviewed_by
+                    and (entry.details or {})["signer_snapshot"].get("decision") == "technical_review:accepted"]
+        if not matching:
+            warnings.append({"code": "technical_reviewer_signer_snapshot_missing_or_mismatched",
+                             "report_id": report.id})
+    if report.approved_by is not None:
+        matching = [entry for entry in approval_events
+                    if entry.actor_user_id == report.approved_by
+                    and isinstance((entry.details or {}).get("signer_snapshot"), dict)
+                    and (entry.details or {})["signer_snapshot"].get("user_id") == report.approved_by
+                    and (entry.details or {})["signer_snapshot"].get("decision") == "report_approval"]
+        if not matching:
+            warnings.append({"code": "approver_signer_snapshot_missing_or_mismatched",
+                             "report_id": report.id})
+    return {
+        "report_id": report.id,
+        "technical_review_events": [{
+            "actor_user_id": entry.actor_user_id,
+            "decision": (entry.details or {}).get("decision"),
+            "notes": (entry.details or {}).get("notes"),
+            "signer_snapshot": (entry.details or {}).get("signer_snapshot"),
+            "recorded_at": entry.created_at,
+        } for entry in review_events],
+        "approval_events": [{
+            "actor_user_id": entry.actor_user_id,
+            "signer_snapshot": (entry.details or {}).get("signer_snapshot"),
+            "recorded_at": entry.created_at,
+        } for entry in approval_events],
+        "integrity_status": "attention_required" if warnings else "consistent",
+        "warnings": warnings,
+    }
+
+
 def _report_signer_snapshot(actor: User, *, decision: str, captured_at: datetime | None = None) -> dict[str, Any]:
     """Capture immutable identity and RBAC context for each controlled report decision."""
     roles = sorted(
@@ -2552,6 +2603,22 @@ async def get_report_quality_traceability(
     )).all())
     report_ids = [item.id for item in series]
     lineage = _report_lineage_integrity(series)
+    signer_audit_logs = list((await db.scalars(
+        select(AuditLog).where(
+            AuditLog.entity_type == "laboratory_optocoupler_report",
+            AuditLog.entity_id.in_([str(value) for value in report_ids]),
+            AuditLog.action.in_([
+                "laboratory.optocoupler_report.technical_review",
+                "laboratory.optocoupler_report.approve",
+            ]),
+        ).order_by(AuditLog.created_at, AuditLog.id)
+    )).all()) if report_ids else []
+    signer_traceability = [
+        _report_signer_traceability(item, signer_audit_logs) for item in series
+    ]
+    signer_warnings = [
+        warning for item in signer_traceability for warning in item["warnings"]
+    ]
     deliveries = list((await db.scalars(
         select(LaboratoryOptocouplerReportDelivery).where(
             LaboratoryOptocouplerReportDelivery.report_id.in_(report_ids)
@@ -2634,6 +2701,7 @@ async def get_report_quality_traceability(
         + customer_follow_up_warnings
         + complaint_history_warnings
         + complaint_audit_warnings
+        + signer_warnings
         + _delivery_lineage_integrity(deliveries, reports=series)
         + _report_notice_integrity(notices=notices, reports=series, deliveries=deliveries)
         + _notice_follow_up_history_integrity(notices=notices, events=events)
@@ -2696,6 +2764,7 @@ async def get_report_quality_traceability(
         "report_id": report.id,
         "report_code": report.report_code,
         "lineage": lineage,
+        "signer_traceability": signer_traceability,
         "deliveries": [{
             "delivery_id": item.id, "report_id": item.report_id,
             "channel": item.channel, "recipient_name": item.recipient_name,
