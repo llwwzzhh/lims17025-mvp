@@ -116,3 +116,34 @@ for cls in (ProficiencyTestingSubmission, ProficiencyTestingEvaluation, Proficie
 event.listen(ProficiencyTestingProgram, "before_insert", _validate_program)
 event.listen(ProficiencyTestingProgram, "before_update", _protect_program_update)
 event.listen(ProficiencyTestingProgram, "before_delete", _immutable)
+
+
+class ProficiencyTestingEvidenceFile(Base):
+    __tablename__ = "proficiency_testing_evidence_files"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    program_id: Mapped[int] = mapped_column(ForeignKey("proficiency_testing_programs.id", ondelete="RESTRICT"), index=True)
+    storage_key: Mapped[str] = mapped_column(String(64), unique=True)
+    file_name: Mapped[str] = mapped_column(String(240))
+    content_type: Mapped[str] = mapped_column(String(120))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    uploaded_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+def _validate_ptilc_evidence_file_insert(mapper, connection, target):
+    if type(target.program_id) is not int or target.program_id <= 0 or type(target.uploaded_by) is not int or target.uploaded_by <= 0:
+        raise ValueError("PT/ILC evidence file requires valid program and uploader IDs")
+    if not isinstance(target.storage_key, str) or len(target.storage_key) != 32:
+        raise ValueError("PT/ILC evidence storage key is invalid")
+    if not isinstance(target.sha256, str) or len(target.sha256) != 64 or any(ch not in "0123456789abcdef" for ch in target.sha256):
+        raise ValueError("PT/ILC evidence SHA-256 is invalid")
+    if type(target.size_bytes) is not int or target.size_bytes <= 0:
+        raise ValueError("PT/ILC evidence file must not be empty")
+    if not isinstance(target.file_name, str) or not target.file_name.strip():
+        raise ValueError("PT/ILC evidence filename is required")
+
+
+event.listen(ProficiencyTestingEvidenceFile, "before_insert", _validate_ptilc_evidence_file_insert)
+event.listen(ProficiencyTestingEvidenceFile, "before_update", _immutable)
+event.listen(ProficiencyTestingEvidenceFile, "before_delete", _immutable)
