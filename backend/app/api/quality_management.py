@@ -890,24 +890,44 @@ def _management_review_pt_ilc_snapshot(programs, submissions, evaluations, revie
             and event.actor_user_id == item.submitted_by for event in events)
         if not valid_parent or not valid_event:
             correction_lineage_issue_count += 1
-    risk_level_counts = {key: sum(getattr(item, "risk_level", None) == key for item in programs)
+    strategy_review_events = sorted(
+        [event for event in events if getattr(event, "event_type", None) == "strategy_reviewed"],
+        key=lambda event: (event.occurred_at, event.id)
+    )
+    latest_strategy_by_program = {event.program_id: event for event in strategy_review_events}
+    def current_strategy_value(program, field):
+        event = latest_strategy_by_program.get(program.id)
+        if event is not None:
+            return event.event_data.get(field)
+        return getattr(program, field, None)
+    def current_strategy_due(program):
+        value = current_strategy_value(program, "strategy_review_due_at")
+        if isinstance(value, str):
+            try:
+                value = datetime.fromisoformat(value)
+            except ValueError:
+                return None
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+            return None
+        return value
+    risk_level_counts = {key: sum(current_strategy_value(item, "risk_level") == key for item in programs)
         for key in ("low", "medium", "high")}
     risk_plan_missing_count = sum(
-        not getattr(item, "risk_level", None)
-        or len((getattr(item, "participation_rationale", None) or "").strip()) < 20
-        or not isinstance(getattr(item, "participation_frequency_months", None), int)
-        or len((getattr(item, "interim_monitoring_plan", None) or "").strip()) < 20
-        or getattr(item, "strategy_review_due_at", None) is None
+        not current_strategy_value(item, "risk_level")
+        or len((current_strategy_value(item, "participation_rationale") or "").strip()) < 20
+        or not isinstance(current_strategy_value(item, "participation_frequency_months"), int)
+        or len((current_strategy_value(item, "interim_monitoring_plan") or "").strip()) < 20
+        or current_strategy_due(item) is None
         for item in programs
     )
     overdue_strategy_review_count = sum(
-        getattr(item, "strategy_review_due_at", None) is not None
-        and item.strategy_review_due_at <= period_end and item.status != "closed"
+        current_strategy_due(item) is not None
+        and current_strategy_due(item) <= period_end and item.status != "closed"
         for item in programs
     )
     strategy_review_due_soon_count = sum(
-        getattr(item, "strategy_review_due_at", None) is not None
-        and period_end < item.strategy_review_due_at <= period_end + timedelta(days=30)
+        current_strategy_due(item) is not None
+        and period_end < current_strategy_due(item) <= period_end + timedelta(days=30)
         and item.status != "closed"
         for item in programs
     )
@@ -915,6 +935,12 @@ def _management_review_pt_ilc_snapshot(programs, submissions, evaluations, revie
         "program_count": len(programs), "submission_count": len(submissions),
         "risk_level_counts": risk_level_counts,
         "risk_plan_missing_count": risk_plan_missing_count,
+        "strategy_review_count": len(strategy_review_events),
+        "strategy_reviews": [{
+            "event_id": event.id, "program_id": event.program_id,
+            "reviewed_by": event.actor_user_id, "reviewed_at": event.occurred_at,
+            **event.event_data, "review_notes": event.notes,
+        } for event in strategy_review_events],
         "overdue_strategy_review_count": overdue_strategy_review_count,
         "strategy_review_due_soon_count": strategy_review_due_soon_count,
         "current_submission_count": len(current_submission_ids),
