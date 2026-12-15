@@ -8,7 +8,8 @@ export default function ProficiencyTestingWorkspace({token,canManage,canSubmit,c
  const [rows,setRows]=useState<Program[]>([]),[summary,setSummary]=useState<Summary|null>(null),[selected,setSelected]=useState(''),[evaluations,setEvaluations]=useState<Evaluation[]>([]);
  const [error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [form,setForm]=useState({program_code:'',program_type:'pt',provider_name:'',round_reference:'',product_family:'光电耦合器',test_stage:'final',measurand:'',method_reference:'',planned_at:new Date().toISOString().slice(0,16),due_at:new Date(Date.now()+30*86400000).toISOString().slice(0,16),evaluation_criteria:'{"z_score_bands":{"satisfactory":2,"warning":3}}',notes:''});
- const [submission,setSubmission]=useState({result_value:'',result_unit:'',evidence_file_id:'',result_note:''});\n const [evidenceDigest,setEvidenceDigest]=useState('');
+ const [submission,setSubmission]=useState({result_value:'',result_unit:'',evidence_file_id:'',result_note:''});
+ const [evidenceDigest,setEvidenceDigest]=useState('');
  const [evaluation,setEvaluation]=useState({submission_id:'',assigned_value:'',proficiency_sd:''});
  const [review,setReview]=useState('');
  const [ncLink,setNcLink]=useState({evaluation_id:'',nonconformity_id:'',rationale:''});
