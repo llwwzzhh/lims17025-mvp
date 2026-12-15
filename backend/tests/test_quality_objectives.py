@@ -265,3 +265,37 @@ def test_kpi_nonconformity_links_are_append_only():
     link = QualityObjectiveNonconformityLink()
     with pytest.raises(ValueError, match="append-only"):
         _block_quality_objective_nc_link_mutation(None, None, link)
+
+
+
+def test_kpi_nonconformity_link_model_validates_ids_rationale_and_timestamp():
+    from types import SimpleNamespace
+    from datetime import datetime, timezone, timedelta
+    from app.models.quality_objectives import _validate_quality_objective_nc_link_insert
+
+    valid = SimpleNamespace(
+        measurement_id=1,
+        nonconformity_id=2,
+        linked_by=3,
+        linked_at=datetime.now(timezone.utc),
+        rationale="本次质量目标未达到既定要求，已关联正式不符合记录并启动纠正措施跟踪。",
+    )
+    _validate_quality_objective_nc_link_insert(None, None, valid)
+    invalid = SimpleNamespace(
+        measurement_id=True,
+        nonconformity_id=2,
+        linked_by=3,
+        linked_at=datetime.now(timezone.utc),
+        rationale="本次质量目标未达到既定要求，已关联正式不符合记录并启动纠正措施跟踪。",
+    )
+    with pytest.raises(ValueError, match="positive integer"):
+        _validate_quality_objective_nc_link_insert(None, None, invalid)
+    invalid_time = SimpleNamespace(
+        measurement_id=1,
+        nonconformity_id=2,
+        linked_by=3,
+        linked_at=datetime.now(timezone.utc) + timedelta(days=1),
+        rationale="本次质量目标未达到既定要求，已关联正式不符合记录并启动纠正措施跟踪。",
+    )
+    with pytest.raises(ValueError, match="non-future"):
+        _validate_quality_objective_nc_link_insert(None, None, invalid_time)
