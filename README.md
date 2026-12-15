@@ -114,6 +114,17 @@ Sample and approved aliquot retention plans record a deadline, storage location,
 
 A sample or an approved aliquot can be returned to the customer or destroyed only through a controlled disposition record. Every request includes the reason and a customer authorization reference. Return requests record the recipient; destruction requests record the approved destruction method and a designated witness. Requester, approver, and completion operator are separated; the destruction witness must also be independent. Actual completion requires a receipt/destruction evidence reference. The system blocks disposition while test tasks remain open; whole-sample disposition also requires all prepared aliquots to have been separately returned or disposed. Completion updates the aliquot or sample lifecycle state and writes sample timeline and audit evidence.
 
+## Full LIMS backup and recovery
+
+The full backup workflow pauses API writes and captures the PostgreSQL database plus the separate attachment volume in one batch:
+
+```bash
+bash scripts/backup-lims.sh
+bash scripts/verify-lims-backup.sh backups/lims-backup-<UTC时间>.manifest
+```
+
+The manifest records SHA-256 digests for both datasets and the Git revision. Verification checks both archive structures; it does not replace an isolated database-and-attachment restore drill. See [the backup and recovery procedure](docs/backup-restore.md).
+
 ## PostgreSQL backup and recovery
 
 Create a restricted custom-format database backup and SHA-256 manifest with `bash scripts/backup-postgres.sh`; verify it with `bash scripts/verify-postgres-backup.sh <backup-file>`. Database backups do not include the separate attachment volume. Review [the backup and recovery procedure](docs/backup-restore.md) for attachment protection, isolated restore drills, and destructive-operation safeguards. No automatic production restore command is provided.
