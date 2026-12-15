@@ -464,9 +464,10 @@ def _management_review_governance_snapshot(impartiality_risks: list, confidentia
     return {
         "impartiality_risk_count": len(risk_items),
         "impartiality_status_counts_at_capture": risk_status_counts,
-        "high_inherent_impartiality_risk_count": sum(
-            item.inherent_likelihood * item.inherent_impact >= 15 for item in impartiality_risks
-        ),
+        "inherent_impartiality_score_counts": {
+            str(score): sum(item.inherent_likelihood * item.inherent_impact == score for item in impartiality_risks)
+            for score in sorted({item.inherent_likelihood * item.inherent_impact for item in impartiality_risks})
+        },
         "impartiality_action_required_count": sum(
             item.status == "action_required" for item in impartiality_risks
         ),
