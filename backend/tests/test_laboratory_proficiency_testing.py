@@ -2,7 +2,7 @@
 from datetime import datetime, timedelta, timezone
 import pytest
 from pydantic import ValidationError
-from app.api.laboratory_proficiency_testing import ProgramCreate, SubmissionCreate, EvaluationCreate
+from app.api.laboratory_proficiency_testing import ProgramCreate, SubmissionCreate, EvaluationCreate, _evaluate_z_score
 
 def _program(**overrides):
     data = dict(program_code="PT-2026-01", program_type="pt", provider_name="PT provider",
@@ -34,3 +34,20 @@ def test_pt_ilc_evaluation_requires_provider_specific_criteria():
     with pytest.raises(ValidationError):
         EvaluationCreate(submission_id=1, assigned_value=1.0, proficiency_sd=0.0,
             provider_criteria={"z_score_bands":{"satisfactory":2,"warning":3}})
+
+
+def test_pt_ilc_provider_z_score_bands_and_boundary_values():
+    criteria = {"z_score_bands": {"satisfactory": 2.0, "warning": 3.0}}
+    assert _evaluate_z_score(12.0, 10.0, 1.0, criteria) == (2.0, "satisfactory")
+    assert _evaluate_z_score(12.5, 10.0, 1.0, criteria) == (2.5, "warning")
+    assert _evaluate_z_score(13.0, 10.0, 1.0, criteria) == (3.0, "unsatisfactory")
+    custom = {"z_score_bands": {"satisfactory": 1.5, "warning": 2.5}}
+    assert _evaluate_z_score(12.0, 10.0, 1.0, custom) == (2.0, "warning")
+
+def test_pt_ilc_z_score_rejects_invalid_or_nonfinite_provider_thresholds():
+    with pytest.raises(ValueError):
+        _evaluate_z_score(1.0, 0.0, 1.0, {"z_score_bands": {"satisfactory": 3, "warning": 2}})
+    with pytest.raises(ValueError):
+        _evaluate_z_score(float("nan"), 0.0, 1.0, {})
+    with pytest.raises(ValueError):
+        _evaluate_z_score(1.0, 0.0, float("inf"), {})
