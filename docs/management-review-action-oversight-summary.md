@@ -86,3 +86,5 @@ This endpoint is read-only and does not recalculate or alter historical KPI meas
 - `GET /api/quality-management/management-reviews/{review_id}/evidence-integrity` verifies that exactly one immutable approval event exists, that the event actor and approval provenance match the review record, and that the current content digest matches the digest captured at approval.
 - A missing, duplicated, mismatched or changed approval record returns `attention_required`; the endpoint is read-only and never repairs or rewrites the original review.
 - The digest covers the approved review record itself. It does not replace the separate source traceability snapshots for audit, NC/CAPA, KPI and risk evidence.
+
+- `corrective_action_traceability_attention_count` counts missing formal NC links separately from `measurement_outcome_attention_count`, which flags a missing/unknown frozen KPI target outcome. These are distinct review concerns and are not merged into one number.
