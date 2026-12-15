@@ -18,7 +18,7 @@ from app.models.quality_management import InternalAudit, ManagementReview
 from app.models.laboratory_complaints import LaboratoryComplaint, LaboratoryComplaintEvent
 from app.models.personnel import PersonnelAuthorization, PersonnelCompetenceAssessment
 from app.models.laboratory_external_providers import LaboratoryExternalProvider, LaboratoryExternalProviderEvaluation
-from app.models.core import Equipment, EquipmentCalibration, EquipmentCheck, EquipmentMaintenance
+from app.models.core import Equipment, EquipmentCalibration, EquipmentCheck, EquipmentMaintenance, Sample
 from app.models.laboratory_reliability import LaboratoryReliabilityStudy, LaboratoryReliabilityObservation, LaboratoryReliabilityEvent, LaboratoryReliabilityReport
 from app.models.external_test_results import ExternalTestResultSubmission, ExternalTestResultReview
 from app.models.optocoupler import LaboratoryOptocouplerTestRecord
