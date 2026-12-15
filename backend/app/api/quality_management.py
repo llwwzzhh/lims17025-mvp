@@ -894,6 +894,24 @@ def _management_review_pt_ilc_snapshot(programs, submissions, evaluations, revie
         [event for event in events if getattr(event, "event_type", None) == "strategy_reviewed"],
         key=lambda event: (event.occurred_at, event.id)
     )
+    program_by_id = {item.id: item for item in programs}
+    strategy_review_integrity_issue_count = 0
+    for event in strategy_review_events:
+        data = event.event_data
+        due_value = data.get("strategy_review_due_at")
+        try:
+            due_value = datetime.fromisoformat(due_value) if isinstance(due_value, str) else None
+        except ValueError:
+            due_value = None
+        program = program_by_id.get(event.program_id)
+        if (program is None or event.actor_user_id == getattr(program, "created_by", None)
+            or data.get("risk_level") not in {"low", "medium", "high"}
+            or len((data.get("participation_rationale") or "").strip()) < 20
+            or type(data.get("participation_frequency_months")) is not int
+            or not 1 <= data.get("participation_frequency_months", 0) <= 60
+            or len((data.get("interim_monitoring_plan") or "").strip()) < 20
+            or due_value is None or due_value.tzinfo is None or due_value <= event.occurred_at):
+            strategy_review_integrity_issue_count += 1
     latest_strategy_by_program = {event.program_id: event for event in strategy_review_events}
     def current_strategy_value(program, field):
         event = latest_strategy_by_program.get(program.id)
@@ -936,6 +954,7 @@ def _management_review_pt_ilc_snapshot(programs, submissions, evaluations, revie
         "risk_level_counts": risk_level_counts,
         "risk_plan_missing_count": risk_plan_missing_count,
         "strategy_review_count": len(strategy_review_events),
+        "strategy_review_integrity_issue_count": strategy_review_integrity_issue_count,
         "strategy_reviews": [{
             "event_id": event.id, "program_id": event.program_id,
             "reviewed_by": event.actor_user_id, "reviewed_at": event.occurred_at,
@@ -971,6 +990,7 @@ def _management_review_pt_ilc_snapshot(programs, submissions, evaluations, revie
             or missing_evidence_file_count > 0
             or correction_lineage_issue_count > 0
             or provider_report_integrity_issue_count > 0
+            or strategy_review_integrity_issue_count > 0
         ) else "consistent",
     }
 
