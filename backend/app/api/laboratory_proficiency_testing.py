@@ -53,13 +53,18 @@ class ProgramCreate(BaseModel):
     planned_at: datetime
     due_at: datetime
     evaluation_criteria: dict
+    risk_level: str = Field(pattern="^(low|medium|high)$")
+    participation_rationale: str = Field(min_length=20, max_length=3000)
+    participation_frequency_months: int = Field(ge=1, le=60)
+    interim_monitoring_plan: str = Field(min_length=20, max_length=3000)
+    strategy_review_due_at: datetime
     notes: str = Field(min_length=5, max_length=3000)
     @model_validator(mode="after")
     def dates(self):
-        for value in (self.planned_at, self.due_at):
+        for value in (self.planned_at, self.due_at, self.strategy_review_due_at):
             if value.tzinfo is None or value.utcoffset() is None:
                 raise ValueError("PT/ILC dates must include timezone")
-        if self.due_at <= self.planned_at or not self.evaluation_criteria:
+        if self.due_at <= self.planned_at or self.strategy_review_due_at <= self.planned_at or not self.evaluation_criteria:
             raise ValueError("Due date and provider criteria are required")
         bands = self.evaluation_criteria.get("z_score_bands")
         if not isinstance(bands, dict):
@@ -147,6 +152,11 @@ class ProgramView(BaseModel):
     planned_at: datetime
     due_at: datetime
     evaluation_criteria: dict
+    risk_level: str | None
+    participation_rationale: str | None
+    participation_frequency_months: int | None
+    interim_monitoring_plan: str | None
+    strategy_review_due_at: datetime | None
     notes: str
     status: str
     created_by: int
@@ -164,7 +174,10 @@ async def create_program(payload: ProgramCreate,
             notes="PT/ILC round planned.", event_data={"program_code": item.program_code}))
         await write_audit(db, actor_user_id=actor.id, action="laboratory.pt_ilc.plan",
             entity_type="proficiency_testing_program", entity_id=str(item.id),
-            details={"program_code": item.program_code, "program_type": item.program_type})
+            details={"program_code": item.program_code, "program_type": item.program_type,
+                "risk_level": item.risk_level,
+                "participation_frequency_months": item.participation_frequency_months,
+                "strategy_review_due_at": item.strategy_review_due_at.isoformat()})
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
