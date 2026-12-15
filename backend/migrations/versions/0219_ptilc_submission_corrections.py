@@ -41,7 +41,10 @@ def upgrade() -> None:
         ELSE
           SELECT id, program_id, submitted_by INTO parent_row
             FROM proficiency_testing_submissions WHERE id=NEW.supersedes_submission_id FOR UPDATE;
-          IF NOT FOUND OR parent_row.program_id <> NEW.program_id OR parent_row.id >= NEW.id
+          IF NOT FOUND THEN
+            RAISE EXCEPTION 'PT/ILC correction parent submission does not exist';
+          END IF;
+          IF parent_row.program_id <> NEW.program_id OR parent_row.id >= NEW.id
              OR program_row.status NOT IN ('submitted','evaluated')
              OR length(trim(COALESCE(NEW.correction_reason,''))) < 20
              OR EXISTS (SELECT 1 FROM proficiency_testing_submissions
