@@ -48,3 +48,11 @@ Each action is marked `consistent` or `attention_required`, with explicit warnin
 Requires `laboratory.management_review.read`. The response reconstructs risk/opportunity state at the selected review's `period_end` using register creation, review, and owner-reassignment events. Events after the cutoff are excluded from the reconstructed status and owner. It returns counts by reconstructed status and process area, active risk count, high initial and residual risk counts (score >= 15), overdue active risk action count as of the review period end, and a per-record traceability result.
 
 The endpoint is read-only and does not rewrite the risk register or the approved management review. Records without exactly one creation event are marked `attention_required`. The snapshot is a period-end reconstruction, not a separately signed/frozen management-review record; use the approved review's controlled records and audit trail for formal evidence retention. A warning requires human review.
+
+## Internal audit inputs for management review
+
+`GET /api/quality-management/management-reviews/{review_id}/audit-input-snapshot`
+
+Requires `laboratory.management_review.read`. It lists internal audits completed within the management review period, summarizes finding classifications, and reconciles every minor/major NC finding code against its formal nonconformity link. Findings classified as conformity or observation do not require an NC link. Missing links are explicitly marked `attention_required`.
+
+The source audit findings are immutable after completion. This endpoint is read-only and provides a period-filtered review input; it does not create or close nonconformities. The approved internal audit record and linked NC/CAPA evidence remain the controlled source records.
