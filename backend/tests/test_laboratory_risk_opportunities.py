@@ -402,3 +402,19 @@ async def test_risk_register_paged_endpoint_rejects_invalid_filters():
     with pytest.raises(HTTPException) as invalid_type:
         await list_records_paged(None, FakeDB(), record_type="invalid")
     assert invalid_type.value.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_overdue_risk_actions_are_paginated_without_a_fixed_500_row_cap():
+    from types import SimpleNamespace
+    from app.api.laboratory_risk import list_overdue_risk_opportunities_paged
+
+    rows = [SimpleNamespace(id=501), SimpleNamespace(id=502)]
+    class FakeDB:
+        async def scalar(self, statement):
+            return 502
+        async def scalars(self, statement):
+            return SimpleNamespace(all=lambda: rows)
+
+    result = await list_overdue_risk_opportunities_paged(None, FakeDB(), limit=2, offset=500)
+    assert result == {"items": rows, "total": 502, "limit": 2, "offset": 500, "has_more": False}
