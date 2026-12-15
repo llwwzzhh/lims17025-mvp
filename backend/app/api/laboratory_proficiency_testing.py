@@ -56,6 +56,15 @@ class ProgramCreate(BaseModel):
                 raise ValueError("PT/ILC dates must include timezone")
         if self.due_at <= self.planned_at or not self.evaluation_criteria:
             raise ValueError("Due date and provider criteria are required")
+        bands = self.evaluation_criteria.get("z_score_bands")
+        if not isinstance(bands, dict):
+            raise ValueError("This PT/ILC workflow requires provider-defined z_score_bands")
+        satisfactory, warning = bands.get("satisfactory"), bands.get("warning")
+        if (not isinstance(satisfactory, (int, float)) or isinstance(satisfactory, bool)
+            or not isinstance(warning, (int, float)) or isinstance(warning, bool)
+            or not math.isfinite(satisfactory) or not math.isfinite(warning)
+            or satisfactory <= 0 or warning <= satisfactory):
+            raise ValueError("Provider z-score bands must be finite, positive and increasing")
         return self
 
 class SubmissionCreate(BaseModel):
