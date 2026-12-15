@@ -29,6 +29,7 @@ from app.models.measurement_uncertainty import MeasurementUncertaintyAssessment
 from app.models.method_validation import MethodValidation
 from app.models.method_change_impact import MethodChangeImpactAssessment, MethodChangeImpactEvent
 from app.models.laboratory_external_assessments import LaboratoryExternalAssessment, LaboratoryExternalAssessmentEvent, LaboratoryExternalAssessmentFindingLink
+from app.models.laboratory_proficiency_testing import ProficiencyTestingProgram, ProficiencyTestingSubmission, ProficiencyTestingEvaluation, ProficiencyTestingReview, ProficiencyTestingEvent, ProficiencyTestingNCLink
 from app.api.management_review_actions import management_review_action_traceability
 from app.models.audit_finding_links import AuditFindingNonconformityLink
 from app.schemas_quality_management import AuditCreate, AuditComplete, AuditView, ManagementReviewCreate, ManagementReviewView
@@ -791,6 +792,71 @@ def _management_review_workload_snapshot(samples: list, activity_events: list, p
             event["task_id"] is not None and event["actor_user_id"] > 0 for event in task_events
         ) else "attention_required",
     }
+
+
+def _management_review_pt_ilc_queries(period_end: datetime):
+    programs = select(ProficiencyTestingProgram).where(
+        ProficiencyTestingProgram.created_at <= period_end
+    ).order_by(ProficiencyTestingProgram.created_at.asc(), ProficiencyTestingProgram.id.asc())
+    submissions = select(ProficiencyTestingSubmission).where(
+        ProficiencyTestingSubmission.submitted_at <= period_end
+    ).order_by(ProficiencyTestingSubmission.submitted_at.asc(), ProficiencyTestingSubmission.id.asc())
+    evaluations = select(ProficiencyTestingEvaluation).where(
+        ProficiencyTestingEvaluation.evaluated_at <= period_end
+    ).order_by(ProficiencyTestingEvaluation.evaluated_at.asc(), ProficiencyTestingEvaluation.id.asc())
+    reviews = select(ProficiencyTestingReview).where(
+        ProficiencyTestingReview.reviewed_at <= period_end
+    ).order_by(ProficiencyTestingReview.reviewed_at.asc(), ProficiencyTestingReview.id.asc())
+    events = select(ProficiencyTestingEvent).where(
+        ProficiencyTestingEvent.occurred_at <= period_end
+    ).order_by(ProficiencyTestingEvent.occurred_at.asc(), ProficiencyTestingEvent.id.asc())
+    links = select(ProficiencyTestingNCLink).where(
+        ProficiencyTestingNCLink.linked_at <= period_end
+    ).order_by(ProficiencyTestingNCLink.linked_at.asc(), ProficiencyTestingNCLink.id.asc())
+    return programs, submissions, evaluations, reviews, events, links
+
+
+def _management_review_pt_ilc_snapshot(programs, submissions, evaluations, reviews, events, links, period_end):
+    review_by_evaluation = {item.evaluation_id: item for item in reviews}
+    link_by_evaluation = {item.evaluation_id: item for item in links}
+    evaluation_items = [{
+        "evaluation_id": item.id, "program_id": item.program_id,
+        "submission_id": item.submission_id, "score": item.score,
+        "outcome": item.outcome, "evaluated_by": item.evaluated_by,
+        "review_id": review_by_evaluation[item.id].id if item.id in review_by_evaluation else None,
+        "reviewed_by": review_by_evaluation[item.id].reviewed_by if item.id in review_by_evaluation else None,
+        "nonconformity_id": link_by_evaluation[item.id].nonconformity_id if item.id in link_by_evaluation else None,
+        "nc_link_status": "linked" if item.id in link_by_evaluation else (
+            "required_missing" if item.outcome == "unsatisfactory" else "not_required"
+        ),
+    } for item in evaluations]
+    outcomes = {key: sum(item.outcome == key for item in evaluations)
+        for key in ("satisfactory", "warning", "unsatisfactory")}
+    return {
+        "program_count": len(programs), "submission_count": len(submissions),
+        "evaluation_count": len(evaluations), "review_count": len(reviews),
+        "event_count": len(events), "nonconformity_link_count": len(links),
+        "program_type_counts": {key: sum(item.program_type == key for item in programs) for key in ("pt", "ilc")},
+        "outcome_counts": outcomes,
+        "overdue_unsubmitted_count": sum(
+            item.status in {"planned", "in_progress"} and item.due_at < period_end for item in programs
+        ),
+        "unsatisfactory_without_nc_count": sum(
+            item.outcome == "unsatisfactory" and item.id not in link_by_evaluation for item in evaluations
+        ),
+        "evaluations": evaluation_items,
+        "traceability_status": "attention_required" if any(
+            item.outcome == "unsatisfactory" and item.id not in link_by_evaluation for item in evaluations
+        ) else "consistent",
+    }
+
+
+async def _capture_management_review_pt_ilc_inputs(db: AsyncSession, review: ManagementReview) -> dict:
+    queries = _management_review_pt_ilc_queries(review.period_end)
+    rows = [await _load_complete_management_review_rows(db, query) for query in queries]
+    programs, submissions, evaluations, reviews, events, links = rows
+    return {"proficiency_testing_and_interlaboratory_comparisons":
+        _management_review_pt_ilc_snapshot(programs, submissions, evaluations, reviews, events, links, review.period_end)}
 
 
 async def _capture_management_review_workload_inputs(db: AsyncSession, review: ManagementReview) -> dict:
@@ -1651,6 +1717,7 @@ async def _capture_management_review_source_evidence(
     uncertainty_inputs = await _capture_management_review_uncertainty_inputs(db, review)
     method_assurance_inputs = await _capture_management_review_method_assurance_inputs(db, review)
     workload_inputs = await _capture_management_review_workload_inputs(db, review)
+    pt_ilc_inputs = await _capture_management_review_pt_ilc_inputs(db, review)
 
     nc_first = await management_review_nonconformity_capa_input(
         review.id, actor, db, limit=500, offset=0
@@ -1692,6 +1759,7 @@ async def _capture_management_review_source_evidence(
         **jsonable_encoder(uncertainty_inputs),
         **jsonable_encoder(method_assurance_inputs),
         **jsonable_encoder(workload_inputs),
+        **jsonable_encoder(pt_ilc_inputs),
     }
     return _management_review_source_evidence_manifest(sources, datetime.now(timezone.utc))
 
