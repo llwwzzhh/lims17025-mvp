@@ -139,6 +139,21 @@ class ProviderReportCreate(BaseModel):
             raise ValueError("Provider report issue date must include timezone")
         return value
 
+class StrategyReviewCreate(BaseModel):
+    risk_level: str = Field(pattern="^(low|medium|high)$")
+    participation_rationale: str = Field(min_length=20, max_length=3000)
+    participation_frequency_months: int = Field(ge=1, le=60)
+    interim_monitoring_plan: str = Field(min_length=20, max_length=3000)
+    strategy_review_due_at: datetime
+    review_notes: str = Field(min_length=10, max_length=3000)
+
+    @field_validator("strategy_review_due_at")
+    @classmethod
+    def review_due_timezone(cls, value):
+        if value.tzinfo is None or value.utcoffset() is None or value <= datetime.now(timezone.utc):
+            raise ValueError("Strategy review due date must be timezone-aware and in the future")
+        return value
+
 class ProgramView(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
@@ -410,6 +425,53 @@ async def correct_result(program_id: int, submission_id: int, payload: Submissio
     return {"id": item.id, "program_id": program_id, "supersedes_submission_id": prior.id,
         "submitted_at": item.submitted_at, "evidence_sha256": item.evidence_sha256,
         "status": program.status, "requires_new_evaluation_and_review": True}
+
+
+@router.post("/{program_id}/strategy-reviews", status_code=201)
+async def create_strategy_review(program_id: int, payload: StrategyReviewCreate,
+    actor: Annotated[User, Depends(require_permission("laboratory.pt_ilc.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)]):
+    program = await db.scalar(select(ProficiencyTestingProgram).where(
+        ProficiencyTestingProgram.id == program_id).with_for_update())
+    if program is None:
+        raise HTTPException(404, "PT/ILC program not found")
+    if actor.id == program.created_by:
+        raise HTTPException(409, "PT/ILC participation strategy must be reviewed by someone other than the plan creator")
+    event = ProficiencyTestingEvent(program_id=program_id, event_type="strategy_reviewed",
+        actor_user_id=actor.id, notes=payload.review_notes,
+        event_data={"risk_level": payload.risk_level,
+            "participation_rationale": payload.participation_rationale,
+            "participation_frequency_months": payload.participation_frequency_months,
+            "interim_monitoring_plan": payload.interim_monitoring_plan,
+            "strategy_review_due_at": payload.strategy_review_due_at.isoformat()})
+    db.add(event)
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.pt_ilc.strategy_review",
+        entity_type="proficiency_testing_program", entity_id=str(program_id),
+        details={"risk_level": payload.risk_level,
+            "participation_frequency_months": payload.participation_frequency_months,
+            "strategy_review_due_at": payload.strategy_review_due_at.isoformat()})
+    await db.commit()
+    await db.refresh(event)
+    return {"event_id": event.id, "program_id": program_id, "reviewed_by": actor.id,
+        "reviewed_at": event.occurred_at, **event.event_data, "review_notes": event.notes}
+
+
+@router.get("/{program_id}/strategy-reviews")
+async def list_strategy_reviews(program_id: int,
+    _: Annotated[User, Depends(require_permission("laboratory.pt_ilc.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)]):
+    if not await db.scalar(select(ProficiencyTestingProgram.id).where(
+        ProficiencyTestingProgram.id == program_id)):
+        raise HTTPException(404, "PT/ILC program not found")
+    events = list((await db.scalars(select(ProficiencyTestingEvent).where(
+        ProficiencyTestingEvent.program_id == program_id,
+        ProficiencyTestingEvent.event_type == "strategy_reviewed"
+    ).order_by(ProficiencyTestingEvent.occurred_at.asc(), ProficiencyTestingEvent.id.asc()))).all())
+    return {"items": [{
+        "event_id": event.id, "reviewed_by": event.actor_user_id,
+        "reviewed_at": event.occurred_at, "review_notes": event.notes,
+        **event.event_data
+    } for event in events], "returned": len(events)}
 
 
 @router.post("/{program_id}/provider-reports", status_code=201)
