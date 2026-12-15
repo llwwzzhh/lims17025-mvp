@@ -819,7 +819,7 @@ def _management_review_pt_ilc_queries(period_end: datetime):
     return programs, submissions, evaluations, reviews, events, links, evidence_files
 
 
-def _management_review_pt_ilc_snapshot(programs, submissions, evaluations, reviews, events, links, evidence_files, period_end):
+def _management_review_pt_ilc_snapshot(programs, submissions, evaluations, reviews, events, links, evidence_files, verified_evidence_file_ids, period_end):
     review_by_evaluation = {item.evaluation_id: item for item in reviews}
     link_by_evaluation = {item.evaluation_id: item for item in links}
     evaluation_items = [{
@@ -842,6 +842,7 @@ def _management_review_pt_ilc_snapshot(programs, submissions, evaluations, revie
         or evidence_by_id[getattr(item, "evidence_file_id", None)].program_id != item.program_id
         or evidence_by_id[getattr(item, "evidence_file_id", None)].sha256 != getattr(item, "evidence_sha256", None)
         or evidence_by_id[getattr(item, "evidence_file_id", None)].file_name != getattr(item, "evidence_filename", None)
+        or getattr(item, "evidence_file_id", None) not in verified_evidence_file_ids
         for item in submissions
     )
     return {
@@ -873,8 +874,14 @@ async def _capture_management_review_pt_ilc_inputs(db: AsyncSession, review: Man
     queries = _management_review_pt_ilc_queries(review.period_end)
     rows = [await _load_complete_management_review_rows(db, query) for query in queries]
     programs, submissions, evaluations, reviews, events, links, evidence_files = rows
+    from app.api.laboratory_proficiency_testing import _ptilc_evidence_root, _verify_ptilc_evidence_file
+    verified_evidence_file_ids = {
+        item.id for item in evidence_files
+        if _verify_ptilc_evidence_file(item, _ptilc_evidence_root())
+    }
     return {"proficiency_testing_and_interlaboratory_comparisons":
-        _management_review_pt_ilc_snapshot(programs, submissions, evaluations, reviews, events, links, evidence_files, review.period_end)}
+        _management_review_pt_ilc_snapshot(programs, submissions, evaluations, reviews, events, links,
+            evidence_files, verified_evidence_file_ids, review.period_end)}
 
 
 async def _capture_management_review_workload_inputs(db: AsyncSession, review: ManagementReview) -> dict:
