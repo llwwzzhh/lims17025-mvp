@@ -668,6 +668,14 @@ def _report_signer_traceability(report: LaboratoryOptocouplerReport, audit_logs:
         if not matching:
             warnings.append({"code": "technical_reviewer_signer_snapshot_missing_or_mismatched",
                              "report_id": report.id})
+        else:
+            snapshot = (matching[-1].details or {})["signer_snapshot"]
+            if snapshot.get("is_active") is not True:
+                warnings.append({"code": "technical_reviewer_inactive_at_decision",
+                                 "report_id": report.id})
+            if "reports.review" not in (snapshot.get("effective_role_permissions") or []):
+                warnings.append({"code": "technical_reviewer_permission_snapshot_missing",
+                                 "report_id": report.id})
     if report.approved_by is not None:
         matching = [entry for entry in approval_events
                     if entry.actor_user_id == report.approved_by
@@ -676,6 +684,25 @@ def _report_signer_traceability(report: LaboratoryOptocouplerReport, audit_logs:
                     and (entry.details or {})["signer_snapshot"].get("decision") == "report_approval"]
         if not matching:
             warnings.append({"code": "approver_signer_snapshot_missing_or_mismatched",
+                             "report_id": report.id})
+        else:
+            snapshot = (matching[-1].details or {})["signer_snapshot"]
+            if snapshot.get("is_active") is not True:
+                warnings.append({"code": "approver_inactive_at_decision",
+                                 "report_id": report.id})
+            if "reports.approve" not in (snapshot.get("effective_role_permissions") or []):
+                warnings.append({"code": "approver_permission_snapshot_missing",
+                                 "report_id": report.id})
+    if report.technical_reviewed_by is not None and report.approved_by is not None:
+        if report.technical_reviewed_by == report.approved_by:
+            warnings.append({"code": "report_reviewer_and_approver_not_independent",
+                             "report_id": report.id})
+    if getattr(report, "created_by", None) is not None:
+        if report.technical_reviewed_by == report.created_by:
+            warnings.append({"code": "report_author_is_technical_reviewer",
+                             "report_id": report.id})
+        if report.approved_by == report.created_by:
+            warnings.append({"code": "report_author_is_approver",
                              "report_id": report.id})
     return {
         "report_id": report.id,
