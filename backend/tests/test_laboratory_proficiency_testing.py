@@ -673,6 +673,8 @@ def test_ptilc_en_score_rejects_invalid_uncertainty_and_provider_bands():
 
 
 def test_ptilc_evaluation_schema_requires_method_specific_inputs():
+    z = EvaluationCreate(submission_id=1, assigned_value=100, proficiency_sd=2)
+    assert z.evaluation_method == "z_score"
     en = EvaluationCreate(submission_id=1, assigned_value=100, evaluation_method="en_score",
         lab_expanded_uncertainty=1.2, provider_expanded_uncertainty=1.6, common_coverage_factor=2)
     assert en.evaluation_method == "en_score"
