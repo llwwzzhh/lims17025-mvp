@@ -800,12 +800,14 @@ def _ptilc_evidence_integrity(program, submissions, evaluations, reviews, events
             issues.append({"code": "provider_report_not_registered", "evidence_file_id": evidence.id, "severity": "major"})
     if hasattr(program, "risk_level"):
         planned_event = next((event for event in events if event.event_type == "planned"), None)
+        planned_review_due = getattr(program, "strategy_review_due_at", None)
+        planned_review_due_iso = planned_review_due.isoformat() if hasattr(planned_review_due, "isoformat") else None
         if (planned_event is None
-            or planned_event.event_data.get("risk_level") != program.risk_level
-            or planned_event.event_data.get("participation_rationale") != program.participation_rationale
-            or planned_event.event_data.get("participation_frequency_months") != program.participation_frequency_months
-            or planned_event.event_data.get("interim_monitoring_plan") != program.interim_monitoring_plan
-            or planned_event.event_data.get("strategy_review_due_at") != program.strategy_review_due_at.isoformat()):
+            or planned_event.event_data.get("risk_level") != getattr(program, "risk_level", None)
+            or planned_event.event_data.get("participation_rationale") != getattr(program, "participation_rationale", None)
+            or planned_event.event_data.get("participation_frequency_months") != getattr(program, "participation_frequency_months", None)
+            or planned_event.event_data.get("interim_monitoring_plan") != getattr(program, "interim_monitoring_plan", None)
+            or planned_event.event_data.get("strategy_review_due_at") != planned_review_due_iso):
             issues.append({"code": "initial_risk_plan_event_missing_or_mismatched", "severity": "major"})
     strategy_review_events = [event for event in events if event.event_type == "strategy_reviewed"]
     for event in strategy_review_events:
