@@ -14,7 +14,7 @@ def upgrade() -> None:
     """)
     op.execute("""
       UPDATE proficiency_testing_evaluations e
-      SET assigned_unit = s.result_unit
+      SET assigned_unit = trim(s.result_unit)
       FROM proficiency_testing_submissions s
       WHERE s.id = e.submission_id
     """)
