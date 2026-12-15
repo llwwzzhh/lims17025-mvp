@@ -96,9 +96,13 @@ def _validate_risk_opportunity_update(mapper, connection, target):
     changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
     if not changed:
         return
+    if changed == {"owner_id"}:
+        if not _risk_positive_id(target.owner_id):
+            raise ValueError("Risk/opportunity reassignment requires a positive active owner identifier")
+        return
     allowed = {"status", "residual_likelihood", "residual_impact", "effectiveness_evidence", "reviewed_by", "reviewed_at"}
     if not changed.issubset(allowed):
-        raise ValueError("Risk/opportunity identity, initial assessment, owner and action plan are immutable")
+        raise ValueError("Risk/opportunity identity, initial assessment and action plan are immutable; owner changes require a dedicated reassignment event")
     old_status = state.attrs.status.history.deleted
     new_status = state.attrs.status.history.added
     if len(old_status) == 1 and len(new_status) == 1:
@@ -131,7 +135,7 @@ def _validate_risk_opportunity_event_insert(mapper, connection, target):
         raise ValueError("Risk/opportunity event identifiers must be positive integers")
     if not isinstance(target.details, dict) or not _risk_aware(target.created_at or utcnow()):
         raise ValueError("Risk/opportunity event details and timezone-aware timestamp are required")
-    if target.event_type not in {"created", "reviewed"}:
+    if target.event_type not in {"created", "reviewed", "owner_reassigned"}:
         raise ValueError("Unsupported risk/opportunity event type")
     parent = connection.execute(text(
         "SELECT record_code, record_type, created_by, owner_id, likelihood, impact, status, residual_likelihood, "
@@ -147,6 +151,16 @@ def _validate_risk_opportunity_event_insert(mapper, connection, target):
             raise ValueError("Risk/opportunity creation event type must exactly match its source record")
         if target.details.get("initial_score") != parent["likelihood"] * parent["impact"]:
             raise ValueError("Risk/opportunity creation event must preserve the exact initial risk score")
+    if target.event_type == "owner_reassigned":
+        previous_owner = target.details.get("from_owner_id")
+        new_owner = target.details.get("to_owner_id")
+        if (
+            type(previous_owner) is not int or previous_owner <= 0
+            or type(new_owner) is not int or new_owner <= 0
+            or previous_owner == new_owner
+            or new_owner != parent["owner_id"]
+        ):
+            raise ValueError("Risk/opportunity reassignment event must exactly match the new owner")
     if target.event_type == "reviewed":
         previous, requested = target.details.get("from_status"), target.details.get("to_status")
         transitions = {"identified": {"in_progress"}, "in_progress": {"in_progress", "effective", "accepted", "ineffective"}, "ineffective": {"in_progress"}}
