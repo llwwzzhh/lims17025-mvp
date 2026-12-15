@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
+from app.models.laboratory_risk import LaboratoryRiskOpportunity, LaboratoryRiskOpportunityEvent
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
 from app.core.security import require_permission
@@ -168,6 +169,77 @@ async def approve_internal_audit(audit_id: int, actor: Annotated[User, Depends(r
     return item
 
 
+
+
+
+def _management_review_risk_state_as_of(record: LaboratoryRiskOpportunity, events: list[LaboratoryRiskOpportunityEvent], cutoff: datetime) -> dict:
+    """Reconstruct risk register state using only immutable events through review cutoff."""
+    eligible = sorted(
+        (event for event in events if event.created_at <= cutoff),
+        key=lambda event: (event.created_at, event.id),
+    )
+    created = [event for event in eligible if event.event_type == "created"]
+    if len(created) != 1:
+        return {
+            "record_id": record.id,
+            "record_code": record.record_code,
+            "record_type": record.record_type,
+            "process_area": record.process_area,
+            "source": record.source,
+            "description": record.description,
+            "potential_effect": record.potential_effect,
+            "initial_score": record.likelihood * record.impact,
+            "status_as_of_period_end": None,
+            "owner_id_as_of_period_end": None,
+            "residual_score_as_of_period_end": None,
+            "traceability_status": "attention_required",
+            "warnings": ["creation_event_missing_or_duplicated"],
+        }
+    status = "identified"
+    owner_id = record.owner_id
+    residual_likelihood = None
+    residual_impact = None
+    evidence = None
+    warnings: list[str] = []
+    for event in eligible:
+        details = event.details if isinstance(event.details, dict) else {}
+        if event.event_type == "owner_reassigned":
+            if type(details.get("to_owner_id")) is int:
+                owner_id = details["to_owner_id"]
+            else:
+                warnings.append("owner_reassignment_event_malformed")
+        elif event.event_type == "reviewed":
+            status = details.get("to_status", status)
+            residual_likelihood = details.get("residual_likelihood")
+            residual_impact = details.get("residual_impact")
+            evidence = details.get("effectiveness_evidence")
+    if eligible and eligible[0].event_type != "created":
+        warnings.append("creation_event_not_first")
+    residual_score = (
+        residual_likelihood * residual_impact
+        if type(residual_likelihood) is int and type(residual_impact) is int
+        else None
+    )
+    return {
+        "record_id": record.id,
+        "record_code": record.record_code,
+        "record_type": record.record_type,
+        "process_area": record.process_area,
+        "source": record.source,
+        "description": record.description,
+        "potential_effect": record.potential_effect,
+        "owner_id_as_of_period_end": owner_id,
+        "due_at": record.due_at,
+        "initial_score": record.likelihood * record.impact,
+        "status_as_of_period_end": status,
+        "residual_score_as_of_period_end": residual_score,
+        "effectiveness_evidence_as_of_period_end": evidence,
+        "event_count_through_period_end": len(eligible),
+        "traceability_status": "attention_required" if warnings else "consistent",
+        "warnings": warnings,
+    }
+
+
 @router.post("/management-reviews", response_model=ManagementReviewView, status_code=201)
 async def create_management_review(payload: ManagementReviewCreate, actor: Annotated[User, Depends(require_permission("laboratory.management_review.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
     if actor.id in payload.participants:
@@ -181,6 +253,70 @@ async def create_management_review(payload: ManagementReviewCreate, actor: Annot
     await db.commit()
     await db.refresh(item)
     return item
+
+
+@router.get("/management-reviews/{review_id}/risk-input-snapshot")
+async def management_review_risk_input_snapshot(
+    review_id: int,
+    _: Annotated[User, Depends(require_permission("laboratory.management_review.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    """Provide a read-only, event-reconstructed risk register input at the review period end."""
+    review = await db.get(ManagementReview, review_id)
+    if review is None:
+        raise HTTPException(404, "Management review not found")
+    records = list((await db.scalars(
+        select(LaboratoryRiskOpportunity)
+        .where(LaboratoryRiskOpportunity.created_at <= review.period_end)
+        .order_by(LaboratoryRiskOpportunity.created_at.asc(), LaboratoryRiskOpportunity.id.asc())
+    )).all())
+    record_ids = [record.id for record in records]
+    event_rows = []
+    if record_ids:
+        event_rows = list((await db.scalars(
+            select(LaboratoryRiskOpportunityEvent)
+            .where(
+                LaboratoryRiskOpportunityEvent.risk_opportunity_id.in_(record_ids),
+                LaboratoryRiskOpportunityEvent.created_at <= review.period_end,
+            )
+            .order_by(LaboratoryRiskOpportunityEvent.created_at.asc(), LaboratoryRiskOpportunityEvent.id.asc())
+        )).all())
+    events_by_record: dict[int, list[LaboratoryRiskOpportunityEvent]] = {}
+    for event in event_rows:
+        events_by_record.setdefault(event.risk_opportunity_id, []).append(event)
+    items = [
+        _management_review_risk_state_as_of(record, events_by_record.get(record.id, []), review.period_end)
+        for record in records
+    ]
+    by_status: dict[str, int] = {}
+    for item in items:
+        status = item["status_as_of_period_end"] or "traceability_attention"
+        by_status[status] = by_status.get(status, 0) + 1
+    active_risks = [
+        item for item in items
+        if item["record_type"] == "risk"
+        and item["status_as_of_period_end"] in {"identified", "in_progress", "ineffective"}
+    ]
+    high_risks = [item for item in items if item["record_type"] == "risk" and item["initial_score"] >= 15]
+    attention = sum(item["traceability_status"] == "attention_required" for item in items)
+    return {
+        "review_id": review.id,
+        "review_code": review.review_code,
+        "period_start": review.period_start,
+        "period_end": review.period_end,
+        "reconstructed_as_of": review.period_end,
+        "total_records": len(items),
+        "risk_count": sum(item["record_type"] == "risk" for item in items),
+        "opportunity_count": sum(item["record_type"] == "opportunity" for item in items),
+        "active_risk_count": len(active_risks),
+        "high_initial_risk_count": len(high_risks),
+        "status_counts": by_status,
+        "traceability_attention_count": attention,
+        "items": items,
+        "read_only": True,
+        "historical_event_reconstruction": True,
+        "note": "状态与责任人依据评审期末前的不可变事件重建；事件缺失或异常的记录需人工核查。",
+    }
 
 
 @router.get("/management-reviews", response_model=list[ManagementReviewView])
