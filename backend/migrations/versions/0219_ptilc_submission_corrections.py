@@ -262,7 +262,7 @@ def downgrade() -> None:
       CREATE OR REPLACE FUNCTION validate_ptilc_event_insert() RETURNS trigger LANGUAGE plpgsql AS $function$
       DECLARE actor_active boolean;
       BEGIN
-        IF NEW.event_type NOT IN ('planned','result_submitted','evaluated','reviewed','nc_link_required','nc_linked')
+        IF NEW.event_type NOT IN ('planned','evidence_file_uploaded','result_submitted','evaluated','reviewed','nc_link_required','nc_linked','closed')
            OR length(trim(NEW.notes)) < 5 OR jsonb_typeof(NEW.event_data) <> 'object'
            OR NEW.occurred_at > now() THEN
           RAISE EXCEPTION 'PT/ILC event data is invalid';
