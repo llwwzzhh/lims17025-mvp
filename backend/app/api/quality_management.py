@@ -2,7 +2,7 @@
 from datetime import datetime, timezone
 from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from app.models.laboratory_risk import LaboratoryRiskOpportunity, LaboratoryRiskOpportunityEvent
 from app.models.quality import Nonconformity, NonconformityEvent
 from sqlalchemy.ext.asyncio import AsyncSession
