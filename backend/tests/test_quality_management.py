@@ -568,3 +568,54 @@ def test_management_review_model_guard_rejects_preparer_or_participant_approval(
     with pytest.raises(ValueError, match="timezone-aware"):
         _protect_approved_management_review(None, None, review)
 
+
+
+
+def test_management_review_risk_snapshot_reconstructs_state_at_period_cutoff():
+    from types import SimpleNamespace
+    from app.api.quality_management import _management_review_risk_state_as_of
+
+    cutoff = datetime(2026, 11, 30, 23, 59, tzinfo=timezone.utc)
+    record = SimpleNamespace(
+        id=31, record_code="RISK-031", record_type="risk",
+        process_area="reliability", source="Reliability test review",
+        description="Potential drift in optocoupler reliability test conditions",
+        potential_effect="May affect validity of reported reliability results",
+        likelihood=4, impact=5, owner_id=99,
+        due_at=datetime(2026, 12, 20, tzinfo=timezone.utc),
+    )
+    events = [
+        SimpleNamespace(id=1, event_type="created", details={"record_code": "RISK-031"},
+                        created_at=cutoff - timedelta(days=20)),
+        SimpleNamespace(id=2, event_type="reviewed", details={
+            "to_status": "in_progress", "residual_likelihood": 3,
+            "residual_impact": 4, "effectiveness_evidence": "Containment action initiated and interim check recorded.",
+        }, created_at=cutoff - timedelta(days=5)),
+        SimpleNamespace(id=3, event_type="owner_reassigned", details={
+            "from_owner_id": 11, "to_owner_id": 99,
+        }, created_at=cutoff + timedelta(days=3)),
+    ]
+    result = _management_review_risk_state_as_of(record, events, cutoff)
+    assert result["traceability_status"] == "consistent"
+    assert result["status_as_of_period_end"] == "in_progress"
+    assert result["owner_id_as_of_period_end"] == 11
+    assert result["initial_score"] == 20
+    assert result["residual_score_as_of_period_end"] == 12
+    assert result["event_count_through_period_end"] == 2
+
+
+def test_management_review_risk_snapshot_flags_missing_creation_event():
+    from types import SimpleNamespace
+    from app.api.quality_management import _management_review_risk_state_as_of
+
+    cutoff = datetime(2026, 11, 30, tzinfo=timezone.utc)
+    record = SimpleNamespace(
+        id=32, record_code="RISK-032", record_type="risk",
+        process_area="electrical", source="Test data review",
+        description="Potential issue with electrical test conditions",
+        potential_effect="May affect test result validity",
+        likelihood=3, impact=5, owner_id=12, due_at=None,
+    )
+    result = _management_review_risk_state_as_of(record, [], cutoff)
+    assert result["traceability_status"] == "attention_required"
+    assert "creation_event_missing_or_duplicated" in result["warnings"]
