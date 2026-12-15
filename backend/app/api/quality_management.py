@@ -15,6 +15,8 @@ from app.core.security import require_permission
 from app.db import get_db
 from app.models.identity import AuditLog, User
 from app.models.quality_management import InternalAudit, ManagementReview
+from app.models.laboratory_complaints import LaboratoryComplaint, LaboratoryComplaintEvent
+from app.models.personnel import PersonnelAuthorization, PersonnelCompetenceAssessment
 from app.api.management_review_actions import management_review_action_traceability
 from app.models.audit_finding_links import AuditFindingNonconformityLink
 from app.schemas_quality_management import AuditCreate, AuditComplete, AuditView, ManagementReviewCreate, ManagementReviewView
@@ -87,6 +89,175 @@ def _management_review_source_evidence_manifest(
     }
 
 
+def _management_review_complaint_queries(period_start: datetime, period_end: datetime):
+    """Select complaints received and immutable workflow events within the review period."""
+    complaints = (
+        select(LaboratoryComplaint)
+        .where(
+            LaboratoryComplaint.received_at >= period_start,
+            LaboratoryComplaint.received_at <= period_end,
+        )
+        .order_by(LaboratoryComplaint.received_at.asc(), LaboratoryComplaint.id.asc())
+    )
+    events = (
+        select(LaboratoryComplaintEvent)
+        .where(
+            LaboratoryComplaintEvent.occurred_at >= period_start,
+            LaboratoryComplaintEvent.occurred_at <= period_end,
+        )
+        .order_by(LaboratoryComplaintEvent.occurred_at.asc(), LaboratoryComplaintEvent.id.asc())
+    )
+    return complaints, events
+
+
+def _management_review_personnel_queries(period_start: datetime, period_end: datetime):
+    """Select competence assessments and authorization records relevant to the review period."""
+    assessments = (
+        select(PersonnelCompetenceAssessment)
+        .where(
+            PersonnelCompetenceAssessment.assessed_at >= period_start,
+            PersonnelCompetenceAssessment.assessed_at <= period_end,
+        )
+        .order_by(
+            PersonnelCompetenceAssessment.assessed_at.asc(),
+            PersonnelCompetenceAssessment.id.asc(),
+        )
+    )
+    authorizations = (
+        select(PersonnelAuthorization)
+        .where(
+            PersonnelAuthorization.valid_from <= period_end,
+            (PersonnelAuthorization.valid_until.is_(None) |
+             (PersonnelAuthorization.valid_until >= period_start)),
+        )
+        .order_by(
+            PersonnelAuthorization.user_id.asc(),
+            PersonnelAuthorization.valid_from.asc(),
+            PersonnelAuthorization.id.asc(),
+        )
+    )
+    return assessments, authorizations
+
+
+def _management_review_complaint_snapshot(complaints: list, events: list) -> dict:
+    """Build a bounded customer-feedback snapshot with immutable complaint event evidence."""
+    complaint_items = [{
+        "complaint_id": item.id,
+        "complaint_code": item.complaint_code,
+        "customer_id": item.customer_id,
+        "source": item.source,
+        "subject": item.subject,
+        "received_at": item.received_at,
+        "status_at_capture": item.status,
+        "assigned_to": item.assigned_to,
+        "response_reviewed_at": item.response_reviewed_at,
+        "response_sent_at": item.response_sent_at,
+        "closed_at": item.closed_at,
+        "linked_sample_id": item.sample_id,
+        "linked_report_id": item.report_id,
+        "linked_laboratory_report_id": item.laboratory_report_id,
+    } for item in complaints]
+    event_items = [{
+        "event_id": event.id,
+        "complaint_id": event.complaint_id,
+        "action": event.action,
+        "from_status": event.from_status,
+        "to_status": event.to_status,
+        "notes": event.notes,
+        "actor_user_id": event.actor_user_id,
+        "occurred_at": event.occurred_at,
+    } for event in events]
+    status_counts: dict[str, int] = {}
+    for item in complaints:
+        status_counts[item.status] = status_counts.get(item.status, 0) + 1
+    return {
+        "complaint_count": len(complaint_items),
+        "event_count": len(event_items),
+        "status_counts_at_capture": status_counts,
+        "open_complaint_count_at_capture": sum(item.status != "closed" for item in complaints),
+        "items": complaint_items,
+        "events": event_items,
+        "traceability_status": "consistent" if all(
+            event.complaint_id > 0 and event.actor_user_id > 0 and event.notes.strip()
+            for event in events
+        ) else "attention_required",
+    }
+
+
+def _management_review_personnel_snapshot(assessments: list, authorizations: list) -> dict:
+    """Summarize competence and authorization evidence without treating current status as historical status."""
+    assessment_items = [{
+        "assessment_id": item.id,
+        "user_id": item.user_id,
+        "test_type": item.test_type,
+        "method_code": item.method_code,
+        "assessment_type": item.assessment_type,
+        "outcome": item.outcome,
+        "assessed_at": item.assessed_at,
+        "review_due_at": item.review_due_at,
+        "assessor_id": item.assessor_id,
+        "evidence_reference": item.evidence_reference,
+    } for item in assessments]
+    authorization_items = [{
+        "authorization_id": item.id,
+        "user_id": item.user_id,
+        "test_type": item.test_type,
+        "method_code": item.method_code,
+        "scope_description": item.scope_description,
+        "status_at_capture": item.status,
+        "valid_from": item.valid_from,
+        "valid_until": item.valid_until,
+        "authorized_by": item.authorized_by,
+        "evidence_reference": item.evidence_reference,
+    } for item in authorizations]
+    outcome_counts: dict[str, int] = {}
+    for item in assessments:
+        outcome_counts[item.outcome] = outcome_counts.get(item.outcome, 0) + 1
+    return {
+        "assessment_count": len(assessment_items),
+        "authorization_count": len(authorization_items),
+        "competence_outcome_counts": outcome_counts,
+        "not_competent_assessment_count": sum(
+            item.outcome != "competent" for item in assessments
+        ),
+        "revoked_authorization_count_at_capture": sum(
+            item.status == "revoked" for item in authorizations
+        ),
+        "assessments": assessment_items,
+        "authorizations": authorization_items,
+        "traceability_status": "consistent" if all(
+            item.user_id > 0 and item.assessor_id > 0 and item.assessor_id != item.user_id
+            for item in assessments
+        ) and all(
+            item.user_id > 0 and item.authorized_by > 0 and item.authorized_by != item.user_id
+            for item in authorizations
+        ) else "attention_required",
+    }
+
+
+async def _capture_management_review_complaint_and_personnel_inputs(
+    db: AsyncSession, review: ManagementReview
+) -> dict:
+    complaint_query, complaint_event_query = _management_review_complaint_queries(
+        review.period_start, review.period_end
+    )
+    complaints = list((await db.scalars(complaint_query)).all())
+    complaint_events = list((await db.scalars(complaint_event_query)).all())
+    assessment_query, authorization_query = _management_review_personnel_queries(
+        review.period_start, review.period_end
+    )
+    assessments = list((await db.scalars(assessment_query)).all())
+    authorizations = list((await db.scalars(authorization_query)).all())
+    return {
+        "customer_complaints_feedback": _management_review_complaint_snapshot(
+            complaints, complaint_events
+        ),
+        "personnel_competence_resources": _management_review_personnel_snapshot(
+            assessments, authorizations
+        ),
+    }
+
+
 async def _capture_management_review_source_evidence(
     db: AsyncSession, review: ManagementReview, actor: User
 ) -> dict:
@@ -94,6 +265,7 @@ async def _capture_management_review_source_evidence(
     kpi = await management_review_quality_objectives_input(review.id, actor, db)
     audit = await management_review_audit_input_snapshot(review.id, actor, db)
     risk = await management_review_risk_input_snapshot(review.id, actor, db)
+    additional_inputs = await _capture_management_review_complaint_and_personnel_inputs(db, review)
 
     nc_first = await management_review_nonconformity_capa_input(
         review.id, actor, db, limit=500, offset=0
@@ -125,6 +297,7 @@ async def _capture_management_review_source_evidence(
         "internal_audits": jsonable_encoder(audit),
         "nonconformity_capa": jsonable_encoder(nc),
         "risk_opportunities": jsonable_encoder(risk),
+        **jsonable_encoder(additional_inputs),
     }
     return _management_review_source_evidence_manifest(sources, datetime.now(timezone.utc))
 
