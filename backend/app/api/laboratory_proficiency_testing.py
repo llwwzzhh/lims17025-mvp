@@ -5,7 +5,7 @@ import uuid
 from pathlib import Path
 from datetime import datetime, timezone
 from typing import Annotated
-from fastapi import APIRouter, Depends, HTTPException, File, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, File, Form, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import select
@@ -120,6 +120,19 @@ class NCLinkCreate(BaseModel):
 class ProgramClose(BaseModel):
     closure_reason: str = Field(min_length=20, max_length=3000)
 
+class ProviderReportCreate(BaseModel):
+    evidence_file_id: int = Field(gt=0)
+    report_reference: str = Field(min_length=2, max_length=160)
+    issued_at: datetime
+    notes: str = Field(min_length=10, max_length=3000)
+
+    @field_validator("issued_at")
+    @classmethod
+    def issued_at_timezone(cls, value):
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("Provider report issue date must include timezone")
+        return value
+
 class ProgramView(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
@@ -187,14 +200,21 @@ def _verify_ptilc_evidence_file(item: ProficiencyTestingEvidenceFile, storage_ro
 @router.post("/{program_id}/evidence-files", status_code=201)
 async def upload_ptilc_evidence_file(program_id: int, file: Annotated[UploadFile, File(...)],
     actor: Annotated[User, Depends(require_permission("laboratory.pt_ilc.submit"))],
-    db: Annotated[AsyncSession, Depends(get_db)]):
+    db: Annotated[AsyncSession, Depends(get_db)],
+    evidence_type: Annotated[str, Form()] = "result_source"):
     program = await db.scalar(select(ProficiencyTestingProgram).where(
         ProficiencyTestingProgram.id == program_id).with_for_update())
     if program is None:
         raise HTTPException(404, "PT/ILC program not found")
-    if (program.status not in {"planned", "in_progress", "submitted", "evaluated"}
-        or (program.status in {"planned", "in_progress"} and datetime.now(timezone.utc) > program.due_at)):
-        raise HTTPException(409, "PT/ILC program is not accepting evidence files or corrections")
+    if evidence_type not in {"result_source", "correction_source", "provider_report"}:
+        raise HTTPException(422, "Unsupported PT/ILC evidence type")
+    if evidence_type == "provider_report":
+        pass
+    elif evidence_type == "result_source":
+        if program.status not in {"planned", "in_progress"} or datetime.now(timezone.utc) > program.due_at:
+            raise HTTPException(409, "PT/ILC round is not accepting initial result evidence")
+    elif program.status not in {"submitted", "evaluated"}:
+        raise HTTPException(409, "PT/ILC round is not accepting correction evidence")
     filename = file.filename or ""
     suffix = Path(filename).suffix.lower()
     if (not filename or len(filename) > 240 or Path(filename).name != filename
@@ -242,12 +262,13 @@ async def upload_ptilc_evidence_file(program_id: int, file: Annotated[UploadFile
         }[suffix]
         item = ProficiencyTestingEvidenceFile(program_id=program_id, storage_key=storage_key,
             file_name=filename, content_type=content_type, size_bytes=size_bytes,
-            sha256=digest.hexdigest(), uploaded_by=actor.id)
+            sha256=digest.hexdigest(), evidence_type=evidence_type, uploaded_by=actor.id)
         db.add(item)
         await db.flush()
         db.add(ProficiencyTestingEvent(program_id=program_id, event_type="evidence_file_uploaded",
             actor_user_id=actor.id, notes="Original PT/ILC evidence file archived with server-calculated SHA-256.",
-            event_data={"evidence_file_id": item.id, "sha256": item.sha256, "file_name": item.file_name}))
+            event_data={"evidence_file_id": item.id, "sha256": item.sha256, "file_name": item.file_name,
+                        "evidence_type": item.evidence_type}))
         await write_audit(db, actor_user_id=actor.id, action="laboratory.pt_ilc.evidence_upload",
             entity_type="proficiency_testing_evidence_file", entity_id=str(item.id),
             details={"program_id": program_id, "file_name": filename, "size_bytes": size_bytes, "sha256": item.sha256})
@@ -255,7 +276,8 @@ async def upload_ptilc_evidence_file(program_id: int, file: Annotated[UploadFile
         committed = True
         await db.refresh(item)
         return {"id": item.id, "program_id": item.program_id, "file_name": item.file_name,
-            "size_bytes": item.size_bytes, "sha256": item.sha256, "uploaded_at": item.uploaded_at}
+            "size_bytes": item.size_bytes, "sha256": item.sha256, "evidence_type": item.evidence_type,
+            "uploaded_at": item.uploaded_at}
     except Exception:
         if not committed:
             await db.rollback()
@@ -300,8 +322,8 @@ async def submit_result(program_id: int, payload: SubmissionCreate,
     evidence_file = await db.scalar(select(ProficiencyTestingEvidenceFile).where(
         ProficiencyTestingEvidenceFile.id == payload.evidence_file_id,
         ProficiencyTestingEvidenceFile.program_id == program_id))
-    if evidence_file is None:
-        raise HTTPException(422, "Select an archived evidence file belonging to this PT/ILC round")
+    if evidence_file is None or evidence_file.evidence_type != "result_source":
+        raise HTTPException(422, "Select an archived result-source file belonging to this PT/ILC round")
     if not _verify_ptilc_evidence_file(evidence_file, _ptilc_evidence_root()):
         raise HTTPException(409, "Archived PT/ILC evidence failed SHA-256 verification")
     item = ProficiencyTestingSubmission(program_id=program_id, submitted_by=actor.id,
@@ -344,8 +366,9 @@ async def correct_result(program_id: int, submission_id: int, payload: Submissio
     evidence_file = await db.scalar(select(ProficiencyTestingEvidenceFile).where(
         ProficiencyTestingEvidenceFile.id == payload.evidence_file_id,
         ProficiencyTestingEvidenceFile.program_id == program_id))
-    if evidence_file is None or not _verify_ptilc_evidence_file(evidence_file, _ptilc_evidence_root()):
-        raise HTTPException(422, "Correction requires a verified archived evidence file from this PT/ILC round")
+    if (evidence_file is None or evidence_file.evidence_type != "correction_source"
+        or not _verify_ptilc_evidence_file(evidence_file, _ptilc_evidence_root())):
+        raise HTTPException(422, "Correction requires a verified correction-source file from this PT/ILC round")
     item = ProficiencyTestingSubmission(program_id=program_id, submitted_by=actor.id,
         evidence_filename=evidence_file.file_name, evidence_sha256=evidence_file.sha256,
         evidence_reference=f"ptilc-evidence:{evidence_file.id}", evidence_file_id=evidence_file.id,
