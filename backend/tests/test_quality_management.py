@@ -1203,3 +1203,105 @@ def test_management_review_external_assessment_queries_are_period_bounded():
     assert "laboratory_external_assessments.assessment_date >=" in assessment_sql
     assert "laboratory_external_assessments.assessment_date <=" in assessment_sql
     assert "laboratory_external_assessment_events.occurred_at <=" in event_sql
+
+
+
+def test_management_review_governance_snapshot_reconstructs_period_end_state_from_audit_events():
+    from types import SimpleNamespace
+    from app.api.quality_management import _management_review_governance_snapshot
+
+    period_end = datetime(2026, 12, 31, 23, 59, tzinfo=timezone.utc)
+    risks = [SimpleNamespace(
+        id=101, risk_code="IMP-101", category="commercial_pressure",
+        activity_scope="Optocoupler final testing", risk_source="Production schedule pressure",
+        risk_description="Pressure to release results without complete review.",
+        affected_party="Internal production", inherent_likelihood=4, inherent_impact=5,
+        residual_likelihood=2, residual_impact=2, status="controlled",
+        owner_user_id=11, created_by=12, reviewed_by=13,
+        review_decision="controlled", review_notes="Independent controls verified.",
+        reviewed_at=datetime(2026, 11, 20, tzinfo=timezone.utc),
+        created_at=datetime(2026, 10, 1, tzinfo=timezone.utc),
+    )]
+    confidentiality = [SimpleNamespace(
+        id=201, record_code="CONF-201", record_type="customer_confidentiality_agreement",
+        subject_reference="CUSTOMER-01", information_scope="Optocoupler test reports and raw data",
+        effective_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        expires_at=datetime(2027, 1, 1, tzinfo=timezone.utc),
+        status="approved", approved_by=14, approved_at=datetime(2026, 1, 2, tzinfo=timezone.utc),
+        created_by=15, created_at=datetime(2025, 12, 20, tzinfo=timezone.utc),
+    )]
+    events = [
+        SimpleNamespace(
+            id=1, entity_type="laboratory_impartiality_risk", entity_id="101",
+            action="laboratory.impartiality_risk.create", actor_user_id=12,
+            created_at=datetime(2026, 10, 1, tzinfo=timezone.utc), details={},
+        ),
+        SimpleNamespace(
+            id=2, entity_type="laboratory_impartiality_risk", entity_id="101",
+            action="laboratory.impartiality_risk.review", actor_user_id=13,
+            created_at=datetime(2026, 11, 20, tzinfo=timezone.utc),
+            details={"decision": "controlled", "residual_score": 4},
+        ),
+        SimpleNamespace(
+            id=3, entity_type="laboratory_confidentiality_record", entity_id="201",
+            action="laboratory.confidentiality_record.create", actor_user_id=15,
+            created_at=datetime(2025, 12, 20, tzinfo=timezone.utc), details={},
+        ),
+        SimpleNamespace(
+            id=4, entity_type="laboratory_confidentiality_record", entity_id="201",
+            action="laboratory.confidentiality_record.review", actor_user_id=16,
+            created_at=datetime(2026, 1, 2, tzinfo=timezone.utc),
+            details={"decision": "approved"},
+        ),
+    ]
+    result = _management_review_governance_snapshot(
+        risks, confidentiality, events, period_end
+    )
+    assert result["historical_event_reconstruction"] is True
+    assert result["impartiality_status_counts_as_of_period_end"] == {"controlled": 1}
+    assert result["impartiality_action_required_count_as_of_period_end"] == 0
+    assert result["confidentiality_status_counts_as_of_period_end"] == {"approved": 1}
+    assert result["impartiality_risks"][0]["residual_score_as_of_period_end"] == 4
+    assert result["confidentiality_records"][0]["reviewed_by_as_of_period_end"] == 16
+    assert result["traceability_status"] == "consistent"
+
+
+def test_management_review_governance_snapshot_flags_missing_creation_and_excludes_future_events():
+    from types import SimpleNamespace
+    from app.api.quality_management import _management_review_governance_snapshot
+
+    period_end = datetime(2026, 12, 31, tzinfo=timezone.utc)
+    risk = SimpleNamespace(
+        id=301, risk_code="IMP-301", category="conflict", activity_scope="FA",
+        risk_source="External influence", risk_description="Potential conflict.",
+        affected_party=None, inherent_likelihood=3, inherent_impact=4,
+        residual_likelihood=2, residual_impact=2, status="controlled",
+        owner_user_id=20, created_by=21, reviewed_by=22,
+        review_decision="controlled", review_notes="Reviewed.",
+        reviewed_at=datetime(2027, 1, 5, tzinfo=timezone.utc),
+        created_at=datetime(2026, 12, 1, tzinfo=timezone.utc),
+    )
+    future_review = SimpleNamespace(
+        id=10, entity_type="laboratory_impartiality_risk", entity_id="301",
+        action="laboratory.impartiality_risk.review", actor_user_id=22,
+        created_at=datetime(2027, 1, 5, tzinfo=timezone.utc),
+        details={"decision": "controlled", "residual_score": 4},
+    )
+    result = _management_review_governance_snapshot([risk], [], [future_review], period_end)
+    assert result["impartiality_status_counts_as_of_period_end"] == {"identified": 1}
+    assert result["impartiality_risks"][0]["review_event_count_through_period_end"] == 0
+    assert result["missing_creation_audit_event_records"] == ["impartiality:301"]
+    assert result["traceability_status"] == "attention_required"
+
+
+def test_management_review_governance_audit_query_scopes_only_period_entities():
+    from sqlalchemy.dialects import postgresql
+    from app.api.quality_management import _management_review_governance_audit_query
+
+    period_end = datetime(2026, 12, 31, 23, 59, tzinfo=timezone.utc)
+    query = _management_review_governance_audit_query([1, 2], [3], period_end)
+    sql = str(query.compile(dialect=postgresql.dialect())).lower()
+    assert "laboratory_impartiality_risk" in sql
+    assert "laboratory_confidentiality_record" in sql
+    assert "audit_logs.created_at <=" in sql
+    assert "'1'" in sql and "'2'" in sql and "'3'" in sql
