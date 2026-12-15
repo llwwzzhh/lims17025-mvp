@@ -87,6 +87,21 @@ class EvaluationCreate(BaseModel):
     submission_id: int = Field(gt=0)
     assigned_value: float
     proficiency_sd: float = Field(gt=0)
+
+class SubmissionCorrectionCreate(BaseModel):
+    result_value: float
+    result_unit: str = Field(min_length=1, max_length=80)
+    evidence_file_id: int = Field(gt=0)
+    result_note: str = Field(min_length=5, max_length=3000)
+    correction_reason: str = Field(min_length=20, max_length=3000)
+
+    @field_validator("result_value")
+    @classmethod
+    def finite(cls, value):
+        if not math.isfinite(value):
+            raise ValueError("Corrected result must be finite")
+        return value
+
     @field_validator("assigned_value")
     @classmethod
     def assigned_finite(cls, value):
@@ -303,6 +318,59 @@ async def submit_result(program_id: int, payload: SubmissionCreate,
     return {"id": item.id, "program_id": program_id, "submitted_at": item.submitted_at,
         "evidence_sha256": item.evidence_sha256, "status": program.status}
 
+@router.post("/{program_id}/submissions/{submission_id}/corrections", status_code=201)
+async def correct_result(program_id: int, submission_id: int, payload: SubmissionCorrectionCreate,
+    actor: Annotated[User, Depends(require_permission("laboratory.pt_ilc.submit"))],
+    db: Annotated[AsyncSession, Depends(get_db)]):
+    program = await db.scalar(select(ProficiencyTestingProgram).where(
+        ProficiencyTestingProgram.id == program_id).with_for_update())
+    if program is None:
+        raise HTTPException(404, "PT/ILC program not found")
+    if program.status not in {"submitted", "evaluated"}:
+        raise HTTPException(409, "Only a submitted or evaluated, non-closed PT/ILC result can be corrected")
+    prior = await db.scalar(select(ProficiencyTestingSubmission).where(
+        ProficiencyTestingSubmission.id == submission_id,
+        ProficiencyTestingSubmission.program_id == program_id).with_for_update())
+    if prior is None:
+        raise HTTPException(404, "PT/ILC submission not found")
+    successor = await db.scalar(select(ProficiencyTestingSubmission.id).where(
+        ProficiencyTestingSubmission.supersedes_submission_id == prior.id))
+    if successor is not None:
+        raise HTTPException(409, "This submission has already been superseded; correct the latest version")
+    evidence_file = await db.scalar(select(ProficiencyTestingEvidenceFile).where(
+        ProficiencyTestingEvidenceFile.id == payload.evidence_file_id,
+        ProficiencyTestingEvidenceFile.program_id == program_id))
+    if evidence_file is None or not _verify_ptilc_evidence_file(evidence_file, _ptilc_evidence_root()):
+        raise HTTPException(422, "Correction requires a verified archived evidence file from this PT/ILC round")
+    item = ProficiencyTestingSubmission(program_id=program_id, submitted_by=actor.id,
+        evidence_filename=evidence_file.file_name, evidence_sha256=evidence_file.sha256,
+        evidence_reference=f"ptilc-evidence:{evidence_file.id}", evidence_file_id=evidence_file.id,
+        result_value=payload.result_value, result_unit=payload.result_unit,
+        result_note=payload.result_note, supersedes_submission_id=prior.id,
+        correction_reason=payload.correction_reason)
+    db.add(item)
+    await db.flush()
+    db.add(ProficiencyTestingEvent(program_id=program_id, event_type="result_corrected",
+        actor_user_id=actor.id, notes="PT/ILC result superseded by a new immutable submission version.",
+        event_data={"prior_submission_id": prior.id, "new_submission_id": item.id,
+                    "prior_evidence_sha256": prior.evidence_sha256,
+                    "new_evidence_sha256": item.evidence_sha256,
+                    "correction_reason": payload.correction_reason}))
+    await db.flush()
+    program.status = "submitted"
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.pt_ilc.correct_result",
+        entity_type="proficiency_testing_program", entity_id=str(program_id),
+        details={"prior_submission_id": prior.id, "new_submission_id": item.id,
+                 "correction_reason": payload.correction_reason,
+                 "prior_evidence_sha256": prior.evidence_sha256,
+                 "new_evidence_sha256": item.evidence_sha256})
+    await db.commit()
+    await db.refresh(item)
+    return {"id": item.id, "program_id": program_id, "supersedes_submission_id": prior.id,
+        "submitted_at": item.submitted_at, "evidence_sha256": item.evidence_sha256,
+        "status": program.status, "requires_new_evaluation_and_review": True}
+
+
 @router.post("/{program_id}/evaluations", status_code=201)
 async def evaluate_result(program_id: int, payload: EvaluationCreate,
     actor: Annotated[User, Depends(require_permission("laboratory.pt_ilc.evaluate"))],
@@ -313,6 +381,11 @@ async def evaluate_result(program_id: int, payload: EvaluationCreate,
         ProficiencyTestingSubmission.id == payload.submission_id,
         ProficiencyTestingSubmission.program_id == program_id))
     if not program or not submission: raise HTTPException(404, "Program or submission not found")
+    if program.status != "submitted":
+        raise HTTPException(409, "Only the current submitted result can be evaluated")
+    if await db.scalar(select(ProficiencyTestingSubmission.id).where(
+        ProficiencyTestingSubmission.supersedes_submission_id == submission.id)):
+        raise HTTPException(409, "Superseded submissions cannot be evaluated; evaluate the latest version")
     if submission.submitted_by == actor.id: raise HTTPException(409, "Submitter cannot evaluate own result")
     if await db.scalar(select(ProficiencyTestingEvaluation.id).where(
         ProficiencyTestingEvaluation.submission_id == submission.id)):
