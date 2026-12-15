@@ -86,3 +86,14 @@ class RiskOpportunityView(BaseModel):
     reviewed_by: int | None
     reviewed_at: datetime | None
     created_at: datetime
+
+
+class RiskOpportunityReassignment(BaseModel):
+    owner_id: int = Field(gt=0)
+
+    @field_validator("owner_id", mode="before")
+    @classmethod
+    def reject_boolean_owner_id(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("owner_id must not be a boolean")
+        return value
