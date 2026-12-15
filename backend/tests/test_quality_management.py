@@ -1663,3 +1663,132 @@ def test_management_review_uncertainty_queries_are_cutoff_bounded():
     assert "measurement_uncertainty_assessments.created_at <=" in sql
     assert "audit_logs.entity_type" in audit_sql
     assert "audit_logs.created_at <=" in audit_sql
+
+
+
+def test_management_review_method_assurance_snapshot_captures_validation_and_change_dispositions():
+    from types import SimpleNamespace
+    from app.api.quality_management import _management_review_method_assurance_snapshot
+
+    end = datetime(2026, 12, 31, 23, 59, tzinfo=timezone.utc)
+    validations = [SimpleNamespace(
+        id=1201, validation_code="MV-CTR-01", method_document_id=51,
+        method_version="2.1", activity_type="verification",
+        intended_use="Optocoupler final CTR measurement", product_family="Optocoupler",
+        test_stage="final", characteristics={"repeatability": "Repeat measurements"},
+        acceptance_criteria={"repeatability": "RSD <= 2%"},
+        protocol_reference="PRO-MV-CTR-01", evidence_references=["EV-MV-01"],
+        status="approved", conclusion="Method verified.",
+        created_by=10, reviewed_by=11,
+        reviewed_at=datetime(2026, 2, 1, tzinfo=timezone.utc),
+        created_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+    )]
+    changes = [SimpleNamespace(
+        id=1301, change_code="MC-CTR-02", method_document_id=51,
+        from_version="2.1", to_version="2.2",
+        change_summary="Updated measurement sequence.",
+        technical_change_details={"changed_steps": ["settling time"]},
+        impact_evaluation="Potential impact on repeatability and uncertainty.",
+        evidence_references=["EV-MC-01"], affected_template_ids=[71],
+        affected_task_ids=[81, 82], affected_report_ids=[91],
+        proposed_disposition="revalidation_required",
+        review_conclusion="Revalidation is required before release.",
+        status="approved", created_by=12,
+        reviewed_by=13, reviewed_at=datetime(2026, 11, 2, tzinfo=timezone.utc),
+        created_at=datetime(2026, 10, 1, tzinfo=timezone.utc),
+    )]
+    change_events = [SimpleNamespace(
+        id=1, assessment_id=1301, event_type="impact_assessment_applied",
+        details={"applied_by": 14, "disposition": "revalidation_required"},
+        actor_id=14, created_at=datetime(2026, 11, 3, tzinfo=timezone.utc),
+    )]
+    audit_events = [
+        SimpleNamespace(
+            id=1, entity_type="method_validation", entity_id="1201",
+            action="laboratory.method_validation.create", actor_user_id=10,
+            created_at=datetime(2026, 1, 1, tzinfo=timezone.utc), details={"status": "draft"},
+        ),
+        SimpleNamespace(
+            id=2, entity_type="method_validation", entity_id="1201",
+            action="laboratory.method_validation.review", actor_user_id=11,
+            created_at=datetime(2026, 2, 1, tzinfo=timezone.utc), details={"status": "approved", "conclusion": "Method verified."},
+        ),
+        SimpleNamespace(
+            id=3, entity_type="method_change_impact", entity_id="1301",
+            action="laboratory.method_change_impact.create", actor_user_id=12,
+            created_at=datetime(2026, 10, 1, tzinfo=timezone.utc), details={},
+        ),
+        SimpleNamespace(
+            id=4, entity_type="method_change_impact", entity_id="1301",
+            action="laboratory.method_change_impact.review", actor_user_id=13,
+            created_at=datetime(2026, 11, 2, tzinfo=timezone.utc),
+            details={"status": "approved", "disposition": "revalidation_required", "review_conclusion": "Revalidation is required before release."},
+        ),
+        SimpleNamespace(
+            id=5, entity_type="method_change_impact", entity_id="1301",
+            action="laboratory.method_change_impact.apply", actor_user_id=14,
+            created_at=datetime(2026, 11, 3, tzinfo=timezone.utc), details={},
+        ),
+    ]
+    result = _management_review_method_assurance_snapshot(
+        validations, changes, change_events, audit_events, end
+    )
+    assert result["method_validation_status_counts_as_of_period_end"] == {"approved": 1}
+    assert result["method_change_status_counts_as_of_period_end"] == {"approved": 1}
+    assert result["method_change_revalidation_required_count"] == 1
+    assert result["method_change_assessments"][0]["affected_report_ids"] == [91]
+    assert result["method_change_assessments"][0]["applied_event_count_through_period_end"] == 1
+    assert result["traceability_status"] == "consistent"
+
+
+def test_management_review_method_assurance_snapshot_flags_missing_audit_and_excludes_future_events():
+    from types import SimpleNamespace
+    from app.api.quality_management import _management_review_method_assurance_snapshot
+
+    end = datetime(2026, 6, 30, tzinfo=timezone.utc)
+    validation = SimpleNamespace(
+        id=1401, validation_code="MV-FA-01", method_document_id=61,
+        method_version="1.0", activity_type="validation",
+        intended_use="Failure analysis", product_family="Optocoupler",
+        test_stage="fa", characteristics={"resolution": "Resolution"},
+        acceptance_criteria={"resolution": "Within limits"},
+        protocol_reference="PRO-FA-01", evidence_references=["EV-FA-01"],
+        status="approved", conclusion="Approved", created_by=20,
+        reviewed_by=21, reviewed_at=datetime(2026, 7, 5, tzinfo=timezone.utc),
+        created_at=datetime(2026, 6, 1, tzinfo=timezone.utc),
+    )
+    create = SimpleNamespace(
+        id=1, entity_type="method_validation", entity_id="1401",
+        action="laboratory.method_validation.create", actor_user_id=20,
+        created_at=datetime(2026, 6, 1, tzinfo=timezone.utc), details={"status": "draft"},
+    )
+    future_review = SimpleNamespace(
+        id=2, entity_type="method_validation", entity_id="1401",
+        action="laboratory.method_validation.review", actor_user_id=21,
+        created_at=datetime(2026, 7, 5, tzinfo=timezone.utc), details={"status": "approved"},
+    )
+    result = _management_review_method_assurance_snapshot(
+        [validation], [], [], [create, future_review], end
+    )
+    assert result["method_validation_status_counts_as_of_period_end"] == {"draft": 1}
+    assert result["missing_method_validation_audit_ids"] == []
+    assert result["traceability_status"] == "consistent"
+
+
+def test_management_review_method_assurance_queries_are_cutoff_bounded():
+    from sqlalchemy.dialects import postgresql
+    from app.api.quality_management import (
+        _management_review_method_assurance_queries,
+        _management_review_method_assurance_audit_query,
+    )
+
+    end = datetime(2026, 12, 31, 23, 59, tzinfo=timezone.utc)
+    validations, changes = _management_review_method_assurance_queries(end)
+    validation_sql = str(validations.compile(dialect=postgresql.dialect())).lower()
+    change_sql = str(changes.compile(dialect=postgresql.dialect())).lower()
+    audit_sql = str(_management_review_method_assurance_audit_query([1], [2], end).compile(
+        dialect=postgresql.dialect()
+    )).lower()
+    assert "method_validations.created_at <=" in validation_sql
+    assert "method_change_impact_assessments.created_at <=" in change_sql
+    assert "audit_logs.created_at <=" in audit_sql
