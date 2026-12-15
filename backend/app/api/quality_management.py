@@ -26,6 +26,8 @@ from app.models.laboratory_governance import LaboratoryImpartialityRisk, Laborat
 from app.models.laboratory_scope import LaboratoryTechnicalScope
 from app.models.environmental_conditions import EnvironmentalConditionLimit, EnvironmentalConditionReading
 from app.models.measurement_uncertainty import MeasurementUncertaintyAssessment
+from app.models.method_validation import MethodValidation
+from app.models.method_change_impact import MethodChangeImpactAssessment, MethodChangeImpactEvent
 from app.models.laboratory_external_assessments import LaboratoryExternalAssessment, LaboratoryExternalAssessmentEvent, LaboratoryExternalAssessmentFindingLink
 from app.api.management_review_actions import management_review_action_traceability
 from app.models.audit_finding_links import AuditFindingNonconformityLink
@@ -719,6 +721,183 @@ async def _capture_management_review_governance_inputs(
     }
 
 
+def _management_review_method_assurance_queries(period_end: datetime):
+    validations = (
+        select(MethodValidation)
+        .where(MethodValidation.created_at <= period_end)
+        .order_by(MethodValidation.created_at.asc(), MethodValidation.id.asc())
+    )
+    changes = (
+        select(MethodChangeImpactAssessment)
+        .where(MethodChangeImpactAssessment.created_at <= period_end)
+        .order_by(MethodChangeImpactAssessment.created_at.asc(), MethodChangeImpactAssessment.id.asc())
+    )
+    return validations, changes
+
+
+def _management_review_method_assurance_audit_query(
+    validation_ids: list[int], change_ids: list[int], period_end: datetime
+):
+    conditions = []
+    if validation_ids:
+        conditions.append(and_(
+            AuditLog.entity_type == "method_validation",
+            AuditLog.entity_id.in_([str(value) for value in validation_ids]),
+        ))
+    if change_ids:
+        conditions.append(and_(
+            AuditLog.entity_type == "method_change_impact",
+            AuditLog.entity_id.in_([str(value) for value in change_ids]),
+        ))
+    if not conditions:
+        return select(AuditLog).where(False)
+    return (
+        select(AuditLog)
+        .where(or_(*conditions), AuditLog.created_at <= period_end)
+        .order_by(AuditLog.created_at.asc(), AuditLog.id.asc())
+    )
+
+
+def _management_review_method_assurance_snapshot(
+    validations: list, changes: list, change_events: list, audit_events: list, period_end: datetime
+) -> dict:
+    audit_by_entity: dict[tuple[str, str], list] = {}
+    for event in sorted(audit_events, key=lambda item: (item.created_at, item.id or 0)):
+        if event.created_at <= period_end:
+            audit_by_entity.setdefault((event.entity_type, str(event.entity_id)), []).append(event)
+    validation_items = []
+    validation_status_counts: dict[str, int] = {}
+    missing_validation_audit_ids = []
+    for item in validations:
+        events = audit_by_entity.get(("method_validation", str(item.id)), [])
+        creates = [event for event in events if event.action == "laboratory.method_validation.create"]
+        reviews = [event for event in events if event.action == "laboratory.method_validation.review"]
+        if len(creates) != 1:
+            missing_validation_audit_ids.append(item.id)
+        latest = reviews[-1] if reviews else None
+        status_as_of = (latest.details or {}).get("status", "draft") if latest else "draft"
+        if item.reviewed_at is not None and item.reviewed_at <= period_end and len(reviews) != 1:
+            missing_validation_audit_ids.append(item.id)
+        validation_status_counts[status_as_of] = validation_status_counts.get(status_as_of, 0) + 1
+        validation_items.append({
+            "validation_id": item.id,
+            "validation_code": item.validation_code,
+            "method_document_id": item.method_document_id,
+            "method_version": item.method_version,
+            "activity_type": item.activity_type,
+            "intended_use": item.intended_use,
+            "product_family": item.product_family,
+            "test_stage": item.test_stage,
+            "characteristics": item.characteristics,
+            "acceptance_criteria": item.acceptance_criteria,
+            "protocol_reference": item.protocol_reference,
+            "evidence_references": item.evidence_references,
+            "status_as_of_period_end": status_as_of,
+            "status_at_capture": item.status,
+            "conclusion_as_of_period_end": (latest.details or {}).get("conclusion") if latest else None,
+            "reviewed_by_as_of_period_end": latest.actor_user_id if latest else None,
+            "reviewed_at_as_of_period_end": latest.created_at if latest else None,
+        })
+    change_events_by_id: dict[int, list] = {}
+    for event in sorted(change_events, key=lambda item: (item.created_at, item.id or 0)):
+        if event.created_at <= period_end:
+            change_events_by_id.setdefault(event.assessment_id, []).append(event)
+    change_items = []
+    change_status_counts: dict[str, int] = {}
+    missing_change_audit_ids = []
+    for item in changes:
+        events = audit_by_entity.get(("method_change_impact", str(item.id)), [])
+        creates = [event for event in events if event.action == "laboratory.method_change_impact.create"]
+        reviews = [event for event in events if event.action == "laboratory.method_change_impact.review"]
+        applies = [event for event in events if event.action == "laboratory.method_change_impact.apply"]
+        if len(creates) != 1:
+            missing_change_audit_ids.append(item.id)
+        latest = reviews[-1] if reviews else None
+        status_as_of = (latest.details or {}).get("status", "pending") if latest else "pending"
+        if item.reviewed_at is not None and item.reviewed_at <= period_end and len(reviews) != 1:
+            missing_change_audit_ids.append(item.id)
+        change_status_counts[status_as_of] = change_status_counts.get(status_as_of, 0) + 1
+        change_items.append({
+            "assessment_id": item.id,
+            "change_code": item.change_code,
+            "method_document_id": item.method_document_id,
+            "from_version": item.from_version,
+            "to_version": item.to_version,
+            "change_summary": item.change_summary,
+            "technical_change_details": item.technical_change_details,
+            "impact_evaluation": item.impact_evaluation,
+            "evidence_references": item.evidence_references,
+            "affected_template_ids": item.affected_template_ids,
+            "affected_task_ids": item.affected_task_ids,
+            "affected_report_ids": item.affected_report_ids,
+            "proposed_disposition_as_of_period_end": (latest.details or {}).get("disposition") if latest else None,
+            "review_conclusion_as_of_period_end": (latest.details or {}).get("review_conclusion") if latest else None,
+            "status_as_of_period_end": status_as_of,
+            "status_at_capture": item.status,
+            "reviewed_by_as_of_period_end": latest.actor_user_id if latest else None,
+            "reviewed_at_as_of_period_end": latest.created_at if latest else None,
+            "event_count_through_period_end": len(change_events_by_id.get(item.id, [])),
+            "applied_event_count_through_period_end": sum(
+                event.event_type == "impact_assessment_applied"
+                for event in change_events_by_id.get(item.id, [])
+            ),
+        })
+    return {
+        "method_validation_count": len(validation_items),
+        "method_validation_status_counts_as_of_period_end": validation_status_counts,
+        "method_validation_needs_action_count": validation_status_counts.get("needs_action", 0),
+        "method_change_assessment_count": len(change_items),
+        "method_change_status_counts_as_of_period_end": change_status_counts,
+        "method_change_revalidation_required_count": sum(
+            item["proposed_disposition_as_of_period_end"] == "revalidation_required" for item in change_items
+        ),
+        "method_change_retest_required_count": sum(
+            item["proposed_disposition_as_of_period_end"] == "retest_required" for item in change_items
+        ),
+        "method_change_withdraw_method_count": sum(
+            item["proposed_disposition_as_of_period_end"] == "withdraw_method" for item in change_items
+        ),
+        "method_validations": validation_items,
+        "method_change_assessments": change_items,
+        "method_change_events": [{
+            "event_id": event.id,
+            "assessment_id": event.assessment_id,
+            "event_type": event.event_type,
+            "details": event.details,
+            "actor_id": event.actor_id,
+            "created_at": event.created_at,
+        } for rows in change_events_by_id.values() for event in rows],
+        "missing_method_validation_audit_ids": sorted(set(missing_validation_audit_ids)),
+        "missing_method_change_audit_ids": sorted(set(missing_change_audit_ids)),
+        "traceability_status": "consistent" if not missing_validation_audit_ids and not missing_change_audit_ids else "attention_required",
+    }
+
+
+async def _capture_management_review_method_assurance_inputs(db: AsyncSession, review: ManagementReview) -> dict:
+    validation_query, change_query = _management_review_method_assurance_queries(review.period_end)
+    validations = await _load_complete_management_review_rows(db, validation_query)
+    changes = await _load_complete_management_review_rows(db, change_query)
+    audit_query = _management_review_method_assurance_audit_query(
+        [item.id for item in validations], [item.id for item in changes], review.period_end
+    )
+    audit_events = await _load_complete_management_review_rows(db, audit_query)
+    change_events_query = (
+        select(MethodChangeImpactEvent)
+        .where(
+            MethodChangeImpactEvent.assessment_id.in_([item.id for item in changes]),
+            MethodChangeImpactEvent.created_at <= review.period_end,
+        )
+        .order_by(MethodChangeImpactEvent.created_at.asc(), MethodChangeImpactEvent.id.asc())
+        if changes else select(MethodChangeImpactEvent).where(False)
+    )
+    change_events = await _load_complete_management_review_rows(db, change_events_query)
+    return {
+        "method_validation_and_change_control": _management_review_method_assurance_snapshot(
+            validations, changes, change_events, audit_events, review.period_end
+        )
+    }
+
+
 def _management_review_uncertainty_queries(period_end: datetime):
     return (
         select(MeasurementUncertaintyAssessment)
@@ -1385,6 +1564,7 @@ async def _capture_management_review_source_evidence(
     technical_scope_inputs = await _capture_management_review_technical_scope_inputs(db, review)
     environmental_inputs = await _capture_management_review_environmental_inputs(db, review)
     uncertainty_inputs = await _capture_management_review_uncertainty_inputs(db, review)
+    method_assurance_inputs = await _capture_management_review_method_assurance_inputs(db, review)
 
     nc_first = await management_review_nonconformity_capa_input(
         review.id, actor, db, limit=500, offset=0
@@ -1424,6 +1604,7 @@ async def _capture_management_review_source_evidence(
         **jsonable_encoder(technical_scope_inputs),
         **jsonable_encoder(environmental_inputs),
         **jsonable_encoder(uncertainty_inputs),
+        **jsonable_encoder(method_assurance_inputs),
     }
     return _management_review_source_evidence_manifest(sources, datetime.now(timezone.utc))
 
