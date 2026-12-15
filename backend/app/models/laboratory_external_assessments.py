@@ -109,6 +109,7 @@ def _block_external_assessment_mutation(mapper, connection, target):
 
 
 def _validate_external_assessment_event_insert(mapper, connection, target):
+    from sqlalchemy import text
     if type(target.assessment_id) is not int or target.assessment_id <= 0:
         raise ValueError("External assessment event requires a positive assessment ID")
     if type(target.actor_user_id) is not int or target.actor_user_id <= 0:
@@ -118,9 +119,18 @@ def _validate_external_assessment_event_insert(mapper, connection, target):
     if not isinstance(target.notes, str) or len(target.notes.strip()) < 5:
         raise ValueError("External assessment event requires substantive notes")
     target.notes = target.notes.strip()
+    if not isinstance(target.event_data, dict):
+        raise ValueError("External assessment event data must be an object")
     target.occurred_at = target.occurred_at or utcnow()
     if target.occurred_at.tzinfo is None or target.occurred_at.utcoffset() is None:
         raise ValueError("External assessment event timestamp must be timezone-aware")
+    if target.occurred_at.astimezone(timezone.utc) > utcnow():
+        raise ValueError("External assessment event timestamp cannot be in the future")
+    actor = connection.execute(
+        text("SELECT is_active FROM users WHERE id = :id"), {"id": target.actor_user_id}
+    ).mappings().first()
+    if actor is None or not actor["is_active"]:
+        raise ValueError("External assessment event requires an active actor")
 
 
 def _validate_external_assessment_finding_link(mapper, connection, target):
