@@ -1,7 +1,7 @@
 """External accreditation, regulatory and customer assessment evidence."""
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, event, inspect
+from sqlalchemy import DateTime, ForeignKey, Integer, JSON, String, Text, UniqueConstraint, event, inspect
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -24,7 +24,7 @@ class LaboratoryExternalAssessment(Base):
     criteria: Mapped[str] = mapped_column(Text)
     outcome: Mapped[str] = mapped_column(String(30), index=True)
     summary: Mapped[str] = mapped_column(Text)
-    findings: Mapped[list] = mapped_column(nullable=False, default=list)
+    findings: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -37,7 +37,7 @@ class LaboratoryExternalAssessmentEvent(Base):
     event_type: Mapped[str] = mapped_column(String(30))
     actor_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     notes: Mapped[str] = mapped_column(Text)
-    event_data: Mapped[dict] = mapped_column(nullable=False, default=dict)
+    event_data: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
 
 
