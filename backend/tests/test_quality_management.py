@@ -1877,7 +1877,7 @@ def test_management_review_pt_ilc_snapshot_counts_outcomes_and_flags_missing_rev
     reviews = [SimpleNamespace(id=30, evaluation_id=20, reviewed_by=7)]
     events = [SimpleNamespace(id=40)]
     links = []
-    result = _management_review_pt_ilc_snapshot(programs, submissions, evaluations, reviews, events, links, period_end)
+    result = _management_review_pt_ilc_snapshot(programs, submissions, evaluations, reviews, events, links, [], period_end)
     assert result["program_type_counts"] == {"pt": 1, "ilc": 1}
     assert result["outcome_counts"] == {"satisfactory": 1, "warning": 0, "unsatisfactory": 1}
     assert result["overdue_unsubmitted_count"] == 1
