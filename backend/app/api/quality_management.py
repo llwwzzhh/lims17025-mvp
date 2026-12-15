@@ -466,15 +466,19 @@ def _management_review_governance_snapshot(
     impartiality_risks: list, confidentiality_records: list,
     audit_events: list, period_end: datetime,
 ) -> dict:
-    events_by_entity: dict[tuple[str, str], list] = {}
-    for entry in audit_events:
-        events_by_entity.setdefault((str(entry.entity_type), str(entry.entity_id)), []).append(entry)
-
+    ordered_events = sorted(
+        (entry for entry in audit_events if entry.created_at <= period_end),
+        key=lambda entry: (entry.created_at, entry.id or 0),
+    )
     risk_items = []
     risk_status_counts: dict[str, int] = {}
     missing_governance_creation_events = []
     for item in impartiality_risks:
-        events = events_by_entity.get(("laboratory_impartiality_risk", str(item.id)), [])
+        events = [
+            entry for entry in ordered_events
+            if str(entry.entity_type) == "laboratory_impartiality_risk"
+            and str(entry.entity_id) == str(item.id)
+        ]
         created_events = [entry for entry in events if str(entry.action) == "laboratory.impartiality_risk.create"]
         review_events = [entry for entry in events if str(entry.action) == "laboratory.impartiality_risk.review"]
         if len(created_events) != 1:
@@ -506,7 +510,11 @@ def _management_review_governance_snapshot(
     confidentiality_items = []
     confidentiality_status_counts: dict[str, int] = {}
     for item in confidentiality_records:
-        events = events_by_entity.get(("laboratory_confidentiality_record", str(item.id)), [])
+        events = [
+            entry for entry in ordered_events
+            if str(entry.entity_type) == "laboratory_confidentiality_record"
+            and str(entry.entity_id) == str(item.id)
+        ]
         created_events = [entry for entry in events if str(entry.action) == "laboratory.confidentiality_record.create"]
         review_events = [entry for entry in events if str(entry.action) == "laboratory.confidentiality_record.review"]
         if len(created_events) != 1:
