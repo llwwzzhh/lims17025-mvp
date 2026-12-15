@@ -1060,3 +1060,41 @@ def test_management_review_governance_queries_respect_review_period():
     assert "laboratory_confidentiality_records.created_at <=" in confidentiality_sql
     assert "laboratory_confidentiality_records.effective_at <=" in confidentiality_sql
     assert "laboratory_confidentiality_records.expires_at >=" in confidentiality_sql
+
+
+
+def test_management_review_source_loader_reads_all_rows_in_bounded_pages():
+    import asyncio
+    from app.api.quality_management import _load_complete_management_review_rows
+    from sqlalchemy import select, literal_column
+
+    class FakeScalars:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def all(self):
+            return self.rows
+
+    class FakeDB:
+        def __init__(self, rows):
+            self.rows = rows
+            self.offsets = []
+
+        async def scalars(self, query):
+            offset = query._offset or 0
+            limit = query._limit
+            self.offsets.append(offset)
+            return FakeScalars(self.rows[offset:offset + limit])
+
+    rows = list(range(1001))
+    db = FakeDB(rows)
+    result = asyncio.run(_load_complete_management_review_rows(
+        db, select(literal_column("1")), batch_size=400
+    ))
+    assert result == rows
+    assert db.offsets == [0, 400, 800, 1000]
+
+    with pytest.raises(ValueError):
+        asyncio.run(_load_complete_management_review_rows(
+            db, select(literal_column("1")), batch_size=0
+        ))
