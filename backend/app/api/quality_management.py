@@ -15,6 +15,7 @@ from app.core.security import require_permission
 from app.db import get_db
 from app.models.identity import AuditLog, User
 from app.models.quality_management import InternalAudit, ManagementReview
+from app.api.management_review_actions import management_review_action_traceability
 from app.models.audit_finding_links import AuditFindingNonconformityLink
 from app.schemas_quality_management import AuditCreate, AuditComplete, AuditView, ManagementReviewCreate, ManagementReviewView
 
@@ -126,6 +127,53 @@ async def _capture_management_review_source_evidence(
         "risk_opportunities": jsonable_encoder(risk),
     }
     return _management_review_source_evidence_manifest(sources, datetime.now(timezone.utc))
+
+
+async def _management_review_action_follow_up_snapshot(
+    review_id: int, actor: User, db: AsyncSession
+) -> dict:
+    """Return current post-approval action execution and event-history reconciliation."""
+    first = await management_review_action_traceability(
+        review_id, actor, db, limit=500, offset=0
+    )
+    items = list(first.get("items", []))
+    total = int(first.get("total", len(items)))
+    offset = len(items)
+    while offset < total:
+        page = await management_review_action_traceability(
+            review_id, actor, db, limit=500, offset=offset
+        )
+        page_items = list(page.get("items", []))
+        if not page_items:
+            raise HTTPException(409, "Unable to capture complete management review action history")
+        items.extend(page_items)
+        offset += len(page_items)
+    status_counts: dict[str, int] = {}
+    for item in items:
+        status = item.get("status", "unknown")
+        status_counts[status] = status_counts.get(status, 0) + 1
+    as_of = datetime.now(timezone.utc)
+    overdue_count = sum(
+        item.get("status") in {"open", "in_progress"}
+        and item.get("due_at") is not None
+        and item["due_at"] < as_of
+        for item in items
+    )
+    attention_count = sum(
+        item.get("traceability_status") != "consistent" for item in items
+    )
+    return {
+        "review_id": review_id,
+        "as_of": as_of,
+        "total_actions": len(items),
+        "status_counts": status_counts,
+        "overdue_action_count": overdue_count,
+        "traceability_attention_count": attention_count,
+        "items": items,
+        "complete": len(items) == total,
+        "read_only": True,
+        "note": "此处为批准后的当前行动项执行状态与只追加事件核对，不纳入批准时来源证据摘要；新增行动项属于评审批准后的执行阶段。",
+    }
 
 
 async def _validate_management_review_action_owners(
@@ -785,6 +833,7 @@ async def management_review_evidence_integrity(
             if current_source_evidence.get("bundle_sha256") == recorded_source_evidence.get("bundle_sha256")
             else "attention_required"
         )
+    action_follow_up = await _management_review_action_follow_up_snapshot(review.id, _, db)
     current_digest = _management_review_approval_audit_details(
         review, recorded_source_evidence if isinstance(recorded_source_evidence, dict) else None
     )["content_sha256"]
@@ -811,6 +860,7 @@ async def management_review_evidence_integrity(
         "recorded_source_evidence": recorded_source_evidence,
         "current_source_evidence": current_source_evidence,
         "source_evidence_status": source_evidence_status,
+        "action_follow_up": action_follow_up,
         "integrity_status": "consistent" if consistent else "attention_required",
         "read_only": True,
         "note": "核对管理评审批准时固化的内容摘要与当前记录；此摘要覆盖评审正文、输入、输出和行动项，不替代各来源业务证据的独立追溯。",
