@@ -128,6 +128,58 @@ async def list_overdue_risk_opportunities_paged(
             "has_more": offset + len(rows) < (total or 0)}
 
 
+
+@router.get("/overdue/aging-summary")
+async def overdue_risk_opportunity_aging_summary(
+    _: Annotated[User, Depends(require_permission("laboratory.risk.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    """Aggregate overdue action aging for management review without loading full rows."""
+    now = datetime.now(timezone.utc)
+    active = (
+        LaboratoryRiskOpportunity.status.in_({"identified", "in_progress", "ineffective"}),
+        LaboratoryRiskOpportunity.due_at.is_not(None),
+        LaboratoryRiskOpportunity.due_at < now,
+    )
+    boundaries = {
+        "1_to_7_days": now - __import__("datetime").timedelta(days=7),
+        "8_to_30_days": now - __import__("datetime").timedelta(days=30),
+    }
+    counts = {}
+    for key, cutoff in boundaries.items():
+        counts[key] = await db.scalar(
+            select(func.count(LaboratoryRiskOpportunity.id)).where(
+                *active, LaboratoryRiskOpportunity.due_at >= cutoff
+            )
+        ) or 0
+    counts["over_30_days"] = await db.scalar(
+        select(func.count(LaboratoryRiskOpportunity.id)).where(
+            *active, LaboratoryRiskOpportunity.due_at < boundaries["8_to_30_days"]
+        )
+    ) or 0
+    by_owner_result = await db.execute(
+        select(
+            LaboratoryRiskOpportunity.owner_id,
+            func.count(LaboratoryRiskOpportunity.id),
+            func.min(LaboratoryRiskOpportunity.due_at),
+        ).where(*active).group_by(LaboratoryRiskOpportunity.owner_id)
+        .order_by(func.count(LaboratoryRiskOpportunity.id).desc(),
+                  LaboratoryRiskOpportunity.owner_id.asc())
+    )
+    owner_counts = [
+        {"owner_id": owner_id, "overdue_count": count, "oldest_due_at": oldest_due_at}
+        for owner_id, count, oldest_due_at in by_owner_result.all()
+    ]
+    return {
+        "as_of": now,
+        "aging_buckets": counts,
+        "total_overdue": sum(counts.values()),
+        "by_owner": owner_counts,
+        "management_review_input": True,
+        "read_only": True,
+    }
+
+
 @router.get("/dashboard-summary")
 async def risk_opportunity_dashboard_summary(
     _: Annotated[User, Depends(require_permission("laboratory.risk.read"))],
