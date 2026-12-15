@@ -985,3 +985,25 @@ def test_management_review_measurement_validity_queries_are_period_bounded():
     assert "laboratory_reliability_reports.created_at >=" in compiled[4]
     assert "external_test_result_submissions.received_at >=" in compiled[5]
     assert "external_test_result_reviews.reviewed_at >=" in compiled[6]
+
+
+
+def test_management_review_manifest_counts_multiple_top_level_evidence_collections():
+    from app.api.quality_management import _management_review_source_evidence_manifest
+
+    payload = {
+        "customer_complaints_feedback": {
+            "items": [{"complaint_id": 1}, {"complaint_id": 2}],
+            "events": [{"event_id": 11}, {"event_id": 12}, {"event_id": 13}],
+            "status_counts_at_capture": {"open": 1, "closed": 1},
+        },
+        "personnel_competence_resources": {
+            "assessments": [{"assessment_id": 21}],
+            "authorizations": [{"authorization_id": 31}, {"authorization_id": 32}],
+        },
+    }
+    manifest = _management_review_source_evidence_manifest(
+        payload, datetime(2026, 12, 15, 10, tzinfo=timezone.utc)
+    )
+    assert manifest["sources"]["customer_complaints_feedback"]["record_count"] == 5
+    assert manifest["sources"]["personnel_competence_resources"]["record_count"] == 3
