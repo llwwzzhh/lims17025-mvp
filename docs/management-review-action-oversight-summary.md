@@ -130,7 +130,7 @@ This endpoint is read-only and does not recalculate or alter historical KPI meas
 - Management review source evidence also captures the impartiality-risk register through the review-period end, including category, activity scope, risk source, affected party, inherent/residual scores, owner and latest review decision.
 - Applicable confidentiality records are included when created and effective by the review-period end and not expired before the period began. The snapshot preserves record type, scope, effective/expiry dates and approval provenance.
 - Impartiality-risk and confidentiality create/review audit entries are append-only. The management review snapshot reconstructs each record's status through the review-period end from those audit events and separately displays the current status at approval-time capture. Missing creation audit evidence is flagged for investigation.
-- The full management review evidence bundle now covers fifteen source domains: KPI, internal audits, NC/CAPA, risk/opportunity, complaints/feedback, personnel competence/authorization, external providers, equipment resources, measurement/result validity, impartiality/confidentiality, external accreditation/customer assessments, approved technical scope/capability revisions, laboratory environmental conditions, measurement uncertainty assessments, and method validation/change-impact control.
+- The full management review evidence bundle now covers sixteen source domains: KPI, internal audits, NC/CAPA, risk/opportunity, complaints/feedback, personnel competence/authorization, external providers, equipment resources, measurement/result validity, impartiality/confidentiality, external accreditation/customer assessments, approved technical scope/capability revisions, laboratory environmental conditions, measurement uncertainty assessments, method validation/change-impact control, and sample/testing workload and service-volume trends.
 
 
 - All added source collections are loaded in deterministic pages of up to 500 records. The loader continues until the final partial page, preventing silent truncation at a fixed result limit. The evidence manifest counts all top-level record collections, including separate event timelines and related records.
@@ -182,3 +182,11 @@ This endpoint is read-only and does not recalculate or alter historical KPI meas
 - It also includes controlled method-change impact assessments, source/target method versions, technical change details, affected templates/tasks/reports, impact evaluation, reviewer disposition and application events.
 - Period-end statuses are reconstructed from the audit log; method-change application events are retained separately. Revalidation-required, retest-required and method-withdrawal dispositions are summarized for management review.
 - Missing create/review audit records are surfaced as traceability exceptions. Records and events after the review cutoff are excluded.
+
+
+## Sample and testing workload trends
+
+- Management review captures samples received during the review period, total units received, and counts/quantities grouped by product model. This supports review of changes in work volume and product mix for the optocoupler laboratory.
+- Task lifecycle audit events during the period are summarized for task creation, start, completion, cancellation, execution holds/resumptions and reassignment.
+- Sample creation audit records are reconciled with received sample identities; missing creation events and malformed task actor/identity references raise a traceability exception.
+- Activity is period-bounded and the source snapshot is read-only. The volume metrics complement, rather than replace, KPI and quality-objective measurements.
