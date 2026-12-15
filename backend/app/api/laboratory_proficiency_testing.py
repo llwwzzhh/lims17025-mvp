@@ -92,15 +92,19 @@ class ProgramCreate(BaseModel):
         if (self.due_at <= self.planned_at or self.strategy_review_due_at <= self.planned_at
             or self.strategy_review_due_at <= datetime.now(timezone.utc) or not self.evaluation_criteria):
             raise ValueError("Due date and provider criteria are required")
-        bands = self.evaluation_criteria.get("z_score_bands")
-        if not isinstance(bands, dict):
-            raise ValueError("This PT/ILC workflow requires provider-defined z_score_bands")
-        satisfactory, warning = bands.get("satisfactory"), bands.get("warning")
-        if (not isinstance(satisfactory, (int, float)) or isinstance(satisfactory, bool)
-            or not isinstance(warning, (int, float)) or isinstance(warning, bool)
-            or not math.isfinite(satisfactory) or not math.isfinite(warning)
-            or satisfactory <= 0 or warning <= satisfactory):
-            raise ValueError("Provider z-score bands must be finite, positive and increasing")
+        supported_methods = ("z_score_bands", "en_score_bands")
+        configured_methods = [key for key in supported_methods if key in self.evaluation_criteria]
+        if not configured_methods:
+            raise ValueError("Provider must define z_score_bands and/or en_score_bands")
+        for method_key in configured_methods:
+            bands = self.evaluation_criteria.get(method_key)
+            satisfactory, warning = bands.get("satisfactory"), bands.get("warning") if isinstance(bands, dict) else (None, None)
+            if (not isinstance(bands, dict)
+                or not isinstance(satisfactory, (int, float)) or isinstance(satisfactory, bool)
+                or not isinstance(warning, (int, float)) or isinstance(warning, bool)
+                or not math.isfinite(satisfactory) or not math.isfinite(warning)
+                or satisfactory <= 0 or warning <= satisfactory):
+                raise ValueError(f"Provider {method_key} must define finite positive increasing thresholds")
         return self
 
 class SubmissionCreate(BaseModel):
