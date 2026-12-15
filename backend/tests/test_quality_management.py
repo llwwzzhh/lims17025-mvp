@@ -980,6 +980,8 @@ def test_management_review_measurement_validity_queries_are_period_bounded():
     compiled = [str(query.compile(dialect=postgresql.dialect())).lower() for query in queries]
     assert "laboratory_optocoupler_test_records.measured_at >=" in compiled[0]
     assert "laboratory_reliability_studies.created_at <=" in compiled[1]
+    assert "laboratory_reliability_studies.started_at <=" in compiled[1]
+    assert "laboratory_reliability_studies.completed_at >=" in compiled[1]
     assert "laboratory_reliability_observations.observed_at >=" in compiled[2]
     assert "laboratory_reliability_events.created_at >=" in compiled[3]
     assert "laboratory_reliability_reports.created_at >=" in compiled[4]
