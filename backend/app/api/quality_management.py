@@ -468,15 +468,15 @@ def _management_review_governance_snapshot(
 ) -> dict:
     events_by_entity: dict[tuple[str, str], list] = {}
     for entry in audit_events:
-        events_by_entity.setdefault((entry.entity_type, str(entry.entity_id)), []).append(entry)
+        events_by_entity.setdefault((str(entry.entity_type), str(entry.entity_id)), []).append(entry)
 
     risk_items = []
     risk_status_counts: dict[str, int] = {}
     missing_governance_creation_events = []
     for item in impartiality_risks:
         events = events_by_entity.get(("laboratory_impartiality_risk", str(item.id)), [])
-        created_events = [entry for entry in events if entry.action == "laboratory.impartiality_risk.create"]
-        review_events = [entry for entry in events if entry.action == "laboratory.impartiality_risk.review"]
+        created_events = [entry for entry in events if str(entry.action) == "laboratory.impartiality_risk.create"]
+        review_events = [entry for entry in events if str(entry.action) == "laboratory.impartiality_risk.review"]
         if len(created_events) != 1:
             missing_governance_creation_events.append(f"impartiality:{item.id}")
         latest = review_events[-1] if review_events else None
@@ -507,8 +507,8 @@ def _management_review_governance_snapshot(
     confidentiality_status_counts: dict[str, int] = {}
     for item in confidentiality_records:
         events = events_by_entity.get(("laboratory_confidentiality_record", str(item.id)), [])
-        created_events = [entry for entry in events if entry.action == "laboratory.confidentiality_record.create"]
-        review_events = [entry for entry in events if entry.action == "laboratory.confidentiality_record.review"]
+        created_events = [entry for entry in events if str(entry.action) == "laboratory.confidentiality_record.create"]
+        review_events = [entry for entry in events if str(entry.action) == "laboratory.confidentiality_record.review"]
         if len(created_events) != 1:
             missing_governance_creation_events.append(f"confidentiality:{item.id}")
         latest = review_events[-1] if review_events else None
