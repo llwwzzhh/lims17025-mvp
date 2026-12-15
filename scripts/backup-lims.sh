@@ -45,7 +45,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 docker compose ps -q db | grep -q . || { echo "数据库容器未运行，请先启动 Compose 数据库。" >&2; exit 1; }
-docker compose create --no-deps api >/dev/null
+docker compose create api >/dev/null
 API_CID="$(docker compose ps -aq api | head -n 1)"
 [[ -n "$API_CID" ]] || { echo "无法定位 API 容器以确定附件卷。" >&2; exit 1; }
 ATTACHMENT_VOLUME="$(docker inspect "$API_CID" --format '{{range .Mounts}}{{if eq .Destination "/app/var/lims-attachments"}}{{.Name}}{{end}}{{end}}')"
