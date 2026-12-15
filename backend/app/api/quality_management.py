@@ -404,7 +404,7 @@ async def management_review_quality_objectives_input(
             "rationale": link.rationale,
         })
     items = []
-    met_count = missed_count = corrective_action_count = corrective_action_traceability_attention_count = 0
+    met_count = missed_count = corrective_action_count = corrective_action_traceability_attention_count = measurement_outcome_attention_count = 0
     for objective in objectives:
         rows = by_objective.get(objective.id, [])
         measured_items = []
@@ -420,8 +420,10 @@ async def management_review_quality_objectives_input(
             traceability_status = _quality_objective_corrective_action_traceability_status(
                 met, row.corrective_action_required, bool(linked_nonconformities)
             )
-            if traceability_status in {"linkage_not_recorded", "result_unknown"}:
+            if traceability_status == "linkage_not_recorded":
                 corrective_action_traceability_attention_count += 1
+            elif traceability_status == "result_unknown":
+                measurement_outcome_attention_count += 1
             measured_items.append({
                 "measurement_id": row.id,
                 "period_label": row.period_label,
@@ -460,6 +462,7 @@ async def management_review_quality_objectives_input(
         "target_missed_count": missed_count,
         "corrective_action_required_count": corrective_action_count,
         "corrective_action_traceability_attention_count": corrective_action_traceability_attention_count,
+        "measurement_outcome_attention_count": measurement_outcome_attention_count,
         "objectives_without_measurement_count": sum(not by_objective.get(item.id) for item in objectives),
         "items": items,
         "read_only": True,
