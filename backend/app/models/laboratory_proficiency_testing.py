@@ -130,6 +130,7 @@ class ProficiencyTestingEvidenceFile(Base):
     content_type: Mapped[str] = mapped_column(String(120))
     size_bytes: Mapped[int] = mapped_column(Integer)
     sha256: Mapped[str] = mapped_column(String(64))
+    evidence_type: Mapped[str] = mapped_column(String(30), default="result_source")
     uploaded_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -145,6 +146,8 @@ def _validate_ptilc_evidence_file_insert(mapper, connection, target):
         raise ValueError("PT/ILC evidence file must not be empty")
     if not isinstance(target.file_name, str) or not target.file_name.strip():
         raise ValueError("PT/ILC evidence filename is required")
+    if target.evidence_type not in {"result_source", "correction_source", "provider_report"}:
+        raise ValueError("PT/ILC evidence type is invalid")
 
 
 event.listen(ProficiencyTestingEvidenceFile, "before_insert", _validate_ptilc_evidence_file_insert)
