@@ -478,6 +478,7 @@ def test_risk_opportunity_owner_reassignment_model_guard_is_narrow():
 
 def test_overdue_risk_aging_summary_query_uses_open_records_and_grouped_owners():
     from datetime import datetime, timezone
+    from sqlalchemy import func, select
     from sqlalchemy.dialects import postgresql
     from app.models.laboratory_risk import LaboratoryRiskOpportunity
     now = datetime(2026, 12, 15, tzinfo=timezone.utc)
