@@ -2,7 +2,7 @@
 from datetime import datetime, timedelta, timezone
 import pytest
 from pydantic import ValidationError
-from app.api.laboratory_proficiency_testing import ProgramCreate, SubmissionCreate, SubmissionCorrectionCreate, EvaluationCreate, ProgramClose, _evaluate_z_score, _ptilc_closure_blockers
+from app.api.laboratory_proficiency_testing import ProgramCreate, SubmissionCreate, SubmissionCorrectionCreate, EvaluationCreate, ProgramClose, ProviderReportCreate, _evaluate_z_score, _ptilc_closure_blockers
 
 def _program(**overrides):
     data = dict(program_code="PT-2026-01", program_type="pt", provider_name="PT provider",
@@ -286,3 +286,61 @@ def test_ptilc_closure_gate_allows_closure_only_after_current_version_review():
     result = _ptilc_closure_blockers(evaluations, reviews, [], submissions)
     assert result["can_close"] is True
     assert result["unevaluated_current_submission_ids"] == []
+
+
+def test_ptilc_provider_report_registration_requires_reference_issue_date_and_notes():
+    valid = ProviderReportCreate(
+        evidence_file_id=90, report_reference="PT-Provider-Round-2026",
+        issued_at=datetime(2026, 12, 15, tzinfo=timezone.utc),
+        notes="Provider's signed final evaluation report received and archived."
+    )
+    assert valid.evidence_file_id == 90
+    with pytest.raises(ValidationError):
+        ProviderReportCreate(
+            evidence_file_id=90, report_reference="R1",
+            issued_at=datetime(2026, 12, 15),
+            notes="Provider's signed final evaluation report received and archived."
+        )
+    with pytest.raises(ValidationError):
+        ProviderReportCreate(
+            evidence_file_id=90, report_reference="R1",
+            issued_at=datetime(2026, 12, 15, tzinfo=timezone.utc), notes="short"
+        )
+
+
+def test_ptilc_integrity_checks_registered_provider_report_archive(monkeypatch):
+    from app.api import laboratory_proficiency_testing as ptilc_api
+    monkeypatch.setattr(ptilc_api, "_verify_ptilc_evidence_file", lambda item, root: True)
+    program = SimpleNamespace(id=7, status="planned")
+    evidence = SimpleNamespace(id=90, program_id=7, sha256="e"*64,
+        file_name="provider-report.pdf", evidence_type="provider_report")
+    events = [
+        SimpleNamespace(event_type="planned", event_data={}),
+        SimpleNamespace(event_type="evidence_file_uploaded", event_data={
+            "evidence_file_id":90, "sha256":"e"*64, "evidence_type":"provider_report"}),
+        SimpleNamespace(event_type="provider_report_received", id=92, actor_user_id=30,
+            event_data={"evidence_file_id":90, "sha256":"e"*64,
+                "report_reference":"PT-ROUND-2026", "issued_at":"2026-12-14T10:00:00+00:00"}),
+    ]
+    result = _ptilc_evidence_integrity(program, [], [], [], events, [], [evidence])
+    assert result["provider_report_count"] == 1
+    assert result["status"] == "consistent"
+
+
+def test_ptilc_integrity_flags_provider_report_file_type_or_digest_mismatch(monkeypatch):
+    from app.api import laboratory_proficiency_testing as ptilc_api
+    monkeypatch.setattr(ptilc_api, "_verify_ptilc_evidence_file", lambda item, root: True)
+    program = SimpleNamespace(id=7, status="planned")
+    evidence = SimpleNamespace(id=90, program_id=7, sha256="e"*64,
+        file_name="result.csv", evidence_type="result_source")
+    events = [
+        SimpleNamespace(event_type="planned", event_data={}),
+        SimpleNamespace(event_type="evidence_file_uploaded", event_data={
+            "evidence_file_id":90, "sha256":"e"*64, "evidence_type":"result_source"}),
+        SimpleNamespace(event_type="provider_report_received", id=92, actor_user_id=30,
+            event_data={"evidence_file_id":90, "sha256":"f"*64,
+                "report_reference":"PT-ROUND-2026", "issued_at":"2026-12-14T10:00:00+00:00"}),
+    ]
+    result = _ptilc_evidence_integrity(program, [], [], [], events, [], [evidence])
+    assert result["status"] == "attention_required"
+    assert "provider_report_archive_integrity_failed" in {item["code"] for item in result["issues"]}
