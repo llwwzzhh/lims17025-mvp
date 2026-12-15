@@ -160,6 +160,15 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.execute("""
+      DO $function$
+      BEGIN
+        IF EXISTS (SELECT 1 FROM proficiency_testing_submissions WHERE supersedes_submission_id IS NOT NULL) THEN
+          RAISE EXCEPTION 'Cannot downgrade PT/ILC correction history: superseding submissions must be retained';
+        END IF;
+      END;
+      $function$;
+    """)
+    op.execute("""
       CREATE OR REPLACE FUNCTION guard_ptilc_program_mutation() RETURNS trigger LANGUAGE plpgsql AS $function$
       DECLARE transition_allowed boolean := false;
       BEGIN
