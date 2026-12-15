@@ -854,11 +854,28 @@ def _management_review_pt_ilc_snapshot(programs, submissions, evaluations, revie
         or getattr(item, "evidence_file_id", None) not in verified_evidence_file_ids
         for item in submissions
     )
+    correction_lineage_issue_count = 0
+    for item in submissions:
+        parent_id = getattr(item, "supersedes_submission_id", None)
+        if parent_id is None:
+            continue
+        parent = submission_by_id.get(parent_id)
+        valid_parent = (parent is not None and parent.program_id == item.program_id
+            and parent.id < item.id and len((getattr(item, "correction_reason", None) or "").strip()) >= 20)
+        valid_event = any(event.event_type == "result_corrected"
+            and event.event_data.get("prior_submission_id") == parent_id
+            and event.event_data.get("new_submission_id") == item.id
+            and event.event_data.get("new_evidence_sha256") == item.evidence_sha256
+            and event.event_data.get("correction_reason") == getattr(item, "correction_reason", None)
+            and event.actor_user_id == item.submitted_by for event in events)
+        if not valid_parent or not valid_event:
+            correction_lineage_issue_count += 1
     return {
         "program_count": len(programs), "submission_count": len(submissions),
         "current_submission_count": len(current_submission_ids),
         "superseded_submission_count": len(superseded_submission_ids),
         "correction_count": sum(getattr(item, "supersedes_submission_id", None) is not None for item in submissions),
+        "correction_lineage_issue_count": correction_lineage_issue_count,
         "evidence_file_count": len(evidence_files),
         "missing_or_mismatched_evidence_file_count": missing_evidence_file_count,
         "evaluation_count": len(evaluations), "current_evaluation_count": len(current_evaluations), "review_count": len(reviews),
@@ -879,6 +896,7 @@ def _management_review_pt_ilc_snapshot(programs, submissions, evaluations, revie
             any(item.outcome == "unsatisfactory" and item.id not in link_by_evaluation for item in current_evaluations)
             or any(item.id not in review_by_evaluation for item in current_evaluations)
             or missing_evidence_file_count > 0
+            or correction_lineage_issue_count > 0
         ) else "consistent",
     }
 
