@@ -13,6 +13,7 @@ def upgrade() -> None:
       DECLARE actor_active boolean;
       DECLARE evidence_row record;
       DECLARE program_creator integer;
+      DECLARE program_planned_at timestamptz;
       DECLARE review_due timestamptz;
       DECLARE frequency integer;
       BEGIN
@@ -61,13 +62,16 @@ def upgrade() -> None:
           IF frequency NOT BETWEEN 1 AND 60 OR review_due <= now() THEN
             RAISE EXCEPTION 'PT/ILC strategy review frequency or due date is invalid';
           END IF;
-          SELECT created_by INTO program_creator FROM proficiency_testing_programs
+          SELECT created_by, planned_at INTO program_creator, program_planned_at FROM proficiency_testing_programs
             WHERE id=NEW.program_id FOR UPDATE;
           IF NOT FOUND THEN
             RAISE EXCEPTION 'PT/ILC program does not exist for strategy review';
           END IF;
           IF program_creator=NEW.actor_user_id THEN
             RAISE EXCEPTION 'PT/ILC strategy review must be completed by someone other than the plan creator';
+          END IF;
+          IF review_due <= program_planned_at THEN
+            RAISE EXCEPTION 'PT/ILC strategy review due date must follow the planned date';
           END IF;
         END IF;
         SELECT is_active INTO actor_active FROM users WHERE id=NEW.actor_user_id FOR UPDATE;
