@@ -176,6 +176,29 @@ async def approve_internal_audit(audit_id: int, actor: Annotated[User, Depends(r
 
 
 
+def _management_review_quality_objective_query(period_start: datetime, period_end: datetime):
+    return (
+        select(QualityObjective)
+        .where(
+            QualityObjective.period_start <= period_end,
+            QualityObjective.period_end >= period_start,
+        )
+        .order_by(QualityObjective.objective_code.asc(), QualityObjective.id.asc())
+    )
+
+
+def _management_review_quality_measurement_query(objective_ids: list[int], period_start: datetime, period_end: datetime):
+    return (
+        select(QualityObjectiveMeasurement)
+        .where(
+            QualityObjectiveMeasurement.objective_id.in_(objective_ids),
+            QualityObjectiveMeasurement.measured_at >= period_start,
+            QualityObjectiveMeasurement.measured_at <= period_end,
+        )
+        .order_by(QualityObjectiveMeasurement.measured_at.asc(), QualityObjectiveMeasurement.id.asc())
+    )
+
+
 def _management_review_nc_capa_event_query(period_start: datetime, period_end: datetime):
     return (
         select(NonconformityEvent, Nonconformity.nc_code)
@@ -331,25 +354,15 @@ async def management_review_quality_objectives_input(
     if review is None:
         raise HTTPException(404, "Management review not found")
     objectives = list((await db.scalars(
-        select(QualityObjective)
-        .where(
-            QualityObjective.period_start <= review.period_end,
-            QualityObjective.period_end >= review.period_start,
-        )
-        .order_by(QualityObjective.objective_code.asc(), QualityObjective.id.asc())
+        _management_review_quality_objective_query(review.period_start, review.period_end)
     )).all())
     objective_ids = [item.id for item in objectives]
     measurements = []
     if objective_ids:
         measurements = list((await db.scalars(
-            select(QualityObjectiveMeasurement)
-            .where(
-                QualityObjectiveMeasurement.objective_id.in_(objective_ids),
-                QualityObjectiveMeasurement.measured_at >= review.period_start,
-                QualityObjectiveMeasurement.measured_at <= review.period_end,
+            _management_review_quality_measurement_query(
+                objective_ids, review.period_start, review.period_end
             )
-            .order_by(QualityObjectiveMeasurement.measured_at.asc(),
-                      QualityObjectiveMeasurement.id.asc())
         )).all())
     by_objective: dict[int, list[QualityObjectiveMeasurement]] = {}
     for measurement in measurements:
