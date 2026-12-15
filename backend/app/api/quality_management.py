@@ -1,5 +1,7 @@
 """ISO/IEC 17025 internal audit and management review endpoints."""
 from datetime import datetime, timezone
+import hashlib
+import json
 from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
@@ -10,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
-from app.models.identity import User
+from app.models.identity import AuditLog, User
 from app.models.quality_management import InternalAudit, ManagementReview
 from app.models.audit_finding_links import AuditFindingNonconformityLink
 from app.schemas_quality_management import AuditCreate, AuditComplete, AuditView, ManagementReviewCreate, ManagementReviewView
@@ -38,8 +40,13 @@ def _internal_audit_approval_audit_details(item: InternalAudit) -> dict:
     }
 
 
+def _management_review_content_sha256(details: dict) -> str:
+    canonical = json.dumps(details, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
 def _management_review_approval_audit_details(item: ManagementReview) -> dict:
-    return {
+    details = {
         "review_code": item.review_code,
         "review_date": item.review_date.isoformat() if item.review_date else None,
         "period_start": item.period_start.isoformat() if item.period_start else None,
@@ -53,6 +60,8 @@ def _management_review_approval_audit_details(item: ManagementReview) -> dict:
         "approved_by": item.approved_by,
         "approved_at": item.approved_at.isoformat() if item.approved_at else None,
     }
+    details["content_sha256"] = _management_review_content_sha256(details)
+    return details
 
 
 async def _validate_management_review_action_owners(
@@ -672,6 +681,55 @@ async def management_review_risk_input_snapshot(
 async def list_management_reviews(_: Annotated[User, Depends(require_permission("laboratory.management_review.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
     return list((await db.scalars(select(ManagementReview).order_by(ManagementReview.review_date.desc()).limit(500))).all())
 
+
+
+
+@router.get("/management-reviews/{review_id}/evidence-integrity")
+async def management_review_evidence_integrity(
+    review_id: int,
+    _: Annotated[User, Depends(require_permission("laboratory.management_review.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    """Verify approved management-review content against its immutable approval audit digest."""
+    review = await db.get(ManagementReview, review_id)
+    if review is None:
+        raise HTTPException(404, "Management review not found")
+    events = list((await db.scalars(
+        select(AuditLog)
+        .where(
+            AuditLog.action == "quality.management_review.approve",
+            AuditLog.entity_type == "management_review",
+            AuditLog.entity_id == str(review.id),
+        )
+        .order_by(AuditLog.created_at.asc(), AuditLog.id.asc())
+    )).all())
+    current_digest = _management_review_approval_audit_details(review)["content_sha256"]
+    event = events[0] if len(events) == 1 else None
+    recorded_details = event.details if event is not None and isinstance(event.details, dict) else {}
+    recorded_digest = recorded_details.get("content_sha256")
+    consistent = (
+        review.status == "approved"
+        and event is not None
+        and event.actor_user_id == review.approved_by
+        and recorded_details.get("approved_by") == review.approved_by
+        and recorded_details.get("approved_at") == (review.approved_at.isoformat() if review.approved_at else None)
+        and isinstance(recorded_digest, str)
+        and recorded_digest == current_digest
+    )
+    return {
+        "review_id": review.id,
+        "review_code": review.review_code,
+        "status": review.status,
+        "approval_event_count": len(events),
+        "approval_event_id": event.id if event is not None else None,
+        "approved_by": review.approved_by,
+        "approved_at": review.approved_at,
+        "recorded_content_sha256": recorded_digest,
+        "current_content_sha256": current_digest,
+        "integrity_status": "consistent" if consistent else "attention_required",
+        "read_only": True,
+        "note": "核对管理评审批准时固化的内容摘要与当前记录；此摘要覆盖评审正文、输入、输出和行动项，不替代各来源业务证据的独立追溯。",
+    }
 
 @router.post("/management-reviews/{review_id}/approve", response_model=ManagementReviewView)
 async def approve_management_review(review_id: int, actor: Annotated[User, Depends(require_permission("laboratory.management_review.approve"))], db: Annotated[AsyncSession, Depends(get_db)]):
