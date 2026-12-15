@@ -103,3 +103,23 @@ class QualityObjectiveMeasurementView(BaseModel):
     recorded_by: int
     recorded_at: datetime
     snapshot: dict
+
+
+
+class QualityObjectiveNonconformityLinkCreate(BaseModel):
+    nonconformity_id: int
+    rationale: str = Field(min_length=20, max_length=4000)
+
+    @field_validator("nonconformity_id", mode="before")
+    @classmethod
+    def reject_boolean_nonconformity_id(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("nonconformity_id must be an integer, not a boolean")
+        return value
+
+    @field_validator("rationale")
+    @classmethod
+    def validate_rationale(cls, value):
+        if len(value.strip()) < 20:
+            raise ValueError("A substantive KPI-to-NC linkage rationale is required")
+        return value.strip()
