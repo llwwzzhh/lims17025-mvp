@@ -687,3 +687,42 @@ def test_ptilc_program_accepts_provider_defined_en_score_bands():
     criteria = {"en_score_bands":{"satisfactory":1.0,"warning":2.0}}
     program = ProgramCreate(**_program(evaluation_criteria=criteria))
     assert program.evaluation_criteria == criteria
+
+
+@pytest.mark.asyncio
+async def test_ptilc_evaluation_endpoint_records_en_score_with_provider_uncertainties(monkeypatch):
+    from types import SimpleNamespace
+    from app.api import laboratory_proficiency_testing as ptilc_api
+    async def fake_write_audit(*args, **kwargs):
+        return None
+    monkeypatch.setattr(ptilc_api, "write_audit", fake_write_audit)
+    criteria = {"en_score_bands":{"satisfactory":1.0,"warning":2.0}}
+    program = SimpleNamespace(id=7, status="submitted", evaluation_criteria=criteria)
+    submission = SimpleNamespace(id=11, program_id=7, submitted_by=20, result_value=103.0)
+    class FakeDB:
+        def __init__(self):
+            self.values=iter([program, submission, None, None])
+            self.added=[]
+        async def scalar(self, statement):
+            return next(self.values)
+        def add(self, item):
+            self.added.append(item)
+        async def commit(self):
+            return None
+        async def refresh(self, item):
+            item.id=18
+            item.evaluated_at=datetime.now(timezone.utc)
+    payload=EvaluationCreate(submission_id=11,assigned_value=100.0,evaluation_method="en_score",
+        lab_expanded_uncertainty=1.2,provider_expanded_uncertainty=1.6,common_coverage_factor=2.0)
+    db=FakeDB()
+    result=await ptilc_api.evaluate_result(7,payload,SimpleNamespace(id=30),db)
+    evaluation=next(item for item in db.added if isinstance(item,ptilc_api.ProficiencyTestingEvaluation))
+    event=next(item for item in db.added if isinstance(item,ptilc_api.ProficiencyTestingEvent))
+    assert result["id"]==18
+    assert result["evaluation_method"]=="en_score"
+    assert result["score"]==pytest.approx(1.5)
+    assert result["outcome"]=="warning"
+    assert evaluation.proficiency_sd is None
+    assert evaluation.lab_expanded_uncertainty==1.2
+    assert event.event_data["evaluation_method"]=="en_score"
+    assert program.status=="evaluated"
