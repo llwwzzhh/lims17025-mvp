@@ -39,6 +39,8 @@ class ProficiencyTestingSubmission(Base):
     evidence_reference: Mapped[str] = mapped_column(String(500))
     evidence_file_id: Mapped[int | None] = mapped_column(ForeignKey("proficiency_testing_evidence_files.id", ondelete="RESTRICT"))
     result_note: Mapped[str] = mapped_column(Text)
+    supersedes_submission_id: Mapped[int | None] = mapped_column(ForeignKey("proficiency_testing_submissions.id", ondelete="RESTRICT"))
+    correction_reason: Mapped[str | None] = mapped_column(Text)
 
 class ProficiencyTestingEvaluation(Base):
     __tablename__ = "proficiency_testing_evaluations"
