@@ -1,7 +1,7 @@
 """Quality objectives and immutable periodic KPI measurements."""
 from datetime import datetime, timezone
 from typing import Any
-from sqlalchemy import DateTime, ForeignKey, Integer, JSON, String, Text, Float
+from sqlalchemy import DateTime, ForeignKey, Integer, JSON, String, Text, Float, UniqueConstraint, event
 from sqlalchemy.orm import Mapped, mapped_column
 from app.models.base import Base
 
@@ -103,6 +103,48 @@ class QualityObjectiveMeasurement(Base):
     recorded_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     snapshot: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+
+
+class QualityObjectiveNonconformityLink(Base):
+    """Append-only formal link from an out-of-target KPI measurement to an NC."""
+    __tablename__ = "quality_objective_nonconformity_links"
+    __table_args__ = (
+        UniqueConstraint("measurement_id", "nonconformity_id", name="uq_quality_objective_measurement_nc"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    measurement_id: Mapped[int] = mapped_column(
+        ForeignKey("quality_objective_measurements.id", ondelete="RESTRICT"), index=True
+    )
+    nonconformity_id: Mapped[int] = mapped_column(
+        ForeignKey("nonconformities.id", ondelete="RESTRICT"), index=True
+    )
+    linked_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    linked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    rationale: Mapped[str] = mapped_column(Text)
+
+
+def _validate_quality_objective_nc_link_insert(mapper, connection, target):
+    for field in ("measurement_id", "nonconformity_id", "linked_by"):
+        value = getattr(target, field)
+        if type(value) is not int or value <= 0:
+            raise ValueError(f"Quality objective NC link {field} must be a positive integer")
+    if not isinstance(target.rationale, str) or len(target.rationale.strip()) < 20:
+        raise ValueError("Quality objective NC link requires a substantive rationale")
+    if target.linked_at is None:
+        target.linked_at = utcnow()
+    if not _objective_aware(target.linked_at) or target.linked_at > utcnow():
+        raise ValueError("Quality objective NC link timestamp must be timezone-aware and non-future")
+
+
+def _block_quality_objective_nc_link_mutation(mapper, connection, target):
+    raise ValueError("Quality objective NC links are append-only and cannot be changed")
+
+
+event.listen(QualityObjectiveNonconformityLink, "before_insert", _validate_quality_objective_nc_link_insert)
+event.listen(QualityObjectiveNonconformityLink, "before_update", _block_quality_objective_nc_link_mutation)
+event.listen(QualityObjectiveNonconformityLink, "before_delete", _block_quality_objective_nc_link_mutation)
+
 
 from sqlalchemy import event
 
