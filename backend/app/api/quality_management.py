@@ -833,7 +833,7 @@ def _management_review_pt_ilc_snapshot(programs, submissions, evaluations, revie
         "evaluation_id": item.id, "program_id": item.program_id,
         "submission_id": item.submission_id, "score": item.score,
         "evaluation_method": getattr(item, "evaluation_method", "z_score"),
-        "proficiency_sd": item.proficiency_sd,
+        "proficiency_sd": getattr(item, "proficiency_sd", None),
         "lab_expanded_uncertainty": getattr(item, "lab_expanded_uncertainty", None),
         "provider_expanded_uncertainty": getattr(item, "provider_expanded_uncertainty", None),
         "common_coverage_factor": getattr(item, "common_coverage_factor", None),
