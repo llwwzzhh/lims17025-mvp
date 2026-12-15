@@ -94,3 +94,8 @@ The same traceability response checks the signer's captured active status and ef
 ## 9. 实验室风险/机遇总体态势看板
 
 风险/机遇工作区增加只读聚合接口 `GET /api/laboratory-risk-opportunities/dashboard-summary`。接口按数据库全量台账统计记录总数、风险/机遇分类、各生命周期状态、初始高风险、残余高风险及逾期行动数，不受普通台账列表最多 500 条的展示限制。高风险阈值采用可能性 × 影响程度 ≥ 15；看板仅用于识别和排序关注事项，不自动关闭风险、不替代独立评审，也不改变原始风险评分或审计履历。访问要求 `laboratory.risk.read`。
+
+
+## 10. 风险/机遇履历分页与追溯
+
+风险/机遇履历接口 `GET /api/laboratory-risk-opportunities/{record_id}/events` 支持 `limit` 和 `offset`，默认每页 100 条、单页最多 500 条，并返回 `total`、`has_more` 等分页信息。履历按创建时间及事件 ID 稳定升序排列；前端按需加载后续页，避免长期运行后一次性拉取全部历史造成页面卡顿。分页仅影响读取，不允许修改或删除既有事件；每条事件仍保留操作者、时间和原始事件详情。
