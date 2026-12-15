@@ -187,7 +187,12 @@ async def create_program(payload: ProgramCreate,
     try:
         await db.flush()
         db.add(ProficiencyTestingEvent(program_id=item.id, event_type="planned", actor_user_id=actor.id,
-            notes="PT/ILC round planned.", event_data={"program_code": item.program_code}))
+            notes="PT/ILC round planned.", event_data={"program_code": item.program_code,
+                "risk_level": item.risk_level,
+                "participation_rationale": item.participation_rationale,
+                "participation_frequency_months": item.participation_frequency_months,
+                "interim_monitoring_plan": item.interim_monitoring_plan,
+                "strategy_review_due_at": item.strategy_review_due_at.isoformat()}))
         await write_audit(db, actor_user_id=actor.id, action="laboratory.pt_ilc.plan",
             entity_type="proficiency_testing_program", entity_id=str(item.id),
             details={"program_code": item.program_code, "program_type": item.program_type,
@@ -793,6 +798,15 @@ def _ptilc_evidence_integrity(program, submissions, evaluations, reviews, events
             and getattr(evidence, "evidence_type", None) == "provider_report"
             and evidence.id not in registered_provider_report_ids):
             issues.append({"code": "provider_report_not_registered", "evidence_file_id": evidence.id, "severity": "major"})
+    if hasattr(program, "risk_level"):
+        planned_event = next((event for event in events if event.event_type == "planned"), None)
+        if (planned_event is None
+            or planned_event.event_data.get("risk_level") != program.risk_level
+            or planned_event.event_data.get("participation_rationale") != program.participation_rationale
+            or planned_event.event_data.get("participation_frequency_months") != program.participation_frequency_months
+            or planned_event.event_data.get("interim_monitoring_plan") != program.interim_monitoring_plan
+            or planned_event.event_data.get("strategy_review_due_at") != program.strategy_review_due_at.isoformat()):
+            issues.append({"code": "initial_risk_plan_event_missing_or_mismatched", "severity": "major"})
     strategy_review_events = [event for event in events if event.event_type == "strategy_reviewed"]
     for event in strategy_review_events:
         data = event.event_data
