@@ -188,7 +188,7 @@ async def evaluate_result(program_id: int, payload: EvaluationCreate,
         raise HTTPException(422, str(exc)) from exc
     item = ProficiencyTestingEvaluation(program_id=program_id, submission_id=submission.id,
         assigned_value=payload.assigned_value, proficiency_sd=payload.proficiency_sd,
-        score=score, outcome=outcome, provider_criteria=criteria, evaluated_by=actor.id)
+        score=score, outcome=outcome, provider_criteria=payload.provider_criteria, evaluated_by=actor.id)
     db.add(item)
     program.status = "evaluated"
     db.add(ProficiencyTestingEvent(program_id=program_id, event_type="evaluated",
