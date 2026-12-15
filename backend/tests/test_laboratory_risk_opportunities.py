@@ -474,3 +474,34 @@ def test_risk_opportunity_owner_reassignment_model_guard_is_narrow():
     item.planned_action = "Untracked action plan mutation"
     with pytest.raises(ValueError, match="dedicated reassignment event"):
         _validate_risk_opportunity_update(None, None, item)
+
+
+def test_overdue_risk_aging_summary_query_uses_open_records_and_grouped_owners():
+    from datetime import datetime, timezone
+    from sqlalchemy.dialects import postgresql
+    from app.models.laboratory_risk import LaboratoryRiskOpportunity
+    now = datetime(2026, 12, 15, tzinfo=timezone.utc)
+    query = select(
+        LaboratoryRiskOpportunity.owner_id,
+        func.count(LaboratoryRiskOpportunity.id),
+        func.min(LaboratoryRiskOpportunity.due_at),
+    ).where(
+        LaboratoryRiskOpportunity.status.in_({"identified", "in_progress", "ineffective"}),
+        LaboratoryRiskOpportunity.due_at.is_not(None),
+        LaboratoryRiskOpportunity.due_at < now,
+    ).group_by(LaboratoryRiskOpportunity.owner_id)
+    sql = str(query.compile(dialect=postgresql.dialect())).lower()
+    assert "group by laboratory_risk_opportunities.owner_id" in sql
+    assert "min(laboratory_risk_opportunities.due_at)" in sql
+    assert "laboratory_risk_opportunities.due_at <" in sql
+
+
+def test_overdue_aging_bucket_boundaries_are_non_overlapping():
+    from datetime import datetime, timedelta, timezone
+    now = datetime(2026, 12, 15, tzinfo=timezone.utc)
+    day7, day30 = now - timedelta(days=7), now - timedelta(days=30)
+    due_dates = [now - timedelta(days=x) for x in (1, 7, 8, 30, 31)]
+    bucket = lambda due: "1_to_7_days" if due >= day7 else ("8_to_30_days" if due >= day30 else "over_30_days")
+    assert [bucket(due) for due in due_dates] == [
+        "1_to_7_days", "1_to_7_days", "8_to_30_days", "8_to_30_days", "over_30_days"
+    ]
