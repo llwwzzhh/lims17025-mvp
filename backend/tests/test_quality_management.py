@@ -619,3 +619,34 @@ def test_management_review_risk_snapshot_flags_missing_creation_event():
     result = _management_review_risk_state_as_of(record, [], cutoff)
     assert result["traceability_status"] == "attention_required"
     assert "creation_event_missing_or_duplicated" in result["warnings"]
+
+
+def test_management_review_audit_input_requires_nc_links_for_classified_findings():
+    from types import SimpleNamespace
+    from app.api.quality_management import _build_management_review_audit_input
+
+    audit = SimpleNamespace(
+        id=91, audit_code="IA-MR-091", title="Optocoupler technical audit",
+        audit_type="technical", status="completed",
+        planned_start=datetime(2026, 11, 1, tzinfo=timezone.utc),
+        completed_at=datetime(2026, 11, 20, tzinfo=timezone.utc),
+        approved_at=None,
+        findings=[
+            {"finding_code": "F-01", "classification": "major_nc",
+             "requirement": "ISO/IEC 17025 7.5", "description": "Missing raw data traceability",
+             "objective_evidence": "Several records lack source file references"},
+            {"finding_code": "F-02", "classification": "observation",
+             "requirement": "ISO/IEC 17025 6.4", "description": "Equipment log layout can be improved",
+             "objective_evidence": "Reviewed equipment log"},
+        ],
+    )
+    result = _build_management_review_audit_input(audit, {"F-01": 501})
+    assert result["finding_counts"]["major_nc"] == 1
+    assert result["finding_counts"]["observation"] == 1
+    assert result["traceability_status"] == "consistent"
+    assert result["findings"][0]["nonconformity_id"] == 501
+    assert result["findings"][1]["conversion_status"] == "not_required"
+
+    missing = _build_management_review_audit_input(audit, {})
+    assert missing["traceability_status"] == "attention_required"
+    assert missing["missing_nc_link_codes"] == ["F-01"]
