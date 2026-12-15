@@ -1032,10 +1032,24 @@ def _ptilc_evidence_integrity(program, submissions, evaluations, reviews, events
                 event_score = float(event_score)
             except (TypeError, ValueError):
                 event_score = None
-            if (evaluation_events[-1].event_data.get("evaluation_method", "z_score")
-                != getattr(item, "evaluation_method", "z_score")
+            evaluation_method = getattr(item, "evaluation_method", "z_score")
+            event_mismatch = (
+                evaluation_events[-1].event_data.get("evaluation_method", "z_score") != evaluation_method
                 or event_score is None or not math.isfinite(event_score)
-                or abs(event_score - item.score) > 1e-9):
+                or abs(event_score - item.score) > 1e-9
+            )
+            if evaluation_method == "en_score":
+                for field in ("lab_expanded_uncertainty", "provider_expanded_uncertainty", "common_coverage_factor"):
+                    actual = evaluation_events[-1].event_data.get(field)
+                    expected = getattr(item, field, None)
+                    try:
+                        actual = float(actual)
+                    except (TypeError, ValueError):
+                        actual = None
+                    if (actual is None or expected is None or not math.isfinite(actual)
+                        or abs(actual - expected) > 1e-9):
+                        event_mismatch = True
+            if event_mismatch:
                 issues.append({"code": "evaluation_event_mismatched", "evaluation_id": item.id, "severity": "critical"})
         if item.id in review_by_eval and not any(
             event.event_type == "reviewed" and event.event_data.get("evaluation_id") == item.id for event in events
