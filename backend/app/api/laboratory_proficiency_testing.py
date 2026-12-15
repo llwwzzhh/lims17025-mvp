@@ -789,6 +789,47 @@ def _ptilc_evidence_integrity(program, submissions, evaluations, reviews, events
             and getattr(evidence, "evidence_type", None) == "provider_report"
             and evidence.id not in registered_provider_report_ids):
             issues.append({"code": "provider_report_not_registered", "evidence_file_id": evidence.id, "severity": "major"})
+    strategy_review_events = [event for event in events if event.event_type == "strategy_reviewed"]
+    for event in strategy_review_events:
+        data = event.event_data
+        due_value = data.get("strategy_review_due_at")
+        try:
+            due_at = datetime.fromisoformat(due_value) if isinstance(due_value, str) else None
+        except ValueError:
+            due_at = None
+        if (event.actor_user_id == getattr(program, "created_by", None)
+            or data.get("risk_level") not in {"low", "medium", "high"}
+            or len((data.get("participation_rationale") or "").strip()) < 20
+            or type(data.get("participation_frequency_months")) is not int
+            or not 1 <= data.get("participation_frequency_months", 0) <= 60
+            or len((data.get("interim_monitoring_plan") or "").strip()) < 20
+            or due_at is None or due_at.tzinfo is None or due_at <= event.occurred_at):
+            issues.append({"code": "strategy_review_event_invalid", "event_id": event.id, "severity": "major"})
+    if hasattr(program, "risk_level"):
+        latest_strategy_event = max(strategy_review_events, key=lambda event: (event.occurred_at, event.id), default=None)
+        if latest_strategy_event is None:
+            risk_values = {
+                "risk_level": getattr(program, "risk_level", None),
+                "participation_rationale": getattr(program, "participation_rationale", None),
+                "participation_frequency_months": getattr(program, "participation_frequency_months", None),
+                "interim_monitoring_plan": getattr(program, "interim_monitoring_plan", None),
+                "strategy_review_due_at": getattr(program, "strategy_review_due_at", None),
+            }
+        else:
+            risk_values = latest_strategy_event.event_data
+        due_value = risk_values.get("strategy_review_due_at")
+        if isinstance(due_value, str):
+            try:
+                due_value = datetime.fromisoformat(due_value)
+            except ValueError:
+                due_value = None
+        if (risk_values.get("risk_level") not in {"low", "medium", "high"}
+            or len((risk_values.get("participation_rationale") or "").strip()) < 20
+            or type(risk_values.get("participation_frequency_months")) is not int
+            or not 1 <= risk_values.get("participation_frequency_months", 0) <= 60
+            or len((risk_values.get("interim_monitoring_plan") or "").strip()) < 20
+            or due_value is None or due_value.tzinfo is None):
+            issues.append({"code": "risk_based_participation_plan_missing_or_invalid", "severity": "major"})
     child_counts = {}
     root_submission_ids = [item.id for item in submissions
         if getattr(item, "supersedes_submission_id", None) is None]
