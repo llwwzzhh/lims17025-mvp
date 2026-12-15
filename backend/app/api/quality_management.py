@@ -439,77 +439,123 @@ def _management_review_governance_queries(period_start: datetime, period_end: da
     return impartiality, confidentiality
 
 
-def _management_review_governance_snapshot(impartiality_risks: list, confidentiality_records: list) -> dict:
-    risk_items = [{
-        "risk_id": item.id,
-        "risk_code": item.risk_code,
-        "category": item.category,
-        "activity_scope": item.activity_scope,
-        "risk_source": item.risk_source,
-        "risk_description": item.risk_description,
-        "affected_party": item.affected_party,
-        "inherent_score": item.inherent_likelihood * item.inherent_impact,
-        "residual_score_at_capture": (
-            item.residual_likelihood * item.residual_impact
-            if item.residual_likelihood is not None and item.residual_impact is not None
-            else None
-        ),
-        "status_at_capture": item.status,
-        "owner_user_id": item.owner_user_id,
-        "review_decision": item.review_decision,
-        "reviewed_by": item.reviewed_by,
-        "reviewed_at": item.reviewed_at,
-        "created_at": item.created_at,
-    } for item in impartiality_risks]
-    confidentiality_items = [{
-        "record_id": item.id,
-        "record_code": item.record_code,
-        "record_type": item.record_type,
-        "subject_reference": item.subject_reference,
-        "information_scope": item.information_scope,
-        "effective_at": item.effective_at,
-        "expires_at": item.expires_at,
-        "status_at_capture": item.status,
-        "approved_by": item.approved_by,
-        "approved_at": item.approved_at,
-    } for item in confidentiality_records]
+def _management_review_governance_audit_query(
+    impartiality_ids: list[int], confidentiality_ids: list[int], period_end: datetime
+):
+    conditions = []
+    if impartiality_ids:
+        conditions.append(and_(
+            AuditLog.entity_type == "laboratory_impartiality_risk",
+            AuditLog.entity_id.in_([str(value) for value in impartiality_ids]),
+        ))
+    if confidentiality_ids:
+        conditions.append(and_(
+            AuditLog.entity_type == "laboratory_confidentiality_record",
+            AuditLog.entity_id.in_([str(value) for value in confidentiality_ids]),
+        ))
+    if not conditions:
+        return select(AuditLog).where(False)
+    return (
+        select(AuditLog)
+        .where(or_(*conditions), AuditLog.created_at <= period_end)
+        .order_by(AuditLog.created_at.asc(), AuditLog.id.asc())
+    )
+
+
+def _management_review_governance_snapshot(
+    impartiality_risks: list, confidentiality_records: list,
+    audit_events: list, period_end: datetime,
+) -> dict:
+    events_by_entity: dict[tuple[str, str], list] = {}
+    for entry in audit_events:
+        events_by_entity.setdefault((entry.entity_type, str(entry.entity_id)), []).append(entry)
+
+    risk_items = []
     risk_status_counts: dict[str, int] = {}
+    missing_governance_creation_events = []
     for item in impartiality_risks:
-        risk_status_counts[item.status] = risk_status_counts.get(item.status, 0) + 1
+        events = events_by_entity.get(("laboratory_impartiality_risk", str(item.id)), [])
+        created_events = [entry for entry in events if entry.action == "laboratory.impartiality_risk.create"]
+        review_events = [entry for entry in events if entry.action == "laboratory.impartiality_risk.review"]
+        if len(created_events) != 1:
+            missing_governance_creation_events.append(f"impartiality:{item.id}")
+        latest = review_events[-1] if review_events else None
+        details = latest.details or {} if latest is not None else {}
+        status_as_of = details.get("decision", "identified") if latest is not None else "identified"
+        residual_score = details.get("residual_score") if latest is not None else None
+        risk_status_counts[status_as_of] = risk_status_counts.get(status_as_of, 0) + 1
+        risk_items.append({
+            "risk_id": item.id,
+            "risk_code": item.risk_code,
+            "category": item.category,
+            "activity_scope": item.activity_scope,
+            "risk_source": item.risk_source,
+            "risk_description": item.risk_description,
+            "affected_party": item.affected_party,
+            "inherent_score": item.inherent_likelihood * item.inherent_impact,
+            "residual_score_as_of_period_end": residual_score,
+            "status_as_of_period_end": status_as_of,
+            "status_at_capture": item.status,
+            "owner_user_id": item.owner_user_id,
+            "reviewed_by_as_of_period_end": latest.actor_user_id if latest is not None else None,
+            "reviewed_at_as_of_period_end": latest.created_at if latest is not None else None,
+            "review_event_count_through_period_end": len(review_events),
+            "traceability_status": "consistent" if len(created_events) == 1 else "attention_required",
+        })
+
+    confidentiality_items = []
     confidentiality_status_counts: dict[str, int] = {}
     for item in confidentiality_records:
-        confidentiality_status_counts[item.status] = confidentiality_status_counts.get(item.status, 0) + 1
+        events = events_by_entity.get(("laboratory_confidentiality_record", str(item.id)), [])
+        created_events = [entry for entry in events if entry.action == "laboratory.confidentiality_record.create"]
+        review_events = [entry for entry in events if entry.action == "laboratory.confidentiality_record.review"]
+        if len(created_events) != 1:
+            missing_governance_creation_events.append(f"confidentiality:{item.id}")
+        latest = review_events[-1] if review_events else None
+        decision = (latest.details or {}).get("decision") if latest is not None else None
+        status_as_of = decision or "draft"
+        confidentiality_status_counts[status_as_of] = confidentiality_status_counts.get(status_as_of, 0) + 1
+        confidentiality_items.append({
+            "record_id": item.id,
+            "record_code": item.record_code,
+            "record_type": item.record_type,
+            "subject_reference": item.subject_reference,
+            "information_scope": item.information_scope,
+            "effective_at": item.effective_at,
+            "expires_at": item.expires_at,
+            "status_as_of_period_end": status_as_of,
+            "status_at_capture": item.status,
+            "reviewed_by_as_of_period_end": latest.actor_user_id if latest is not None else None,
+            "reviewed_at_as_of_period_end": latest.created_at if latest is not None else None,
+            "review_event_count_through_period_end": len(review_events),
+            "traceability_status": "consistent" if len(created_events) == 1 else "attention_required",
+        })
+
+    risk_review_event_count = sum(item["review_event_count_through_period_end"] for item in risk_items)
+    confidentiality_review_event_count = sum(item["review_event_count_through_period_end"] for item in confidentiality_items)
     return {
         "impartiality_risk_count": len(risk_items),
-        "impartiality_status_counts_at_capture": risk_status_counts,
+        "impartiality_status_counts_as_of_period_end": risk_status_counts,
         "inherent_impartiality_score_counts": {
             str(score): sum(item.inherent_likelihood * item.inherent_impact == score for item in impartiality_risks)
             for score in sorted({item.inherent_likelihood * item.inherent_impact for item in impartiality_risks})
         },
-        "impartiality_action_required_count": sum(
-            item.status == "action_required" for item in impartiality_risks
+        "impartiality_action_required_count_as_of_period_end": sum(
+            item["status_as_of_period_end"] == "action_required" for item in risk_items
         ),
+        "impartiality_review_event_count": risk_review_event_count,
         "confidentiality_record_count": len(confidentiality_items),
-        "confidentiality_status_counts_at_capture": confidentiality_status_counts,
-        "confidentiality_records_not_approved_count": sum(
-            item.status != "approved" for item in confidentiality_records
+        "confidentiality_status_counts_as_of_period_end": confidentiality_status_counts,
+        "confidentiality_records_not_approved_as_of_period_end_count": sum(
+            item["status_as_of_period_end"] != "approved" for item in confidentiality_items
         ),
+        "confidentiality_review_event_count": confidentiality_review_event_count,
+        "audit_event_count": len(audit_events),
+        "missing_creation_audit_event_records": missing_governance_creation_events,
         "impartiality_risks": risk_items,
         "confidentiality_records": confidentiality_items,
-        "historical_status_limitation": (
-            "Governance source models do not expose append-only status-change events; status fields are "
-            "reported as of approval-time capture and are not represented as reconstructed period-end state."
-        ),
-        "traceability_status": "consistent" if all(
-            item.created_by > 0 and item.risk_code and item.reviewed_by != item.created_by
-            for item in impartiality_risks
-        ) and all(
-            item.created_by > 0 and item.record_code
-            and (item.status != "approved" or (
-                item.approved_by is not None and item.approved_by != item.created_by
-            ))
-            for item in confidentiality_records
-        ) else "attention_required",
+        "historical_event_reconstruction": True,
+        "traceability_status": "consistent" if not missing_governance_creation_events else "attention_required",
     }
 
 
@@ -521,9 +567,13 @@ async def _capture_management_review_governance_inputs(
     )
     risks = await _load_complete_management_review_rows(db, impartiality_query)
     records = await _load_complete_management_review_rows(db, confidentiality_query)
+    audit_query = _management_review_governance_audit_query(
+        [item.id for item in risks], [item.id for item in records], review.period_end
+    )
+    audit_events = await _load_complete_management_review_rows(db, audit_query)
     return {
         "impartiality_and_confidentiality": _management_review_governance_snapshot(
-            risks, records
+            risks, records, audit_events, review.period_end
         )
     }
 
