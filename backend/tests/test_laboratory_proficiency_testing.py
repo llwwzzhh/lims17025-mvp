@@ -359,3 +359,60 @@ def test_ptilc_integrity_flags_provider_report_file_without_receipt_event(monkey
     ]
     result = _ptilc_evidence_integrity(program, [], [], [], events, [], [evidence])
     assert "provider_report_not_registered" in {item["code"] for item in result["issues"]}
+
+
+@pytest.mark.asyncio
+async def test_ptilc_correction_endpoint_appends_new_version_without_mutating_original(monkeypatch):
+    from types import SimpleNamespace
+    from app.api import laboratory_proficiency_testing as ptilc_api
+    monkeypatch.setattr(ptilc_api, "_verify_ptilc_evidence_file", lambda item, root: True)
+
+    async def fake_write_audit(*args, **kwargs):
+        return None
+    monkeypatch.setattr(ptilc_api, "write_audit", fake_write_audit)
+
+    program = SimpleNamespace(id=7, status="evaluated")
+    prior = SimpleNamespace(id=10, program_id=7, submitted_by=20,
+        evidence_sha256="a"*64, evidence_filename="original.csv")
+    evidence = SimpleNamespace(id=91, program_id=7, evidence_type="correction_source",
+        file_name="corrected.csv", sha256="b"*64)
+
+    class FakeDB:
+        def __init__(self):
+            self.values = iter([program, prior, None, evidence])
+            self.added = []
+        async def scalar(self, statement):
+            return next(self.values)
+        def add(self, item):
+            self.added.append(item)
+        async def flush(self):
+            for item in self.added:
+                if isinstance(item, ptilc_api.ProficiencyTestingSubmission) and item.id is None:
+                    item.id = 11
+        async def commit(self):
+            return None
+        async def refresh(self, item):
+            return None
+        async def rollback(self):
+            return None
+
+    payload = SubmissionCorrectionCreate(
+        result_value=1.25, result_unit="V", evidence_file_id=91,
+        result_note="Corrected value from verified source result.",
+        correction_reason="Original source transcription error identified during independent review."
+    )
+    db = FakeDB()
+    result = await ptilc_api.correct_result(7, 10, payload, SimpleNamespace(id=30), db)
+    new_submission = next(item for item in db.added
+        if isinstance(item, ptilc_api.ProficiencyTestingSubmission))
+    correction_event = next(item for item in db.added
+        if isinstance(item, ptilc_api.ProficiencyTestingEvent))
+    assert result["id"] == 11
+    assert result["supersedes_submission_id"] == 10
+    assert result["requires_new_evaluation_and_review"] is True
+    assert prior.evidence_sha256 == "a"*64
+    assert new_submission.supersedes_submission_id == 10
+    assert new_submission.correction_reason == payload.correction_reason
+    assert correction_event.event_type == "result_corrected"
+    assert correction_event.event_data["new_submission_id"] == 11
+    assert program.status == "submitted"
