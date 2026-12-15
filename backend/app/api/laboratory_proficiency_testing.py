@@ -409,7 +409,7 @@ async def receive_provider_report(program_id: int, payload: ProviderReportCreate
     evidence = await db.scalar(select(ProficiencyTestingEvidenceFile).where(
         ProficiencyTestingEvidenceFile.id == payload.evidence_file_id,
         ProficiencyTestingEvidenceFile.program_id == program_id))
-    if (evidence is None or evidence.evidence_type != "provider_report"
+    if (evidence is None or getattr(evidence, "evidence_type", None) != "provider_report"
         or not _verify_ptilc_evidence_file(evidence, _ptilc_evidence_root())):
         raise HTTPException(422, "Provider report must reference a verified provider-report archive file")
     existing_events = list((await db.scalars(select(ProficiencyTestingEvent).where(
@@ -652,7 +652,7 @@ def _ptilc_evidence_integrity(program, submissions, evaluations, reviews, events
             event.event_type == "evidence_file_uploaded"
             and event.event_data.get("evidence_file_id") == evidence.id
             and event.event_data.get("sha256") == evidence.sha256
-            and event.event_data.get("evidence_type", evidence.evidence_type) == evidence.evidence_type
+            and event.event_data.get("evidence_type", getattr(evidence, "evidence_type", "result_source")) == getattr(evidence, "evidence_type", "result_source")
             for event in events
         ):
             issues.append({"code": "evidence_file_event_missing_or_mismatched", "evidence_file_id": evidence.id, "severity": "major"})
