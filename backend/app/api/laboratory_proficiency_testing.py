@@ -216,6 +216,9 @@ async def upload_ptilc_evidence_file(program_id: int, file: Annotated[UploadFile
             sha256=digest.hexdigest(), uploaded_by=actor.id)
         db.add(item)
         await db.flush()
+        db.add(ProficiencyTestingEvent(program_id=program_id, event_type="evidence_file_uploaded",
+            actor_user_id=actor.id, notes="Original PT/ILC evidence file archived with server-calculated SHA-256.",
+            event_data={"evidence_file_id": item.id, "sha256": item.sha256, "file_name": item.file_name}))
         await write_audit(db, actor_user_id=actor.id, action="laboratory.pt_ilc.evidence_upload",
             entity_type="proficiency_testing_evidence_file", entity_id=str(item.id),
             details={"program_id": program_id, "file_name": filename, "size_bytes": size_bytes, "sha256": item.sha256})
