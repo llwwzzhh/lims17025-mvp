@@ -134,3 +134,11 @@ This endpoint is read-only and does not recalculate or alter historical KPI meas
 
 
 - All added source collections are loaded in deterministic pages of up to 500 records. The loader continues until the final partial page, preventing silent truncation at a fixed result limit. The evidence manifest counts all top-level record collections, including separate event timelines and related records.
+
+
+## External accreditation and customer assessments
+
+- Added a dedicated external-assessment register for accreditation-body, regulatory and customer assessments. Records capture the assessing organization, assessment reference/date, scope, criteria, outcome, summary and structured findings.
+- Assessment records, their lifecycle evidence and finding-to-NC links are immutable. Major/minor nonconformity findings must be linked to formal laboratory NC records; the traceability endpoint lists missing links and linked NC identifiers.
+- Management review approval evidence now includes external assessments conducted during the review period, their recorded/finding-link events, and the NC links established by the review-period end. Missing assessment-record events or missing formal NC links trigger attention_required.
+- This is distinct from external provider qualification and outsourced test-result review; it records external evaluation of the laboratory itself.
