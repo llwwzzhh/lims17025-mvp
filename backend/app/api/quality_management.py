@@ -381,7 +381,7 @@ def _management_review_equipment_snapshot(
             item.result != "pass" for item in checks
         ),
         "adverse_calibration_count": sum(
-            item.result not in {"pass", "conforming", "符合"} for item in calibrations
+            item.result != "pass" for item in calibrations
         ),
         "equipment": equipment_items,
         "calibrations": calibration_items,
