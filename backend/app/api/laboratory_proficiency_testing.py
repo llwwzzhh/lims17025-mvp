@@ -622,6 +622,11 @@ def _ptilc_evidence_integrity(program, submissions, evaluations, reviews, events
         item.outcome == "unsatisfactory" and item.id not in link_by_eval for item in current_evaluations
     ):
         issues.append({"code": "closed_with_unlinked_unsatisfactory_result", "severity": "critical"})
+    current_submission_ids = {item.id for item in submissions
+        if item.id not in superseded_submission_ids}
+    evaluated_submission_ids = {item.submission_id for item in current_evaluations}
+    if program.status == "closed" and current_submission_ids - evaluated_submission_ids:
+        issues.append({"code": "closed_with_unevaluated_current_submission", "severity": "critical"})
     event_types = [item.event_type for item in events]
     if "planned" not in event_types:
         issues.append({"code": "plan_event_missing", "severity": "major"})
@@ -662,7 +667,7 @@ def _ptilc_evidence_integrity(program, submissions, evaluations, reviews, events
     }
 
 
-def _ptilc_closure_blockers(evaluations, reviews, links) -> dict:
+def _ptilc_closure_blockers(evaluations, reviews, links, submissions=None) -> dict:
     reviewed_ids = {item.evaluation_id for item in reviews}
     linked_ids = {item.evaluation_id for item in links}
     unreviewed_ids = sorted(item.id for item in evaluations if item.id not in reviewed_ids)
@@ -670,10 +675,16 @@ def _ptilc_closure_blockers(evaluations, reviews, links) -> dict:
         item.id for item in evaluations
         if item.outcome == "unsatisfactory" and item.id not in linked_ids
     )
+    superseded_ids = {item.supersedes_submission_id for item in (submissions or [])
+        if getattr(item, "supersedes_submission_id", None) is not None}
+    current_submission_ids = {item.id for item in (submissions or []) if item.id not in superseded_ids}
+    evaluated_submission_ids = {item.submission_id for item in evaluations}
+    unevaluated_submission_ids = sorted(current_submission_ids - evaluated_submission_ids)
     return {
         "unreviewed_evaluation_ids": unreviewed_ids,
         "unsatisfactory_without_nc_ids": unsatisfactory_without_nc_ids,
-        "can_close": not unreviewed_ids and not unsatisfactory_without_nc_ids,
+        "unevaluated_current_submission_ids": unevaluated_submission_ids,
+        "can_close": not unreviewed_ids and not unsatisfactory_without_nc_ids and not unevaluated_submission_ids,
     }
 
 
@@ -700,7 +711,9 @@ async def close_program(program_id: int, payload: ProgramClose,
         ProficiencyTestingReview.evaluation_id.in_(evaluation_ids)))).all()) if evaluation_ids else []
     links = list((await db.scalars(select(ProficiencyTestingNCLink).where(
         ProficiencyTestingNCLink.evaluation_id.in_(evaluation_ids)))).all()) if evaluation_ids else []
-    blockers = _ptilc_closure_blockers(evaluations, reviews, links)
+    blockers = _ptilc_closure_blockers(evaluations, reviews, links, all_submissions)
+    if blockers["unevaluated_current_submission_ids"]:
+        raise HTTPException(409, "The current PT/ILC submission version must be evaluated before closure")
     if blockers["unreviewed_evaluation_ids"]:
         raise HTTPException(409, "Every PT/ILC evaluation must have independent technical review before closure")
     if blockers["unsatisfactory_without_nc_ids"]:
