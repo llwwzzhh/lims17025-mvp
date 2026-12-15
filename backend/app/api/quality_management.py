@@ -23,6 +23,7 @@ from app.models.laboratory_reliability import LaboratoryReliabilityStudy, Labora
 from app.models.external_test_results import ExternalTestResultSubmission, ExternalTestResultReview
 from app.models.optocoupler import LaboratoryOptocouplerTestRecord
 from app.models.laboratory_governance import LaboratoryImpartialityRisk, LaboratoryConfidentialityRecord
+from app.models.laboratory_scope import LaboratoryTechnicalScope
 from app.models.laboratory_external_assessments import LaboratoryExternalAssessment, LaboratoryExternalAssessmentEvent, LaboratoryExternalAssessmentFindingLink
 from app.api.management_review_actions import management_review_action_traceability
 from app.models.audit_finding_links import AuditFindingNonconformityLink
@@ -716,6 +717,118 @@ async def _capture_management_review_governance_inputs(
     }
 
 
+def _management_review_technical_scope_queries(period_end: datetime):
+    scopes = (
+        select(LaboratoryTechnicalScope)
+        .where(LaboratoryTechnicalScope.created_at <= period_end)
+        .order_by(
+            LaboratoryTechnicalScope.scope_code.asc(),
+            LaboratoryTechnicalScope.revision.asc(),
+            LaboratoryTechnicalScope.id.asc(),
+        )
+    )
+    return scopes
+
+
+def _management_review_technical_scope_audit_query(scope_ids: list[int], period_end: datetime):
+    if not scope_ids:
+        return select(AuditLog).where(False)
+    return (
+        select(AuditLog)
+        .where(
+            AuditLog.entity_type == "laboratory_technical_scope",
+            AuditLog.entity_id.in_([str(value) for value in scope_ids]),
+            AuditLog.created_at <= period_end,
+        )
+        .order_by(AuditLog.created_at.asc(), AuditLog.id.asc())
+    )
+
+
+def _management_review_technical_scope_snapshot(scopes: list, audit_events: list, period_end: datetime) -> dict:
+    events_by_scope: dict[str, list] = {}
+    for entry in sorted(audit_events, key=lambda item: (item.created_at, item.id or 0)):
+        if entry.created_at <= period_end:
+            events_by_scope.setdefault(str(entry.entity_id), []).append(entry)
+    items = []
+    missing_creation_events = []
+    missing_approval_events = []
+    status_counts: dict[str, int] = {}
+    for scope in scopes:
+        events = events_by_scope.get(str(scope.id), [])
+        creates = [event for event in events if event.action == "laboratory.technical_scope.create"]
+        approvals = [event for event in events if event.action == "laboratory.technical_scope.approve"]
+        if len(creates) != 1:
+            missing_creation_events.append(scope.id)
+        if scope.approved_at is not None and len(approvals) != 1:
+            missing_approval_events.append(scope.id)
+        status_as_of = "draft"
+        approved_event = approvals[-1] if approvals else None
+        if approved_event is not None:
+            status_as_of = "active"
+        superseded_by = None
+        for candidate in audit_events:
+            if candidate.created_at > period_end:
+                continue
+            if candidate.action != "laboratory.technical_scope.approve":
+                continue
+            superseded_ids = (candidate.details or {}).get("superseded_ids", [])
+            if scope.id in superseded_ids:
+                status_as_of = "superseded"
+                superseded_by = candidate.entity_id
+                break
+        status_counts[status_as_of] = status_counts.get(status_as_of, 0) + 1
+        items.append({
+            "scope_id": scope.id,
+            "scope_code": scope.scope_code,
+            "revision": scope.revision,
+            "product_family": scope.product_family,
+            "test_stage": scope.test_stage,
+            "test_item": scope.test_item,
+            "parameter_code": scope.parameter_code,
+            "method_document_id": scope.method_document_id,
+            "method_version": scope.method_version,
+            "range_min": scope.range_min,
+            "range_max": scope.range_max,
+            "unit": scope.unit,
+            "facility": scope.facility,
+            "measurement_uncertainty": scope.measurement_uncertainty,
+            "decision_rule": scope.decision_rule,
+            "change_reason": scope.change_reason,
+            "status_as_of_period_end": status_as_of,
+            "status_at_capture": scope.status,
+            "superseded_by_scope_id": int(superseded_by) if superseded_by and str(superseded_by).isdigit() else None,
+            "created_by": scope.created_by,
+            "approved_by_as_of_period_end": approved_event.actor_user_id if approved_event else None,
+            "approved_at_as_of_period_end": approved_event.created_at if approved_event else None,
+        })
+    return {
+        "scope_revision_count": len(items),
+        "scope_status_counts_as_of_period_end": status_counts,
+        "active_scope_count_as_of_period_end": status_counts.get("active", 0),
+        "draft_scope_count_as_of_period_end": status_counts.get("draft", 0),
+        "superseded_scope_count_as_of_period_end": status_counts.get("superseded", 0),
+        "missing_creation_audit_scope_ids": missing_creation_events,
+        "missing_approval_audit_scope_ids": missing_approval_events,
+        "technical_scopes": items,
+        "historical_event_reconstruction": True,
+        "traceability_status": "consistent" if not missing_creation_events and not missing_approval_events else "attention_required",
+    }
+
+
+async def _capture_management_review_technical_scope_inputs(db: AsyncSession, review: ManagementReview) -> dict:
+    query = _management_review_technical_scope_queries(review.period_end)
+    scopes = await _load_complete_management_review_rows(db, query)
+    audit_query = _management_review_technical_scope_audit_query(
+        [item.id for item in scopes], review.period_end
+    )
+    events = await _load_complete_management_review_rows(db, audit_query)
+    return {
+        "technical_scope_and_capability": _management_review_technical_scope_snapshot(
+            scopes, events, review.period_end
+        )
+    }
+
+
 def _management_review_result_validity_queries(period_start: datetime, period_end: datetime):
     measurements = (
         select(LaboratoryOptocouplerTestRecord)
@@ -1003,6 +1116,7 @@ async def _capture_management_review_source_evidence(
     validity_inputs = await _capture_management_review_result_validity_inputs(db, review)
     governance_inputs = await _capture_management_review_governance_inputs(db, review)
     external_assessment_inputs = await _capture_management_review_external_assessment_inputs(db, review)
+    technical_scope_inputs = await _capture_management_review_technical_scope_inputs(db, review)
 
     nc_first = await management_review_nonconformity_capa_input(
         review.id, actor, db, limit=500, offset=0
@@ -1039,6 +1153,7 @@ async def _capture_management_review_source_evidence(
         **jsonable_encoder(validity_inputs),
         **jsonable_encoder(governance_inputs),
         **jsonable_encoder(external_assessment_inputs),
+        **jsonable_encoder(technical_scope_inputs),
     }
     return _management_review_source_evidence_manifest(sources, datetime.now(timezone.utc))
 
