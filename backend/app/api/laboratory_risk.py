@@ -102,7 +102,7 @@ async def list_overdue_risk_opportunities(
 ):
     """Return unresolved risk and opportunity actions past their target date."""
     items = await db.scalars(
-        _overdue_risk_opportunities_query(datetime.now(timezone.utc))
+        _overdue_risk_opportunities_query(datetime.now(timezone.utc)).limit(500)
     )
     return list(items.all())
 
