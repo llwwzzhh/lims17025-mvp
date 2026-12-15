@@ -19,6 +19,8 @@ def test_pt_ilc_program_requires_valid_type_dates_and_provider_criteria():
     with pytest.raises(ValidationError): ProgramCreate(**_program(program_type="external"))
     with pytest.raises(ValidationError): ProgramCreate(**_program(due_at=datetime.now(timezone.utc)))
     with pytest.raises(ValidationError): ProgramCreate(**_program(evaluation_criteria={}))
+    with pytest.raises(ValidationError): ProgramCreate(**_program(evaluation_criteria={"provider_rule":"use z-score"}))
+    with pytest.raises(ValidationError): ProgramCreate(**_program(evaluation_criteria={"z_score_bands":{"satisfactory":3,"warning":2}}))
 
 def test_pt_ilc_submission_requires_sha256_and_finite_result():
     good = SubmissionCreate(result_value=1.2, result_unit="V", evidence_filename="result.csv",
