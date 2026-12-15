@@ -18,6 +18,10 @@ STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 DB_FILE="$BACKUP_DIR/lims-database-$STAMP.dump"
 ATTACH_FILE="$BACKUP_DIR/lims-attachments-$STAMP.tar.gz"
 MANIFEST="$BACKUP_DIR/lims-backup-$STAMP.manifest"
+if [[ -e "$DB_FILE" || -e "$ATTACH_FILE" || -e "$MANIFEST" ]]; then
+  echo "错误：备份目标已存在，拒绝覆盖：$STAMP" >&2
+  exit 1
+fi
 API_WAS_RUNNING=0
 if [[ -n "$(docker compose ps --status running -q api 2>/dev/null || true)" ]]; then
   API_WAS_RUNNING=1
