@@ -22,6 +22,7 @@ from app.models.core import Equipment, EquipmentCalibration, EquipmentCheck, Equ
 from app.models.laboratory_reliability import LaboratoryReliabilityStudy, LaboratoryReliabilityObservation, LaboratoryReliabilityEvent, LaboratoryReliabilityReport
 from app.models.external_test_results import ExternalTestResultSubmission, ExternalTestResultReview
 from app.models.optocoupler import LaboratoryOptocouplerTestRecord
+from app.models.laboratory_governance import LaboratoryImpartialityRisk, LaboratoryConfidentialityRecord
 from app.api.management_review_actions import management_review_action_traceability
 from app.models.audit_finding_links import AuditFindingNonconformityLink
 from app.schemas_quality_management import AuditCreate, AuditComplete, AuditView, ManagementReviewCreate, ManagementReviewView
@@ -396,6 +397,118 @@ def _management_review_equipment_snapshot(
     }
 
 
+def _management_review_governance_queries(period_start: datetime, period_end: datetime):
+    impartiality = (
+        select(LaboratoryImpartialityRisk)
+        .where(LaboratoryImpartialityRisk.created_at <= period_end)
+        .order_by(LaboratoryImpartialityRisk.created_at.asc(), LaboratoryImpartialityRisk.id.asc())
+    )
+    confidentiality = (
+        select(LaboratoryConfidentialityRecord)
+        .where(
+            LaboratoryConfidentialityRecord.created_at <= period_end,
+            LaboratoryConfidentialityRecord.effective_at <= period_end,
+            or_(
+                LaboratoryConfidentialityRecord.expires_at.is_(None),
+                LaboratoryConfidentialityRecord.expires_at >= period_start,
+            ),
+        )
+        .order_by(
+            LaboratoryConfidentialityRecord.effective_at.asc(),
+            LaboratoryConfidentialityRecord.id.asc(),
+        )
+    )
+    return impartiality, confidentiality
+
+
+def _management_review_governance_snapshot(impartiality_risks: list, confidentiality_records: list) -> dict:
+    risk_items = [{
+        "risk_id": item.id,
+        "risk_code": item.risk_code,
+        "category": item.category,
+        "activity_scope": item.activity_scope,
+        "risk_source": item.risk_source,
+        "risk_description": item.risk_description,
+        "affected_party": item.affected_party,
+        "inherent_score": item.inherent_likelihood * item.inherent_impact,
+        "residual_score_at_capture": (
+            item.residual_likelihood * item.residual_impact
+            if item.residual_likelihood is not None and item.residual_impact is not None
+            else None
+        ),
+        "status_at_capture": item.status,
+        "owner_user_id": item.owner_user_id,
+        "review_decision": item.review_decision,
+        "reviewed_by": item.reviewed_by,
+        "reviewed_at": item.reviewed_at,
+        "created_at": item.created_at,
+    } for item in impartiality_risks]
+    confidentiality_items = [{
+        "record_id": item.id,
+        "record_code": item.record_code,
+        "record_type": item.record_type,
+        "subject_reference": item.subject_reference,
+        "information_scope": item.information_scope,
+        "effective_at": item.effective_at,
+        "expires_at": item.expires_at,
+        "status_at_capture": item.status,
+        "approved_by": item.approved_by,
+        "approved_at": item.approved_at,
+    } for item in confidentiality_records]
+    risk_status_counts: dict[str, int] = {}
+    for item in impartiality_risks:
+        risk_status_counts[item.status] = risk_status_counts.get(item.status, 0) + 1
+    confidentiality_status_counts: dict[str, int] = {}
+    for item in confidentiality_records:
+        confidentiality_status_counts[item.status] = confidentiality_status_counts.get(item.status, 0) + 1
+    return {
+        "impartiality_risk_count": len(risk_items),
+        "impartiality_status_counts_at_capture": risk_status_counts,
+        "high_inherent_impartiality_risk_count": sum(
+            item.inherent_likelihood * item.inherent_impact >= 15 for item in impartiality_risks
+        ),
+        "impartiality_action_required_count": sum(
+            item.status == "action_required" for item in impartiality_risks
+        ),
+        "confidentiality_record_count": len(confidentiality_items),
+        "confidentiality_status_counts_at_capture": confidentiality_status_counts,
+        "confidentiality_records_not_approved_count": sum(
+            item.status != "approved" for item in confidentiality_records
+        ),
+        "impartiality_risks": risk_items,
+        "confidentiality_records": confidentiality_items,
+        "historical_status_limitation": (
+            "Governance source models do not expose append-only status-change events; status fields are "
+            "reported as of approval-time capture and are not represented as reconstructed period-end state."
+        ),
+        "traceability_status": "consistent" if all(
+            item.created_by > 0 and item.risk_code and item.reviewed_by != item.created_by
+            for item in impartiality_risks
+        ) and all(
+            item.created_by > 0 and item.record_code
+            and (item.status != "approved" or (
+                item.approved_by is not None and item.approved_by != item.created_by
+            ))
+            for item in confidentiality_records
+        ) else "attention_required",
+    }
+
+
+async def _capture_management_review_governance_inputs(
+    db: AsyncSession, review: ManagementReview
+) -> dict:
+    impartiality_query, confidentiality_query = _management_review_governance_queries(
+        review.period_start, review.period_end
+    )
+    risks = list((await db.scalars(impartiality_query)).all())
+    records = list((await db.scalars(confidentiality_query)).all())
+    return {
+        "impartiality_and_confidentiality": _management_review_governance_snapshot(
+            risks, records
+        )
+    }
+
+
 def _management_review_result_validity_queries(period_start: datetime, period_end: datetime):
     measurements = (
         select(LaboratoryOptocouplerTestRecord)
@@ -681,6 +794,7 @@ async def _capture_management_review_source_evidence(
     additional_inputs = await _capture_management_review_complaint_and_personnel_inputs(db, review)
     provider_equipment_inputs = await _capture_management_review_provider_and_equipment_inputs(db, review)
     validity_inputs = await _capture_management_review_result_validity_inputs(db, review)
+    governance_inputs = await _capture_management_review_governance_inputs(db, review)
 
     nc_first = await management_review_nonconformity_capa_input(
         review.id, actor, db, limit=500, offset=0
@@ -715,6 +829,7 @@ async def _capture_management_review_source_evidence(
         **jsonable_encoder(additional_inputs),
         **jsonable_encoder(provider_equipment_inputs),
         **jsonable_encoder(validity_inputs),
+        **jsonable_encoder(governance_inputs),
     }
     return _management_review_source_evidence_manifest(sources, datetime.now(timezone.utc))
 
