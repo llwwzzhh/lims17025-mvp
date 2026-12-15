@@ -303,6 +303,21 @@ async def management_review_risk_input_snapshot(
         and item["status_as_of_period_end"] in {"identified", "in_progress", "ineffective"}
     ]
     high_risks = [item for item in items if item["record_type"] == "risk" and item["initial_score"] >= 15]
+    high_residual_risks = [
+        item for item in items
+        if item["record_type"] == "risk"
+        and item["residual_score_as_of_period_end"] is not None
+        and item["residual_score_as_of_period_end"] >= 15
+    ]
+    overdue_active_risks = [
+        item for item in active_risks
+        if item.get("due_at") is not None and item["due_at"] < review.period_end
+    ]
+    by_process_area: dict[str, dict[str, int]] = {}
+    for item in items:
+        area = item["process_area"]
+        summary = by_process_area.setdefault(area, {"risk_count": 0, "opportunity_count": 0})
+        summary["risk_count" if item["record_type"] == "risk" else "opportunity_count"] += 1
     attention = sum(item["traceability_status"] == "attention_required" for item in items)
     return {
         "review_id": review.id,
@@ -315,7 +330,10 @@ async def management_review_risk_input_snapshot(
         "opportunity_count": sum(item["record_type"] == "opportunity" for item in items),
         "active_risk_count": len(active_risks),
         "high_initial_risk_count": len(high_risks),
+        "high_residual_risk_count": len(high_residual_risks),
+        "overdue_active_risk_action_count": len(overdue_active_risks),
         "status_counts": by_status,
+        "by_process_area": by_process_area,
         "traceability_attention_count": attention,
         "items": items,
         "read_only": True,
