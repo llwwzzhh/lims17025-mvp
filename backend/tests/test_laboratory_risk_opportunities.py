@@ -389,6 +389,7 @@ async def test_risk_register_paged_endpoint_returns_stable_page_metadata():
 
 @pytest.mark.asyncio
 async def test_risk_register_paged_endpoint_rejects_invalid_filters():
+    from types import SimpleNamespace
     from fastapi import HTTPException
     from app.api.laboratory_risk import list_records_paged
 
