@@ -1913,3 +1913,41 @@ def test_management_review_pt_ilc_snapshot_flags_unverified_archive_bytes():
     )
     assert result["missing_or_mismatched_evidence_file_count"] == 1
     assert result["traceability_status"] == "attention_required"
+
+
+def test_management_review_pt_ilc_counts_only_current_corrected_result_outcomes():
+    from types import SimpleNamespace
+    from app.api.quality_management import _management_review_pt_ilc_snapshot
+    period_end = datetime(2026, 12, 31, tzinfo=timezone.utc)
+    programs = [SimpleNamespace(id=1, program_type="pt", status="evaluated", due_at=period_end)]
+    submissions = [
+        SimpleNamespace(id=10, program_id=1, evidence_file_id=80, evidence_sha256="a"*64,
+            evidence_filename="original.csv", supersedes_submission_id=None),
+        SimpleNamespace(id=11, program_id=1, evidence_file_id=81, evidence_sha256="b"*64,
+            evidence_filename="corrected.csv", supersedes_submission_id=10),
+    ]
+    evaluations = [
+        SimpleNamespace(id=20, program_id=1, submission_id=10, score=3.2,
+            outcome="unsatisfactory", evaluated_by=5),
+        SimpleNamespace(id=21, program_id=1, submission_id=11, score=0.8,
+            outcome="satisfactory", evaluated_by=6),
+    ]
+    reviews = [SimpleNamespace(id=30, evaluation_id=21, reviewed_by=7)]
+    evidence_files = [
+        SimpleNamespace(id=80, program_id=1, sha256="a"*64, file_name="original.csv"),
+        SimpleNamespace(id=81, program_id=1, sha256="b"*64, file_name="corrected.csv"),
+    ]
+    result = _management_review_pt_ilc_snapshot(
+        programs, submissions, evaluations, reviews, [], [], evidence_files, {80,81}, period_end
+    )
+    assert result["submission_count"] == 2
+    assert result["current_submission_count"] == 1
+    assert result["correction_count"] == 1
+    assert result["evaluation_count"] == 2
+    assert result["current_evaluation_count"] == 1
+    assert result["outcome_counts"] == {"satisfactory": 1, "warning": 0, "unsatisfactory": 0}
+    assert result["unsatisfactory_without_nc_count"] == 0
+    assert result["evaluation_without_independent_review_count"] == 0
+    assert result["traceability_status"] == "consistent"
+    assert result["evaluations"][0]["is_current"] is False
+    assert result["evaluations"][1]["is_current"] is True
