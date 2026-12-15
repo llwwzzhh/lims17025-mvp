@@ -41,7 +41,7 @@ def upgrade() -> None:
         IF NOT FOUND OR submission_row.program_id <> NEW.program_id THEN
           RAISE EXCEPTION 'PT/ILC evaluation must reference a submission from the same program';
         END IF;
-        IF NEW.assigned_unit <> submission_row.result_unit THEN
+        IF trim(NEW.assigned_unit) <> trim(submission_row.result_unit) THEN
           RAISE EXCEPTION 'PT/ILC assigned-value unit must match submitted result unit';
         END IF;
         IF submission_row.submitted_by=NEW.evaluated_by THEN
