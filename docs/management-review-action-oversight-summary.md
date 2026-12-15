@@ -129,7 +129,7 @@ This endpoint is read-only and does not recalculate or alter historical KPI meas
 
 - Management review source evidence also captures the impartiality-risk register through the review-period end, including category, activity scope, risk source, affected party, inherent/residual scores, owner and latest review decision.
 - Applicable confidentiality records are included when created and effective by the review-period end and not expired before the period began. The snapshot preserves record type, scope, effective/expiry dates and approval provenance.
-- These governance models do not expose append-only status-change timelines. Their status fields are therefore explicitly labelled as approval-time capture state, not reconstructed period-end state. The evidence manifest protects the exact captured state and reports this historical limitation rather than inventing an event history.
+- Impartiality-risk and confidentiality create/review audit entries are append-only. The management review snapshot reconstructs each record's status through the review-period end from those audit events and separately displays the current status at approval-time capture. Missing creation audit evidence is flagged for investigation.
 - The full management review evidence bundle now covers ten source domains: KPI, internal audits, NC/CAPA, risk/opportunity, complaints/feedback, personnel competence/authorization, external providers, equipment resources, measurement/result validity, and impartiality/confidentiality.
 
 
