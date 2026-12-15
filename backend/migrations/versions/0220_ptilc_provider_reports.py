@@ -14,6 +14,11 @@ def upgrade() -> None:
           CHECK (evidence_type IN ('result_source','correction_source','provider_report'))
     """)
     op.execute("""
+      CREATE UNIQUE INDEX uq_ptilc_provider_report_file_event
+        ON proficiency_testing_events(program_id, (event_data->>'evidence_file_id'))
+        WHERE event_type='provider_report_received'
+    """)
+    op.execute("""
       CREATE OR REPLACE FUNCTION validate_ptilc_submission_archive_link() RETURNS trigger LANGUAGE plpgsql AS $function$
       DECLARE evidence_row record;
       BEGIN
@@ -76,6 +81,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("DROP INDEX IF EXISTS uq_ptilc_provider_report_file_event")
     op.execute("""
       CREATE OR REPLACE FUNCTION validate_ptilc_submission_archive_link() RETURNS trigger LANGUAGE plpgsql AS $function$
       DECLARE evidence_row record;
