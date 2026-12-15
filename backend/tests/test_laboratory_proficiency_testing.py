@@ -50,11 +50,11 @@ def test_pt_ilc_submission_requires_archived_evidence_file_reference():
             evidence_file_id=0, result_note="Provider result submitted.")
 
 def test_pt_ilc_evaluation_uses_frozen_program_criteria_not_client_supplied_thresholds():
-    item = EvaluationCreate(submission_id=1, assigned_value=1.0, proficiency_sd=0.1)
+    item = EvaluationCreate(submission_id=1, assigned_value=1.0, assigned_unit='V', proficiency_sd=0.1)
     assert item.submission_id == 1
     assert not hasattr(item, "provider_criteria")
     with pytest.raises(ValidationError):
-        EvaluationCreate(submission_id=1, assigned_value=1.0, proficiency_sd=0.0)
+        EvaluationCreate(submission_id=1, assigned_value=1.0, assigned_unit='V', proficiency_sd=0.0)
 
 
 def test_pt_ilc_provider_z_score_bands_and_boundary_values():
@@ -673,16 +673,16 @@ def test_ptilc_en_score_rejects_invalid_uncertainty_and_provider_bands():
 
 
 def test_ptilc_evaluation_schema_requires_method_specific_inputs():
-    z = EvaluationCreate(submission_id=1, assigned_value=100, proficiency_sd=2)
+    z = EvaluationCreate(submission_id=1, assigned_value=100, assigned_unit='V', proficiency_sd=2)
     assert z.evaluation_method == "z_score"
-    en = EvaluationCreate(submission_id=1, assigned_value=100, evaluation_method="en_score",
+    en = EvaluationCreate(submission_id=1, assigned_value=100, assigned_unit='V', evaluation_method="en_score",
         lab_expanded_uncertainty=1.2, provider_expanded_uncertainty=1.6, common_coverage_factor=2)
     assert en.evaluation_method == "en_score"
     with pytest.raises(ValidationError):
-        EvaluationCreate(submission_id=1, assigned_value=100, evaluation_method="en_score",
+        EvaluationCreate(submission_id=1, assigned_value=100, assigned_unit='V', evaluation_method="en_score",
             lab_expanded_uncertainty=1.2, common_coverage_factor=2)
     with pytest.raises(ValidationError):
-        EvaluationCreate(submission_id=1, assigned_value=100, evaluation_method="z_score")
+        EvaluationCreate(submission_id=1, assigned_value=100, assigned_unit='V', evaluation_method="z_score")
 
 
 def test_ptilc_program_accepts_provider_defined_en_score_bands():
@@ -700,7 +700,7 @@ async def test_ptilc_evaluation_endpoint_records_en_score_with_provider_uncertai
     monkeypatch.setattr(ptilc_api, "write_audit", fake_write_audit)
     criteria = {"en_score_bands":{"satisfactory":1.0,"warning":2.0}}
     program = SimpleNamespace(id=7, status="submitted", evaluation_criteria=criteria)
-    submission = SimpleNamespace(id=11, program_id=7, submitted_by=20, result_value=103.0)
+    submission = SimpleNamespace(id=11, program_id=7, submitted_by=20, result_value=103.0, result_unit='V')
     class FakeDB:
         def __init__(self):
             self.values=iter([program, submission, None, None])
@@ -714,7 +714,7 @@ async def test_ptilc_evaluation_endpoint_records_en_score_with_provider_uncertai
         async def refresh(self, item):
             item.id=18
             item.evaluated_at=datetime.now(timezone.utc)
-    payload=EvaluationCreate(submission_id=11,assigned_value=100.0,evaluation_method="en_score",
+    payload=EvaluationCreate(submission_id=11,assigned_value=100.0,assigned_unit='V',evaluation_method="en_score",
         lab_expanded_uncertainty=1.2,provider_expanded_uncertainty=1.6,common_coverage_factor=2.0)
     db=FakeDB()
     result=await ptilc_api.evaluate_result(7,payload,SimpleNamespace(id=30),db)
