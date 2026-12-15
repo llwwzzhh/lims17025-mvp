@@ -88,3 +88,10 @@ This endpoint is read-only and does not recalculate or alter historical KPI meas
 - The digest covers the approved review record itself. It does not replace the separate source traceability snapshots for audit, NC/CAPA, KPI and risk evidence.
 
 - `corrective_action_traceability_attention_count` counts missing formal NC links separately from `measurement_outcome_attention_count`, which flags a missing/unknown frozen KPI target outcome. These are distinct review concerns and are not merged into one number.
+
+## Approval-time source evidence bundle
+
+- Before management review approval, the server captures period-bounded source inputs for quality objectives/KPI, internal audits, NC/CAPA events, and risk/opportunity state. NC/CAPA events are paged until the full event set is captured; incomplete pagination blocks approval.
+- The immutable approval audit event stores a versioned manifest with capture timestamp, per-source SHA-256 digest, source record count and a bundle SHA-256 digest. The source payloads remain in their authoritative module records; the approval event stores integrity references rather than duplicating all source data.
+- `GET /api/quality-management/management-reviews/{review_id}/evidence-integrity` reconstructs the same period-bounded source inputs and compares their current digests with the approval-time manifest. Later changes to source evidence are flagged as `attention_required`; the endpoint never rewrites the approval event.
+- This manifest covers the four named source domains. The management review's own inputs, outputs, action items and approval provenance remain covered by the separate review-content digest.
