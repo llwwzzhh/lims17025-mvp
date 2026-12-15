@@ -844,9 +844,13 @@ def _management_review_pt_ilc_snapshot(programs, submissions, evaluations, revie
         "unsatisfactory_without_nc_count": sum(
             item.outcome == "unsatisfactory" and item.id not in link_by_evaluation for item in evaluations
         ),
+        "evaluation_without_independent_review_count": sum(
+            item.id not in review_by_evaluation for item in evaluations
+        ),
         "evaluations": evaluation_items,
-        "traceability_status": "attention_required" if any(
-            item.outcome == "unsatisfactory" and item.id not in link_by_evaluation for item in evaluations
+        "traceability_status": "attention_required" if (
+            any(item.outcome == "unsatisfactory" and item.id not in link_by_evaluation for item in evaluations)
+            or any(item.id not in review_by_evaluation for item in evaluations)
         ) else "consistent",
     }
 
