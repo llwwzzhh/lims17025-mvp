@@ -82,7 +82,7 @@ def _management_review_source_evidence_manifest(
     source_digests = {
         name: {
             "content_sha256": _management_review_content_sha256(payload),
-            "record_count": len(payload.get("items", [])) if isinstance(payload, dict) else None,
+            "record_count": (sum(len(value) for value in payload.values() if isinstance(value, list)) if isinstance(payload, dict) else None),
         }
         for name, payload in sorted(encoded_sources.items())
     }
