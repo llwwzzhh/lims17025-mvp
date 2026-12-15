@@ -701,28 +701,43 @@ async def dashboard(_: Annotated[User, Depends(require_permission("laboratory.pt
         ProficiencyTestingEvaluation.submission_id.in_(current_submission_ids)
     ))).all()) if current_submission_ids else []
     links = list((await db.scalars(select(ProficiencyTestingNCLink))).all())
+    strategy_events = list((await db.scalars(select(ProficiencyTestingEvent).where(
+        ProficiencyTestingEvent.event_type == "strategy_reviewed"
+    ).order_by(ProficiencyTestingEvent.occurred_at.asc(), ProficiencyTestingEvent.id.asc()))).all())
+    latest_strategy_by_program = {event.program_id: event for event in strategy_events}
+    def current_strategy(program, field):
+        event = latest_strategy_by_program.get(program.id)
+        if event is not None:
+            return event.event_data.get(field)
+        return getattr(program, field, None)
+    def strategy_due(program):
+        value = current_strategy(program, "strategy_review_due_at")
+        if isinstance(value, str):
+            try:
+                value = datetime.fromisoformat(value)
+            except ValueError:
+                return None
+        return value
     now = datetime.now(timezone.utc)
     risk_levels = ("low", "medium", "high")
     risk_plan_missing = sum(
-        not getattr(p, "risk_level", None)
-        or len((getattr(p, "participation_rationale", None) or "").strip()) < 20
-        or not isinstance(getattr(p, "participation_frequency_months", None), int)
-        or len((getattr(p, "interim_monitoring_plan", None) or "").strip()) < 20
-        or getattr(p, "strategy_review_due_at", None) is None
+        not current_strategy(p, "risk_level")
+        or len((current_strategy(p, "participation_rationale") or "").strip()) < 20
+        or not isinstance(current_strategy(p, "participation_frequency_months"), int)
+        or len((current_strategy(p, "interim_monitoring_plan") or "").strip()) < 20
+        or strategy_due(p) is None
         for p in programs
     )
     return {"program_count": len(programs), "planned_or_active": sum(p.status in {"planned","in_progress","submitted"} for p in programs),
         "overdue_count": sum(p.status not in {"evaluated","closed"} and p.due_at < now for p in programs),
         "outcome_counts": {key: sum(e.outcome == key for e in evaluations) for key in ("satisfactory","warning","unsatisfactory")},
         "unsatisfactory_without_nc": sum(e.outcome == "unsatisfactory" and e.id not in {x.evaluation_id for x in links} for e in evaluations),
-        "risk_level_counts": {key: sum(getattr(p, "risk_level", None) == key for p in programs) for key in risk_levels},
+        "risk_level_counts": {key: sum(current_strategy(p, "risk_level") == key for p in programs) for key in risk_levels},
         "risk_plan_missing_count": risk_plan_missing,
         "overdue_strategy_review_count": sum(
-            getattr(p, "strategy_review_due_at", None) is not None
-            and p.strategy_review_due_at < now and p.status != "closed" for p in programs),
+            strategy_due(p) is not None and strategy_due(p) < now and p.status != "closed" for p in programs),
         "strategy_review_due_soon_count": sum(
-            getattr(p, "strategy_review_due_at", None) is not None
-            and now <= p.strategy_review_due_at <= now + timedelta(days=30)
+            strategy_due(p) is not None and now <= strategy_due(p) <= now + timedelta(days=30)
             and p.status != "closed" for p in programs),
         "read_only": True}
 
