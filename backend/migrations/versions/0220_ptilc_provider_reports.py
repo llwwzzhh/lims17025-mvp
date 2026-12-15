@@ -87,6 +87,16 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("""
+      DO $function$
+      BEGIN
+        IF EXISTS (SELECT 1 FROM proficiency_testing_evidence_files WHERE evidence_type <> 'result_source')
+           OR EXISTS (SELECT 1 FROM proficiency_testing_events WHERE event_type='provider_report_received') THEN
+          RAISE EXCEPTION 'Cannot downgrade PT/ILC evidence typing while correction or provider report records exist';
+        END IF;
+      END;
+      $function$;
+    """)
     op.execute("DROP INDEX IF EXISTS uq_ptilc_provider_report_file_event")
     op.execute("""
       CREATE OR REPLACE FUNCTION validate_ptilc_submission_archive_link() RETURNS trigger LANGUAGE plpgsql AS $function$
