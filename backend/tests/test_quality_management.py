@@ -744,3 +744,80 @@ def test_management_review_source_evidence_manifest_hashes_each_complete_input()
     assert manifest["bundle_sha256"] != changed["bundle_sha256"]
     assert manifest["sources"]["nonconformity_capa"]["record_count"] == 3
     assert manifest["schema_version"] == 1
+
+
+
+def test_management_review_complaint_and_personnel_snapshots_preserve_period_evidence():
+    from types import SimpleNamespace
+    from app.api.quality_management import (
+        _management_review_complaint_snapshot,
+        _management_review_personnel_snapshot,
+    )
+
+    complaints = [SimpleNamespace(
+        id=41, complaint_code="CMP-MR-041", customer_id=7, source="customer",
+        subject="Optocoupler output drift concern",
+        received_at=datetime(2026, 11, 4, tzinfo=timezone.utc),
+        status="closed", assigned_to=12,
+        response_reviewed_at=datetime(2026, 11, 8, tzinfo=timezone.utc),
+        response_sent_at=datetime(2026, 11, 9, tzinfo=timezone.utc),
+        closed_at=datetime(2026, 11, 12, tzinfo=timezone.utc),
+        sample_id=81, report_id=None, laboratory_report_id=91,
+    )]
+    complaint_events = [SimpleNamespace(
+        id=501, complaint_id=41, action="closed",
+        from_status="response_sent", to_status="closed",
+        notes="Independent closure review completed with linked evidence.",
+        actor_user_id=13, occurred_at=datetime(2026, 11, 12, tzinfo=timezone.utc),
+    )]
+    complaint_result = _management_review_complaint_snapshot(complaints, complaint_events)
+    assert complaint_result["complaint_count"] == 1
+    assert complaint_result["event_count"] == 1
+    assert complaint_result["status_counts_at_capture"] == {"closed": 1}
+    assert complaint_result["traceability_status"] == "consistent"
+    assert complaint_result["items"][0]["linked_laboratory_report_id"] == 91
+    assert complaint_result["events"][0]["actor_user_id"] == 13
+
+    assessments = [SimpleNamespace(
+        id=61, user_id=12, test_type="reliability", method_code="REL-HTOL",
+        assessment_type="periodic_review", outcome="not_yet_competent",
+        assessed_at=datetime(2026, 11, 15, tzinfo=timezone.utc),
+        review_due_at=None, assessor_id=14, evidence_reference="EV-COMP-61",
+    )]
+    authorizations = [SimpleNamespace(
+        id=71, user_id=12, test_type="reliability", method_code="REL-HTOL",
+        scope_description="High temperature operating life testing",
+        status="revoked", valid_from=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        valid_until=None, authorized_by=14, evidence_reference="EV-AUTH-71",
+    )]
+    personnel_result = _management_review_personnel_snapshot(assessments, authorizations)
+    assert personnel_result["assessment_count"] == 1
+    assert personnel_result["not_competent_assessment_count"] == 1
+    assert personnel_result["competence_outcome_counts"] == {"not_yet_competent": 1}
+    assert personnel_result["revoked_authorization_count_at_capture"] == 1
+    assert personnel_result["traceability_status"] == "consistent"
+
+
+def test_management_review_complaint_and_personnel_queries_are_period_bounded():
+    from sqlalchemy.dialects import postgresql
+    from app.api.quality_management import (
+        _management_review_complaint_queries,
+        _management_review_personnel_queries,
+    )
+
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    end = datetime(2026, 12, 31, 23, 59, tzinfo=timezone.utc)
+    complaint_query, event_query = _management_review_complaint_queries(start, end)
+    assessment_query, authorization_query = _management_review_personnel_queries(start, end)
+    compiled = [
+        str(query.compile(dialect=postgresql.dialect())).lower()
+        for query in (complaint_query, event_query, assessment_query, authorization_query)
+    ]
+    assert "laboratory_complaints.received_at >=" in compiled[0]
+    assert "laboratory_complaints.received_at <=" in compiled[0]
+    assert "laboratory_complaint_events.occurred_at >=" in compiled[1]
+    assert "laboratory_complaint_events.occurred_at <=" in compiled[1]
+    assert "personnel_competence_assessments.assessed_at >=" in compiled[2]
+    assert "personnel_competence_assessments.assessed_at <=" in compiled[2]
+    assert "personnel_authorizations.valid_from <=" in compiled[3]
+    assert "personnel_authorizations.valid_until >=" in compiled[3]
