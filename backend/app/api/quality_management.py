@@ -5,7 +5,7 @@ import json
 from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.encoders import jsonable_encoder
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from app.models.laboratory_risk import LaboratoryRiskOpportunity, LaboratoryRiskOpportunityEvent
 from app.models.quality import Nonconformity, NonconformityEvent
 from app.models.quality_objectives import QualityObjective, QualityObjectiveMeasurement, QualityObjectiveNonconformityLink
