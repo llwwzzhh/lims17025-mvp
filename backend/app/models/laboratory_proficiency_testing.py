@@ -1,0 +1,92 @@
+"""Proficiency testing and interlaboratory comparison records."""
+from datetime import datetime, timezone
+from sqlalchemy import DateTime, ForeignKey, Integer, JSON, String, Text, event
+from sqlalchemy.orm import Mapped, mapped_column
+from app.models.base import Base
+
+def utcnow():
+    return datetime.now(timezone.utc)
+
+class ProficiencyTestingProgram(Base):
+    __tablename__ = "proficiency_testing_programs"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    program_code: Mapped[str] = mapped_column(String(80), unique=True, index=True)
+    program_type: Mapped[str] = mapped_column(String(20), index=True)
+    provider_name: Mapped[str] = mapped_column(String(240))
+    round_reference: Mapped[str] = mapped_column(String(160))
+    product_family: Mapped[str] = mapped_column(String(160))
+    test_stage: Mapped[str] = mapped_column(String(40))
+    measurand: Mapped[str] = mapped_column(String(240))
+    method_reference: Mapped[str] = mapped_column(String(240))
+    planned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    evaluation_criteria: Mapped[dict] = mapped_column(JSON)
+    notes: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(24), default="planned", index=True)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+class ProficiencyTestingSubmission(Base):
+    __tablename__ = "proficiency_testing_submissions"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    program_id: Mapped[int] = mapped_column(ForeignKey("proficiency_testing_programs.id", ondelete="RESTRICT"), index=True)
+    result_value: Mapped[float] = mapped_column()
+    result_unit: Mapped[str] = mapped_column(String(80))
+    submitted_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    evidence_filename: Mapped[str] = mapped_column(String(240))
+    evidence_sha256: Mapped[str] = mapped_column(String(64))
+    evidence_reference: Mapped[str] = mapped_column(String(500))
+    result_note: Mapped[str] = mapped_column(Text)
+
+class ProficiencyTestingEvaluation(Base):
+    __tablename__ = "proficiency_testing_evaluations"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    program_id: Mapped[int] = mapped_column(ForeignKey("proficiency_testing_programs.id", ondelete="RESTRICT"), index=True)
+    submission_id: Mapped[int] = mapped_column(ForeignKey("proficiency_testing_submissions.id", ondelete="RESTRICT"), unique=True)
+    assigned_value: Mapped[float] = mapped_column()
+    proficiency_sd: Mapped[float] = mapped_column()
+    score: Mapped[float] = mapped_column()
+    outcome: Mapped[str] = mapped_column(String(24), index=True)
+    provider_criteria: Mapped[dict] = mapped_column(JSON)
+    evaluated_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    review_notes: Mapped[str | None] = mapped_column(Text)
+    evaluated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+class ProficiencyTestingEvent(Base):
+    __tablename__ = "proficiency_testing_events"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    program_id: Mapped[int] = mapped_column(ForeignKey("proficiency_testing_programs.id", ondelete="RESTRICT"), index=True)
+    event_type: Mapped[str] = mapped_column(String(40))
+    actor_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    notes: Mapped[str] = mapped_column(Text)
+    event_data: Mapped[dict] = mapped_column(JSON, default=dict)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+class ProficiencyTestingNCLink(Base):
+    __tablename__ = "proficiency_testing_nc_links"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    evaluation_id: Mapped[int] = mapped_column(ForeignKey("proficiency_testing_evaluations.id", ondelete="RESTRICT"), unique=True)
+    nonconformity_id: Mapped[int] = mapped_column(ForeignKey("nonconformities.id", ondelete="RESTRICT"))
+    rationale: Mapped[str] = mapped_column(Text)
+    linked_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    linked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+def _immutable(mapper, connection, target):
+    raise ValueError("PT/ILC evidence is append-only; create a superseding record")
+
+def _validate_program(mapper, connection, target):
+    if target.program_type not in {"pt", "ilc"}:
+        raise ValueError("program_type must be pt or ilc")
+    if not target.planned_at or not target.due_at or target.due_at <= target.planned_at:
+        raise ValueError("PT/ILC due date must follow its planned date")
+    if not isinstance(target.evaluation_criteria, dict) or not target.evaluation_criteria:
+        raise ValueError("Provider evaluation criteria are required")
+    if not isinstance(target.notes, str) or len(target.notes.strip()) < 5:
+        raise ValueError("Program notes are required")
+
+for cls in (ProficiencyTestingProgram, ProficiencyTestingSubmission, ProficiencyTestingEvaluation, ProficiencyTestingEvent, ProficiencyTestingNCLink):
+    event.listen(cls, "before_update", _immutable)
+    event.listen(cls, "before_delete", _immutable)
+event.listen(ProficiencyTestingProgram, "before_insert", _validate_program)
