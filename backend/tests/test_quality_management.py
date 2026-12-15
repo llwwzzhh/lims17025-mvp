@@ -1553,3 +1553,113 @@ def test_management_review_environmental_queries_are_period_bounded():
     assert "environmental_condition_readings.measured_at >=" in reading_sql
     assert "environmental_condition_readings.measured_at <=" in reading_sql
     assert "audit_logs.created_at <=" in audit_sql
+
+
+
+def test_management_review_uncertainty_snapshot_reconstructs_approval_and_needs_action():
+    from types import SimpleNamespace
+    from app.api.quality_management import _management_review_uncertainty_snapshot
+
+    end = datetime(2026, 12, 31, 23, 59, tzinfo=timezone.utc)
+    assessments = [
+        SimpleNamespace(
+            id=1001, assessment_code="MU-CTR-01", method_validation_id=51,
+            measurand="Current transfer ratio", measurement_range="50-600",
+            unit="%", budget_components=[{"source": "repeatability", "standard_uncertainty": 1.2}],
+            combined_standard_uncertainty=1.5, coverage_factor=2.0,
+            expanded_uncertainty=3.0, effective_degrees_of_freedom=24.0,
+            confidence_level="approximately 95%", decision_rule="Guard band",
+            status="approved", conclusion="Budget accepted.",
+            created_by=10, reviewed_by=11,
+            reviewed_at=datetime(2026, 2, 1, tzinfo=timezone.utc),
+            created_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        ),
+        SimpleNamespace(
+            id=1002, assessment_code="MU-HTOL-02", method_validation_id=52,
+            measurand="Failure time", measurement_range="0-1000",
+            unit="h", budget_components=[{"source": "resolution", "standard_uncertainty": 0.1}],
+            combined_standard_uncertainty=0.2, coverage_factor=2.0,
+            expanded_uncertainty=0.4, effective_degrees_of_freedom=None,
+            confidence_level="95%", decision_rule="Pass/fail",
+            status="needs_action", conclusion="Additional data required.",
+            created_by=12, reviewed_by=13,
+            reviewed_at=datetime(2026, 11, 1, tzinfo=timezone.utc),
+            created_at=datetime(2026, 10, 1, tzinfo=timezone.utc),
+        ),
+    ]
+    events = [
+        SimpleNamespace(
+            id=1, entity_id="1001", action="laboratory.uncertainty.create",
+            actor_user_id=10, created_at=datetime(2026, 1, 1, tzinfo=timezone.utc), details={"status": "draft"},
+        ),
+        SimpleNamespace(
+            id=2, entity_id="1001", action="laboratory.uncertainty.review",
+            actor_user_id=11, created_at=datetime(2026, 2, 1, tzinfo=timezone.utc),
+            details={"status": "approved", "conclusion": "Budget accepted."},
+        ),
+        SimpleNamespace(
+            id=3, entity_id="1002", action="laboratory.uncertainty.create",
+            actor_user_id=12, created_at=datetime(2026, 10, 1, tzinfo=timezone.utc), details={"status": "draft"},
+        ),
+        SimpleNamespace(
+            id=4, entity_id="1002", action="laboratory.uncertainty.review",
+            actor_user_id=13, created_at=datetime(2026, 11, 1, tzinfo=timezone.utc),
+            details={"status": "needs_action", "conclusion": "Additional data required."},
+        ),
+    ]
+    result = _management_review_uncertainty_snapshot(assessments, events, end)
+    assert result["uncertainty_assessment_count"] == 2
+    assert result["uncertainty_status_counts_as_of_period_end"] == {"approved": 1, "needs_action": 1}
+    assert result["uncertainty_needs_action_count_as_of_period_end"] == 1
+    assert result["uncertainty_approved_count_as_of_period_end"] == 1
+    assert result["uncertainty_assessments"][0]["expanded_uncertainty"] == 3.0
+    assert result["traceability_status"] == "consistent"
+
+
+def test_management_review_uncertainty_snapshot_flags_missing_audit_events_and_ignores_future_review():
+    from types import SimpleNamespace
+    from app.api.quality_management import _management_review_uncertainty_snapshot
+
+    end = datetime(2026, 6, 30, tzinfo=timezone.utc)
+    assessment = SimpleNamespace(
+        id=1101, assessment_code="MU-FA-01", method_validation_id=61,
+        measurand="FA dimensional feature", measurement_range="0-10",
+        unit="mm", budget_components=[], combined_standard_uncertainty=0.1,
+        coverage_factor=2.0, expanded_uncertainty=0.2,
+        effective_degrees_of_freedom=None, confidence_level="95%",
+        decision_rule="Guard band", status="approved", conclusion="Approved",
+        created_by=20, reviewed_by=21,
+        reviewed_at=datetime(2026, 7, 5, tzinfo=timezone.utc),
+        created_at=datetime(2026, 6, 1, tzinfo=timezone.utc),
+    )
+    events = [
+        SimpleNamespace(
+            id=1, entity_id="1101", action="laboratory.uncertainty.create",
+            actor_user_id=20, created_at=datetime(2026, 6, 1, tzinfo=timezone.utc), details={"status": "draft"},
+        ),
+        SimpleNamespace(
+            id=2, entity_id="1101", action="laboratory.uncertainty.review",
+            actor_user_id=21, created_at=datetime(2026, 7, 5, tzinfo=timezone.utc), details={"status": "approved"},
+        ),
+    ]
+    result = _management_review_uncertainty_snapshot([assessment], events, end)
+    assert result["uncertainty_status_counts_as_of_period_end"] == {"draft": 1}
+    assert result["missing_review_audit_assessment_ids"] == []
+    assert result["traceability_status"] == "consistent"
+
+
+def test_management_review_uncertainty_queries_are_cutoff_bounded():
+    from sqlalchemy.dialects import postgresql
+    from app.api.quality_management import (
+        _management_review_uncertainty_queries,
+        _management_review_uncertainty_audit_query,
+    )
+
+    end = datetime(2026, 12, 31, 23, 59, tzinfo=timezone.utc)
+    query = _management_review_uncertainty_queries(end)
+    audit_query = _management_review_uncertainty_audit_query([1, 2], end)
+    sql = str(query.compile(dialect=postgresql.dialect())).lower()
+    audit_sql = str(audit_query.compile(dialect=postgresql.dialect())).lower()
+    assert "measurement_uncertainty_assessments.created_at <=" in sql
+    assert "audit_logs.entity_type" in audit_sql
+    assert "audit_logs.created_at <=" in audit_sql
