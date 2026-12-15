@@ -1898,3 +1898,18 @@ def test_management_review_pt_ilc_queries_are_bounded_by_review_period_end():
         sql = str(query.compile(dialect=postgresql.dialect())).lower()
         assert "<=" in sql
         assert "2026" not in sql
+
+
+def test_management_review_pt_ilc_snapshot_flags_unverified_archive_bytes():
+    from types import SimpleNamespace
+    from app.api.quality_management import _management_review_pt_ilc_snapshot
+    period_end = datetime(2026, 12, 31, tzinfo=timezone.utc)
+    programs = [SimpleNamespace(id=1, program_type="pt", status="planned", due_at=period_end)]
+    submissions = [SimpleNamespace(id=10, program_id=1, evidence_file_id=9,
+        evidence_sha256="a"*64, evidence_filename="result.csv")]
+    evidence_files = [SimpleNamespace(id=9, program_id=1, sha256="a"*64, file_name="result.csv")]
+    result = _management_review_pt_ilc_snapshot(
+        programs, submissions, [], [], [], [], evidence_files, set(), period_end
+    )
+    assert result["missing_or_mismatched_evidence_file_count"] == 1
+    assert result["traceability_status"] == "attention_required"
