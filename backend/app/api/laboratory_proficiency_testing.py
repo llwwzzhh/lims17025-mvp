@@ -237,6 +237,19 @@ async def link_nc(program_id: int, evaluation_id: int, payload: NCLinkCreate,
     return {"link_id": link.id, "evaluation_id": evaluation_id, "nonconformity_id": nc.id,
         "traceability_status": "linked"}
 
+@router.get("/{program_id}/evaluations")
+async def list_evaluations(program_id: int,
+    _: Annotated[User, Depends(require_permission("laboratory.pt_ilc.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)]):
+    if not await db.scalar(select(ProficiencyTestingProgram.id).where(ProficiencyTestingProgram.id == program_id)):
+        raise HTTPException(404, "PT/ILC program not found")
+    rows = list((await db.scalars(select(ProficiencyTestingEvaluation).where(
+        ProficiencyTestingEvaluation.program_id == program_id
+    ).order_by(ProficiencyTestingEvaluation.evaluated_at.asc(), ProficiencyTestingEvaluation.id.asc()))).all())
+    return [{"id": item.id, "program_id": item.program_id, "submission_id": item.submission_id,
+        "score": item.score, "outcome": item.outcome, "evaluated_by": item.evaluated_by,
+        "reviewed_by": item.reviewed_by, "review_notes": item.review_notes} for item in rows]
+
 @router.get("/dashboard/summary")
 async def dashboard(_: Annotated[User, Depends(require_permission("laboratory.pt_ilc.read"))],
     db: Annotated[AsyncSession, Depends(get_db)]):
