@@ -581,6 +581,8 @@ def _ptilc_evidence_integrity(program, submissions, evaluations, reviews, events
                 and event.event_data.get("prior_submission_id") == parent_id
                 and event.event_data.get("new_submission_id") == submission.id
                 and event.event_data.get("new_evidence_sha256") == submission.evidence_sha256
+                and event.event_data.get("correction_reason") == getattr(submission, "correction_reason", None)
+                and event.actor_user_id == submission.submitted_by
                 for event in events):
                 issues.append({"code": "submission_correction_event_missing_or_mismatched", "submission_id": submission.id, "severity": "critical"})
     for parent_id, count in child_counts.items():
