@@ -262,3 +262,27 @@ def test_ptilc_integrity_flags_correction_without_matching_parent_or_event(monke
     assert "invalid_submission_root_count" in codes
     assert "invalid_submission_correction_lineage" in codes
     assert "submission_correction_event_missing_or_mismatched" in codes
+
+
+def test_ptilc_closure_gate_blocks_unreviewed_current_correction_even_if_old_version_was_reviewed():
+    evaluations = [SimpleNamespace(id=10, submission_id=2, outcome="satisfactory")]
+    reviews = [SimpleNamespace(evaluation_id=10)]
+    submissions = [
+        SimpleNamespace(id=2, supersedes_submission_id=None),
+        SimpleNamespace(id=3, supersedes_submission_id=2),
+    ]
+    result = _ptilc_closure_blockers(evaluations, reviews, [], submissions)
+    assert result["can_close"] is False
+    assert result["unevaluated_current_submission_ids"] == [3]
+
+
+def test_ptilc_closure_gate_allows_closure_only_after_current_version_review():
+    evaluations = [SimpleNamespace(id=11, submission_id=3, outcome="satisfactory")]
+    reviews = [SimpleNamespace(evaluation_id=11)]
+    submissions = [
+        SimpleNamespace(id=2, supersedes_submission_id=None),
+        SimpleNamespace(id=3, supersedes_submission_id=2),
+    ]
+    result = _ptilc_closure_blockers(evaluations, reviews, [], submissions)
+    assert result["can_close"] is True
+    assert result["unevaluated_current_submission_ids"] == []
