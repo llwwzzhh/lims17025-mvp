@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
-from app.models.identity import User
+from app.models.identity import AuditLog, User
 from app.models.personnel import PersonnelAuthorization, PersonnelCompetenceAssessment
 from app.schemas_personnel import AuthorizationCreate, AuthorizationView, CompetenceAssessmentCreate, CompetenceAssessmentView
 
@@ -179,6 +179,110 @@ def _personnel_competence_audit_snapshot(item: PersonnelCompetenceAssessment) ->
     }
 
 
+def _qualification_change_impact(
+    *, authorization: PersonnelAuthorization, record_audits: list[AuditLog],
+    revocation_audits: list[AuditLog], competence_audits: list[AuditLog],
+) -> dict:
+    """Identify immutable measurements captured after relevant qualification changes."""
+    def as_datetime(value):
+        if not value:
+            return None
+        try:
+            parsed = datetime.fromisoformat(value) if isinstance(value, str) else value
+            return _as_utc(parsed)
+        except (TypeError, ValueError):
+            return None
+
+    revoke_events = sorted(
+        (entry for entry in revocation_audits
+         if entry.entity_type == "personnel_authorization"
+         and entry.entity_id == str(authorization.id)
+         and entry.action == "personnel.authorization.revoke"),
+        key=lambda entry: (_as_utc(entry.created_at), entry.id or 0),
+    )
+    revoked_at = _as_utc(revoke_events[-1].created_at) if revoke_events else None
+    competence_changes = []
+    for entry in competence_audits:
+        details = entry.details or {}
+        if (
+            entry.action == "personnel.competence_assessment.create"
+            and details.get("user_id") == authorization.user_id
+            and details.get("test_type") == authorization.test_type
+            and details.get("method_code") == authorization.method_code
+            and details.get("outcome") != "competent"
+        ):
+            effective_at = as_datetime(details.get("assessed_at")) or _as_utc(entry.created_at)
+            competence_changes.append((effective_at, details.get("assessment_id"), details.get("outcome")))
+    impacts = []
+    malformed = []
+    for entry in record_audits:
+        details = entry.details or {}
+        snapshot = details.get("personnel_qualification_snapshot")
+        if not isinstance(snapshot, dict) or snapshot.get("user_id") != authorization.user_id:
+            continue
+        scopes = snapshot.get("scopes")
+        if not isinstance(scopes, list):
+            malformed.append(entry.entity_id)
+            continue
+        matching = next((scope for scope in scopes
+                         if isinstance(scope, dict)
+                         and scope.get("test_type") == authorization.test_type
+                         and isinstance(scope.get("authorization"), dict)
+                         and scope["authorization"].get("id") == authorization.id), None)
+        if matching is None:
+            continue
+        captured_at = as_datetime(snapshot.get("captured_at"))
+        if captured_at is None:
+            malformed.append(entry.entity_id)
+            continue
+        reasons = []
+        if revoked_at is not None and captured_at >= revoked_at:
+            reasons.append({"code": "measurement_after_authorization_revocation",
+                            "changed_at": revoked_at.isoformat()})
+        auth_valid_until = as_datetime(matching["authorization"].get("valid_until"))
+        if auth_valid_until is not None and captured_at >= auth_valid_until:
+            reasons.append({"code": "measurement_after_authorization_expiry",
+                            "changed_at": auth_valid_until.isoformat()})
+        assessment = matching.get("competence_assessment")
+        review_due = as_datetime(assessment.get("review_due_at")) if isinstance(assessment, dict) else None
+        if review_due is not None and captured_at >= review_due:
+            reasons.append({"code": "measurement_after_competence_review_due",
+                            "changed_at": review_due.isoformat()})
+        for changed_at, assessment_id, outcome in competence_changes:
+            if captured_at >= changed_at:
+                reasons.append({"code": "measurement_after_noncompetent_assessment",
+                                "assessment_id": assessment_id, "outcome": outcome,
+                                "changed_at": changed_at.isoformat()})
+        if reasons:
+            impacts.append({
+                "test_record_id": int(entry.entity_id),
+                "sample_code": details.get("sample_code"),
+                "parameter_code": details.get("parameter_code"),
+                "measured_at": details.get("measured_at"),
+                "qualification_captured_at": captured_at.isoformat(),
+                "reasons": reasons,
+            })
+    warnings = []
+    if authorization.status == "revoked" and revoked_at is None:
+        warnings.append({"code": "authorization_revocation_audit_missing",
+                         "authorization_id": authorization.id})
+    warnings.extend({"code": "malformed_measurement_qualification_snapshot",
+                     "test_record_id": record_id} for record_id in malformed)
+    return {
+        "authorization_id": authorization.id,
+        "user_id": authorization.user_id,
+        "test_type": authorization.test_type,
+        "method_code": authorization.method_code,
+        "authorization_status": authorization.status,
+        "impacted_measurements": impacts,
+        "impact_count": len(impacts),
+        "integrity_warnings": warnings,
+        "integrity_status": "attention_required" if warnings else "consistent",
+        "read_only": True,
+        "requires_human_impact_disposition": bool(impacts),
+    }
+
+
 async def require_current_authorization(db: AsyncSession, *, user_id: int, test_type: str, method_code: str, at: datetime | None = None) -> PersonnelAuthorization:
     """Return a matching, currently effective authorization or raise 403."""
     person = await db.get(User, user_id, with_for_update=True)
@@ -278,6 +382,44 @@ async def list_authorizations_expiring(
     cutoff = now + timedelta(days=within_days)
     return list((await db.scalars(_authorization_expiry_query(now=now, cutoff=cutoff))).all())
 
+
+
+@router.get("/{authorization_id}/qualification-impact")
+async def get_authorization_qualification_impact(
+    authorization_id: int,
+    _: Annotated[User, Depends(require_permission("personnel.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    """Read-only impact review for measurements following personnel qualification changes."""
+    authorization = await db.get(PersonnelAuthorization, authorization_id)
+    if authorization is None:
+        raise HTTPException(404, "Authorization not found")
+    revocation_audits = list((await db.scalars(
+        select(AuditLog).where(
+            AuditLog.entity_type == "personnel_authorization",
+            AuditLog.entity_id == str(authorization.id),
+            AuditLog.action == "personnel.authorization.revoke",
+        ).order_by(AuditLog.created_at, AuditLog.id)
+    )).all())
+    record_audits = list((await db.scalars(
+        select(AuditLog).where(
+            AuditLog.entity_type == "laboratory_optocoupler_test_record",
+            AuditLog.action == "laboratory.optocoupler_test.record",
+            AuditLog.actor_user_id == authorization.user_id,
+        ).order_by(AuditLog.created_at, AuditLog.id).limit(5000)
+    )).all())
+    competence_audits = list((await db.scalars(
+        select(AuditLog).where(
+            AuditLog.entity_type == "personnel_competence_assessment",
+            AuditLog.action == "personnel.competence_assessment.create",
+        ).order_by(AuditLog.created_at, AuditLog.id).limit(5000)
+    )).all())
+    result = _qualification_change_impact(
+        authorization=authorization, record_audits=record_audits,
+        revocation_audits=revocation_audits, competence_audits=competence_audits,
+    )
+    result["review_window_limited"] = len(record_audits) == 5000 or len(competence_audits) == 5000
+    return result
 
 
 @router.post("/{authorization_id}/revoke", response_model=AuthorizationView)
