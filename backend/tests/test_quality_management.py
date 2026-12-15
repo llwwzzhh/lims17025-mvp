@@ -1078,7 +1078,7 @@ def test_management_review_governance_snapshot_reconstructs_period_end_state_fro
 
 def test_management_review_governance_queries_respect_review_period():
     from sqlalchemy.dialects import postgresql
-    from app.api.quality_management import _management_review_governance_queries
+    from app.api.quality_management import _management_review_governance_queries, _management_review_governance_audit_query
 
     start = datetime(2026, 1, 1, tzinfo=timezone.utc)
     end = datetime(2026, 12, 31, 23, 59, tzinfo=timezone.utc)
