@@ -344,3 +344,18 @@ def test_ptilc_integrity_flags_provider_report_file_type_or_digest_mismatch(monk
     result = _ptilc_evidence_integrity(program, [], [], [], events, [], [evidence])
     assert result["status"] == "attention_required"
     assert "provider_report_archive_integrity_failed" in {item["code"] for item in result["issues"]}
+
+
+def test_ptilc_integrity_flags_provider_report_file_without_receipt_event(monkeypatch):
+    from app.api import laboratory_proficiency_testing as ptilc_api
+    monkeypatch.setattr(ptilc_api, "_verify_ptilc_evidence_file", lambda item, root: True)
+    program = SimpleNamespace(id=7, status="planned")
+    evidence = SimpleNamespace(id=91, program_id=7, sha256="f"*64,
+        file_name="unregistered-provider-report.pdf", evidence_type="provider_report")
+    events = [
+        SimpleNamespace(event_type="planned", event_data={}),
+        SimpleNamespace(event_type="evidence_file_uploaded", event_data={
+            "evidence_file_id":91, "sha256":"f"*64, "evidence_type":"provider_report"}),
+    ]
+    result = _ptilc_evidence_integrity(program, [], [], [], events, [], [evidence])
+    assert "provider_report_not_registered" in {item["code"] for item in result["issues"]}
