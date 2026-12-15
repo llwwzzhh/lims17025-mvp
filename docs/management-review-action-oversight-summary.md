@@ -114,3 +114,12 @@ This endpoint is read-only and does not recalculate or alter historical KPI meas
 - Equipment resource evidence includes the equipment register at capture plus calibration, intermediate-check and maintenance records performed during the review period. It summarizes equipment status, calibration validity, adverse calibration results, failed/conditional checks, and maintenance history.
 - These are separate source domains in the same versioned SHA-256 bundle and are re-read during evidence-integrity verification. The snapshot is read-only; it does not rewrite equipment/provider records or infer a historic status from today's mutable status field.
 - The current source bundle therefore covers eight implemented domains: quality objectives/KPI, internal audits, NC/CAPA, risks/opportunities, customer complaints/feedback, personnel competence/authorization, external providers, and equipment resources.
+
+
+## Measurement and result-validity inputs
+
+- The management review bundle now includes optocoupler measurement records performed during the review period, preserving sample/task, parameter, measured value, limits, verdict, failure category, equipment, method/specification revision, import batch and original source-file row references.
+- Reliability-study inputs include studies opened by the review-period end, observations and lifecycle events recorded during the period, and reliability report snapshots created during the period. Outcome summaries distinguish failed observations and preserve the original study/report identifiers.
+- Outsourced test-result submissions received during the period and their independent acceptance/rejection reviews performed during the period are captured with provider/task/report identifiers, report date, file SHA-256, review decision, reviewer and review timestamp.
+- This source domain supports management review of result validity and external result acceptance. It does not replace technical review of individual measurements or infer proficiency-testing/interlaboratory-comparison participation where no dedicated record type exists.
+- The resulting measurement_and_result_validity source digest is stored alongside the other management review sources and recalculated during integrity verification.
