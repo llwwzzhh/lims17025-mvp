@@ -1308,3 +1308,25 @@ def test_management_review_governance_audit_query_scopes_only_period_entities():
     assert "laboratory_impartiality_risk" in literal_sql
     assert "laboratory_confidentiality_record" in literal_sql
     assert "'1'" in literal_sql and "'2'" in literal_sql and "'3'" in literal_sql
+
+
+
+def test_management_review_manifest_preserves_source_traceability_status():
+    from app.api.quality_management import _management_review_source_evidence_manifest
+
+    manifest = _management_review_source_evidence_manifest(
+        {
+            "impartiality_and_confidentiality": {
+                "impartiality_risk_count": 1,
+                "traceability_status": "attention_required",
+                "missing_creation_audit_event_records": ["impartiality:501"],
+            },
+            "measurement_and_result_validity": {
+                "measurement_record_count": 4,
+                "traceability_status": "consistent",
+            },
+        },
+        datetime(2026, 12, 15, 10, tzinfo=timezone.utc),
+    )
+    assert manifest["sources"]["impartiality_and_confidentiality"]["traceability_status"] == "attention_required"
+    assert manifest["sources"]["measurement_and_result_validity"]["traceability_status"] == "consistent"
