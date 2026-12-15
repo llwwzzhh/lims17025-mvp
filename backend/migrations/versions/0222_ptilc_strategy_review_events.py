@@ -48,7 +48,8 @@ def upgrade() -> None:
           END IF;
         END IF;
         IF NEW.event_type='strategy_reviewed' THEN
-          IF NEW.event_data->>'risk_level' NOT IN ('low','medium','high')
+          IF NEW.event_data->>'risk_level' IS NULL
+             OR NEW.event_data->>'risk_level' NOT IN ('low','medium','high')
              OR length(trim(COALESCE(NEW.event_data->>'participation_rationale',''))) < 20
              OR COALESCE(NEW.event_data->>'participation_frequency_months','') !~ '^[0-9]+$'
              OR length(trim(COALESCE(NEW.event_data->>'interim_monitoring_plan',''))) < 20
