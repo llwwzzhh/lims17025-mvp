@@ -99,7 +99,14 @@ def upgrade() -> None:
           combined_uncertainty := sqrt(
             NEW.lab_expanded_uncertainty * NEW.lab_expanded_uncertainty
             + NEW.provider_expanded_uncertainty * NEW.provider_expanded_uncertainty);
+          IF combined_uncertainty <= 0
+             OR combined_uncertainty IN ('NaN'::float8,'Infinity'::float8,'-Infinity'::float8) THEN
+            RAISE EXCEPTION 'PT/ILC combined expanded uncertainty is invalid';
+          END IF;
           score_value := (submission_row.result_value - NEW.assigned_value) / combined_uncertainty;
+          IF score_value IN ('NaN'::float8,'Infinity'::float8,'-Infinity'::float8) THEN
+            RAISE EXCEPTION 'PT/ILC En-score is not finite';
+          END IF;
         ELSE
           RAISE EXCEPTION 'Unsupported PT/ILC evaluation method';
         END IF;
