@@ -355,9 +355,9 @@ def _ptilc_evidence_integrity(program, submissions, evaluations, reviews, events
 
 
 @router.get("/{program_id}/events")
-async def list_program_events(program_id: int, limit: int = 100, offset: int = 0,
+async def list_program_events(program_id: int,
     _: Annotated[User, Depends(require_permission("laboratory.pt_ilc.read"))],
-    db: Annotated[AsyncSession, Depends(get_db)]):
+    db: Annotated[AsyncSession, Depends(get_db)], limit: int = 100, offset: int = 0):
     if limit < 1 or limit > 500 or offset < 0:
         raise HTTPException(422, "limit must be 1..500 and offset must be non-negative")
     if not await db.scalar(select(ProficiencyTestingProgram.id).where(ProficiencyTestingProgram.id == program_id)):
