@@ -2,7 +2,7 @@
 from datetime import datetime, timedelta, timezone
 import pytest
 from pydantic import ValidationError
-from app.api.laboratory_proficiency_testing import ProgramCreate, SubmissionCreate, EvaluationCreate, _evaluate_z_score
+from app.api.laboratory_proficiency_testing import ProgramCreate, SubmissionCreate, EvaluationCreate, ProgramClose, _evaluate_z_score
 
 def _program(**overrides):
     data = dict(program_code="PT-2026-01", program_type="pt", provider_name="PT provider",
@@ -111,6 +111,7 @@ def test_ptilc_integrity_accepts_consistent_reviewed_and_nc_linked_evidence(monk
         SimpleNamespace(event_type="result_submitted", event_data={"submission_sha256":"c"*64}),
         SimpleNamespace(event_type="evaluated", event_data={"submission_id":2}),
         SimpleNamespace(event_type="reviewed", event_data={"evaluation_id":3}),
+        SimpleNamespace(event_type="closed", event_data={"evaluation_count":1}),
     ]
     from app.api import laboratory_proficiency_testing as ptilc_api
     monkeypatch.setattr(ptilc_api, "_verify_ptilc_evidence_file", lambda item, root: True)
@@ -149,3 +150,9 @@ def test_ptilc_archived_file_verification_recomputes_sha256_and_rejects_path_esc
     assert not _verify_ptilc_evidence_file(item, tmp_path)
     item.storage_key = "../outside"
     assert not _verify_ptilc_evidence_file(item, tmp_path)
+
+
+def test_ptilc_closure_requires_substantive_reason():
+    assert len(ProgramClose(closure_reason="Round reviewed and all required actions were linked.").closure_reason) >= 20
+    with pytest.raises(ValidationError):
+        ProgramClose(closure_reason="closed")
