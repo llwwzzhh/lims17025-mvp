@@ -89,3 +89,8 @@ The report quality-traceability endpoint also reconciles each report version's p
 - The endpoint currently examines up to the most recent 5,000 measurement and competence audit events. When `review_window_limited` is true, complete the impact review using the laboratory's controlled audit export and record the review scope; do not treat the returned list as exhaustive.
 
 The same traceability response checks the signer's captured active status and effective role permissions (`reports.review` or `reports.approve`), and flags any report-author/reviewer/approver overlap or reviewer/approver overlap. These are historical evidence-integrity warnings; they supplement, but do not replace, the workflow's authorization and separation-of-duties guards at the time of the decision.
+
+
+## 9. 实验室风险/机遇总体态势看板
+
+风险/机遇工作区增加只读聚合接口 `GET /api/laboratory-risk-opportunities/dashboard-summary`。接口按数据库全量台账统计记录总数、风险/机遇分类、各生命周期状态、初始高风险、残余高风险及逾期行动数，不受普通台账列表最多 500 条的展示限制。高风险阈值采用可能性 × 影响程度 ≥ 15；看板仅用于识别和排序关注事项，不自动关闭风险、不替代独立评审，也不改变原始风险评分或审计履历。访问要求 `laboratory.risk.read`。
