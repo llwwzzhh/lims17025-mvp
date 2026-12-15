@@ -131,7 +131,7 @@ class SubmissionCreate(BaseModel):
 class EvaluationCreate(BaseModel):
     submission_id: int = Field(gt=0)
     assigned_value: float
-    assigned_unit: str = Field(min_length=1, max_length=40)
+    assigned_unit: str = Field(min_length=1, max_length=80)
     evaluation_method: str = Field(default="z_score", pattern="^(z_score|en_score)$")
     proficiency_sd: float | None = Field(default=None, gt=0)
     lab_expanded_uncertainty: float | None = Field(default=None, gt=0)
