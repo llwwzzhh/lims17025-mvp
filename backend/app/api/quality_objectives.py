@@ -9,8 +9,9 @@ from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
 from app.models.identity import User
-from app.models.quality_objectives import QualityObjective, QualityObjectiveMeasurement
-from app.schemas_quality_objectives import QualityObjectiveCreate, QualityObjectiveMeasurementCreate, QualityObjectiveView, QualityObjectiveMeasurementView
+from app.models.quality import Nonconformity
+from app.models.quality_objectives import QualityObjective, QualityObjectiveMeasurement, QualityObjectiveNonconformityLink
+from app.schemas_quality_objectives import QualityObjectiveCreate, QualityObjectiveMeasurementCreate, QualityObjectiveView, QualityObjectiveMeasurementView, QualityObjectiveNonconformityLinkCreate
 
 router = APIRouter(prefix="/api/quality-objectives", tags=["quality objectives and KPIs"])
 
@@ -117,3 +118,120 @@ async def list_measurements(objective_id: int, _: Annotated[User, Depends(requir
     if await db.get(QualityObjective, objective_id) is None:
         raise HTTPException(404, "Quality objective not found")
     return list((await db.scalars(select(QualityObjectiveMeasurement).where(QualityObjectiveMeasurement.objective_id == objective_id).order_by(QualityObjectiveMeasurement.measured_at.desc()).limit(1000))).all())
+
+
+
+@router.post("/{objective_id}/measurements/{measurement_id}/nonconformity-links", status_code=201)
+async def link_measurement_to_nonconformity(
+    objective_id: int,
+    measurement_id: int,
+    payload: QualityObjectiveNonconformityLinkCreate,
+    actor: Annotated[User, Depends(require_permission("laboratory.quality_objectives.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    """Create an immutable formal link from an exceptional KPI measurement to an NC."""
+    objective = await db.scalar(_locked_quality_objective_query(objective_id))
+    if objective is None:
+        raise HTTPException(404, "Quality objective not found")
+    measurement = await db.scalar(
+        select(QualityObjectiveMeasurement)
+        .where(
+            QualityObjectiveMeasurement.id == measurement_id,
+            QualityObjectiveMeasurement.objective_id == objective_id,
+        )
+        .with_for_update()
+    )
+    if measurement is None:
+        raise HTTPException(404, "KPI measurement not found for this objective")
+    if (measurement.snapshot or {}).get("target_met") is not False and not measurement.corrective_action_required:
+        raise HTTPException(409, "Only a missed-target or corrective-action-required KPI measurement may be linked to an NC")
+    nonconformity = await db.get(Nonconformity, payload.nonconformity_id)
+    if nonconformity is None:
+        raise HTTPException(404, "Nonconformity not found")
+    existing = await db.scalar(
+        select(QualityObjectiveNonconformityLink.id).where(
+            QualityObjectiveNonconformityLink.measurement_id == measurement.id,
+            QualityObjectiveNonconformityLink.nonconformity_id == nonconformity.id,
+        )
+    )
+    if existing is not None:
+        raise HTTPException(409, "This KPI measurement is already linked to the selected nonconformity")
+    link = QualityObjectiveNonconformityLink(
+        measurement_id=measurement.id,
+        nonconformity_id=nonconformity.id,
+        linked_by=actor.id,
+        rationale=payload.rationale,
+    )
+    db.add(link)
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(409, "The KPI-to-NC link already exists or failed database validation") from exc
+    await write_audit(
+        db,
+        actor_user_id=actor.id,
+        action="quality.objective.measurement.nonconformity_link",
+        entity_type="quality_objective_measurement",
+        entity_id=str(measurement.id),
+        details={
+            "objective_id": objective.id,
+            "objective_code": objective.objective_code,
+            "measurement_id": measurement.id,
+            "nonconformity_id": nonconformity.id,
+            "nonconformity_code": nonconformity.nc_code,
+            "linked_at": _as_utc(link.linked_at).isoformat(),
+            "rationale": link.rationale,
+        },
+    )
+    await db.commit()
+    await db.refresh(link)
+    return {
+        "id": link.id,
+        "objective_id": objective.id,
+        "measurement_id": measurement.id,
+        "nonconformity_id": nonconformity.id,
+        "nonconformity_code": nonconformity.nc_code,
+        "linked_by": link.linked_by,
+        "linked_at": link.linked_at,
+        "rationale": link.rationale,
+        "append_only": True,
+    }
+
+
+@router.get("/{objective_id}/measurements/{measurement_id}/nonconformity-links")
+async def list_measurement_nonconformity_links(
+    objective_id: int,
+    measurement_id: int,
+    _: Annotated[User, Depends(require_permission("laboratory.quality_objectives.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    measurement = await db.scalar(
+        select(QualityObjectiveMeasurement).where(
+            QualityObjectiveMeasurement.id == measurement_id,
+            QualityObjectiveMeasurement.objective_id == objective_id,
+        )
+    )
+    if measurement is None:
+        raise HTTPException(404, "KPI measurement not found for this objective")
+    rows = (await db.execute(
+        select(QualityObjectiveNonconformityLink, Nonconformity.nc_code)
+        .join(Nonconformity, Nonconformity.id == QualityObjectiveNonconformityLink.nonconformity_id)
+        .where(QualityObjectiveNonconformityLink.measurement_id == measurement.id)
+        .order_by(QualityObjectiveNonconformityLink.linked_at.asc(), QualityObjectiveNonconformityLink.id.asc())
+    )).all()
+    return {
+        "measurement_id": measurement.id,
+        "items": [
+            {
+                "id": link.id,
+                "nonconformity_id": link.nonconformity_id,
+                "nonconformity_code": nc_code,
+                "linked_by": link.linked_by,
+                "linked_at": link.linked_at,
+                "rationale": link.rationale,
+            }
+            for link, nc_code in rows
+        ],
+        "append_only": True,
+    }
