@@ -24,6 +24,7 @@ from app.models.external_test_results import ExternalTestResultSubmission, Exter
 from app.models.optocoupler import LaboratoryOptocouplerTestRecord
 from app.models.laboratory_governance import LaboratoryImpartialityRisk, LaboratoryConfidentialityRecord
 from app.models.laboratory_scope import LaboratoryTechnicalScope
+from app.models.environmental_conditions import EnvironmentalConditionLimit, EnvironmentalConditionReading
 from app.models.laboratory_external_assessments import LaboratoryExternalAssessment, LaboratoryExternalAssessmentEvent, LaboratoryExternalAssessmentFindingLink
 from app.api.management_review_actions import management_review_action_traceability
 from app.models.audit_finding_links import AuditFindingNonconformityLink
@@ -717,6 +718,147 @@ async def _capture_management_review_governance_inputs(
     }
 
 
+def _management_review_environmental_queries(period_start: datetime, period_end: datetime):
+    limits = (
+        select(EnvironmentalConditionLimit)
+        .where(
+            EnvironmentalConditionLimit.created_at <= period_end,
+            EnvironmentalConditionLimit.effective_from <= period_end,
+            or_(
+                EnvironmentalConditionLimit.effective_until.is_(None),
+                EnvironmentalConditionLimit.effective_until >= period_start,
+            ),
+        )
+        .order_by(
+            EnvironmentalConditionLimit.location.asc(),
+            EnvironmentalConditionLimit.parameter.asc(),
+            EnvironmentalConditionLimit.effective_from.asc(),
+            EnvironmentalConditionLimit.id.asc(),
+        )
+    )
+    readings = (
+        select(EnvironmentalConditionReading)
+        .where(
+            EnvironmentalConditionReading.measured_at >= period_start,
+            EnvironmentalConditionReading.measured_at <= period_end,
+        )
+        .order_by(EnvironmentalConditionReading.measured_at.asc(), EnvironmentalConditionReading.id.asc())
+    )
+    return limits, readings
+
+
+def _management_review_environmental_audit_query(
+    limit_ids: list[int], reading_ids: list[int], period_end: datetime
+):
+    conditions = []
+    if limit_ids:
+        conditions.append(and_(
+            AuditLog.entity_type == "environmental_limit",
+            AuditLog.entity_id.in_([str(value) for value in limit_ids]),
+        ))
+    if reading_ids:
+        conditions.append(and_(
+            AuditLog.entity_type == "environmental_reading",
+            AuditLog.entity_id.in_([str(value) for value in reading_ids]),
+        ))
+    if not conditions:
+        return select(AuditLog).where(False)
+    return (
+        select(AuditLog)
+        .where(or_(*conditions), AuditLog.created_at <= period_end)
+        .order_by(AuditLog.created_at.asc(), AuditLog.id.asc())
+    )
+
+
+def _management_review_environmental_snapshot(limits: list, readings: list, audit_events: list, period_end: datetime) -> dict:
+    events_by_entity: dict[tuple[str, str], list] = {}
+    for event in sorted(audit_events, key=lambda item: (item.created_at, item.id or 0)):
+        if event.created_at <= period_end:
+            events_by_entity.setdefault((event.entity_type, str(event.entity_id)), []).append(event)
+    limit_items = []
+    missing_limit_audit_ids = []
+    limit_status_counts: dict[str, int] = {}
+    for limit in limits:
+        events = events_by_entity.get(("environmental_limit", str(limit.id)), [])
+        created = [event for event in events if event.action == "laboratory.environment.limit.create"]
+        reviews = [event for event in events if event.action == "laboratory.environment.limit.review"]
+        if len(created) != 1:
+            missing_limit_audit_ids.append(limit.id)
+        latest_review = reviews[-1] if reviews else None
+        status_as_of = (latest_review.details or {}).get("status", "draft") if latest_review else "draft"
+        limit_status_counts[status_as_of] = limit_status_counts.get(status_as_of, 0) + 1
+        limit_items.append({
+            "limit_id": limit.id,
+            "limit_code": limit.limit_code,
+            "location": limit.location,
+            "parameter": limit.parameter,
+            "unit": limit.unit,
+            "minimum_value": limit.minimum_value,
+            "maximum_value": limit.maximum_value,
+            "effective_from": limit.effective_from,
+            "effective_until": limit.effective_until,
+            "status_as_of_period_end": status_as_of,
+            "status_at_capture": limit.status,
+            "created_by": limit.created_by,
+            "reviewed_by_as_of_period_end": latest_review.actor_user_id if latest_review else None,
+            "reviewed_at_as_of_period_end": latest_review.created_at if latest_review else None,
+            "method_reference": limit.method_reference,
+            "audit_event_count": len(events),
+        })
+    reading_items = []
+    missing_reading_audit_ids = []
+    excursion_nc_ids = sorted({item.nonconformity_id for item in readings if item.nonconformity_id is not None})
+    for reading in readings:
+        events = events_by_entity.get(("environmental_reading", str(reading.id)), [])
+        record_events = [event for event in events if event.action == "laboratory.environment.reading.record"]
+        if len(record_events) != 1:
+            missing_reading_audit_ids.append(reading.id)
+        details = record_events[0].details if len(record_events) == 1 and isinstance(record_events[0].details, dict) else {}
+        reading_items.append({
+            "reading_id": reading.id,
+            "limit_id": reading.limit_id,
+            "measured_value": reading.measured_value,
+            "measured_at": reading.measured_at,
+            "instrument_reference": reading.instrument_reference,
+            "within_limits": reading.within_limits,
+            "nonconformity_id": reading.nonconformity_id,
+            "recorded_by": reading.recorded_by,
+            "recorded_at": reading.recorded_at,
+            "audit_snapshot_present": bool(details),
+            "audit_snapshot_sha256": _management_review_content_sha256(details) if details else None,
+        })
+    return {
+        "environmental_limit_count": len(limit_items),
+        "environmental_limit_status_counts_as_of_period_end": limit_status_counts,
+        "environmental_reading_count": len(reading_items),
+        "environmental_excursion_count": sum(not item.within_limits for item in readings),
+        "environmental_excursion_nonconformity_count": len(excursion_nc_ids),
+        "environmental_excursion_nonconformity_ids": excursion_nc_ids,
+        "environmental_limits": limit_items,
+        "environmental_readings": reading_items,
+        "missing_limit_audit_ids": missing_limit_audit_ids,
+        "missing_reading_audit_ids": missing_reading_audit_ids,
+        "traceability_status": "consistent" if not missing_limit_audit_ids and not missing_reading_audit_ids else "attention_required",
+    }
+
+
+async def _capture_management_review_environmental_inputs(db: AsyncSession, review: ManagementReview) -> dict:
+    limits_query, readings_query = _management_review_environmental_queries(
+        review.period_start, review.period_end
+    )
+    limits = await _load_complete_management_review_rows(db, limits_query)
+    readings = await _load_complete_management_review_rows(db, readings_query)
+    audit_query = _management_review_environmental_audit_query(
+        [item.id for item in limits], [item.id for item in readings], review.period_end
+    )
+    audit_events = await _load_complete_management_review_rows(db, audit_query)
+    return {
+        "environmental_conditions": _management_review_environmental_snapshot(
+            limits, readings, audit_events, review.period_end
+        )
+    }
+
+
 def _management_review_technical_scope_queries(period_end: datetime):
     scopes = (
         select(LaboratoryTechnicalScope)
@@ -1117,6 +1259,7 @@ async def _capture_management_review_source_evidence(
     governance_inputs = await _capture_management_review_governance_inputs(db, review)
     external_assessment_inputs = await _capture_management_review_external_assessment_inputs(db, review)
     technical_scope_inputs = await _capture_management_review_technical_scope_inputs(db, review)
+    environmental_inputs = await _capture_management_review_environmental_inputs(db, review)
 
     nc_first = await management_review_nonconformity_capa_input(
         review.id, actor, db, limit=500, offset=0
@@ -1154,6 +1297,7 @@ async def _capture_management_review_source_evidence(
         **jsonable_encoder(governance_inputs),
         **jsonable_encoder(external_assessment_inputs),
         **jsonable_encoder(technical_scope_inputs),
+        **jsonable_encoder(environmental_inputs),
     }
     return _management_review_source_evidence_manifest(sources, datetime.now(timezone.utc))
 
