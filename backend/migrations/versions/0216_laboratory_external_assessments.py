@@ -45,6 +45,36 @@ def upgrade() -> None:
     """)
     op.execute("CREATE INDEX ix_external_assessment_event_assessment ON laboratory_external_assessment_events(assessment_id, occurred_at, id)")
     op.execute("""
+        CREATE FUNCTION validate_external_assessment_event_insert()
+        RETURNS trigger LANGUAGE plpgsql AS $
+        DECLARE actor_active boolean;
+        BEGIN
+            IF NEW.assessment_id IS NULL OR NEW.assessment_id <= 0
+               OR NEW.actor_user_id IS NULL OR NEW.actor_user_id <= 0 THEN
+                RAISE EXCEPTION 'External assessment event requires positive identifiers';
+            END IF;
+            IF NEW.event_type NOT IN ('recorded', 'finding_linked')
+               OR NEW.notes IS NULL OR length(trim(NEW.notes)) < 5 THEN
+                RAISE EXCEPTION 'External assessment event type or notes are invalid';
+            END IF;
+            IF NEW.occurred_at IS NULL OR NEW.occurred_at > now()
+               OR jsonb_typeof(NEW.event_data) <> 'object' THEN
+                RAISE EXCEPTION 'External assessment event timestamp or data is invalid';
+            END IF;
+            SELECT is_active INTO actor_active FROM users WHERE id = NEW.actor_user_id FOR UPDATE;
+            IF COALESCE(actor_active, false) = false THEN
+                RAISE EXCEPTION 'External assessment event requires an active actor';
+            END IF;
+            RETURN NEW;
+        END;
+        $
+    """)
+    op.execute("""
+        CREATE TRIGGER trg_external_assessment_event_insert_guard
+        BEFORE INSERT ON laboratory_external_assessment_events
+        FOR EACH ROW EXECUTE FUNCTION validate_external_assessment_event_insert()
+    """)
+    op.execute("""
         CREATE TABLE laboratory_external_assessment_finding_links (
             id SERIAL PRIMARY KEY,
             assessment_id INTEGER NOT NULL REFERENCES laboratory_external_assessments(id) ON DELETE RESTRICT,
@@ -132,6 +162,8 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.execute("DROP TRIGGER IF EXISTS trg_external_assessment_finding_link_immutable ON laboratory_external_assessment_finding_links")
     op.execute("DROP TRIGGER IF EXISTS trg_external_assessment_event_immutable ON laboratory_external_assessment_events")
+    op.execute("DROP TRIGGER IF EXISTS trg_external_assessment_event_insert_guard ON laboratory_external_assessment_events")
+    op.execute("DROP FUNCTION IF EXISTS validate_external_assessment_event_insert()")
     op.execute("DROP TRIGGER IF EXISTS trg_external_assessment_immutable ON laboratory_external_assessments")
     op.execute("DROP TRIGGER IF EXISTS trg_external_assessment_finding_link_insert_guard ON laboratory_external_assessment_finding_links")
     op.execute("DROP FUNCTION IF EXISTS prevent_external_assessment_evidence_mutation()")
