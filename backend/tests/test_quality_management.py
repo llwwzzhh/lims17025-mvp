@@ -4,7 +4,7 @@ import pytest
 from datetime import datetime, timedelta, timezone
 from pydantic import ValidationError
 from app.schemas_quality_management import AuditCreate, AuditComplete, ManagementReviewCreate
-from app.api.quality_management import _quality_objective_corrective_action_traceability_status, _management_review_content_sha256
+from app.api.quality_management import _quality_objective_corrective_action_traceability_status, _management_review_content_sha256, _management_review_source_evidence_manifest
 
 
 class QualityManagementSchemaTests(unittest.TestCase):
@@ -721,3 +721,26 @@ def test_management_review_content_digest_is_stable_and_change_sensitive():
     }
     assert _management_review_content_sha256(original) == _management_review_content_sha256(same_content_different_key_order)
     assert _management_review_content_sha256(original) != _management_review_content_sha256(changed_content)
+
+
+
+def test_management_review_source_evidence_manifest_hashes_each_complete_input():
+    captured_at = datetime(2026, 12, 15, 10, 0, tzinfo=timezone.utc)
+    sources = {
+        "quality_objectives": {"measurement_count": 2, "items": [{"measurement_id": 1}, {"measurement_id": 2}]},
+        "internal_audits": {"audit_count": 1, "items": [{"audit_id": 9}]},
+        "nonconformity_capa": {"event_count": 3, "complete": True, "items": [{"event_id": 1}, {"event_id": 2}, {"event_id": 3}]},
+        "risk_opportunities": {"total_records": 4, "items": [{"risk_id": 5}]},
+    }
+    manifest = _management_review_source_evidence_manifest(sources, captured_at)
+    reordered = _management_review_source_evidence_manifest(
+        {key: sources[key] for key in reversed(list(sources))}, captured_at
+    )
+    changed = _management_review_source_evidence_manifest(
+        {**sources, "quality_objectives": {"measurement_count": 2, "items": [{"measurement_id": 1}, {"measurement_id": 22}]}},
+        captured_at,
+    )
+    assert manifest["bundle_sha256"] == reordered["bundle_sha256"]
+    assert manifest["bundle_sha256"] != changed["bundle_sha256"]
+    assert manifest["sources"]["nonconformity_capa"]["record_count"] == 3
+    assert manifest["schema_version"] == 1
