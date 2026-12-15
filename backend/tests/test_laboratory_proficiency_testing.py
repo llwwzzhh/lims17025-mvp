@@ -22,13 +22,13 @@ def test_pt_ilc_program_requires_valid_type_dates_and_provider_criteria():
     with pytest.raises(ValidationError): ProgramCreate(**_program(evaluation_criteria={"provider_rule":"use z-score"}))
     with pytest.raises(ValidationError): ProgramCreate(**_program(evaluation_criteria={"z_score_bands":{"satisfactory":3,"warning":2}}))
 
-def test_pt_ilc_submission_requires_sha256_and_finite_result():
-    good = SubmissionCreate(result_value=1.2, result_unit="V", evidence_filename="result.csv",
-        evidence_sha256="a"*64, evidence_reference="archive://pt/1", result_note="Provider result submitted.")
-    assert good.evidence_sha256 == "a"*64
+def test_pt_ilc_submission_requires_archived_evidence_file_reference():
+    good = SubmissionCreate(result_value=1.2, result_unit="V",
+        evidence_file_id=12, result_note="Provider result submitted.")
+    assert good.evidence_file_id == 12
     with pytest.raises(ValidationError):
-        SubmissionCreate(result_value=1.2, result_unit="V", evidence_filename="result.csv",
-            evidence_sha256="bad", evidence_reference="archive://pt/1", result_note="Provider result submitted.")
+        SubmissionCreate(result_value=1.2, result_unit="V",
+            evidence_file_id=0, result_note="Provider result submitted.")
 
 def test_pt_ilc_evaluation_uses_frozen_program_criteria_not_client_supplied_thresholds():
     item = EvaluationCreate(submission_id=1, assigned_value=1.0, proficiency_sd=0.1)
@@ -135,3 +135,16 @@ def test_ptilc_integrity_requires_independent_review_even_for_satisfactory_resul
     ]
     result = _ptilc_evidence_integrity(program, [submission], [evaluation], [], events, [])
     assert "evaluation_without_independent_review" in {item["code"] for item in result["issues"]}
+
+
+def test_ptilc_archived_file_verification_recomputes_sha256_and_rejects_path_escape(tmp_path):
+    import hashlib
+    from app.api.laboratory_proficiency_testing import _verify_ptilc_evidence_file
+    payload = b"PT/ILC source result evidence"
+    (tmp_path / "a"*32).write_bytes(payload)
+    item = SimpleNamespace(storage_key="a"*32, size_bytes=len(payload), sha256=hashlib.sha256(payload).hexdigest())
+    assert _verify_ptilc_evidence_file(item, tmp_path)
+    item.sha256 = "0"*64
+    assert not _verify_ptilc_evidence_file(item, tmp_path)
+    item.storage_key = "../outside"
+    assert not _verify_ptilc_evidence_file(item, tmp_path)
