@@ -97,7 +97,7 @@ def test_ptilc_integrity_recalculates_score_and_flags_unreviewed_unsatisfactory_
     assert "unsatisfactory_without_nc" in codes
 
 
-def test_ptilc_integrity_accepts_consistent_reviewed_and_nc_linked_evidence():
+def test_ptilc_integrity_accepts_consistent_reviewed_and_nc_linked_evidence(monkeypatch):
     program = SimpleNamespace(id=7, status="closed",
         evaluation_criteria={"z_score_bands":{"satisfactory":2.0,"warning":3.0}})
     submission = _ptilc_row(id=2, result_value=13.0, evidence_sha256="c"*64)
@@ -111,7 +111,13 @@ def test_ptilc_integrity_accepts_consistent_reviewed_and_nc_linked_evidence():
         SimpleNamespace(event_type="evaluated", event_data={"submission_id":2}),
         SimpleNamespace(event_type="reviewed", event_data={"evaluation_id":3}),
     ]
-    result = _ptilc_evidence_integrity(program, [submission], [evaluation], [review], events, [link])
+    from app.api import laboratory_proficiency_testing as ptilc_api
+    monkeypatch.setattr(ptilc_api, "_verify_ptilc_evidence_file", lambda item, root: True)
+    evidence_file = SimpleNamespace(id=8, program_id=7, sha256="c"*64, file_name="result.csv")
+    submission.evidence_file_id = 8
+    submission.evidence_filename = "result.csv"
+    submission.evidence_reference = "ptilc-evidence:8"
+    result = _ptilc_evidence_integrity(program, [submission], [evaluation], [review], events, [link], [evidence_file])
     assert result["status"] == "consistent"
     assert result["issue_count"] == 0
 
