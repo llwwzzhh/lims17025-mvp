@@ -5,7 +5,7 @@ import json
 from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.encoders import jsonable_encoder
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from app.models.laboratory_risk import LaboratoryRiskOpportunity, LaboratoryRiskOpportunityEvent
 from app.models.quality import Nonconformity, NonconformityEvent
 from app.models.quality_objectives import QualityObjective, QualityObjectiveMeasurement, QualityObjectiveNonconformityLink
@@ -410,7 +410,14 @@ def _management_review_result_validity_queries(period_start: datetime, period_en
     )
     reliability_studies = (
         select(LaboratoryReliabilityStudy)
-        .where(LaboratoryReliabilityStudy.created_at <= period_end)
+        .where(
+            LaboratoryReliabilityStudy.created_at <= period_end,
+            LaboratoryReliabilityStudy.started_at <= period_end,
+            or_(
+                LaboratoryReliabilityStudy.completed_at.is_(None),
+                LaboratoryReliabilityStudy.completed_at >= period_start,
+            ),
+        )
         .order_by(LaboratoryReliabilityStudy.created_at.asc(), LaboratoryReliabilityStudy.id.asc())
     )
     reliability_observations = (
