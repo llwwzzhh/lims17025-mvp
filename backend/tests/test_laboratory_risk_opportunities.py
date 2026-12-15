@@ -348,7 +348,7 @@ async def test_risk_event_history_is_bounded_and_reports_pagination_metadata():
         async def scalar(self, statement):
             return 3
         async def scalars(self, statement):
-            return SimpleNamespace(all=lambda: [
+            return [
                 SimpleNamespace(
                     id=2, event_type="reviewed", details={"to_status": "in_progress"},
                     actor_id=7, created_at=datetime(2026, 12, 10, tzinfo=timezone.utc),
@@ -357,7 +357,7 @@ async def test_risk_event_history_is_bounded_and_reports_pagination_metadata():
                     id=3, event_type="reviewed", details={"to_status": "effective"},
                     actor_id=8, created_at=datetime(2026, 12, 11, tzinfo=timezone.utc),
                 ),
-            ])
+            ]
 
     result = await list_record_events(1, None, FakeDB(), limit=2, offset=0)
     assert result["total"] == 3
@@ -373,18 +373,19 @@ async def test_risk_register_paged_endpoint_returns_stable_page_metadata():
     from app.api.laboratory_risk import list_records_paged
 
     row = SimpleNamespace(id=12, record_code="RISK-PAGE-012")
+    second_row = SimpleNamespace(id=11, record_code="RISK-PAGE-011")
     class FakeDB:
         async def scalar(self, statement):
             return 4
         async def scalars(self, statement):
-            return SimpleNamespace(all=lambda: [row])
+            return SimpleNamespace(all=lambda: [row, second_row])
 
     result = await list_records_paged(None, FakeDB(), limit=2, offset=2)
     assert result["total"] == 4
     assert result["limit"] == 2
     assert result["offset"] == 2
     assert result["has_more"] is False
-    assert result["items"] == [row]
+    assert result["items"] == [row, second_row]
 
 
 @pytest.mark.asyncio
