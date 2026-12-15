@@ -67,7 +67,6 @@ def _overdue_risk_opportunities_query(at: datetime):
             LaboratoryRiskOpportunity.due_at.asc(),
             LaboratoryRiskOpportunity.id.asc(),
         )
-        .limit(500)
     )
 
 @router.post("", response_model=RiskOpportunityView, status_code=201)
@@ -106,6 +105,27 @@ async def list_overdue_risk_opportunities(
         _overdue_risk_opportunities_query(datetime.now(timezone.utc))
     )
     return list(items.all())
+
+
+@router.get("/overdue/paged")
+async def list_overdue_risk_opportunities_paged(
+    _: Annotated[User, Depends(require_permission("laboratory.risk.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+):
+    """Return every overdue action through bounded, stable pagination."""
+    now = datetime.now(timezone.utc)
+    filters = (
+        LaboratoryRiskOpportunity.status.in_({"identified", "in_progress", "ineffective"}),
+        LaboratoryRiskOpportunity.due_at.is_not(None),
+        LaboratoryRiskOpportunity.due_at < now,
+    )
+    total = await db.scalar(select(func.count(LaboratoryRiskOpportunity.id)).where(*filters))
+    items = await db.scalars(_overdue_risk_opportunities_query(now).offset(offset).limit(limit))
+    rows = list(items.all())
+    return {"items": rows, "total": total or 0, "limit": limit, "offset": offset,
+            "has_more": offset + len(rows) < (total or 0)}
 
 
 @router.get("/dashboard-summary")
