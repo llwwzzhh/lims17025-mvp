@@ -759,7 +759,7 @@ def _management_review_technical_scope_snapshot(scopes: list, audit_events: list
         approvals = [event for event in events if event.action == "laboratory.technical_scope.approve"]
         if len(creates) != 1:
             missing_creation_events.append(scope.id)
-        if scope.approved_at is not None and len(approvals) != 1:
+        if scope.approved_at is not None and scope.approved_at <= period_end and len(approvals) != 1:
             missing_approval_events.append(scope.id)
         status_as_of = "draft"
         approved_event = approvals[-1] if approvals else None
