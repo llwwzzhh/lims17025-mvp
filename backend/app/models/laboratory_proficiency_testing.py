@@ -105,7 +105,7 @@ def _protect_program_update(mapper, connection, target):
         "planned": {"in_progress", "submitted", "closed"},
         "in_progress": {"submitted", "closed"},
         "submitted": {"evaluated", "closed"},
-        "evaluated": {"closed"},
+        "evaluated": {"closed", "submitted"},
         "closed": set(),
     }
     history = state.attrs.status.history
