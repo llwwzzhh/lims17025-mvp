@@ -83,3 +83,18 @@ def downgrade() -> None:
     op.execute("DROP FUNCTION IF EXISTS validate_ptilc_submission_archive_link()")
     op.execute("ALTER TABLE proficiency_testing_submissions DROP COLUMN IF EXISTS evidence_file_id")
     op.execute("DROP TABLE IF EXISTS proficiency_testing_evidence_files")
+    op.execute("""
+      CREATE OR REPLACE FUNCTION validate_ptilc_event_insert() RETURNS trigger LANGUAGE plpgsql AS $function$
+      DECLARE actor_active boolean;
+      BEGIN
+        IF NEW.event_type NOT IN ('planned','result_submitted','evaluated','reviewed','nc_link_required','nc_linked')
+           OR length(trim(NEW.notes)) < 5 OR jsonb_typeof(NEW.event_data) <> 'object'
+           OR NEW.occurred_at > now() THEN
+          RAISE EXCEPTION 'PT/ILC event data is invalid';
+        END IF;
+        SELECT is_active INTO actor_active FROM users WHERE id=NEW.actor_user_id FOR UPDATE;
+        IF COALESCE(actor_active,false)=false THEN RAISE EXCEPTION 'PT/ILC event actor must be active'; END IF;
+        RETURN NEW;
+      END;
+      $function$
+    """)
