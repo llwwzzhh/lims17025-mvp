@@ -230,3 +230,33 @@ def test_management_review_action_events_validate_transition_and_are_append_only
     with pytest.raises(ValueError, match="cannot be deleted"):
         _block_action_mutation(None, None, event)
 
+
+
+
+def test_management_review_action_oversight_queries_are_aggregate_and_stable():
+    from sqlalchemy.dialects import postgresql
+    from app.api.management_review_actions import (
+        _management_review_action_status_summary_query,
+        _management_review_action_overdue_owner_query,
+        _management_review_action_due_soon_query,
+    )
+
+    now = datetime(2026, 12, 15, 12, tzinfo=timezone.utc)
+    status_sql = str(_management_review_action_status_summary_query().compile(
+        dialect=postgresql.dialect()
+    )).lower()
+    overdue_sql = str(_management_review_action_overdue_owner_query(now).compile(
+        dialect=postgresql.dialect()
+    )).lower()
+    due_soon_sql = str(_management_review_action_due_soon_query(
+        now, now.replace(day=30)
+    ).compile(dialect=postgresql.dialect())).lower()
+
+    assert "count(management_review_actions.id)" in status_sql
+    assert "group by management_review_actions.status" in status_sql
+    assert "group by management_review_actions.owner_id" in overdue_sql
+    assert "min(management_review_actions.due_at)" in overdue_sql
+    assert "management_review_actions.status in" in overdue_sql
+    assert "management_review_actions.due_at <" in overdue_sql
+    assert "management_review_actions.due_at >=" in due_soon_sql
+    assert "management_review_actions.due_at <=" in due_soon_sql
