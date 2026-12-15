@@ -56,3 +56,11 @@ The endpoint is read-only and does not rewrite the risk register or the approved
 Requires `laboratory.management_review.read`. It lists internal audits completed within the management review period, summarizes finding classifications, and reconciles every minor/major NC finding code against its formal nonconformity link. Findings classified as conformity or observation do not require an NC link. Missing links are explicitly marked `attention_required`.
 
 The source audit findings are immutable after completion. This endpoint is read-only and provides a period-filtered review input; it does not create or close nonconformities. The approved internal audit record and linked NC/CAPA evidence remain the controlled source records.
+
+## Nonconformity and CAPA period event input
+
+`GET /api/quality-management/management-reviews/{review_id}/nonconformity-capa-input`
+
+Requires `laboratory.management_review.read`. Supports `limit` (1–500, default 100) and `offset`. It summarizes nonconformities created during the review period and the append-only NC event timeline within the period, grouped by event type. CAPA-related event counts include event types prefixed with `capa_` and designated escalation/rejection events. The event list includes the NC code, event type, structured details, actor and timestamp.
+
+This is a read-only, period-bounded activity summary. It does not infer current NC/CAPA status from event counts and does not replace the individual NC/CAPA records or their evidence.
