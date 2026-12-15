@@ -1859,3 +1859,39 @@ def test_management_review_workload_queries_are_period_bounded():
     assert "samples.received_at <=" in sample_sql
     assert "audit_logs.created_at >=" in activity_sql
     assert "audit_logs.created_at <=" in activity_sql
+
+
+def test_management_review_pt_ilc_snapshot_counts_outcomes_and_flags_missing_review_or_nc():
+    from types import SimpleNamespace
+    from app.api.quality_management import _management_review_pt_ilc_snapshot
+    period_end = datetime(2026, 12, 31, tzinfo=timezone.utc)
+    programs = [
+        SimpleNamespace(id=1, program_type="pt", status="evaluated", due_at=period_end),
+        SimpleNamespace(id=2, program_type="ilc", status="planned", due_at=period_end - timedelta(days=2)),
+    ]
+    submissions = [SimpleNamespace(id=10)]
+    evaluations = [
+        SimpleNamespace(id=20, program_id=1, submission_id=10, score=3.2, outcome="unsatisfactory", evaluated_by=5),
+        SimpleNamespace(id=21, program_id=1, submission_id=10, score=0.8, outcome="satisfactory", evaluated_by=6),
+    ]
+    reviews = [SimpleNamespace(id=30, evaluation_id=20, reviewed_by=7)]
+    events = [SimpleNamespace(id=40)]
+    links = []
+    result = _management_review_pt_ilc_snapshot(programs, submissions, evaluations, reviews, events, links, period_end)
+    assert result["program_type_counts"] == {"pt": 1, "ilc": 1}
+    assert result["outcome_counts"] == {"satisfactory": 1, "warning": 0, "unsatisfactory": 1}
+    assert result["overdue_unsubmitted_count"] == 1
+    assert result["unsatisfactory_without_nc_count"] == 1
+    assert result["evaluations"][0]["nc_link_status"] == "required_missing"
+    assert result["traceability_status"] == "attention_required"
+
+
+def test_management_review_pt_ilc_queries_are_bounded_by_review_period_end():
+    from sqlalchemy.dialects import postgresql
+    from app.api.quality_management import _management_review_pt_ilc_queries
+    period_end = datetime(2026, 12, 31, tzinfo=timezone.utc)
+    queries = _management_review_pt_ilc_queries(period_end)
+    for query in queries:
+        sql = str(query.compile(dialect=postgresql.dialect())).lower()
+        assert "<=" in sql
+        assert "2026" not in sql
