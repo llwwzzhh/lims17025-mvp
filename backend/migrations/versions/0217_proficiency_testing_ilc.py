@@ -48,6 +48,15 @@ def upgrade() -> None:
       )
     """)
     op.execute("""
+      CREATE TABLE proficiency_testing_reviews (
+        id SERIAL PRIMARY KEY,
+        evaluation_id INTEGER NOT NULL UNIQUE REFERENCES proficiency_testing_evaluations(id) ON DELETE RESTRICT,
+        reviewed_by INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+        review_notes TEXT NOT NULL CHECK (length(trim(review_notes)) >= 10),
+        reviewed_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )
+    """)
+    op.execute("""
       CREATE TABLE proficiency_testing_events (
         id SERIAL PRIMARY KEY, program_id INTEGER NOT NULL REFERENCES proficiency_testing_programs(id) ON DELETE RESTRICT,
         event_type VARCHAR(40) NOT NULL, actor_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
@@ -68,7 +77,7 @@ def upgrade() -> None:
       BEGIN RAISE EXCEPTION 'PT/ILC evidence is append-only'; END;
       $function$
     """)
-    for table in ("proficiency_testing_submissions","proficiency_testing_evaluations","proficiency_testing_events","proficiency_testing_nc_links"):
+    for table in ("proficiency_testing_submissions","proficiency_testing_evaluations","proficiency_testing_reviews","proficiency_testing_events","proficiency_testing_nc_links"):
         op.execute(f"CREATE TRIGGER trg_{table}_immutable BEFORE UPDATE OR DELETE ON {table} FOR EACH ROW EXECUTE FUNCTION guard_ptilc_append_only()")
     op.execute("""
       CREATE FUNCTION guard_ptilc_program_mutation() RETURNS trigger LANGUAGE plpgsql AS $function$
@@ -99,5 +108,5 @@ def downgrade() -> None:
     for table in ("proficiency_testing_submissions","proficiency_testing_evaluations","proficiency_testing_events","proficiency_testing_nc_links"):
         op.execute(f"DROP TRIGGER IF EXISTS trg_{table}_immutable ON {table}")
     op.execute("DROP FUNCTION IF EXISTS guard_ptilc_append_only()")
-    for table in ("proficiency_testing_nc_links","proficiency_testing_events","proficiency_testing_evaluations","proficiency_testing_submissions","proficiency_testing_programs"):
+    for table in ("proficiency_testing_nc_links","proficiency_testing_events","proficiency_testing_reviews","proficiency_testing_evaluations","proficiency_testing_submissions","proficiency_testing_programs"):
         op.execute(f"DROP TABLE IF EXISTS {table}")
