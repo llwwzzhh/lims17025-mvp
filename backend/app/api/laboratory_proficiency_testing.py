@@ -413,6 +413,7 @@ def _ptilc_evidence_integrity(program, submissions, evaluations, reviews, events
     review_by_eval = {item.evaluation_id: item for item in reviews}
     link_by_eval = {item.evaluation_id: item for item in links}
     submission_by_id = {item.id: item for item in submissions}
+    evidence_by_id = {item.id: item for item in (evidence_files or [])}
     issues = []
     if len(submissions) > 1:
         issues.append({"code": "duplicate_submission", "severity": "critical"})
