@@ -1533,6 +1533,7 @@ def test_management_review_environmental_queries_are_period_bounded():
     )).lower()
     assert "environmental_condition_limits.created_at <=" in limit_sql
     assert "environmental_condition_limits.effective_from <=" in limit_sql
+    assert "environmental_condition_limits.effective_until >" in limit_sql
     assert "environmental_condition_readings.measured_at >=" in reading_sql
     assert "environmental_condition_readings.measured_at <=" in reading_sql
     assert "audit_logs.created_at <=" in audit_sql
