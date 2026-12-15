@@ -172,6 +172,51 @@ async def approve_internal_audit(audit_id: int, actor: Annotated[User, Depends(r
 
 
 
+
+
+def _build_management_review_audit_input(audit: InternalAudit, linked_findings: dict[str, int]) -> dict:
+    """Summarize immutable audit findings and their formal NC conversion links."""
+    findings = list(audit.findings or [])
+    counts = {"conformity": 0, "observation": 0, "minor_nc": 0, "major_nc": 0}
+    items = []
+    missing_links = []
+    for finding in findings:
+        classification = finding.get("classification")
+        if classification in counts:
+            counts[classification] += 1
+        code = str(finding.get("finding_code", ""))
+        nc_id = linked_findings.get(code)
+        if classification in {"minor_nc", "major_nc"} and nc_id is None:
+            missing_links.append(code)
+        items.append({
+            "finding_code": code,
+            "classification": classification,
+            "requirement": finding.get("requirement"),
+            "description": finding.get("description"),
+            "objective_evidence": finding.get("objective_evidence"),
+            "nonconformity_id": nc_id,
+            "conversion_status": (
+                "linked" if nc_id is not None else
+                "link_missing" if classification in {"minor_nc", "major_nc"} else
+                "not_required"
+            ),
+        })
+    return {
+        "audit_id": audit.id,
+        "audit_code": audit.audit_code,
+        "title": audit.title,
+        "audit_type": audit.audit_type,
+        "status": audit.status,
+        "planned_start": audit.planned_start,
+        "completed_at": audit.completed_at,
+        "approved_at": audit.approved_at,
+        "finding_counts": counts,
+        "findings": items,
+        "missing_nc_link_codes": missing_links,
+        "traceability_status": "attention_required" if missing_links else "consistent",
+    }
+
+
 def _management_review_risk_state_as_of(record: LaboratoryRiskOpportunity, events: list[LaboratoryRiskOpportunityEvent], cutoff: datetime) -> dict:
     """Reconstruct risk register state using only immutable events through review cutoff."""
     eligible = sorted(
@@ -259,6 +304,64 @@ async def create_management_review(payload: ManagementReviewCreate, actor: Annot
     await db.commit()
     await db.refresh(item)
     return item
+
+
+@router.get("/management-reviews/{review_id}/audit-input-snapshot")
+async def management_review_audit_input_snapshot(
+    review_id: int,
+    _: Annotated[User, Depends(require_permission("laboratory.management_review.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    """Summarize completed internal audits in the review period and reconcile NC finding links."""
+    review = await db.get(ManagementReview, review_id)
+    if review is None:
+        raise HTTPException(404, "Management review not found")
+    audits = list((await db.scalars(
+        select(InternalAudit)
+        .where(
+            InternalAudit.status.in_({"completed", "approved"}),
+            InternalAudit.completed_at.is_not(None),
+            InternalAudit.completed_at >= review.period_start,
+            InternalAudit.completed_at <= review.period_end,
+        )
+        .order_by(InternalAudit.completed_at.asc(), InternalAudit.id.asc())
+    )).all())
+    audit_ids = [audit.id for audit in audits]
+    link_rows = []
+    if audit_ids:
+        link_rows = list((await db.execute(
+            select(AuditFindingNonconformityLink.audit_id,
+                   AuditFindingNonconformityLink.finding_code,
+                   AuditFindingNonconformityLink.nonconformity_id)
+            .where(AuditFindingNonconformityLink.audit_id.in_(audit_ids))
+            .order_by(AuditFindingNonconformityLink.audit_id.asc(),
+                      AuditFindingNonconformityLink.finding_code.asc())
+        )).all())
+    links_by_audit: dict[int, dict[str, int]] = {}
+    for audit_id, finding_code, nc_id in link_rows:
+        links_by_audit.setdefault(audit_id, {})[finding_code] = nc_id
+    items = [
+        _build_management_review_audit_input(audit, links_by_audit.get(audit.id, {}))
+        for audit in audits
+    ]
+    totals = {"conformity": 0, "observation": 0, "minor_nc": 0, "major_nc": 0}
+    for item in items:
+        for classification, count in item["finding_counts"].items():
+            totals[classification] += count
+    attention = sum(item["traceability_status"] == "attention_required" for item in items)
+    return {
+        "review_id": review.id,
+        "review_code": review.review_code,
+        "period_start": review.period_start,
+        "period_end": review.period_end,
+        "audit_count": len(items),
+        "approved_audit_count": sum(item["status"] == "approved" for item in items),
+        "finding_counts": totals,
+        "traceability_attention_count": attention,
+        "items": items,
+        "read_only": True,
+        "note": "仅统计评审周期内已完成的内部审核；不符合项发现必须关联正式 NC 记录。",
+    }
 
 
 @router.get("/management-reviews/{review_id}/risk-input-snapshot")
