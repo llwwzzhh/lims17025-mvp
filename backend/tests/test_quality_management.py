@@ -665,3 +665,26 @@ def test_management_review_nc_capa_event_query_is_period_bounded_and_stably_orde
     assert "nonconformity_events.created_at >=" in sql
     assert "nonconformity_events.created_at <=" in sql
     assert "order by nonconformity_events.created_at asc, nonconformity_events.id asc" in sql
+
+
+def test_management_review_quality_objective_queries_overlap_period_and_bound_measurements():
+    from sqlalchemy.dialects import postgresql
+    from app.api.quality_management import (
+        _management_review_quality_objective_query,
+        _management_review_quality_measurement_query,
+    )
+
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    end = datetime(2026, 12, 31, 23, 59, tzinfo=timezone.utc)
+    objective_sql = str(_management_review_quality_objective_query(start, end).compile(
+        dialect=postgresql.dialect()
+    )).lower()
+    measurement_sql = str(_management_review_quality_measurement_query(
+        [1, 2], start, end
+    ).compile(dialect=postgresql.dialect())).lower()
+    assert "quality_objectives.period_start <=" in objective_sql
+    assert "quality_objectives.period_end >=" in objective_sql
+    assert "order by quality_objectives.objective_code asc, quality_objectives.id asc" in objective_sql
+    assert "quality_objective_measurements.objective_id in" in measurement_sql
+    assert "quality_objective_measurements.measured_at >=" in measurement_sql
+    assert "quality_objective_measurements.measured_at <=" in measurement_sql
