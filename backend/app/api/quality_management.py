@@ -4,6 +4,7 @@ import hashlib
 import json
 from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.encoders import jsonable_encoder
 from sqlalchemy import func, select
 from app.models.laboratory_risk import LaboratoryRiskOpportunity, LaboratoryRiskOpportunityEvent
 from app.models.quality import Nonconformity, NonconformityEvent
@@ -45,7 +46,7 @@ def _management_review_content_sha256(details: dict) -> str:
     return hashlib.sha256(canonical).hexdigest()
 
 
-def _management_review_approval_audit_details(item: ManagementReview) -> dict:
+def _management_review_approval_audit_details(item: ManagementReview, source_evidence: dict | None = None) -> dict:
     details = {
         "review_code": item.review_code,
         "review_date": item.review_date.isoformat() if item.review_date else None,
@@ -59,9 +60,72 @@ def _management_review_approval_audit_details(item: ManagementReview) -> dict:
         "conclusion": item.conclusion,
         "approved_by": item.approved_by,
         "approved_at": item.approved_at.isoformat() if item.approved_at else None,
+        "source_evidence": source_evidence,
     }
     details["content_sha256"] = _management_review_content_sha256(details)
     return details
+
+
+def _management_review_source_evidence_manifest(
+    sources: dict[str, dict], captured_at: datetime
+) -> dict:
+    """Build a deterministic manifest of the period-bounded management-review inputs."""
+    encoded_sources = jsonable_encoder(sources)
+    source_digests = {
+        name: {
+            "content_sha256": _management_review_content_sha256(payload),
+            "record_count": len(payload.get("items", [])) if isinstance(payload, dict) else None,
+        }
+        for name, payload in sorted(encoded_sources.items())
+    }
+    return {
+        "schema_version": 1,
+        "captured_at": captured_at.isoformat(),
+        "sources": source_digests,
+        "bundle_sha256": _management_review_content_sha256(source_digests),
+    }
+
+
+async def _capture_management_review_source_evidence(
+    db: AsyncSession, review: ManagementReview, actor: User
+) -> dict:
+    """Capture complete period-bounded source inputs immediately before review approval."""
+    kpi = await management_review_quality_objectives_input(review.id, actor, db)
+    audit = await management_review_audit_input_snapshot(review.id, actor, db)
+    risk = await management_review_risk_input_snapshot(review.id, actor, db)
+
+    nc_first = await management_review_nonconformity_capa_input(
+        review.id, actor, db, limit=500, offset=0
+    )
+    nc_items = list(nc_first.get("items", []))
+    total = int(nc_first.get("event_count", len(nc_items)))
+    offset = len(nc_items)
+    while offset < total:
+        page = await management_review_nonconformity_capa_input(
+            review.id, actor, db, limit=500, offset=offset
+        )
+        page_items = list(page.get("items", []))
+        if not page_items:
+            raise HTTPException(409, "Unable to capture complete NC/CAPA event history for management review")
+        nc_items.extend(page_items)
+        offset += len(page_items)
+    nc = {
+        key: value for key, value in nc_first.items()
+        if key not in {"items", "limit", "offset", "has_more"}
+    }
+    nc["items"] = nc_items
+    nc["captured_event_count"] = len(nc_items)
+    nc["complete"] = len(nc_items) == total
+    if not nc["complete"]:
+        raise HTTPException(409, "NC/CAPA evidence pagination did not produce a complete snapshot")
+
+    sources = {
+        "quality_objectives": jsonable_encoder(kpi),
+        "internal_audits": jsonable_encoder(audit),
+        "nonconformity_capa": jsonable_encoder(nc),
+        "risk_opportunities": jsonable_encoder(risk),
+    }
+    return _management_review_source_evidence_manifest(sources, datetime.now(timezone.utc))
 
 
 async def _validate_management_review_action_owners(
@@ -708,10 +772,22 @@ async def management_review_evidence_integrity(
         )
         .order_by(AuditLog.created_at.asc(), AuditLog.id.asc())
     )).all())
-    current_digest = _management_review_approval_audit_details(review)["content_sha256"]
     event = events[0] if len(events) == 1 else None
     recorded_details = event.details if event is not None and isinstance(event.details, dict) else {}
     recorded_digest = recorded_details.get("content_sha256")
+    recorded_source_evidence = recorded_details.get("source_evidence")
+    current_source_evidence = None
+    source_evidence_status = "not_available"
+    if review.status == "approved" and event is not None and isinstance(recorded_source_evidence, dict):
+        current_source_evidence = await _capture_management_review_source_evidence(db, review, _)
+        source_evidence_status = (
+            "consistent"
+            if current_source_evidence.get("bundle_sha256") == recorded_source_evidence.get("bundle_sha256")
+            else "attention_required"
+        )
+    current_digest = _management_review_approval_audit_details(
+        review, recorded_source_evidence if isinstance(recorded_source_evidence, dict) else None
+    )["content_sha256"]
     consistent = (
         review.status == "approved"
         and event is not None
@@ -720,6 +796,7 @@ async def management_review_evidence_integrity(
         and recorded_details.get("approved_at") == (review.approved_at.isoformat() if review.approved_at else None)
         and isinstance(recorded_digest, str)
         and recorded_digest == current_digest
+        and source_evidence_status == "consistent"
     )
     return {
         "review_id": review.id,
@@ -731,6 +808,9 @@ async def management_review_evidence_integrity(
         "approved_at": review.approved_at,
         "recorded_content_sha256": recorded_digest,
         "current_content_sha256": current_digest,
+        "recorded_source_evidence": recorded_source_evidence,
+        "current_source_evidence": current_source_evidence,
+        "source_evidence_status": source_evidence_status,
         "integrity_status": "consistent" if consistent else "attention_required",
         "read_only": True,
         "note": "核对管理评审批准时固化的内容摘要与当前记录；此摘要覆盖评审正文、输入、输出和行动项，不替代各来源业务证据的独立追溯。",
@@ -747,10 +827,11 @@ async def approve_management_review(review_id: int, actor: Annotated[User, Depen
         raise HTTPException(403, "Preparer and listed participants cannot approve the same management review")
     await _validate_management_review_participants_active(db, item.participants or [], status_code=409)
     await _validate_management_review_action_owners(db, item.action_items or [], status_code=409)
+    source_evidence = await _capture_management_review_source_evidence(db, item, actor)
     item.status = "approved"
     item.approved_by = actor.id
     item.approved_at = datetime.now(timezone.utc)
-    await write_audit(db, actor_user_id=actor.id, action="quality.management_review.approve", entity_type="management_review", entity_id=str(item.id), details=_management_review_approval_audit_details(item))
+    await write_audit(db, actor_user_id=actor.id, action="quality.management_review.approve", entity_type="management_review", entity_id=str(item.id), details=_management_review_approval_audit_details(item, source_evidence))
     await db.commit()
     await db.refresh(item)
     return item
