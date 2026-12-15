@@ -763,3 +763,39 @@ def test_ptilc_integrity_recalculates_en_score_from_archived_submission(monkeypa
     result=_ptilc_evidence_integrity(program,[submission],[evaluation],[review],events,[],[evidence])
     assert result["status"]=="consistent"
     assert result["evaluation_count"]==1
+
+
+
+def test_ptilc_correction_normalizes_unit_and_rejects_invalid_numeric_values():
+    correction = SubmissionCorrectionCreate(
+        result_value=3.3,
+        result_unit="  mA  ",
+        evidence_file_id=4,
+        result_note="Corrected value from verified source data.",
+        correction_reason="The original transcription was checked against the archived source file and corrected."
+    )
+    assert correction.result_unit == "mA"
+    with pytest.raises(ValidationError):
+        SubmissionCorrectionCreate(
+            result_value=True,
+            result_unit="mA",
+            evidence_file_id=4,
+            result_note="Corrected value from verified source data.",
+            correction_reason="The original transcription was checked against the archived source file and corrected."
+        )
+    with pytest.raises(ValidationError):
+        SubmissionCorrectionCreate(
+            result_value=3.3,
+            result_unit="   ",
+            evidence_file_id=4,
+            result_note="Corrected value from verified source data.",
+            correction_reason="The original transcription was checked against the archived source file and corrected."
+        )
+    with pytest.raises(ValidationError):
+        SubmissionCorrectionCreate(
+            result_value=float("inf"),
+            result_unit="mA",
+            evidence_file_id=4,
+            result_note="Corrected value from verified source data.",
+            correction_reason="The original transcription was checked against the archived source file and corrected."
+        )
