@@ -362,6 +362,6 @@ async def test_risk_event_history_is_bounded_and_reports_pagination_metadata():
     result = await list_record_events(1, None, FakeDB(), limit=2, offset=0)
     assert result["total"] == 3
     assert result["limit"] == 2
-    assert result["offset"] == 1
-    assert result["has_more"] is False
+    assert result["offset"] == 0
+    assert result["has_more"] is True
     assert [item["id"] for item in result["items"]] == [2, 3]
