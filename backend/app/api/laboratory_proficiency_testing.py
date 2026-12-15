@@ -1004,7 +1004,8 @@ def _ptilc_evidence_integrity(program, submissions, evaluations, reviews, events
                 raise ValueError("Unsupported PT/ILC evaluation method")
             if abs(score - item.score) > 1e-9 or outcome != item.outcome:
                 issues.append({"code": "evaluation_calculation_mismatch", "evaluation_id": item.id, "severity": "critical"})
-            if getattr(item, "assigned_unit", submission.result_unit) != submission.result_unit:
+            submission_unit = getattr(submission, "result_unit", None)
+            if submission_unit is not None and getattr(item, "assigned_unit", submission_unit) != submission_unit:
                 issues.append({"code": "evaluation_assigned_unit_mismatch", "evaluation_id": item.id, "severity": "critical"})
             if item.provider_criteria != program.evaluation_criteria:
                 issues.append({"code": "provider_criteria_mismatch", "evaluation_id": item.id, "severity": "critical"})
