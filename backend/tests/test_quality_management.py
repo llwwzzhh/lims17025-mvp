@@ -1,7 +1,7 @@
 """Schema validation tests for ISO/IEC 17025 audit and management review."""
 import unittest
 import pytest
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pydantic import ValidationError
 from app.schemas_quality_management import AuditCreate, AuditComplete, ManagementReviewCreate
 from app.api.quality_management import _quality_objective_corrective_action_traceability_status, _management_review_content_sha256, _management_review_source_evidence_manifest
