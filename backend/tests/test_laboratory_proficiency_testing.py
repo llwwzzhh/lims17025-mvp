@@ -2,7 +2,7 @@
 from datetime import datetime, timedelta, timezone
 import pytest
 from pydantic import ValidationError
-from app.api.laboratory_proficiency_testing import ProgramCreate, SubmissionCreate, SubmissionCorrectionCreate, EvaluationCreate, ProgramClose, ProviderReportCreate, _evaluate_z_score, _ptilc_closure_blockers
+from app.api.laboratory_proficiency_testing import ProgramCreate, SubmissionCreate, SubmissionCorrectionCreate, EvaluationCreate, ProgramClose, ProviderReportCreate, StrategyReviewCreate, _evaluate_z_score, _ptilc_closure_blockers
 
 def _program(**overrides):
     data = dict(program_code="PT-2026-01", program_type="pt", provider_name="PT provider",
@@ -508,3 +508,100 @@ async def test_ptilc_provider_report_endpoint_rejects_duplicate_registration(mon
     with pytest.raises(HTTPException) as exc:
         await ptilc_api.receive_provider_report(7, payload, SimpleNamespace(id=30), FakeDB())
     assert exc.value.status_code == 409
+
+
+def test_ptilc_strategy_review_requires_complete_risk_plan_and_future_date():
+    valid = StrategyReviewCreate(
+        risk_level="high",
+        participation_rationale="High impact optocoupler electrical characteristic requires frequent external comparison.",
+        participation_frequency_months=6,
+        interim_monitoring_plan="Use reference samples, duplicate testing and monthly trend review between PT rounds.",
+        strategy_review_due_at=datetime.now(timezone.utc)+timedelta(days=120),
+        review_notes="Independent review confirms the participation strategy remains suitable."
+    )
+    assert valid.risk_level == "high"
+    with pytest.raises(ValidationError):
+        StrategyReviewCreate(
+            risk_level="critical",
+            participation_rationale="High impact optocoupler electrical characteristic requires frequent external comparison.",
+            participation_frequency_months=6,
+            interim_monitoring_plan="Use reference samples, duplicate testing and monthly trend review between PT rounds.",
+            strategy_review_due_at=datetime.now(timezone.utc)+timedelta(days=120),
+            review_notes="Independent review confirms the participation strategy remains suitable."
+        )
+
+
+def test_ptilc_integrity_accepts_independent_strategy_review_event():
+    program = SimpleNamespace(id=7, status="planned", created_by=20,
+        risk_level="medium",
+        participation_rationale="Critical product characteristic requires external performance comparison.",
+        participation_frequency_months=12,
+        interim_monitoring_plan="Use control samples, duplicate testing and trend review between PT rounds.",
+        strategy_review_due_at=datetime.now(timezone.utc)+timedelta(days=180))
+    event = SimpleNamespace(id=51, event_type="strategy_reviewed", actor_user_id=30,
+        occurred_at=datetime.now(timezone.utc),
+        event_data={"risk_level":"high",
+            "participation_rationale":"High impact characteristic requires increased comparison frequency.",
+            "participation_frequency_months":6,
+            "interim_monitoring_plan":"Use reference samples and monthly trend review between PT rounds.",
+            "strategy_review_due_at":(datetime.now(timezone.utc)+timedelta(days=90)).isoformat()})
+    result = _ptilc_evidence_integrity(program, [], [], [], [event], [], [])
+    assert result["status"] == "consistent"
+
+
+def test_ptilc_integrity_flags_strategy_review_by_plan_creator():
+    program = SimpleNamespace(id=7, status="planned", created_by=20,
+        risk_level="medium",
+        participation_rationale="Critical product characteristic requires external performance comparison.",
+        participation_frequency_months=12,
+        interim_monitoring_plan="Use control samples, duplicate testing and trend review between PT rounds.",
+        strategy_review_due_at=datetime.now(timezone.utc)+timedelta(days=180))
+    event = SimpleNamespace(id=52, event_type="strategy_reviewed", actor_user_id=20,
+        occurred_at=datetime.now(timezone.utc),
+        event_data={"risk_level":"high",
+            "participation_rationale":"High impact characteristic requires increased comparison frequency.",
+            "participation_frequency_months":6,
+            "interim_monitoring_plan":"Use reference samples and monthly trend review between PT rounds.",
+            "strategy_review_due_at":(datetime.now(timezone.utc)+timedelta(days=90)).isoformat()})
+    result = _ptilc_evidence_integrity(program, [], [], [], [event], [], [])
+    assert "strategy_review_event_invalid" in {item["code"] for item in result["issues"]}
+
+
+@pytest.mark.asyncio
+async def test_ptilc_strategy_review_endpoint_requires_independent_reviewer(monkeypatch):
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from app.api import laboratory_proficiency_testing as ptilc_api
+    async def fake_write_audit(*args, **kwargs):
+        return None
+    monkeypatch.setattr(ptilc_api, "write_audit", fake_write_audit)
+    program = SimpleNamespace(id=7, created_by=20)
+    class FakeDB:
+        def __init__(self):
+            self.added=[]
+        async def scalar(self, statement):
+            return program
+        def add(self, item):
+            self.added.append(item)
+        async def commit(self):
+            return None
+        async def refresh(self, item):
+            item.id=53
+            item.occurred_at=datetime.now(timezone.utc)
+    payload=StrategyReviewCreate(
+        risk_level="medium",
+        participation_rationale="This scope requires periodic external comparison to confirm competence.",
+        participation_frequency_months=12,
+        interim_monitoring_plan="Control samples and repeat measurements monitor performance between rounds.",
+        strategy_review_due_at=datetime.now(timezone.utc)+timedelta(days=180),
+        review_notes="Independent review confirms current strategy and frequency."
+    )
+    db=FakeDB()
+    result=await ptilc_api.create_strategy_review(7,payload,SimpleNamespace(id=30),db)
+    event=next(item for item in db.added if isinstance(item,ptilc_api.ProficiencyTestingEvent))
+    assert result["event_id"]==53
+    assert event.event_type=="strategy_reviewed"
+    assert event.actor_user_id==30
+    with pytest.raises(HTTPException) as exc:
+        await ptilc_api.create_strategy_review(7,payload,SimpleNamespace(id=20),FakeDB())
+    assert exc.value.status_code==409
