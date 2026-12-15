@@ -1957,3 +1957,21 @@ def test_management_review_pt_ilc_counts_only_current_corrected_result_outcomes(
     assert result["traceability_status"] == "consistent"
     assert result["evaluations"][0]["is_current"] is False
     assert result["evaluations"][1]["is_current"] is True
+
+
+def test_management_review_pt_ilc_includes_provider_report_integrity():
+    from types import SimpleNamespace
+    from app.api.quality_management import _management_review_pt_ilc_snapshot
+    period_end = datetime(2026, 12, 31, tzinfo=timezone.utc)
+    programs = [SimpleNamespace(id=1, program_type="pt", status="planned", due_at=period_end)]
+    evidence = [SimpleNamespace(id=90, program_id=1, sha256="e"*64,
+        file_name="provider-report.pdf", evidence_type="provider_report")]
+    events = [SimpleNamespace(event_type="provider_report_received", program_id=1,
+        event_data={"evidence_file_id":90, "sha256":"e"*64,
+            "report_reference":"PT-ROUND-2026", "issued_at":"2026-12-14T10:00:00+00:00"})]
+    result = _management_review_pt_ilc_snapshot(
+        programs, [], [], [], events, [], evidence, {90}, period_end
+    )
+    assert result["provider_report_count"] == 1
+    assert result["provider_report_integrity_issue_count"] == 0
+    assert result["traceability_status"] == "consistent"
