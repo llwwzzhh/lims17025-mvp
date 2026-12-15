@@ -460,6 +460,28 @@ async def link_nc(program_id: int, evaluation_id: int, payload: NCLinkCreate,
     return {"link_id": link.id, "evaluation_id": evaluation_id, "nonconformity_id": nc.id,
         "traceability_status": "linked"}
 
+@router.get("/{program_id}/submissions")
+async def list_submissions(program_id: int,
+    _: Annotated[User, Depends(require_permission("laboratory.pt_ilc.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)]):
+    if not await db.scalar(select(ProficiencyTestingProgram.id).where(
+        ProficiencyTestingProgram.id == program_id)):
+        raise HTTPException(404, "PT/ILC program not found")
+    rows = list((await db.scalars(select(ProficiencyTestingSubmission).where(
+        ProficiencyTestingSubmission.program_id == program_id
+    ).order_by(ProficiencyTestingSubmission.id.asc()))).all())
+    superseded_ids = {item.supersedes_submission_id for item in rows if item.supersedes_submission_id is not None}
+    return {"items": [{
+        "id": item.id, "program_id": item.program_id, "result_value": item.result_value,
+        "result_unit": item.result_unit, "submitted_by": item.submitted_by,
+        "submitted_at": item.submitted_at, "evidence_filename": item.evidence_filename,
+        "evidence_sha256": item.evidence_sha256,
+        "supersedes_submission_id": item.supersedes_submission_id,
+        "correction_reason": item.correction_reason,
+        "is_current": item.id not in superseded_ids,
+    } for item in rows], "returned": len(rows)}
+
+
 @router.get("/{program_id}/evaluations")
 async def list_evaluations(program_id: int,
     _: Annotated[User, Depends(require_permission("laboratory.pt_ilc.read"))],
