@@ -130,7 +130,7 @@ This endpoint is read-only and does not recalculate or alter historical KPI meas
 - Management review source evidence also captures the impartiality-risk register through the review-period end, including category, activity scope, risk source, affected party, inherent/residual scores, owner and latest review decision.
 - Applicable confidentiality records are included when created and effective by the review-period end and not expired before the period began. The snapshot preserves record type, scope, effective/expiry dates and approval provenance.
 - Impartiality-risk and confidentiality create/review audit entries are append-only. The management review snapshot reconstructs each record's status through the review-period end from those audit events and separately displays the current status at approval-time capture. Missing creation audit evidence is flagged for investigation.
-- The full management review evidence bundle now covers ten source domains: KPI, internal audits, NC/CAPA, risk/opportunity, complaints/feedback, personnel competence/authorization, external providers, equipment resources, measurement/result validity, and impartiality/confidentiality.
+- The full management review evidence bundle now covers eleven source domains: KPI, internal audits, NC/CAPA, risk/opportunity, complaints/feedback, personnel competence/authorization, external providers, equipment resources, measurement/result validity, impartiality/confidentiality, and external accreditation/customer assessments.
 
 
 - All added source collections are loaded in deterministic pages of up to 500 records. The loader continues until the final partial page, preventing silent truncation at a fixed result limit. The evidence manifest counts all top-level record collections, including separate event timelines and related records.
@@ -142,3 +142,12 @@ This endpoint is read-only and does not recalculate or alter historical KPI meas
 - Assessment records, their lifecycle evidence and finding-to-NC links are immutable. Major/minor nonconformity findings must be linked to formal laboratory NC records; the traceability endpoint lists missing links and linked NC identifiers.
 - Management review approval evidence now includes external assessments conducted during the review period, their recorded/finding-link events, and the NC links established by the review-period end. Missing assessment-record events or missing formal NC links trigger attention_required.
 - This is distinct from external provider qualification and outsourced test-result review; it records external evaluation of the laboratory itself.
+
+
+## Impartiality and confidentiality governance inputs
+
+- Management review now includes impartiality risk assessments and confidentiality commitments effective during the review period. The snapshot preserves scope, risk category/source, inherent score, owner, confidentiality record type/scope and effective/expiry boundaries.
+- Period-end state is reconstructed from the append-only audit log, using the recorded create/review events and the decision/residual-score details. Events after the review-period end are excluded, even if the mutable ORM row currently shows a later status.
+- Missing or duplicate creation audit events are flagged as traceability exceptions. The snapshot separately reports event counts and status counts at the review-period end.
+- The current ORM status is displayed only as capture-time context; the reconstructed period-end status is explicitly identified. No historical status is inferred from today's mutable row.
+- Governance records are included in the same approval-time SHA-256 source manifest and re-read for subsequent integrity checks.
