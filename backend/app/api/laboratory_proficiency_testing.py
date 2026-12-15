@@ -403,7 +403,7 @@ async def receive_provider_report(program_id: int, payload: ProviderReportCreate
     actor: Annotated[User, Depends(require_permission("laboratory.pt_ilc.submit"))],
     db: Annotated[AsyncSession, Depends(get_db)]):
     program = await db.scalar(select(ProficiencyTestingProgram).where(
-        ProficiencyTestingProgram.id == program_id))
+        ProficiencyTestingProgram.id == program_id).with_for_update())
     if program is None:
         raise HTTPException(404, "PT/ILC program not found")
     evidence = await db.scalar(select(ProficiencyTestingEvidenceFile).where(
@@ -427,7 +427,11 @@ async def receive_provider_report(program_id: int, payload: ProviderReportCreate
         entity_type="proficiency_testing_program", entity_id=str(program_id),
         details={"evidence_file_id": evidence.id, "sha256": evidence.sha256,
             "report_reference": payload.report_reference, "issued_at": payload.issued_at.isoformat()})
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(409, "This provider report file has already been registered") from exc
     await db.refresh(event)
     return {"event_id": event.id, "program_id": program_id, "evidence_file_id": evidence.id,
         "report_reference": payload.report_reference, "issued_at": payload.issued_at,
