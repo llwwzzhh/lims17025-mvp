@@ -86,7 +86,27 @@ def _validate_program(mapper, connection, target):
     if not isinstance(target.notes, str) or len(target.notes.strip()) < 5:
         raise ValueError("Program notes are required")
 
-for cls in (ProficiencyTestingProgram, ProficiencyTestingSubmission, ProficiencyTestingEvaluation, ProficiencyTestingEvent, ProficiencyTestingNCLink):
+def _protect_program_update(mapper, connection, target):
+    from sqlalchemy import inspect
+    state = inspect(target)
+    changed = {attr.key for attr in state.attrs if attr.history.has_changes()}
+    if changed != {"status"}:
+        raise ValueError("PT/ILC program details are immutable; only status may change")
+    allowed = {
+        "planned": {"in_progress", "submitted", "closed"},
+        "in_progress": {"submitted", "closed"},
+        "submitted": {"evaluated", "closed"},
+        "evaluated": {"closed"},
+        "closed": set(),
+    }
+    history = state.attrs.status.history
+    previous = history.deleted[0] if history.deleted else None
+    if target.status not in allowed.get(previous, set()):
+        raise ValueError("Invalid PT/ILC program status transition")
+
+for cls in (ProficiencyTestingSubmission, ProficiencyTestingEvaluation, ProficiencyTestingEvent, ProficiencyTestingNCLink):
     event.listen(cls, "before_update", _immutable)
     event.listen(cls, "before_delete", _immutable)
 event.listen(ProficiencyTestingProgram, "before_insert", _validate_program)
+event.listen(ProficiencyTestingProgram, "before_update", _protect_program_update)
+event.listen(ProficiencyTestingProgram, "before_delete", _immutable)
