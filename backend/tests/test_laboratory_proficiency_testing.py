@@ -215,7 +215,7 @@ def test_ptilc_integrity_preserves_superseded_result_but_checks_current_correcti
         evidence_sha256="b"*64, outcome="satisfactory", score=1.0,
         evaluated_by=22, supersedes_submission_id=2,
         correction_reason="Original transcription error corrected after source review.",
-        evidence_file_id=9, evidence_filename="corrected.csv",
+        submitted_by=24, evidence_file_id=9, evidence_filename="corrected.csv",
         evidence_reference="ptilc-evidence:9")
     old_evaluation = _ptilc_row(id=30, submission_id=2, score=3.0,
         outcome="unsatisfactory", evaluated_by=21)
@@ -229,7 +229,9 @@ def test_ptilc_integrity_preserves_superseded_result_but_checks_current_correcti
         SimpleNamespace(event_type="result_submitted", event_data={"submission_sha256":"a"*64}),
         SimpleNamespace(event_type="evaluated", event_data={"submission_id":2}),
         SimpleNamespace(event_type="result_corrected", event_data={
-            "prior_submission_id":2, "new_submission_id":3, "new_evidence_sha256":"b"*64}),
+            "prior_submission_id":2, "new_submission_id":3, "new_evidence_sha256":"b"*64,
+            "correction_reason":"Original transcription error corrected after source review."},
+            actor_user_id=24),
         SimpleNamespace(event_type="evaluated", event_data={"submission_id":3}),
         SimpleNamespace(event_type="reviewed", event_data={"evaluation_id":31}),
     ]
