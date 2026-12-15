@@ -418,3 +418,58 @@ async def test_overdue_risk_actions_are_paginated_without_a_fixed_500_row_cap():
 
     result = await list_overdue_risk_opportunities_paged(None, FakeDB(), limit=2, offset=500)
     assert result == {"items": rows, "total": 502, "limit": 2, "offset": 500, "has_more": False}
+
+
+def test_risk_opportunity_owner_reassignment_requires_exact_append_only_event():
+    from app.models.laboratory_risk import (
+        LaboratoryRiskOpportunityEvent, _validate_risk_opportunity_event_insert,
+    )
+    parent = {
+        "record_code": "RISK-OWNER-001", "record_type": "risk",
+        "created_by": 1, "owner_id": 9, "likelihood": 3, "impact": 4,
+        "status": "in_progress", "residual_likelihood": None,
+        "residual_impact": None, "effectiveness_evidence": None, "reviewed_by": None,
+    }
+    class Result:
+        def mappings(self): return self
+        def one_or_none(self): return parent
+    class Connection:
+        def execute(self, statement, params): return Result()
+    event = LaboratoryRiskOpportunityEvent(
+        risk_opportunity_id=7, actor_id=4, event_type="owner_reassigned",
+        details={"from_owner_id": 2, "to_owner_id": 9},
+        created_at=datetime.now(timezone.utc),
+    )
+    _validate_risk_opportunity_event_insert(None, Connection(), event)
+    event.details = {"from_owner_id": 2, "to_owner_id": 8}
+    with pytest.raises(ValueError, match="exactly match"):
+        _validate_risk_opportunity_event_insert(None, Connection(), event)
+    event.details = {"from_owner_id": 9, "to_owner_id": 9}
+    with pytest.raises(ValueError, match="exactly match"):
+        _validate_risk_opportunity_event_insert(None, Connection(), event)
+
+
+def test_risk_opportunity_owner_reassignment_model_guard_is_narrow():
+    from app.models.laboratory_risk import (
+        LaboratoryRiskOpportunity, _validate_risk_opportunity_update,
+    )
+    from sqlalchemy import inspect
+    item = LaboratoryRiskOpportunity(
+        id=7, record_code="RISK-OWNER-002", record_type="risk",
+        process_area="reliability", source="source",
+        description="A sufficiently detailed risk description.",
+        potential_effect="A possible adverse impact.", likelihood=3, impact=4,
+        existing_controls="Existing controls.", planned_action="Planned action.",
+        owner_id=9, created_by=1, status="in_progress",
+        residual_likelihood=None, residual_impact=None,
+        effectiveness_evidence=None, reviewed_by=None, reviewed_at=None,
+        created_at=datetime.now(timezone.utc),
+    )
+    item.owner_id = 9
+    assert inspect(item).attrs.owner_id.history.has_changes() is False
+    item.owner_id = 10
+    assert inspect(item).attrs.owner_id.history.has_changes() is True
+    _validate_risk_opportunity_update(None, None, item)
+    item.planned_action = "Untracked action plan mutation"
+    with pytest.raises(ValueError, match="dedicated reassignment event"):
+        _validate_risk_opportunity_update(None, None, item)
