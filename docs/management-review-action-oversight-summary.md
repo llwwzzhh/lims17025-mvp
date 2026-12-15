@@ -78,7 +78,7 @@ This endpoint is read-only and does not recalculate or alter historical KPI meas
 - POST /api/quality-objectives/{objective_id}/measurements/{measurement_id}/nonconformity-links creates a formal link to an existing nonconformity. It is available only for a measurement whose frozen target result is missed or whose corrective-action flag is set.
 - GET /api/quality-objectives/{objective_id}/measurements/{measurement_id}/nonconformity-links returns immutable links, NC codes, linking actor, timestamp and rationale.
 - Database constraints enforce measurement/NC/user references, require an active linking user and substantive rationale, and prohibit link updates or deletion. A measurement may link to more than one NC, but duplicate pairs are rejected.
-- The management-review KPI input reconciles these links and distinguishes linked, linkage_not_recorded and not_required. It does not infer links from free-text descriptions.
+- The management-review KPI input reconciles these links and distinguishes linked, linkage_not_recorded, result_unknown and not_required; a missing frozen target outcome is surfaced for manual review rather than treated as a successful or exempt result. It does not infer links from free-text descriptions.
 
 ## Approved management review evidence integrity
 
