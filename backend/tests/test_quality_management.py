@@ -1090,10 +1090,12 @@ def test_management_review_governance_queries_respect_review_period():
     assert "laboratory_confidentiality_records.effective_at <=" in confidentiality_sql
     assert "laboratory_confidentiality_records.expires_at >=" in confidentiality_sql
     audit_query = _management_review_governance_audit_query([1], [2], end)
-    audit_sql = str(audit_query.compile(dialect=postgresql.dialect())).lower()
+    compiled_audit = audit_query.compile(dialect=postgresql.dialect())
+    audit_sql = str(compiled_audit).lower()
     assert "audit_logs.created_at <=" in audit_sql
-    assert "laboratory_impartiality_risk" in audit_sql
-    assert "laboratory_confidentiality_record" in audit_sql
+    assert "audit_logs.entity_type" in audit_sql
+    assert "laboratory_impartiality_risk" in str(compiled_audit.params.values())
+    assert "laboratory_confidentiality_record" in str(compiled_audit.params.values())
 
 
 
