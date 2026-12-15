@@ -837,10 +837,11 @@ def _management_review_pt_ilc_snapshot(programs, submissions, evaluations, revie
         for key in ("satisfactory", "warning", "unsatisfactory")}
     evidence_by_id = {item.id: item for item in evidence_files}
     missing_evidence_file_count = sum(
-        item.evidence_file_id is None or item.evidence_file_id not in evidence_by_id
-        or evidence_by_id[item.evidence_file_id].program_id != item.program_id
-        or evidence_by_id[item.evidence_file_id].sha256 != item.evidence_sha256
-        or evidence_by_id[item.evidence_file_id].file_name != item.evidence_filename
+        getattr(item, "evidence_file_id", None) is None
+        or getattr(item, "evidence_file_id", None) not in evidence_by_id
+        or evidence_by_id[getattr(item, "evidence_file_id", None)].program_id != item.program_id
+        or evidence_by_id[getattr(item, "evidence_file_id", None)].sha256 != getattr(item, "evidence_sha256", None)
+        or evidence_by_id[getattr(item, "evidence_file_id", None)].file_name != getattr(item, "evidence_filename", None)
         for item in submissions
     )
     return {
