@@ -54,7 +54,9 @@ def upgrade() -> None:
              OR length(trim(COALESCE(NEW.event_data->>'participation_rationale',''))) < 20
              OR COALESCE(NEW.event_data->>'participation_frequency_months','') !~ '^[0-9]+$'
              OR length(trim(COALESCE(NEW.event_data->>'interim_monitoring_plan',''))) < 20
-             OR COALESCE(NEW.event_data->>'strategy_review_due_at','') !~ '(Z|[+-][0-9]{2}:[0-9]{2})
+             OR COALESCE(NEW.event_data->>'strategy_review_due_at','') = ''
+             OR NOT (right(NEW.event_data->>'strategy_review_due_at',1)='Z'
+               OR right(NEW.event_data->>'strategy_review_due_at',6) SIMILAR TO '[+-][0-9][0-9]:[0-9][0-9]') THEN
             RAISE EXCEPTION 'PT/ILC strategy review fields are incomplete';
           END IF;
           frequency := (NEW.event_data->>'participation_frequency_months')::integer;
