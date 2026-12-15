@@ -416,3 +416,76 @@ async def test_ptilc_correction_endpoint_appends_new_version_without_mutating_or
     assert correction_event.event_type == "result_corrected"
     assert correction_event.event_data["new_submission_id"] == 11
     assert program.status == "submitted"
+
+
+@pytest.mark.asyncio
+async def test_ptilc_provider_report_endpoint_registers_verified_report_event(monkeypatch):
+    from types import SimpleNamespace
+    from app.api import laboratory_proficiency_testing as ptilc_api
+    monkeypatch.setattr(ptilc_api, "_verify_ptilc_evidence_file", lambda item, root: True)
+
+    async def fake_write_audit(*args, **kwargs):
+        return None
+    monkeypatch.setattr(ptilc_api, "write_audit", fake_write_audit)
+
+    program = SimpleNamespace(id=7, status="closed")
+    evidence = SimpleNamespace(id=92, program_id=7, evidence_type="provider_report",
+        sha256="c"*64, file_name="provider-final-report.pdf")
+    class FakeDB:
+        def __init__(self):
+            self.values = iter([program, evidence])
+            self.added = []
+        async def scalar(self, statement):
+            return next(self.values)
+        async def scalars(self, statement):
+            return SimpleNamespace(all=lambda: [])
+        def add(self, item):
+            self.added.append(item)
+        async def commit(self):
+            return None
+        async def refresh(self, item):
+            item.id = 45
+            item.occurred_at = datetime(2026, 12, 15, tzinfo=timezone.utc)
+
+    payload = ProviderReportCreate(
+        evidence_file_id=92, report_reference="PT-ROUND-2026",
+        issued_at=datetime(2026, 12, 14, tzinfo=timezone.utc),
+        notes="Signed provider evaluation report received and registered."
+    )
+    db = FakeDB()
+    result = await ptilc_api.receive_provider_report(7, payload, SimpleNamespace(id=30), db)
+    event = next(item for item in db.added if isinstance(item, ptilc_api.ProficiencyTestingEvent))
+    assert result["event_id"] == 45
+    assert result["evidence_file_id"] == 92
+    assert event.event_type == "provider_report_received"
+    assert event.event_data["sha256"] == "c"*64
+    assert event.event_data["report_reference"] == "PT-ROUND-2026"
+
+
+@pytest.mark.asyncio
+async def test_ptilc_provider_report_endpoint_rejects_duplicate_registration(monkeypatch):
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from app.api import laboratory_proficiency_testing as ptilc_api
+    monkeypatch.setattr(ptilc_api, "_verify_ptilc_evidence_file", lambda item, root: True)
+
+    program = SimpleNamespace(id=7, status="closed")
+    evidence = SimpleNamespace(id=92, program_id=7, evidence_type="provider_report",
+        sha256="c"*64, file_name="provider-final-report.pdf")
+    prior_event = SimpleNamespace(event_data={"evidence_file_id":92})
+    class FakeDB:
+        def __init__(self):
+            self.values = iter([program, evidence])
+        async def scalar(self, statement):
+            return next(self.values)
+        async def scalars(self, statement):
+            return SimpleNamespace(all=lambda: [prior_event])
+
+    payload = ProviderReportCreate(
+        evidence_file_id=92, report_reference="PT-ROUND-2026",
+        issued_at=datetime(2026, 12, 14, tzinfo=timezone.utc),
+        notes="Signed provider evaluation report received and registered."
+    )
+    with pytest.raises(HTTPException) as exc:
+        await ptilc_api.receive_provider_report(7, payload, SimpleNamespace(id=30), FakeDB())
+    assert exc.value.status_code == 409
