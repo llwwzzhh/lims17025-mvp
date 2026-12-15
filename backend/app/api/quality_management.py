@@ -726,7 +726,7 @@ def _management_review_environmental_queries(period_start: datetime, period_end:
             EnvironmentalConditionLimit.effective_from <= period_end,
             or_(
                 EnvironmentalConditionLimit.effective_until.is_(None),
-                EnvironmentalConditionLimit.effective_until >= period_start,
+                EnvironmentalConditionLimit.effective_until > period_start,
             ),
         )
         .order_by(
