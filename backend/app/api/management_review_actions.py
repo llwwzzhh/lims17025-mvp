@@ -21,6 +21,52 @@ def _locked_management_review_query(review_id: int):
 def _locked_management_review_action_query(action_id: int):
     return select(ManagementReviewAction).where(ManagementReviewAction.id == action_id).with_for_update()
 
+def _build_management_review_action_traceability(action: ManagementReviewAction, events: list[ManagementReviewActionEvent]) -> dict:
+    """Reconcile current action state with its immutable event history."""
+    ordered = sorted(events, key=lambda item: (item.created_at, item.id))
+    warnings: list[str] = []
+    created_events = [item for item in ordered if item.event_type == "created"]
+    status_events = [item for item in ordered if item.event_type == "status_changed"]
+    if len(created_events) != 1:
+        warnings.append("created_event_missing_or_duplicated")
+    if not ordered or ordered[0].event_type != "created":
+        warnings.append("creation_not_first_event")
+    latest_status = status_events[-1] if status_events else None
+    expected_status = latest_status.details.get("to") if latest_status else (
+        "open" if len(created_events) == 1 else None
+    )
+    if expected_status != action.status:
+        warnings.append("current_status_differs_from_event_history")
+    if action.status == "completed":
+        if latest_status is None or latest_status.details.get("evidence") != action.completion_evidence:
+            warnings.append("completion_evidence_differs_from_event_history")
+    elif action.status == "cancelled":
+        if latest_status is None or not isinstance(latest_status.details.get("cancellation_reason"), str):
+            warnings.append("cancellation_reason_missing_from_event_history")
+    return {
+        "action_id": action.id,
+        "action_code": action.action_code,
+        "review_id": action.review_id,
+        "owner_id": action.owner_id,
+        "due_at": action.due_at,
+        "status": action.status,
+        "completion_evidence": action.completion_evidence,
+        "event_count": len(ordered),
+        "events": [
+            {
+                "id": item.id,
+                "event_type": item.event_type,
+                "details": item.details,
+                "actor_id": item.actor_id,
+                "created_at": item.created_at,
+            }
+            for item in ordered
+        ],
+        "traceability_status": "attention_required" if warnings else "consistent",
+        "warnings": warnings,
+    }
+
+
 def _management_review_action_page_query(*, limit: int, offset: int, review_id: int | None = None, status_filter: str | None = None):
     query = select(ManagementReviewAction)
     count_query = select(func.count(ManagementReviewAction.id))
@@ -142,6 +188,59 @@ async def create_action(payload:ManagementReviewActionCreate,actor:Annotated[Use
     db.add(ManagementReviewActionEvent(action_id=item.id,event_type="created",details={"review_id":review.id,"owner_id":owner.id,"due_at":payload.due_at.isoformat()},actor_id=actor.id))
     await write_audit(db,actor_user_id=actor.id,action="quality.management_review.action.create",entity_type="management_review_action",entity_id=str(item.id),details={"action_code":item.action_code})
     await db.commit(); await db.refresh(item); return item
+
+@router.get("/by-review/{review_id}/traceability")
+async def management_review_action_traceability(
+    review_id: int,
+    _: Annotated[User, Depends(require_permission("laboratory.management_review.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+):
+    """Reconcile each review action with its immutable creation and status events."""
+    review = await db.get(ManagementReview, review_id)
+    if review is None:
+        raise HTTPException(404, "Management review not found")
+    page_query = (
+        select(ManagementReviewAction)
+        .where(ManagementReviewAction.review_id == review_id)
+        .order_by(ManagementReviewAction.due_at.asc(), ManagementReviewAction.id.asc())
+        .limit(limit).offset(offset)
+    )
+    count_query = select(func.count(ManagementReviewAction.id)).where(
+        ManagementReviewAction.review_id == review_id
+    )
+    actions = list((await db.scalars(page_query)).all())
+    total = int(await db.scalar(count_query) or 0)
+    action_ids = [item.id for item in actions]
+    event_rows = []
+    if action_ids:
+        event_rows = list((await db.scalars(
+            select(ManagementReviewActionEvent)
+            .where(ManagementReviewActionEvent.action_id.in_(action_ids))
+            .order_by(ManagementReviewActionEvent.created_at.asc(), ManagementReviewActionEvent.id.asc())
+        )).all())
+    events_by_action: dict[int, list[ManagementReviewActionEvent]] = {}
+    for item in event_rows:
+        events_by_action.setdefault(item.action_id, []).append(item)
+    traceability = [
+        _build_management_review_action_traceability(item, events_by_action.get(item.id, []))
+        for item in actions
+    ]
+    attention_count = sum(item["traceability_status"] == "attention_required" for item in traceability)
+    return {
+        "review_id": review_id,
+        "review_code": review.review_code,
+        "review_status": review.status,
+        "items": traceability,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "has_more": offset + len(actions) < total,
+        "attention_required_count": attention_count,
+        "read_only": True,
+    }
+
 
 @router.get("/paged")
 async def list_actions_paged(
