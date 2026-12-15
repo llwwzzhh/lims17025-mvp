@@ -1020,10 +1020,17 @@ def _ptilc_evidence_integrity(program, submissions, evaluations, reviews, events
             if event.event_type == "evaluated" and event.event_data.get("submission_id") == item.submission_id]
         if not evaluation_events:
             issues.append({"code": "evaluation_event_missing", "evaluation_id": item.id, "severity": "major"})
-        elif (evaluation_events[-1].event_data.get("evaluation_method", "z_score")
-            != getattr(item, "evaluation_method", "z_score")
-            or abs(float(evaluation_events[-1].event_data.get("score", item.score)) - item.score) > 1e-9):
-            issues.append({"code": "evaluation_event_mismatched", "evaluation_id": item.id, "severity": "critical"})
+        else:
+            event_score = evaluation_events[-1].event_data.get("score", item.score)
+            try:
+                event_score = float(event_score)
+            except (TypeError, ValueError):
+                event_score = None
+            if (evaluation_events[-1].event_data.get("evaluation_method", "z_score")
+                != getattr(item, "evaluation_method", "z_score")
+                or event_score is None or not math.isfinite(event_score)
+                or abs(event_score - item.score) > 1e-9):
+                issues.append({"code": "evaluation_event_mismatched", "evaluation_id": item.id, "severity": "critical"})
         if item.id in review_by_eval and not any(
             event.event_type == "reviewed" and event.event_data.get("evaluation_id") == item.id for event in events
         ):
