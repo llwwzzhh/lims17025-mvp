@@ -726,3 +726,32 @@ async def test_ptilc_evaluation_endpoint_records_en_score_with_provider_uncertai
     assert evaluation.lab_expanded_uncertainty==1.2
     assert event.event_data["evaluation_method"]=="en_score"
     assert program.status=="evaluated"
+
+
+def test_ptilc_integrity_recalculates_en_score_from_archived_submission(monkeypatch):
+    from app.api import laboratory_proficiency_testing as ptilc_api
+    monkeypatch.setattr(ptilc_api, "_verify_ptilc_evidence_file", lambda item, root: True)
+    program=SimpleNamespace(id=7,status="evaluated",created_by=20)
+    submission=SimpleNamespace(id=10,program_id=7,result_value=103.0,submitted_by=21,
+        evidence_file_id=8,evidence_sha256="a"*64,evidence_filename="result.csv",
+        evidence_reference="ptilc-evidence:8",supersedes_submission_id=None)
+    evidence=SimpleNamespace(id=8,program_id=7,sha256="a"*64,file_name="result.csv",evidence_type="result_source")
+    criteria={"en_score_bands":{"satisfactory":1.0,"warning":2.0}}
+    evaluation=SimpleNamespace(id=20,program_id=7,submission_id=10,assigned_value=100.0,
+        evaluation_method="en_score",proficiency_sd=None,lab_expanded_uncertainty=1.2,
+        provider_expanded_uncertainty=1.6,common_coverage_factor=2.0,score=1.5,
+        outcome="warning",provider_criteria=criteria,evaluated_by=30)
+    review=SimpleNamespace(evaluation_id=20,reviewed_by=31)
+    events=[
+        SimpleNamespace(event_type="planned",event_data={}),
+        SimpleNamespace(event_type="evidence_file_uploaded",event_data={
+            "evidence_file_id":8,"sha256":"a"*64,"evidence_type":"result_source"}),
+        SimpleNamespace(event_type="result_submitted",event_data={"submission_sha256":"a"*64}),
+        SimpleNamespace(event_type="evaluated",event_data={"submission_id":10,"evaluation_method":"en_score",
+            "score":1.5,"lab_expanded_uncertainty":1.2,"provider_expanded_uncertainty":1.6,
+            "common_coverage_factor":2.0}),
+        SimpleNamespace(event_type="reviewed",event_data={"evaluation_id":20}),
+    ]
+    result=_ptilc_evidence_integrity(program,[submission],[evaluation],[review],events,[],[evidence])
+    assert result["status"]=="consistent"
+    assert result["evaluation_count"]==1
