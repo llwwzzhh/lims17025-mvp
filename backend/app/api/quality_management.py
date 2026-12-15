@@ -175,6 +175,18 @@ async def approve_internal_audit(audit_id: int, actor: Annotated[User, Depends(r
 
 
 
+def _management_review_nc_capa_event_query(period_start: datetime, period_end: datetime):
+    return (
+        select(NonconformityEvent, Nonconformity.nc_code)
+        .join(Nonconformity, Nonconformity.id == NonconformityEvent.nonconformity_id)
+        .where(
+            NonconformityEvent.created_at >= period_start,
+            NonconformityEvent.created_at <= period_end,
+        )
+        .order_by(NonconformityEvent.created_at.asc(), NonconformityEvent.id.asc())
+    )
+
+
 def _build_management_review_audit_input(audit: InternalAudit, linked_findings: dict[str, int]) -> dict:
     """Summarize immutable audit findings and their formal NC conversion links."""
     findings = list(audit.findings or [])
@@ -325,11 +337,7 @@ async def management_review_nonconformity_capa_input(
         NonconformityEvent.created_at >= review.period_start,
         NonconformityEvent.created_at <= review.period_end,
     )
-    base = (
-        select(NonconformityEvent, Nonconformity.nc_code)
-        .join(Nonconformity, Nonconformity.id == NonconformityEvent.nonconformity_id)
-        .where(*period_filter)
-    )
+    base = _management_review_nc_capa_event_query(review.period_start, review.period_end)
     total = int(await db.scalar(
         select(func.count(NonconformityEvent.id)).where(*period_filter)
     ) or 0)
