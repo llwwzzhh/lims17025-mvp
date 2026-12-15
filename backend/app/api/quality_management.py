@@ -854,6 +854,19 @@ def _management_review_pt_ilc_snapshot(programs, submissions, evaluations, revie
         or getattr(item, "evidence_file_id", None) not in verified_evidence_file_ids
         for item in submissions
     )
+    provider_report_events = [event for event in events
+        if getattr(event, "event_type", None) == "provider_report_received"]
+    provider_report_integrity_issue_count = 0
+    for event in provider_report_events:
+        file_id = event.event_data.get("evidence_file_id")
+        evidence = evidence_by_id.get(file_id) if type(file_id) is int else None
+        if (evidence is None or evidence.program_id not in {item.id for item in programs}
+            or getattr(evidence, "evidence_type", None) != "provider_report"
+            or evidence.sha256 != event.event_data.get("sha256")
+            or file_id not in verified_evidence_file_ids
+            or len((event.event_data.get("report_reference") or "").strip()) < 2
+            or len((event.event_data.get("issued_at") or "").strip()) < 10):
+            provider_report_integrity_issue_count += 1
     correction_lineage_issue_count = 0
     for item in submissions:
         parent_id = getattr(item, "supersedes_submission_id", None)
@@ -876,6 +889,8 @@ def _management_review_pt_ilc_snapshot(programs, submissions, evaluations, revie
         "superseded_submission_count": len(superseded_submission_ids),
         "correction_count": sum(getattr(item, "supersedes_submission_id", None) is not None for item in submissions),
         "correction_lineage_issue_count": correction_lineage_issue_count,
+        "provider_report_count": len(provider_report_events),
+        "provider_report_integrity_issue_count": provider_report_integrity_issue_count,
         "evidence_file_count": len(evidence_files),
         "missing_or_mismatched_evidence_file_count": missing_evidence_file_count,
         "evaluation_count": len(evaluations), "current_evaluation_count": len(current_evaluations), "review_count": len(reviews),
@@ -897,6 +912,7 @@ def _management_review_pt_ilc_snapshot(programs, submissions, evaluations, revie
             or any(item.id not in review_by_evaluation for item in current_evaluations)
             or missing_evidence_file_count > 0
             or correction_lineage_issue_count > 0
+            or provider_report_integrity_issue_count > 0
         ) else "consistent",
     }
 
