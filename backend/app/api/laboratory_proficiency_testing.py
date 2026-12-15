@@ -502,6 +502,21 @@ def _ptilc_evidence_integrity(program, submissions, evaluations, reviews, events
     }
 
 
+def _ptilc_closure_blockers(evaluations, reviews, links) -> dict:
+    reviewed_ids = {item.evaluation_id for item in reviews}
+    linked_ids = {item.evaluation_id for item in links}
+    unreviewed_ids = sorted(item.id for item in evaluations if item.id not in reviewed_ids)
+    unsatisfactory_without_nc_ids = sorted(
+        item.id for item in evaluations
+        if item.outcome == "unsatisfactory" and item.id not in linked_ids
+    )
+    return {
+        "unreviewed_evaluation_ids": unreviewed_ids,
+        "unsatisfactory_without_nc_ids": unsatisfactory_without_nc_ids,
+        "can_close": not unreviewed_ids and not unsatisfactory_without_nc_ids,
+    }
+
+
 @router.post("/{program_id}/close")
 async def close_program(program_id: int, payload: ProgramClose,
     actor: Annotated[User, Depends(require_permission("laboratory.pt_ilc.manage"))],
@@ -519,11 +534,10 @@ async def close_program(program_id: int, payload: ProgramClose,
         ProficiencyTestingReview.evaluation_id.in_(evaluation_ids)))).all()) if evaluation_ids else []
     links = list((await db.scalars(select(ProficiencyTestingNCLink).where(
         ProficiencyTestingNCLink.evaluation_id.in_(evaluation_ids)))).all()) if evaluation_ids else []
-    reviewed_ids = {item.evaluation_id for item in reviews}
-    linked_ids = {item.evaluation_id for item in links}
-    if any(item.id not in reviewed_ids for item in evaluations):
+    blockers = _ptilc_closure_blockers(evaluations, reviews, links)
+    if blockers["unreviewed_evaluation_ids"]:
         raise HTTPException(409, "Every PT/ILC evaluation must have independent technical review before closure")
-    if any(item.outcome == "unsatisfactory" and item.id not in linked_ids for item in evaluations):
+    if blockers["unsatisfactory_without_nc_ids"]:
         raise HTTPException(409, "Every unsatisfactory PT/ILC result must be linked to a formal NC before closure")
     program.status = "closed"
     db.add(ProficiencyTestingEvent(program_id=program_id, event_type="closed",
