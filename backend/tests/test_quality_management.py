@@ -1486,12 +1486,28 @@ def test_management_review_environmental_snapshot_captures_limits_excursions_and
             details={"within_limits": False, "nonconformity_id": 801},
         ),
     ]
-    result = _management_review_environmental_snapshot(limits, readings, events, end)
+    impact_events = [
+        SimpleNamespace(
+            id=5, nonconformity_id=801,
+            event_type="environmental_impact_assessment_reviewed",
+            details={"outcome": "impact_confirmed", "reviewed_task_ids": [901]},
+            actor_id=13, created_at=datetime(2026, 11, 3, tzinfo=timezone.utc),
+        ),
+        SimpleNamespace(
+            id=6, nonconformity_id=801,
+            event_type="environmental_impact_assessment_reviewed",
+            details={"outcome": "no_impact"},
+            actor_id=14, created_at=datetime(2027, 1, 3, tzinfo=timezone.utc),
+        ),
+    ]
+    result = _management_review_environmental_snapshot(limits, readings, events, end, impact_events)
     assert result["environmental_limit_count"] == 1
     assert result["environmental_limit_status_counts_as_of_period_end"] == {"approved": 1}
     assert result["environmental_reading_count"] == 2
     assert result["environmental_excursion_count"] == 1
     assert result["environmental_excursion_nonconformity_ids"] == [801]
+    assert result["environmental_impact_assessment_event_count"] == 1
+    assert result["environmental_impact_assessment_events"][0]["details"]["outcome"] == "impact_confirmed"
     assert result["missing_limit_audit_ids"] == []
     assert result["missing_reading_audit_ids"] == []
     assert result["traceability_status"] == "consistent"
