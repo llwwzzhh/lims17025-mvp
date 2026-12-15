@@ -53,3 +53,64 @@ def test_pt_ilc_z_score_rejects_invalid_or_nonfinite_provider_thresholds():
         _evaluate_z_score(float("nan"), 0.0, 1.0, {})
     with pytest.raises(ValueError):
         _evaluate_z_score(1.0, 0.0, float("inf"), {})
+
+
+from types import SimpleNamespace
+from app.api.laboratory_proficiency_testing import _ptilc_evidence_integrity
+
+
+def _ptilc_row(**kwargs):
+    defaults = dict(id=1, program_id=7, submission_id=2, result_value=12.0,
+        assigned_value=10.0, proficiency_sd=1.0, score=2.0, outcome="satisfactory",
+        provider_criteria={"z_score_bands":{"satisfactory":2.0,"warning":3.0}},
+        evaluated_by=20, evidence_sha256="a"*64, event_data={})
+    defaults.update(kwargs)
+    return SimpleNamespace(**defaults)
+
+
+def test_ptilc_integrity_flags_missing_source_event_and_bad_digest():
+    program = SimpleNamespace(id=7, status="submitted")
+    submission = _ptilc_row(id=2, evidence_sha256="bad")
+    result = _ptilc_evidence_integrity(program, [submission], [], [], [], [])
+    codes = {item["code"] for item in result["issues"]}
+    assert result["status"] == "attention_required"
+    assert "invalid_source_digest" in codes
+    assert "submission_event_missing_or_mismatched" in codes
+    assert "plan_event_missing" in codes
+
+
+def test_ptilc_integrity_recalculates_score_and_flags_unreviewed_unsatisfactory_nc():
+    program = SimpleNamespace(id=7, status="evaluated",
+        evaluation_criteria={"z_score_bands":{"satisfactory":2.0,"warning":3.0}})
+    submission = _ptilc_row(id=2, result_value=13.0, evidence_sha256="b"*64)
+    evaluation = _ptilc_row(id=3, submission_id=2, result_value=13.0,
+        score=2.0, outcome="unsatisfactory", evaluated_by=20)
+    events = [
+        SimpleNamespace(event_type="planned", event_data={}),
+        SimpleNamespace(event_type="result_submitted", event_data={"submission_sha256":"b"*64}),
+        SimpleNamespace(event_type="evaluated", event_data={"submission_id":2}),
+    ]
+    result = _ptilc_evidence_integrity(program, [submission], [evaluation], [], events, [])
+    codes = {item["code"] for item in result["issues"]}
+    assert result["status"] == "attention_required"
+    assert "evaluation_calculation_mismatch" in codes
+    assert "unsatisfactory_without_nc" in codes
+
+
+def test_ptilc_integrity_accepts_consistent_reviewed_and_nc_linked_evidence():
+    program = SimpleNamespace(id=7, status="closed",
+        evaluation_criteria={"z_score_bands":{"satisfactory":2.0,"warning":3.0}})
+    submission = _ptilc_row(id=2, result_value=13.0, evidence_sha256="c"*64)
+    evaluation = _ptilc_row(id=3, submission_id=2, result_value=13.0,
+        score=3.0, outcome="unsatisfactory", evaluated_by=20)
+    review = SimpleNamespace(evaluation_id=3, reviewed_by=21)
+    link = SimpleNamespace(evaluation_id=3, nonconformity_id=99)
+    events = [
+        SimpleNamespace(event_type="planned", event_data={}),
+        SimpleNamespace(event_type="result_submitted", event_data={"submission_sha256":"c"*64}),
+        SimpleNamespace(event_type="evaluated", event_data={"submission_id":2}),
+        SimpleNamespace(event_type="reviewed", event_data={"evaluation_id":3}),
+    ]
+    result = _ptilc_evidence_integrity(program, [submission], [evaluation], [review], events, [link])
+    assert result["status"] == "consistent"
+    assert result["issue_count"] == 0
