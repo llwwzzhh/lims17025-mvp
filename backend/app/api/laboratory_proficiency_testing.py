@@ -189,8 +189,9 @@ async def upload_ptilc_evidence_file(program_id: int, file: Annotated[UploadFile
         ProficiencyTestingProgram.id == program_id).with_for_update())
     if program is None:
         raise HTTPException(404, "PT/ILC program not found")
-    if program.status not in {"planned", "in_progress"} or datetime.now(timezone.utc) > program.due_at:
-        raise HTTPException(409, "PT/ILC program is not accepting evidence files")
+    if (program.status not in {"planned", "in_progress", "submitted", "evaluated"}
+        or (program.status in {"planned", "in_progress"} and datetime.now(timezone.utc) > program.due_at)):
+        raise HTTPException(409, "PT/ILC program is not accepting evidence files or corrections")
     filename = file.filename or ""
     suffix = Path(filename).suffix.lower()
     if (not filename or len(filename) > 240 or Path(filename).name != filename
