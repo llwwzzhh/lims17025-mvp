@@ -896,6 +896,17 @@ def _management_review_pt_ilc_snapshot(programs, submissions, evaluations, revie
     )
     program_by_id = {item.id: item for item in programs}
     strategy_review_integrity_issue_count = 0
+    for program in programs:
+        if hasattr(program, "risk_level"):
+            planned_event = next((event for event in events
+                if getattr(event, "event_type", None) == "planned" and event.program_id == program.id), None)
+            if (planned_event is None
+                or planned_event.event_data.get("risk_level") != program.risk_level
+                or planned_event.event_data.get("participation_rationale") != program.participation_rationale
+                or planned_event.event_data.get("participation_frequency_months") != program.participation_frequency_months
+                or planned_event.event_data.get("interim_monitoring_plan") != program.interim_monitoring_plan
+                or planned_event.event_data.get("strategy_review_due_at") != program.strategy_review_due_at.isoformat()):
+                strategy_review_integrity_issue_count += 1
     for event in strategy_review_events:
         data = event.event_data
         due_value = data.get("strategy_review_due_at")
