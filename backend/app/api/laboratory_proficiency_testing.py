@@ -431,6 +431,14 @@ def _ptilc_evidence_integrity(program, submissions, evaluations, reviews, events
               or item.evidence_reference != f"ptilc-evidence:{evidence.id}"
               or not _verify_ptilc_evidence_file(evidence, _ptilc_evidence_root())):
             issues.append({"code": "archived_evidence_integrity_failed", "submission_id": item.id, "severity": "critical"})
+    for evidence in evidence_by_id.values():
+        if evidence.program_id == program.id and not any(
+            event.event_type == "evidence_file_uploaded"
+            and event.event_data.get("evidence_file_id") == evidence.id
+            and event.event_data.get("sha256") == evidence.sha256
+            for event in events
+        ):
+            issues.append({"code": "evidence_file_event_missing_or_mismatched", "evidence_file_id": evidence.id, "severity": "major"})
     for item in evaluations:
         submission = submission_by_id.get(item.submission_id)
         if submission is None or item.program_id != program.id or submission.program_id != program.id:
