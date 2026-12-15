@@ -255,6 +255,7 @@ async def reassign_risk_opportunity_owner(
     if previous_owner_id == new_owner.id:
         raise HTTPException(422, "新责任人与当前责任人相同")
     item.owner_id = new_owner.id
+    await db.flush()
     db.add(LaboratoryRiskOpportunityEvent(
         risk_opportunity_id=item.id, event_type="owner_reassigned",
         details={"from_owner_id": previous_owner_id, "to_owner_id": new_owner.id},
