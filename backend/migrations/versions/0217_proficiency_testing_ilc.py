@@ -72,14 +72,20 @@ def upgrade() -> None:
         op.execute(f"CREATE TRIGGER trg_{table}_immutable BEFORE UPDATE OR DELETE ON {table} FOR EACH ROW EXECUTE FUNCTION guard_ptilc_append_only()")
     op.execute("""
       CREATE FUNCTION guard_ptilc_program_mutation() RETURNS trigger LANGUAGE plpgsql AS $function$
+      DECLARE transition_allowed boolean := false;
       BEGIN
         IF TG_OP='DELETE' THEN RAISE EXCEPTION 'PT/ILC programs cannot be deleted'; END IF;
         IF (to_jsonb(NEW)-'status') <> (to_jsonb(OLD)-'status') THEN
           RAISE EXCEPTION 'PT/ILC program details are immutable; only governed status transitions are allowed';
         END IF;
-        IF NEW.status NOT IN ('planned','in_progress','submitted','evaluated','closed')
-           OR (OLD.status='closed' AND NEW.status<>'closed') THEN
-          RAISE EXCEPTION 'Invalid PT/ILC status transition';
+        IF NEW.status = OLD.status THEN RETURN NEW; END IF;
+        transition_allowed :=
+          (OLD.status='planned' AND NEW.status IN ('in_progress','submitted','closed')) OR
+          (OLD.status='in_progress' AND NEW.status IN ('submitted','closed')) OR
+          (OLD.status='submitted' AND NEW.status IN ('evaluated','closed')) OR
+          (OLD.status='evaluated' AND NEW.status='closed');
+        IF NOT transition_allowed THEN
+          RAISE EXCEPTION 'Invalid PT/ILC program status transition';
         END IF;
         RETURN NEW;
       END;
