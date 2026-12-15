@@ -1092,7 +1092,7 @@ def test_management_review_source_loader_reads_all_rows_in_bounded_pages():
         db, select(literal_column("1")), batch_size=400
     ))
     assert result == rows
-    assert db.offsets == [0, 400, 800, 1000]
+    assert db.offsets == [0, 400, 800]
 
     with pytest.raises(ValueError):
         asyncio.run(_load_complete_management_review_rows(
