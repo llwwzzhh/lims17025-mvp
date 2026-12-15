@@ -260,3 +260,35 @@ def test_management_review_action_oversight_queries_are_aggregate_and_stable():
     assert "management_review_actions.due_at <" in overdue_sql
     assert "management_review_actions.due_at >=" in due_soon_sql
     assert "management_review_actions.due_at <=" in due_soon_sql
+
+
+
+def test_management_review_action_pagination_uses_stable_order_and_matching_filters():
+    from sqlalchemy.dialects import postgresql
+    from app.api.management_review_actions import (
+        _management_review_action_page_query,
+        _management_review_action_overdue_page_query,
+    )
+
+    page, count = _management_review_action_page_query(
+        limit=25, offset=50, review_id=9, status_filter="in_progress"
+    )
+    page_sql = str(page.compile(dialect=postgresql.dialect())).lower()
+    count_sql = str(count.compile(dialect=postgresql.dialect())).lower()
+    assert "order by management_review_actions.due_at asc, management_review_actions.id asc" in page_sql
+    assert "limit" in page_sql and "offset" in page_sql
+    assert "management_review_actions.review_id" in page_sql
+    assert "management_review_actions.status" in page_sql
+    assert "management_review_actions.review_id" in count_sql
+    assert "management_review_actions.status" in count_sql
+
+    now = datetime(2026, 12, 15, 12, tzinfo=timezone.utc)
+    overdue_page, overdue_count = _management_review_action_overdue_page_query(
+        now, limit=20, offset=40
+    )
+    overdue_sql = str(overdue_page.compile(dialect=postgresql.dialect())).lower()
+    overdue_count_sql = str(overdue_count.compile(dialect=postgresql.dialect())).lower()
+    assert "order by management_review_actions.due_at asc, management_review_actions.id asc" in overdue_sql
+    assert "limit" in overdue_sql and "offset" in overdue_sql
+    assert "management_review_actions.due_at <" in overdue_sql
+    assert "management_review_actions.due_at <" in overdue_count_sql
