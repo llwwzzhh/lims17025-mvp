@@ -99,3 +99,8 @@ The same traceability response checks the signer's captured active status and ef
 ## 10. 风险/机遇履历分页与追溯
 
 风险/机遇履历接口 `GET /api/laboratory-risk-opportunities/{record_id}/events` 支持 `limit` 和 `offset`，默认每页 100 条、单页最多 500 条，并返回 `total`、`has_more` 等分页信息。履历按创建时间及事件 ID 稳定升序排列；前端按需加载后续页，避免长期运行后一次性拉取全部历史造成页面卡顿。分页仅影响读取，不允许修改或删除既有事件；每条事件仍保留操作者、时间和原始事件详情。
+
+
+## 11. 风险/机遇台账分页
+
+风险/机遇台账新增 `GET /api/laboratory-risk-opportunities/paged`，支持 `record_type`、`status_filter`、`limit`、`offset` 筛选与分页，默认每页 100 条、单页最多 500 条。响应包含 `items`、全量匹配数 `total` 和 `has_more`。排序按创建时间倒序，并以记录 ID 作为稳定的次级排序键；前端按需追加下一页，避免台账超过 500 条后无法查看后续记录。原有列表接口保留兼容。
