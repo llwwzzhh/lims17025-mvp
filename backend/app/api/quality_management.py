@@ -832,6 +832,7 @@ def _management_review_pt_ilc_snapshot(programs, submissions, evaluations, revie
     evaluation_items = [{
         "evaluation_id": item.id, "program_id": item.program_id,
         "submission_id": item.submission_id, "score": item.score,
+        "assigned_unit": getattr(item, "assigned_unit", None),
         "evaluation_method": getattr(item, "evaluation_method", "z_score"),
         "proficiency_sd": getattr(item, "proficiency_sd", None),
         "lab_expanded_uncertainty": getattr(item, "lab_expanded_uncertainty", None),
