@@ -104,7 +104,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.execute("DROP TRIGGER IF EXISTS trg_ptilc_program_guard ON proficiency_testing_programs")
     op.execute("DROP FUNCTION IF EXISTS guard_ptilc_program_mutation()")
-    for table in ("proficiency_testing_submissions","proficiency_testing_evaluations","proficiency_testing_events","proficiency_testing_nc_links"):
+    for table in ("proficiency_testing_submissions","proficiency_testing_evaluations","proficiency_testing_reviews","proficiency_testing_events","proficiency_testing_nc_links"):
         op.execute(f"DROP TRIGGER IF EXISTS trg_{table}_immutable ON {table}")
     op.execute("DROP FUNCTION IF EXISTS guard_ptilc_append_only()")
     for table in ("proficiency_testing_nc_links","proficiency_testing_events","proficiency_testing_reviews","proficiency_testing_evaluations","proficiency_testing_submissions","proficiency_testing_programs"):
