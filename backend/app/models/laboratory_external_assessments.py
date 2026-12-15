@@ -71,6 +71,27 @@ def _validate_external_assessment_insert(mapper, connection, target):
         raise ValueError("Invalid external assessment outcome")
     if not isinstance(target.findings, list):
         raise ValueError("External assessment findings must be a list")
+    finding_codes = []
+    for finding in target.findings:
+        if not isinstance(finding, dict):
+            raise ValueError("Every external assessment finding must be an object")
+        for field_name in ("finding_code", "classification", "requirement", "objective_evidence", "description"):
+            value = finding.get(field_name)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"External assessment finding requires {field_name}")
+        if finding["classification"] not in {"conformity", "observation", "minor_nc", "major_nc"}:
+            raise ValueError("External assessment finding classification is invalid")
+        finding_codes.append(finding["finding_code"].strip().casefold())
+    if len(finding_codes) != len(set(finding_codes)):
+        raise ValueError("External assessment finding codes must be unique")
+    has_nc = any(item["classification"] in {"minor_nc", "major_nc"} for item in target.findings)
+    has_major = any(item["classification"] == "major_nc" for item in target.findings)
+    if target.outcome == "satisfactory" and has_nc:
+        raise ValueError("Satisfactory external assessment cannot contain NC findings")
+    if target.outcome in {"findings_raised", "major_findings", "suspended"} and not target.findings:
+        raise ValueError("Adverse external assessment outcome requires findings")
+    if target.outcome == "major_findings" and not has_major:
+        raise ValueError("Major findings outcome requires a major NC finding")
     if target.assessment_date is None or target.assessment_date.tzinfo is None or target.assessment_date.utcoffset() is None:
         raise ValueError("External assessment date must be timezone-aware")
     target.created_at = target.created_at or utcnow()
