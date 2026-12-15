@@ -196,7 +196,13 @@ def _management_review_risk_state_as_of(record: LaboratoryRiskOpportunity, event
             "warnings": ["creation_event_missing_or_duplicated"],
         }
     status = "identified"
-    owner_id = record.owner_id
+    first_reassignment = next(
+        (event for event in sorted(events, key=lambda item: (item.created_at, item.id))
+         if event.event_type == "owner_reassigned" and isinstance(event.details, dict)
+         and type(event.details.get("from_owner_id")) is int),
+        None,
+    )
+    owner_id = first_reassignment.details["from_owner_id"] if first_reassignment else record.owner_id
     residual_likelihood = None
     residual_impact = None
     evidence = None
@@ -277,7 +283,6 @@ async def management_review_risk_input_snapshot(
             select(LaboratoryRiskOpportunityEvent)
             .where(
                 LaboratoryRiskOpportunityEvent.risk_opportunity_id.in_(record_ids),
-                LaboratoryRiskOpportunityEvent.created_at <= review.period_end,
             )
             .order_by(LaboratoryRiskOpportunityEvent.created_at.asc(), LaboratoryRiskOpportunityEvent.id.asc())
         )).all())
