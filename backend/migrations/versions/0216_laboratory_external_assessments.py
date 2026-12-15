@@ -83,10 +83,10 @@ def upgrade() -> None:
             IF NOT FOUND THEN
                 RAISE EXCEPTION 'External assessment does not exist';
             END IF;
-            SELECT value INTO finding
-            FROM jsonb_array_elements(findings_json) AS value
-            WHERE value->>'finding_code' = NEW.finding_code
-              AND value->>'classification' IN ('minor_nc', 'major_nc')
+            SELECT finding_item.value INTO finding
+            FROM jsonb_array_elements(findings_json) AS finding_item(value)
+            WHERE finding_item.value->>'finding_code' = NEW.finding_code
+              AND finding_item.value->>'classification' IN ('minor_nc', 'major_nc')
             LIMIT 1;
             IF finding IS NULL THEN
                 RAISE EXCEPTION 'Only classified nonconformity findings may link to a formal NC';
