@@ -822,10 +822,19 @@ def _management_review_pt_ilc_queries(period_end: datetime):
 def _management_review_pt_ilc_snapshot(programs, submissions, evaluations, reviews, events, links, evidence_files, verified_evidence_file_ids, period_end):
     review_by_evaluation = {item.evaluation_id: item for item in reviews}
     link_by_evaluation = {item.evaluation_id: item for item in links}
+    submission_by_id = {item.id: item for item in submissions}
+    superseded_submission_ids = {
+        item.supersedes_submission_id for item in submissions
+        if getattr(item, "supersedes_submission_id", None) is not None
+    }
+    current_submission_ids = {item.id for item in submissions if item.id not in superseded_submission_ids}
+    current_evaluations = [item for item in evaluations if item.submission_id in current_submission_ids]
     evaluation_items = [{
         "evaluation_id": item.id, "program_id": item.program_id,
         "submission_id": item.submission_id, "score": item.score,
         "outcome": item.outcome, "evaluated_by": item.evaluated_by,
+        "is_current": item.submission_id in current_submission_ids,
+        "supersedes_submission_id": getattr(submission_by_id.get(item.submission_id), "supersedes_submission_id", None),
         "review_id": review_by_evaluation[item.id].id if item.id in review_by_evaluation else None,
         "reviewed_by": review_by_evaluation[item.id].reviewed_by if item.id in review_by_evaluation else None,
         "nonconformity_id": link_by_evaluation[item.id].nonconformity_id if item.id in link_by_evaluation else None,
@@ -833,7 +842,7 @@ def _management_review_pt_ilc_snapshot(programs, submissions, evaluations, revie
             "required_missing" if item.outcome == "unsatisfactory" else "not_required"
         ),
     } for item in evaluations]
-    outcomes = {key: sum(item.outcome == key for item in evaluations)
+    outcomes = {key: sum(item.outcome == key for item in current_evaluations)
         for key in ("satisfactory", "warning", "unsatisfactory")}
     evidence_by_id = {item.id: item for item in evidence_files}
     missing_evidence_file_count = sum(
@@ -847,9 +856,12 @@ def _management_review_pt_ilc_snapshot(programs, submissions, evaluations, revie
     )
     return {
         "program_count": len(programs), "submission_count": len(submissions),
+        "current_submission_count": len(current_submission_ids),
+        "superseded_submission_count": len(superseded_submission_ids),
+        "correction_count": sum(getattr(item, "supersedes_submission_id", None) is not None for item in submissions),
         "evidence_file_count": len(evidence_files),
         "missing_or_mismatched_evidence_file_count": missing_evidence_file_count,
-        "evaluation_count": len(evaluations), "review_count": len(reviews),
+        "evaluation_count": len(evaluations), "current_evaluation_count": len(current_evaluations), "review_count": len(reviews),
         "event_count": len(events), "nonconformity_link_count": len(links),
         "program_type_counts": {key: sum(item.program_type == key for item in programs) for key in ("pt", "ilc")},
         "outcome_counts": outcomes,
@@ -857,15 +869,15 @@ def _management_review_pt_ilc_snapshot(programs, submissions, evaluations, revie
             item.status in {"planned", "in_progress"} and item.due_at < period_end for item in programs
         ),
         "unsatisfactory_without_nc_count": sum(
-            item.outcome == "unsatisfactory" and item.id not in link_by_evaluation for item in evaluations
+            item.outcome == "unsatisfactory" and item.id not in link_by_evaluation for item in current_evaluations
         ),
         "evaluation_without_independent_review_count": sum(
-            item.id not in review_by_evaluation for item in evaluations
+            item.id not in review_by_evaluation for item in current_evaluations
         ),
         "evaluations": evaluation_items,
         "traceability_status": "attention_required" if (
-            any(item.outcome == "unsatisfactory" and item.id not in link_by_evaluation for item in evaluations)
-            or any(item.id not in review_by_evaluation for item in evaluations)
+            any(item.outcome == "unsatisfactory" and item.id not in link_by_evaluation for item in current_evaluations)
+            or any(item.id not in review_by_evaluation for item in current_evaluations)
             or missing_evidence_file_count > 0
         ) else "consistent",
     }
