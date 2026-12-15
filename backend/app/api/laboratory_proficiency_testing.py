@@ -652,9 +652,21 @@ def _ptilc_evidence_integrity(program, submissions, evaluations, reviews, events
             event.event_type == "evidence_file_uploaded"
             and event.event_data.get("evidence_file_id") == evidence.id
             and event.event_data.get("sha256") == evidence.sha256
+            and event.event_data.get("evidence_type", evidence.evidence_type) == evidence.evidence_type
             for event in events
         ):
             issues.append({"code": "evidence_file_event_missing_or_mismatched", "evidence_file_id": evidence.id, "severity": "major"})
+    for event in events:
+        if event.event_type == "provider_report_received":
+            file_id = event.event_data.get("evidence_file_id")
+            evidence = evidence_by_id.get(file_id) if type(file_id) is int else None
+            if (evidence is None or evidence.program_id != program.id
+                or evidence.evidence_type != "provider_report"
+                or evidence.sha256 != event.event_data.get("sha256")
+                or len((event.event_data.get("report_reference") or "").strip()) < 2
+                or len((event.event_data.get("issued_at") or "").strip()) < 10
+                or not _verify_ptilc_evidence_file(evidence, _ptilc_evidence_root())):
+                issues.append({"code": "provider_report_archive_integrity_failed", "event_id": event.id, "severity": "critical"})
     child_counts = {}
     root_submission_ids = [item.id for item in submissions
         if getattr(item, "supersedes_submission_id", None) is None]
@@ -754,6 +766,7 @@ def _ptilc_evidence_integrity(program, submissions, evaluations, reviews, events
         "review_count": len(reviews),
         "event_count": len(events),
         "nc_link_count": len(links),
+        "provider_report_count": sum(item.event_type == "provider_report_received" for item in events),
         "issues": issues,
         "limitations": ["Archive verification reads the stored file bytes and recomputes SHA-256 at query time; storage durability and backup restoration remain infrastructure controls."],
     }
