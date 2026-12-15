@@ -44,7 +44,10 @@ def upgrade() -> None:
             FROM quality_objective_measurements
             WHERE id = NEW.measurement_id
             FOR UPDATE;
-            IF NOT FOUND OR NOT (
+            IF NOT FOUND THEN
+                RAISE EXCEPTION 'KPI measurement does not exist for the requested NC link';
+            END IF;
+            IF NOT (
                 measurement_row.corrective_action_required = true
                 OR measurement_row.snapshot->>'target_met' = 'false'
             ) THEN
