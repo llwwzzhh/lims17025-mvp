@@ -40,6 +40,31 @@ def _evaluate_z_score(result_value: float, assigned_value: float, proficiency_sd
     outcome = "satisfactory" if abs(score) <= satisfactory else ("warning" if abs(score) < warning else "unsatisfactory")
     return score, outcome
 
+def _evaluate_en_score(result_value: float, assigned_value: float, lab_expanded_uncertainty: float,
+    provider_expanded_uncertainty: float, common_coverage_factor: float, criteria: dict) -> tuple[float, str]:
+    values = (result_value, assigned_value, lab_expanded_uncertainty,
+        provider_expanded_uncertainty, common_coverage_factor)
+    if not all(math.isfinite(value) for value in values):
+        raise ValueError("PT/ILC En-score inputs must be finite")
+    if lab_expanded_uncertainty <= 0 or provider_expanded_uncertainty <= 0 or common_coverage_factor <= 0:
+        raise ValueError("PT/ILC expanded uncertainties and common coverage factor must be positive")
+    bands = criteria.get("en_score_bands")
+    satisfactory = bands.get("satisfactory") if isinstance(bands, dict) else None
+    warning = bands.get("warning") if isinstance(bands, dict) else None
+    if (not isinstance(satisfactory, (int, float)) or isinstance(satisfactory, bool)
+        or not isinstance(warning, (int, float)) or isinstance(warning, bool)
+        or not math.isfinite(satisfactory) or not math.isfinite(warning)
+        or satisfactory <= 0 or warning <= satisfactory):
+        raise ValueError("Provider en_score_bands must define finite positive increasing thresholds")
+    combined_expanded_uncertainty = math.sqrt(
+        lab_expanded_uncertainty ** 2 + provider_expanded_uncertainty ** 2
+    )
+    if not math.isfinite(combined_expanded_uncertainty) or combined_expanded_uncertainty <= 0:
+        raise ValueError("Combined expanded uncertainty is invalid")
+    score = (result_value - assigned_value) / combined_expanded_uncertainty
+    outcome = "satisfactory" if abs(score) <= satisfactory else ("warning" if abs(score) < warning else "unsatisfactory")
+    return score, outcome
+
 
 class ProgramCreate(BaseModel):
     program_code: str = Field(min_length=3, max_length=80)
