@@ -53,7 +53,10 @@ def upgrade() -> None:
           SELECT program_id, evidence_type, sha256 INTO evidence_row
             FROM proficiency_testing_evidence_files
             WHERE id=(NEW.event_data->>'evidence_file_id')::integer FOR UPDATE;
-          IF NOT FOUND OR evidence_row.program_id <> NEW.program_id
+          IF NOT FOUND THEN
+            RAISE EXCEPTION 'PT/ILC provider report archive file does not exist';
+          END IF;
+          IF evidence_row.program_id <> NEW.program_id
              OR evidence_row.evidence_type <> 'provider_report'
              OR evidence_row.sha256 <> NEW.event_data->>'sha256' THEN
             RAISE EXCEPTION 'PT/ILC provider report must reference its own archived provider-report file';
