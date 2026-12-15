@@ -43,7 +43,6 @@ def upgrade() -> None:
         score DOUBLE PRECISION NOT NULL, outcome VARCHAR(24) NOT NULL CHECK(outcome IN ('satisfactory','warning','unsatisfactory')),
         provider_criteria JSONB NOT NULL CHECK(jsonb_typeof(provider_criteria)='object'),
         evaluated_by INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
-        reviewed_by INTEGER REFERENCES users(id) ON DELETE RESTRICT, review_notes TEXT,
         evaluated_at TIMESTAMPTZ NOT NULL DEFAULT now()
       )
     """)
