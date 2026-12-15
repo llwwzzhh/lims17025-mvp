@@ -959,9 +959,19 @@ def _ptilc_evidence_integrity(program, submissions, evaluations, reviews, events
             issues.append({"code": "evaluation_source_missing_or_mismatched", "evaluation_id": item.id, "severity": "critical"})
             continue
         try:
-            score, outcome = _evaluate_z_score(
-                submission.result_value, item.assigned_value, item.proficiency_sd, item.provider_criteria
-            )
+            evaluation_method = getattr(item, "evaluation_method", "z_score")
+            if evaluation_method == "z_score":
+                score, outcome = _evaluate_z_score(
+                    submission.result_value, item.assigned_value, item.proficiency_sd, item.provider_criteria
+                )
+            elif evaluation_method == "en_score":
+                score, outcome = _evaluate_en_score(
+                    submission.result_value, item.assigned_value,
+                    item.lab_expanded_uncertainty, item.provider_expanded_uncertainty,
+                    item.common_coverage_factor, item.provider_criteria
+                )
+            else:
+                raise ValueError("Unsupported PT/ILC evaluation method")
             if abs(score - item.score) > 1e-9 or outcome != item.outcome:
                 issues.append({"code": "evaluation_calculation_mismatch", "evaluation_id": item.id, "severity": "critical"})
             if item.provider_criteria != program.evaluation_criteria:
@@ -1006,8 +1016,14 @@ def _ptilc_evidence_integrity(program, submissions, evaluations, reviews, events
         if not (has_initial_event or has_correction_event):
             issues.append({"code": "submission_event_missing_or_mismatched", "submission_id": item.id, "severity": "major"})
     for item in evaluations:
-        if not any(event.event_type == "evaluated" and event.event_data.get("submission_id") == item.submission_id for event in events):
+        evaluation_events = [event for event in events
+            if event.event_type == "evaluated" and event.event_data.get("submission_id") == item.submission_id]
+        if not evaluation_events:
             issues.append({"code": "evaluation_event_missing", "evaluation_id": item.id, "severity": "major"})
+        elif (evaluation_events[-1].event_data.get("evaluation_method", "z_score")
+            != getattr(item, "evaluation_method", "z_score")
+            or abs(float(evaluation_events[-1].event_data.get("score", item.score)) - item.score) > 1e-9):
+            issues.append({"code": "evaluation_event_mismatched", "evaluation_id": item.id, "severity": "critical"})
         if item.id in review_by_eval and not any(
             event.event_type == "reviewed" and event.event_data.get("evaluation_id") == item.id for event in events
         ):
