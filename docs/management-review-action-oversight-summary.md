@@ -19,3 +19,10 @@ Requires `laboratory.management_review.read`. The endpoint is read-only and is i
 All counts are database aggregates; the endpoint does not load the action register into application memory, change action state, or infer individual performance or culpability. Owner-level figures are follow-up indicators that require context during management review.
 
 Closed and cancelled actions are included in lifecycle totals but excluded from overdue and due-soon calculations.
+
+## Paginated action register endpoints
+
+- `GET /api/quality-management/actions/paged`: supports optional `review_id` and `status_filter`, plus `limit` (default 100, maximum 500) and `offset`.
+- `GET /api/quality-management/actions/overdue/paged`: supports `limit` and `offset` for open or in-progress actions past due.
+
+Both endpoints return `items`, `total`, `limit`, `offset`, and `has_more`. Results use stable ordering by `due_at` ascending and then `id` ascending. The legacy list endpoints remain available for compatibility.
