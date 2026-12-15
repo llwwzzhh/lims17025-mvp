@@ -26,3 +26,17 @@ Closed and cancelled actions are included in lifecycle totals but excluded from 
 - `GET /api/quality-management/actions/overdue/paged`: supports `limit` and `offset` for open or in-progress actions past due.
 
 Both endpoints return `items`, `total`, `limit`, `offset`, and `has_more`. Results use stable ordering by `due_at` ascending and then `id` ascending. The legacy list endpoints remain available for compatibility.
+
+## Management review action traceability reconciliation
+
+`GET /api/quality-management/actions/by-review/{review_id}/traceability`
+
+Requires `laboratory.management_review.read`. Supports `limit` (default 100, maximum 500) and `offset`. It returns the selected review identity/status, its action page, and each action's immutable event sequence.
+
+The read-only reconciliation checks:
+- exactly one creation event exists and is the first event;
+- the latest status-change event agrees with the current action status (or the action remains open with only its creation event);
+- completed action evidence matches the evidence preserved in the completion event;
+- cancelled actions have a cancellation reason in the latest event.
+
+Each action is marked `consistent` or `attention_required`, with explicit warning codes. The endpoint never repairs or overwrites action records or events. A warning requires authorized human review and, where needed, a controlled quality record; it is not proof of misconduct.
