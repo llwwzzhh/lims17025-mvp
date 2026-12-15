@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
 from app.models.laboratory_risk import LaboratoryRiskOpportunity, LaboratoryRiskOpportunityEvent
 from app.models.quality import Nonconformity, NonconformityEvent
-from app.models.quality_objectives import QualityObjective, QualityObjectiveMeasurement
+from app.models.quality_objectives import QualityObjective, QualityObjectiveMeasurement, QualityObjectiveNonconformityLink
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
 from app.core.security import require_permission
@@ -176,10 +176,10 @@ async def approve_internal_audit(audit_id: int, actor: Annotated[User, Depends(r
 
 
 
-def _quality_objective_corrective_action_traceability_status(target_met: object, corrective_action_required: bool) -> str:
+def _quality_objective_corrective_action_traceability_status(target_met: object, corrective_action_required: bool, linked: bool = False) -> str:
     """Expose follow-up gaps without inferring an NC/CAPA link not stored on KPI rows."""
     if target_met is False or corrective_action_required:
-        return "linkage_not_recorded"
+        return "linked" if linked else "linkage_not_recorded"
     return "not_required"
 
 def _management_review_quality_objective_query(period_start: datetime, period_end: datetime):
@@ -373,6 +373,25 @@ async def management_review_quality_objectives_input(
     by_objective: dict[int, list[QualityObjectiveMeasurement]] = {}
     for measurement in measurements:
         by_objective.setdefault(measurement.objective_id, []).append(measurement)
+    measurement_ids = [measurement.id for measurement in measurements]
+    link_rows = []
+    if measurement_ids:
+        link_rows = list((await db.execute(
+            select(QualityObjectiveNonconformityLink, Nonconformity.nc_code)
+            .join(Nonconformity, Nonconformity.id == QualityObjectiveNonconformityLink.nonconformity_id)
+            .where(QualityObjectiveNonconformityLink.measurement_id.in_(measurement_ids))
+            .order_by(QualityObjectiveNonconformityLink.linked_at.asc(), QualityObjectiveNonconformityLink.id.asc())
+        )).all())
+    links_by_measurement: dict[int, list[dict]] = {}
+    for link, nc_code in link_rows:
+        links_by_measurement.setdefault(link.measurement_id, []).append({
+            "link_id": link.id,
+            "nonconformity_id": link.nonconformity_id,
+            "nonconformity_code": nc_code,
+            "linked_by": link.linked_by,
+            "linked_at": link.linked_at,
+            "rationale": link.rationale,
+        })
     items = []
     met_count = missed_count = corrective_action_count = corrective_action_traceability_attention_count = 0
     for objective in objectives:
@@ -386,8 +405,9 @@ async def management_review_quality_objectives_input(
                 missed_count += 1
             if row.corrective_action_required:
                 corrective_action_count += 1
+            linked_nonconformities = links_by_measurement.get(row.id, [])
             traceability_status = _quality_objective_corrective_action_traceability_status(
-                met, row.corrective_action_required
+                met, row.corrective_action_required, bool(linked_nonconformities)
             )
             if traceability_status == "linkage_not_recorded":
                 corrective_action_traceability_attention_count += 1
@@ -399,6 +419,7 @@ async def management_review_quality_objectives_input(
                 "target_met": met,
                 "corrective_action_required": row.corrective_action_required,
                 "corrective_action_traceability_status": traceability_status,
+                "linked_nonconformities": linked_nonconformities,
                 "data_reference": row.data_reference,
                 "analysis": row.analysis,
                 "recorded_by": row.recorded_by,
@@ -431,7 +452,7 @@ async def management_review_quality_objectives_input(
         "objectives_without_measurement_count": sum(not by_objective.get(item.id) for item in objectives),
         "items": items,
         "read_only": True,
-        "note": "仅汇总测量时间落在评审周期内的质量目标记录；原始 KPI 测量为只追加记录。未达标或要求纠正措施的测量目前未在 KPI 记录模型中保存正式 NC/CAPA 关联，因此明确列为追溯待补项，不推断或伪造关联。",
+        "note": "仅汇总测量时间落在评审周期内的质量目标记录；原始 KPI 测量为只追加记录。未达标或要求纠正措施的测量必须通过受控关联接口连接正式 NC；已关联记录显示 NC 编号，未关联记录列为追溯待补项。",
     }
 
 
