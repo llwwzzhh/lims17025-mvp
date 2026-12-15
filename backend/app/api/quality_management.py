@@ -476,7 +476,7 @@ def _management_review_governance_snapshot(
     for item in impartiality_risks:
         events = [
             entry for entry in ordered_events
-            if str(entry.entity_type) == "laboratory_impartiality_risk"
+            if str(entry.action).startswith("laboratory.impartiality_risk.")
             and str(entry.entity_id) == str(item.id)
         ]
         created_events = [entry for entry in events if str(entry.action) == "laboratory.impartiality_risk.create"]
@@ -512,7 +512,7 @@ def _management_review_governance_snapshot(
     for item in confidentiality_records:
         events = [
             entry for entry in ordered_events
-            if str(entry.entity_type) == "laboratory_confidentiality_record"
+            if str(entry.action).startswith("laboratory.confidentiality_record.")
             and str(entry.entity_id) == str(item.id)
         ]
         created_events = [entry for entry in events if str(entry.action) == "laboratory.confidentiality_record.create"]
