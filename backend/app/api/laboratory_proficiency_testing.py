@@ -173,11 +173,26 @@ class SubmissionCorrectionCreate(BaseModel):
     result_note: str = Field(min_length=5, max_length=3000)
     correction_reason: str = Field(min_length=20, max_length=3000)
 
+    @field_validator("result_value", mode="before")
+    @classmethod
+    def reject_boolean_result(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("Boolean values are not valid PT/ILC measurement results")
+        return value
+
     @field_validator("result_value")
     @classmethod
     def finite(cls, value):
         if not math.isfinite(value):
             raise ValueError("Corrected result must be finite")
+        return value
+
+    @field_validator("result_unit")
+    @classmethod
+    def result_unit_normalized(cls, value):
+        value = value.strip()
+        if not value:
+            raise ValueError("Corrected result unit is required")
         return value
 
 
