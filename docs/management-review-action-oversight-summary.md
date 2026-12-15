@@ -106,3 +106,11 @@ This endpoint is read-only and does not recalculate or alter historical KPI meas
 - Complaint event evidence is read from the append-only complaint timeline. Competence assessment records are append-only; authorization records retain revocation history. The snapshot is read-only and does not infer that current authorization status is necessarily the status at every historical point in the review period.
 - These two source domains are included in the approval-time SHA-256 manifest and are reconstructed during evidence-integrity checks. Missing or changed records therefore change the relevant source digest and are surfaced as an integrity attention.
 - The frontend lists every source name and record count returned by the manifest, so newly added evidence domains appear without hard-coded per-source rendering.
+
+
+## External-provider and equipment-resource inputs
+
+- The approval-time manifest additionally covers external provider qualification and re-evaluation records: providers created by the review-period end and provider evaluations performed during the review period. The snapshot includes provider risk/category/scope, status at capture, suspension evidence, evaluation outcome, criteria summary, evaluator, and next review date.
+- Equipment resource evidence includes the equipment register at capture plus calibration, intermediate-check and maintenance records performed during the review period. It summarizes equipment status, calibration validity, adverse calibration results, failed/conditional checks, and maintenance history.
+- These are separate source domains in the same versioned SHA-256 bundle and are re-read during evidence-integrity verification. The snapshot is read-only; it does not rewrite equipment/provider records or infer a historic status from today's mutable status field.
+- The current source bundle therefore covers eight implemented domains: quality objectives/KPI, internal audits, NC/CAPA, risks/opportunities, customer complaints/feedback, personnel competence/authorization, external providers, and equipment resources.
