@@ -25,6 +25,7 @@ from app.models.optocoupler import LaboratoryOptocouplerTestRecord
 from app.models.laboratory_governance import LaboratoryImpartialityRisk, LaboratoryConfidentialityRecord
 from app.models.laboratory_scope import LaboratoryTechnicalScope
 from app.models.environmental_conditions import EnvironmentalConditionLimit, EnvironmentalConditionReading
+from app.models.measurement_uncertainty import MeasurementUncertaintyAssessment
 from app.models.laboratory_external_assessments import LaboratoryExternalAssessment, LaboratoryExternalAssessmentEvent, LaboratoryExternalAssessmentFindingLink
 from app.api.management_review_actions import management_review_action_traceability
 from app.models.audit_finding_links import AuditFindingNonconformityLink
@@ -718,6 +719,103 @@ async def _capture_management_review_governance_inputs(
     }
 
 
+def _management_review_uncertainty_queries(period_end: datetime):
+    return (
+        select(MeasurementUncertaintyAssessment)
+        .where(MeasurementUncertaintyAssessment.created_at <= period_end)
+        .order_by(
+            MeasurementUncertaintyAssessment.created_at.asc(),
+            MeasurementUncertaintyAssessment.id.asc(),
+        )
+    )
+
+
+def _management_review_uncertainty_audit_query(assessment_ids: list[int], period_end: datetime):
+    if not assessment_ids:
+        return select(AuditLog).where(False)
+    return (
+        select(AuditLog)
+        .where(
+            AuditLog.entity_type == "measurement_uncertainty",
+            AuditLog.entity_id.in_([str(value) for value in assessment_ids]),
+            AuditLog.created_at <= period_end,
+        )
+        .order_by(AuditLog.created_at.asc(), AuditLog.id.asc())
+    )
+
+
+def _management_review_uncertainty_snapshot(assessments: list, audit_events: list, period_end: datetime) -> dict:
+    events_by_assessment: dict[str, list] = {}
+    for event in sorted(audit_events, key=lambda item: (item.created_at, item.id or 0)):
+        if event.created_at <= period_end:
+            events_by_assessment.setdefault(str(event.entity_id), []).append(event)
+    items = []
+    missing_creation_ids = []
+    missing_review_ids = []
+    status_counts: dict[str, int] = {}
+    for item in assessments:
+        events = events_by_assessment.get(str(item.id), [])
+        creates = [event for event in events if event.action == "laboratory.uncertainty.create"]
+        reviews = [event for event in events if event.action == "laboratory.uncertainty.review"]
+        if len(creates) != 1:
+            missing_creation_ids.append(item.id)
+        latest_review = reviews[-1] if reviews else None
+        status_as_of = (
+            (latest_review.details or {}).get("status", "draft")
+            if latest_review else "draft"
+        )
+        if item.reviewed_at is not None and item.reviewed_at <= period_end and len(reviews) != 1:
+            missing_review_ids.append(item.id)
+        status_counts[status_as_of] = status_counts.get(status_as_of, 0) + 1
+        items.append({
+            "assessment_id": item.id,
+            "assessment_code": item.assessment_code,
+            "method_validation_id": item.method_validation_id,
+            "measurand": item.measurand,
+            "measurement_range": item.measurement_range,
+            "unit": item.unit,
+            "budget_components": item.budget_components,
+            "combined_standard_uncertainty": item.combined_standard_uncertainty,
+            "coverage_factor": item.coverage_factor,
+            "expanded_uncertainty": item.expanded_uncertainty,
+            "effective_degrees_of_freedom": item.effective_degrees_of_freedom,
+            "confidence_level": item.confidence_level,
+            "decision_rule": item.decision_rule,
+            "status_as_of_period_end": status_as_of,
+            "status_at_capture": item.status,
+            "conclusion_as_of_period_end": (latest_review.details or {}).get("conclusion") if latest_review else None,
+            "reviewed_by_as_of_period_end": latest_review.actor_user_id if latest_review else None,
+            "reviewed_at_as_of_period_end": latest_review.created_at if latest_review else None,
+        })
+    return {
+        "uncertainty_assessment_count": len(items),
+        "uncertainty_status_counts_as_of_period_end": status_counts,
+        "uncertainty_needs_action_count_as_of_period_end": status_counts.get("needs_action", 0),
+        "uncertainty_rejected_count_as_of_period_end": status_counts.get("rejected", 0),
+        "uncertainty_approved_count_as_of_period_end": status_counts.get("approved", 0),
+        "uncertainty_assessments": items,
+        "missing_creation_audit_assessment_ids": missing_creation_ids,
+        "missing_review_audit_assessment_ids": missing_review_ids,
+        "traceability_status": "consistent" if not missing_creation_ids and not missing_review_ids else "attention_required",
+    }
+
+
+async def _capture_management_review_uncertainty_inputs(db: AsyncSession, review: ManagementReview) -> dict:
+    assessments = await _load_complete_management_review_rows(
+        db, _management_review_uncertainty_queries(review.period_end)
+    )
+    audit_events = await _load_complete_management_review_rows(
+        db, _management_review_uncertainty_audit_query(
+            [item.id for item in assessments], review.period_end
+        )
+    )
+    return {
+        "measurement_uncertainty": _management_review_uncertainty_snapshot(
+            assessments, audit_events, review.period_end
+        )
+    }
+
+
 def _management_review_environmental_queries(period_start: datetime, period_end: datetime):
     limits = (
         select(EnvironmentalConditionLimit)
@@ -1286,6 +1384,7 @@ async def _capture_management_review_source_evidence(
     external_assessment_inputs = await _capture_management_review_external_assessment_inputs(db, review)
     technical_scope_inputs = await _capture_management_review_technical_scope_inputs(db, review)
     environmental_inputs = await _capture_management_review_environmental_inputs(db, review)
+    uncertainty_inputs = await _capture_management_review_uncertainty_inputs(db, review)
 
     nc_first = await management_review_nonconformity_capa_input(
         review.id, actor, db, limit=500, offset=0
@@ -1324,6 +1423,7 @@ async def _capture_management_review_source_evidence(
         **jsonable_encoder(external_assessment_inputs),
         **jsonable_encoder(technical_scope_inputs),
         **jsonable_encoder(environmental_inputs),
+        **jsonable_encoder(uncertainty_inputs),
     }
     return _management_review_source_evidence_manifest(sources, datetime.now(timezone.utc))
 
