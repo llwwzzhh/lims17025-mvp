@@ -20,6 +20,22 @@ from app.models.laboratory_proficiency_testing import (
 
 router = APIRouter(prefix="/api/laboratory/proficiency-testing", tags=["PT/ILC"])
 
+def _evaluate_z_score(result_value: float, assigned_value: float, proficiency_sd: float, criteria: dict) -> tuple[float, str]:
+    if not all(math.isfinite(value) for value in (result_value, assigned_value, proficiency_sd)) or proficiency_sd <= 0:
+        raise ValueError("PT/ILC numeric values must be finite and proficiency SD must be positive")
+    bands = criteria.get("z_score_bands", {"satisfactory": 2.0, "warning": 3.0})
+    satisfactory = bands.get("satisfactory") if isinstance(bands, dict) else None
+    warning = bands.get("warning") if isinstance(bands, dict) else None
+    if (not isinstance(satisfactory, (int, float)) or isinstance(satisfactory, bool)
+        or not isinstance(warning, (int, float)) or isinstance(warning, bool)
+        or not math.isfinite(satisfactory) or not math.isfinite(warning)
+        or satisfactory <= 0 or warning <= satisfactory):
+        raise ValueError("Provider z_score_bands must define finite positive increasing thresholds")
+    score = (result_value - assigned_value) / proficiency_sd
+    outcome = "satisfactory" if abs(score) <= satisfactory else ("warning" if abs(score) < warning else "unsatisfactory")
+    return score, outcome
+
+
 class ProgramCreate(BaseModel):
     program_code: str = Field(min_length=3, max_length=80)
     program_type: str = Field(pattern="^(pt|ilc)$")
@@ -164,15 +180,12 @@ async def evaluate_result(program_id: int, payload: EvaluationCreate,
     if await db.scalar(select(ProficiencyTestingEvaluation.id).where(
         ProficiencyTestingEvaluation.submission_id == submission.id)):
         raise HTTPException(409, "Submission already evaluated")
-    score = (submission.result_value - payload.assigned_value) / payload.proficiency_sd
-    # Provider's documented decision rules override the conventional default bands.
-    criteria = payload.provider_criteria
-    bands = criteria.get("z_score_bands", {"satisfactory": 2.0, "warning": 3.0})
-    satisfactory = bands.get("satisfactory")
-    warning = bands.get("warning")
-    if not isinstance(satisfactory, (int, float)) or not isinstance(warning, (int, float)) or satisfactory <= 0 or warning <= satisfactory:
-        raise HTTPException(422, "Provider z_score_bands must define positive increasing thresholds")
-    outcome = "satisfactory" if abs(score) <= satisfactory else ("warning" if abs(score) < warning else "unsatisfactory")
+    try:
+        score, outcome = _evaluate_z_score(
+            submission.result_value, payload.assigned_value, payload.proficiency_sd, payload.provider_criteria
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
     item = ProficiencyTestingEvaluation(program_id=program_id, submission_id=submission.id,
         assigned_value=payload.assigned_value, proficiency_sd=payload.proficiency_sd,
         score=score, outcome=outcome, provider_criteria=criteria, evaluated_by=actor.id)
