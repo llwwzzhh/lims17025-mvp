@@ -45,6 +45,6 @@ Each action is marked `consistent` or `attention_required`, with explicit warnin
 
 `GET /api/quality-management/management-reviews/{review_id}/risk-input-snapshot`
 
-Requires `laboratory.management_review.read`. The response reconstructs risk/opportunity state at the selected review's `period_end` using register creation, review, and owner-reassignment events. Events after the cutoff are excluded from the reconstructed status and owner. It returns counts by reconstructed status, active risk count, high initial-score risk count (score >= 15), and a per-record traceability result.
+Requires `laboratory.management_review.read`. The response reconstructs risk/opportunity state at the selected review's `period_end` using register creation, review, and owner-reassignment events. Events after the cutoff are excluded from the reconstructed status and owner. It returns counts by reconstructed status and process area, active risk count, high initial and residual risk counts (score >= 15), overdue active risk action count as of the review period end, and a per-record traceability result.
 
 The endpoint is read-only and does not rewrite the risk register or the approved management review. Records without exactly one creation event are marked `attention_required`. The snapshot is a period-end reconstruction, not a separately signed/frozen management-review record; use the approved review's controlled records and audit trail for formal evidence retention. A warning requires human review.
