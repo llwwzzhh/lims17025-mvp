@@ -23,6 +23,7 @@ if [[ -e "$DB_FILE" || -e "$ATTACH_FILE" || -e "$MANIFEST" ]]; then
   exit 1
 fi
 API_WAS_RUNNING=0
+BACKUP_COMPLETE=0
 if [[ -n "$(docker compose ps --status running -q api 2>/dev/null || true)" ]]; then
   API_WAS_RUNNING=1
 fi
@@ -30,10 +31,11 @@ fi
 cleanup() {
   local status=$?
   trap - EXIT
-  if [[ $API_WAS_RUNNING -eq 1 ]]; then
-    docker compose start api >/dev/null 2>&1 || echo "警告：备份结束后 API 未能自动启动，请检查部署状态。" >&2
+  if [[ $API_WAS_RUNNING -eq 1 ]] && ! docker compose start api >/dev/null 2>&1; then
+    echo "错误：备份结束后 API 未能自动启动，请立即检查部署状态。" >&2
+    status=1
   fi
-  if [[ $status -ne 0 ]]; then
+  if [[ $status -ne 0 && $BACKUP_COMPLETE -eq 0 ]]; then
     rm -f "$DB_FILE" "$ATTACH_FILE" "$MANIFEST"
   fi
   exit "$status"
@@ -81,6 +83,7 @@ attachments_file=$ATTACH_NAME
 attachments_sha256=$ATTACH_SHA
 EOF
 chmod 600 "$DB_FILE" "$ATTACH_FILE" "$MANIFEST"
+BACKUP_COMPLETE=1
 
 echo "完整 LIMS 备份完成："
 echo "数据库：$DB_FILE"
