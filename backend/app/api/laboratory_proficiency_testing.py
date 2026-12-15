@@ -523,6 +523,28 @@ def _ptilc_evidence_integrity(program, submissions, evaluations, reviews, events
             for event in events
         ):
             issues.append({"code": "evidence_file_event_missing_or_mismatched", "evidence_file_id": evidence.id, "severity": "major"})
+    child_counts = {}
+    for submission in submissions:
+        parent_id = getattr(submission, "supersedes_submission_id", None)
+        if parent_id is not None:
+            child_counts[parent_id] = child_counts.get(parent_id, 0) + 1
+            parent = submission_by_id.get(parent_id)
+            if (parent is None or parent.program_id != program.id
+                or submission.program_id != program.id or parent.id >= submission.id
+                or len((getattr(submission, "correction_reason", None) or "").strip()) < 20):
+                issues.append({"code": "invalid_submission_correction_lineage", "submission_id": submission.id, "severity": "critical"})
+            if not any(event.event_type == "result_corrected"
+                and event.event_data.get("prior_submission_id") == parent_id
+                and event.event_data.get("new_submission_id") == submission.id
+                and event.event_data.get("new_evidence_sha256") == submission.evidence_sha256
+                for event in events):
+                issues.append({"code": "submission_correction_event_missing_or_mismatched", "submission_id": submission.id, "severity": "critical"})
+    for parent_id, count in child_counts.items():
+        if count > 1:
+            issues.append({"code": "submission_correction_has_multiple_successors", "submission_id": parent_id, "severity": "critical"})
+    for item in evaluations:
+        if item.submission_id in child_counts:
+            issues.append({"code": "superseded_submission_evaluated", "evaluation_id": item.id, "severity": "critical"})
     for item in evaluations:
         submission = submission_by_id.get(item.submission_id)
         if submission is None or item.program_id != program.id or submission.program_id != program.id:
@@ -557,7 +579,18 @@ def _ptilc_evidence_integrity(program, submissions, evaluations, reviews, events
     if "planned" not in event_types:
         issues.append({"code": "plan_event_missing", "severity": "major"})
     for item in submissions:
-        if not any(event.event_type == "result_submitted" and event.event_data.get("submission_sha256") == item.evidence_sha256 for event in events):
+        has_initial_event = (getattr(item, "supersedes_submission_id", None) is None and any(
+            event.event_type == "result_submitted"
+            and event.event_data.get("submission_sha256") == item.evidence_sha256
+            for event in events
+        ))
+        has_correction_event = (getattr(item, "supersedes_submission_id", None) is not None and any(
+            event.event_type == "result_corrected"
+            and event.event_data.get("new_submission_id") == item.id
+            and event.event_data.get("new_evidence_sha256") == item.evidence_sha256
+            for event in events
+        ))
+        if not (has_initial_event or has_correction_event):
             issues.append({"code": "submission_event_missing_or_mismatched", "submission_id": item.id, "severity": "major"})
     for item in evaluations:
         if not any(event.event_type == "evaluated" and event.event_data.get("submission_id") == item.submission_id for event in events):
