@@ -635,7 +635,7 @@ async def evaluate_result(program_id: int, payload: EvaluationCreate,
     if await db.scalar(select(ProficiencyTestingSubmission.id).where(
         ProficiencyTestingSubmission.supersedes_submission_id == submission.id)):
         raise HTTPException(409, "Superseded submissions cannot be evaluated; evaluate the latest version")
-    if payload.assigned_unit != submission.result_unit:
+    if payload.assigned_unit != submission.result_unit.strip():
         raise HTTPException(422, "Provider assigned-value unit must exactly match the submitted result unit")
     if submission.submitted_by == actor.id: raise HTTPException(409, "Submitter cannot evaluate own result")
     if await db.scalar(select(ProficiencyTestingEvaluation.id).where(
