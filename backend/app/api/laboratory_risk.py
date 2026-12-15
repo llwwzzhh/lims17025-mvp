@@ -1,7 +1,7 @@
 """Risk and opportunity register endpoints."""
 from datetime import datetime, timezone
 from typing import Annotated
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError
@@ -218,13 +218,36 @@ async def review_record(record_id: int, payload: RiskOpportunityReview, actor: A
 
 
 @router.get("/{record_id}/events")
-async def list_record_events(record_id: int, _: Annotated[User, Depends(require_permission("laboratory.risk.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
+async def list_record_events(
+    record_id: int,
+    _: Annotated[User, Depends(require_permission("laboratory.risk.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+):
+    """Return a bounded, stable page of append-only risk history."""
     if await db.get(LaboratoryRiskOpportunity, record_id) is None:
         raise HTTPException(404, "风险/机遇记录不存在")
-    events = await db.scalars(
-        select(LaboratoryRiskOpportunityEvent)
-        .where(LaboratoryRiskOpportunityEvent.risk_opportunity_id == record_id)
-        .order_by(LaboratoryRiskOpportunityEvent.created_at.asc(), LaboratoryRiskOpportunityEvent.id.asc())
+    base = select(LaboratoryRiskOpportunityEvent).where(
+        LaboratoryRiskOpportunityEvent.risk_opportunity_id == record_id
     )
-    return [{"id": e.id, "event_type": e.event_type, "details": e.details,
-             "actor_id": e.actor_id, "created_at": e.created_at} for e in events]
+    total = await db.scalar(
+        select(func.count(LaboratoryRiskOpportunityEvent.id)).where(
+            LaboratoryRiskOpportunityEvent.risk_opportunity_id == record_id
+        )
+    )
+    events = await db.scalars(
+        base.order_by(
+            LaboratoryRiskOpportunityEvent.created_at.asc(),
+            LaboratoryRiskOpportunityEvent.id.asc(),
+        ).offset(offset).limit(limit)
+    )
+    items = [{"id": e.id, "event_type": e.event_type, "details": e.details,
+              "actor_id": e.actor_id, "created_at": e.created_at} for e in events]
+    return {
+        "items": items,
+        "total": total or 0,
+        "limit": limit,
+        "offset": offset,
+        "has_more": offset + len(items) < (total or 0),
+    }
