@@ -114,3 +114,18 @@ def test_ptilc_integrity_accepts_consistent_reviewed_and_nc_linked_evidence():
     result = _ptilc_evidence_integrity(program, [submission], [evaluation], [review], events, [link])
     assert result["status"] == "consistent"
     assert result["issue_count"] == 0
+
+
+def test_ptilc_integrity_requires_independent_review_even_for_satisfactory_result():
+    program = SimpleNamespace(id=7, status="evaluated",
+        evaluation_criteria={"z_score_bands":{"satisfactory":2.0,"warning":3.0}})
+    submission = _ptilc_row(id=2, result_value=11.0, evidence_sha256="d"*64)
+    evaluation = _ptilc_row(id=3, submission_id=2, result_value=11.0,
+        score=1.0, outcome="satisfactory", evaluated_by=20)
+    events = [
+        SimpleNamespace(event_type="planned", event_data={}),
+        SimpleNamespace(event_type="result_submitted", event_data={"submission_sha256":"d"*64}),
+        SimpleNamespace(event_type="evaluated", event_data={"submission_id":2}),
+    ]
+    result = _ptilc_evidence_integrity(program, [submission], [evaluation], [], events, [])
+    assert "evaluation_without_independent_review" in {item["code"] for item in result["issues"]}
