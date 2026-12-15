@@ -130,7 +130,7 @@ This endpoint is read-only and does not recalculate or alter historical KPI meas
 - Management review source evidence also captures the impartiality-risk register through the review-period end, including category, activity scope, risk source, affected party, inherent/residual scores, owner and latest review decision.
 - Applicable confidentiality records are included when created and effective by the review-period end and not expired before the period began. The snapshot preserves record type, scope, effective/expiry dates and approval provenance.
 - Impartiality-risk and confidentiality create/review audit entries are append-only. The management review snapshot reconstructs each record's status through the review-period end from those audit events and separately displays the current status at approval-time capture. Missing creation audit evidence is flagged for investigation.
-- The full management review evidence bundle now covers thirteen source domains: KPI, internal audits, NC/CAPA, risk/opportunity, complaints/feedback, personnel competence/authorization, external providers, equipment resources, measurement/result validity, impartiality/confidentiality, external accreditation/customer assessments, approved technical scope/capability revisions, and laboratory environmental conditions.
+- The full management review evidence bundle now covers fourteen source domains: KPI, internal audits, NC/CAPA, risk/opportunity, complaints/feedback, personnel competence/authorization, external providers, equipment resources, measurement/result validity, impartiality/confidentiality, external accreditation/customer assessments, approved technical scope/capability revisions, laboratory environmental conditions, and measurement uncertainty assessments.
 
 
 - All added source collections are loaded in deterministic pages of up to 500 records. The loader continues until the final partial page, preventing silent truncation at a fixed result limit. The evidence manifest counts all top-level record collections, including separate event timelines and related records.
@@ -167,3 +167,10 @@ This endpoint is read-only and does not recalculate or alter historical KPI meas
 - Environmental excursions are counted and their linked formal nonconformity identifiers are preserved for management review. Limit creation/review and reading-record audit events are reconciled; missing audit records raise a source traceability exception.
 - The period-end limit approval state is reconstructed from audit events, not inferred from the mutable current ORM status. Environmental readings remain append-only and the snapshot is read-only.
 - The source also includes the formal environmental-impact-assessment review events linked to excursion nonconformities, with outcome, affected task/usage references, reviewer and timestamp. Events after the review cutoff are excluded. This supports review of environmental suitability and impact on result validity; it does not replace the separate technical impact assessment for each excursion.
+
+
+## Measurement uncertainty inputs
+
+- Management review now includes measurement uncertainty budgets created by the review-period end, preserving the validated method link, measurand, measurement range/unit, budget components, combined standard uncertainty, coverage factor, expanded uncertainty, effective degrees of freedom, confidence level and decision rule.
+- Approval/rejection/needs-action outcomes are reconstructed from immutable audit events through the review-period cutoff. Assessments requiring further action and rejected assessments are separately counted.
+- Missing creation or required review audit evidence is surfaced as a source traceability exception. The current row status is shown only as capture-time context and is not substituted for the reconstructed period-end state.
