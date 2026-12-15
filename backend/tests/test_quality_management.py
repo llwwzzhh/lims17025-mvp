@@ -1924,7 +1924,8 @@ def test_management_review_pt_ilc_counts_only_current_corrected_result_outcomes(
         SimpleNamespace(id=10, program_id=1, evidence_file_id=80, evidence_sha256="a"*64,
             evidence_filename="original.csv", supersedes_submission_id=None),
         SimpleNamespace(id=11, program_id=1, evidence_file_id=81, evidence_sha256="b"*64,
-            evidence_filename="corrected.csv", supersedes_submission_id=10),
+            evidence_filename="corrected.csv", supersedes_submission_id=10,
+            correction_reason="Source transcription error corrected after review.", submitted_by=8),
     ]
     evaluations = [
         SimpleNamespace(id=20, program_id=1, submission_id=10, score=3.2,
@@ -1938,11 +1939,16 @@ def test_management_review_pt_ilc_counts_only_current_corrected_result_outcomes(
         SimpleNamespace(id=81, program_id=1, sha256="b"*64, file_name="corrected.csv"),
     ]
     result = _management_review_pt_ilc_snapshot(
-        programs, submissions, evaluations, reviews, [], [], evidence_files, {80,81}, period_end
+        programs, submissions, evaluations, reviews,
+        [SimpleNamespace(event_type="result_corrected", event_data={
+            "prior_submission_id":10, "new_submission_id":11, "new_evidence_sha256":"b"*64,
+            "correction_reason":"Source transcription error corrected after review."}, actor_user_id=8)],
+        [], evidence_files, {80,81}, period_end
     )
     assert result["submission_count"] == 2
     assert result["current_submission_count"] == 1
     assert result["correction_count"] == 1
+    assert result["correction_lineage_issue_count"] == 0
     assert result["evaluation_count"] == 2
     assert result["current_evaluation_count"] == 1
     assert result["outcome_counts"] == {"satisfactory": 1, "warning": 0, "unsatisfactory": 0}
