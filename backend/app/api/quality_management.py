@@ -860,7 +860,7 @@ def _management_review_pt_ilc_snapshot(programs, submissions, evaluations, revie
     for event in provider_report_events:
         file_id = event.event_data.get("evidence_file_id")
         evidence = evidence_by_id.get(file_id) if type(file_id) is int else None
-        if (evidence is None or evidence.program_id not in {item.id for item in programs}
+        if (evidence is None or evidence.program_id != event.program_id
             or getattr(evidence, "evidence_type", None) != "provider_report"
             or evidence.sha256 != event.event_data.get("sha256")
             or file_id not in verified_evidence_file_ids
