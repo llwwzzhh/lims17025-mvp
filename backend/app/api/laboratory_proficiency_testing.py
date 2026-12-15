@@ -473,6 +473,8 @@ async def correct_result(program_id: int, submission_id: int, payload: Submissio
         ProficiencyTestingSubmission.program_id == program_id).with_for_update())
     if prior is None:
         raise HTTPException(404, "PT/ILC submission not found")
+    if payload.result_unit != prior.result_unit:
+        raise HTTPException(422, "A corrected result must retain the original submission unit; create a separately governed PT/ILC round for a different measurand unit")
     successor = await db.scalar(select(ProficiencyTestingSubmission.id).where(
         ProficiencyTestingSubmission.supersedes_submission_id == prior.id))
     if successor is not None:
