@@ -315,7 +315,9 @@ def _ptilc_evidence_integrity(program, submissions, evaluations, reviews, events
         except (ValueError, TypeError):
             issues.append({"code": "evaluation_inputs_invalid", "evaluation_id": item.id, "severity": "critical"})
         review = review_by_eval.get(item.id)
-        if review and review.reviewed_by == item.evaluated_by:
+        if review is None:
+            issues.append({"code": "evaluation_without_independent_review", "evaluation_id": item.id, "severity": "major"})
+        elif review.reviewed_by == item.evaluated_by:
             issues.append({"code": "reviewer_not_independent", "evaluation_id": item.id, "severity": "critical"})
         if item.outcome == "unsatisfactory" and item.id not in link_by_eval:
             issues.append({"code": "unsatisfactory_without_nc", "evaluation_id": item.id, "severity": "major"})
