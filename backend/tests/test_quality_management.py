@@ -1009,3 +1009,54 @@ def test_management_review_manifest_counts_multiple_top_level_evidence_collectio
     )
     assert manifest["sources"]["customer_complaints_feedback"]["record_count"] == 5
     assert manifest["sources"]["personnel_competence_resources"]["record_count"] == 3
+
+
+
+def test_management_review_governance_snapshot_preserves_impartiality_and_confidentiality_evidence():
+    from types import SimpleNamespace
+    from app.api.quality_management import _management_review_governance_snapshot
+
+    risks = [SimpleNamespace(
+        id=1, risk_code="IMP-001", category="financial",
+        activity_scope="Optocoupler reliability testing",
+        risk_source="Commercial pressure from a major customer",
+        risk_description="Potential influence on test conclusions.",
+        affected_party="Customer A", inherent_likelihood=4, inherent_impact=5,
+        residual_likelihood=2, residual_impact=3, status="action_required",
+        owner_user_id=20, review_decision="action_required", reviewed_by=21,
+        reviewed_at=datetime(2026, 11, 20, tzinfo=timezone.utc),
+        created_by=19, created_at=datetime(2026, 10, 1, tzinfo=timezone.utc),
+    )]
+    confidentiality = [SimpleNamespace(
+        id=2, record_code="CONF-002", record_type="customer_confidentiality_agreement",
+        subject_reference="CUST-02", information_scope="Product and test data",
+        effective_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        expires_at=datetime(2027, 1, 1, tzinfo=timezone.utc),
+        status="approved", approved_by=22,
+        approved_at=datetime(2026, 1, 2, tzinfo=timezone.utc),
+        created_by=23,
+    )]
+    result = _management_review_governance_snapshot(risks, confidentiality)
+    assert result["impartiality_risk_count"] == 1
+    assert result["impartiality_status_counts_at_capture"] == {"action_required": 1}
+    assert result["inherent_impartiality_score_counts"] == {"20": 1}
+    assert result["impartiality_action_required_count"] == 1
+    assert result["confidentiality_record_count"] == 1
+    assert result["confidentiality_status_counts_at_capture"] == {"approved": 1}
+    assert result["traceability_status"] == "consistent"
+    assert "not reconstructed period-end state" in result["historical_status_limitation"]
+
+
+def test_management_review_governance_queries_respect_review_period():
+    from sqlalchemy.dialects import postgresql
+    from app.api.quality_management import _management_review_governance_queries
+
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    end = datetime(2026, 12, 31, 23, 59, tzinfo=timezone.utc)
+    risk_query, confidentiality_query = _management_review_governance_queries(start, end)
+    risk_sql = str(risk_query.compile(dialect=postgresql.dialect())).lower()
+    confidentiality_sql = str(confidentiality_query.compile(dialect=postgresql.dialect())).lower()
+    assert "laboratory_impartiality_risks.created_at <=" in risk_sql
+    assert "laboratory_confidentiality_records.created_at <=" in confidentiality_sql
+    assert "laboratory_confidentiality_records.effective_at <=" in confidentiality_sql
+    assert "laboratory_confidentiality_records.expires_at >=" in confidentiality_sql
