@@ -29,7 +29,7 @@ from app.models.measurement_uncertainty import MeasurementUncertaintyAssessment
 from app.models.method_validation import MethodValidation
 from app.models.method_change_impact import MethodChangeImpactAssessment, MethodChangeImpactEvent
 from app.models.laboratory_external_assessments import LaboratoryExternalAssessment, LaboratoryExternalAssessmentEvent, LaboratoryExternalAssessmentFindingLink
-from app.models.laboratory_proficiency_testing import ProficiencyTestingProgram, ProficiencyTestingSubmission, ProficiencyTestingEvaluation, ProficiencyTestingReview, ProficiencyTestingEvent, ProficiencyTestingNCLink
+from app.models.laboratory_proficiency_testing import ProficiencyTestingProgram, ProficiencyTestingSubmission, ProficiencyTestingEvaluation, ProficiencyTestingReview, ProficiencyTestingEvent, ProficiencyTestingNCLink, ProficiencyTestingEvidenceFile
 from app.api.management_review_actions import management_review_action_traceability
 from app.models.audit_finding_links import AuditFindingNonconformityLink
 from app.schemas_quality_management import AuditCreate, AuditComplete, AuditView, ManagementReviewCreate, ManagementReviewView
@@ -813,10 +813,13 @@ def _management_review_pt_ilc_queries(period_end: datetime):
     links = select(ProficiencyTestingNCLink).where(
         ProficiencyTestingNCLink.linked_at <= period_end
     ).order_by(ProficiencyTestingNCLink.linked_at.asc(), ProficiencyTestingNCLink.id.asc())
-    return programs, submissions, evaluations, reviews, events, links
+    evidence_files = select(ProficiencyTestingEvidenceFile).where(
+        ProficiencyTestingEvidenceFile.uploaded_at <= period_end
+    ).order_by(ProficiencyTestingEvidenceFile.uploaded_at.asc(), ProficiencyTestingEvidenceFile.id.asc())
+    return programs, submissions, evaluations, reviews, events, links, evidence_files
 
 
-def _management_review_pt_ilc_snapshot(programs, submissions, evaluations, reviews, events, links, period_end):
+def _management_review_pt_ilc_snapshot(programs, submissions, evaluations, reviews, events, links, evidence_files, period_end):
     review_by_evaluation = {item.evaluation_id: item for item in reviews}
     link_by_evaluation = {item.evaluation_id: item for item in links}
     evaluation_items = [{
@@ -832,8 +835,18 @@ def _management_review_pt_ilc_snapshot(programs, submissions, evaluations, revie
     } for item in evaluations]
     outcomes = {key: sum(item.outcome == key for item in evaluations)
         for key in ("satisfactory", "warning", "unsatisfactory")}
+    evidence_by_id = {item.id: item for item in evidence_files}
+    missing_evidence_file_count = sum(
+        item.evidence_file_id is None or item.evidence_file_id not in evidence_by_id
+        or evidence_by_id[item.evidence_file_id].program_id != item.program_id
+        or evidence_by_id[item.evidence_file_id].sha256 != item.evidence_sha256
+        or evidence_by_id[item.evidence_file_id].file_name != item.evidence_filename
+        for item in submissions
+    )
     return {
         "program_count": len(programs), "submission_count": len(submissions),
+        "evidence_file_count": len(evidence_files),
+        "missing_or_mismatched_evidence_file_count": missing_evidence_file_count,
         "evaluation_count": len(evaluations), "review_count": len(reviews),
         "event_count": len(events), "nonconformity_link_count": len(links),
         "program_type_counts": {key: sum(item.program_type == key for item in programs) for key in ("pt", "ilc")},
@@ -858,9 +871,9 @@ def _management_review_pt_ilc_snapshot(programs, submissions, evaluations, revie
 async def _capture_management_review_pt_ilc_inputs(db: AsyncSession, review: ManagementReview) -> dict:
     queries = _management_review_pt_ilc_queries(review.period_end)
     rows = [await _load_complete_management_review_rows(db, query) for query in queries]
-    programs, submissions, evaluations, reviews, events, links = rows
+    programs, submissions, evaluations, reviews, events, links, evidence_files = rows
     return {"proficiency_testing_and_interlaboratory_comparisons":
-        _management_review_pt_ilc_snapshot(programs, submissions, evaluations, reviews, events, links, review.period_end)}
+        _management_review_pt_ilc_snapshot(programs, submissions, evaluations, reviews, events, links, evidence_files, review.period_end)}
 
 
 async def _capture_management_review_workload_inputs(db: AsyncSession, review: ManagementReview) -> dict:
