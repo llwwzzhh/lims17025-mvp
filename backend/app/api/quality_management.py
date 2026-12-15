@@ -176,6 +176,12 @@ async def approve_internal_audit(audit_id: int, actor: Annotated[User, Depends(r
 
 
 
+def _quality_objective_corrective_action_traceability_status(target_met: object, corrective_action_required: bool) -> str:
+    """Expose follow-up gaps without inferring an NC/CAPA link not stored on KPI rows."""
+    if target_met is False or corrective_action_required:
+        return "linkage_not_recorded"
+    return "not_required"
+
 def _management_review_quality_objective_query(period_start: datetime, period_end: datetime):
     return (
         select(QualityObjective)
@@ -368,7 +374,7 @@ async def management_review_quality_objectives_input(
     for measurement in measurements:
         by_objective.setdefault(measurement.objective_id, []).append(measurement)
     items = []
-    met_count = missed_count = corrective_action_count = 0
+    met_count = missed_count = corrective_action_count = corrective_action_traceability_attention_count = 0
     for objective in objectives:
         rows = by_objective.get(objective.id, [])
         measured_items = []
@@ -380,6 +386,11 @@ async def management_review_quality_objectives_input(
                 missed_count += 1
             if row.corrective_action_required:
                 corrective_action_count += 1
+            traceability_status = _quality_objective_corrective_action_traceability_status(
+                met, row.corrective_action_required
+            )
+            if traceability_status == "linkage_not_recorded":
+                corrective_action_traceability_attention_count += 1
             measured_items.append({
                 "measurement_id": row.id,
                 "period_label": row.period_label,
@@ -387,6 +398,7 @@ async def management_review_quality_objectives_input(
                 "measured_at": row.measured_at,
                 "target_met": met,
                 "corrective_action_required": row.corrective_action_required,
+                "corrective_action_traceability_status": traceability_status,
                 "data_reference": row.data_reference,
                 "analysis": row.analysis,
                 "recorded_by": row.recorded_by,
@@ -415,10 +427,11 @@ async def management_review_quality_objectives_input(
         "target_met_count": met_count,
         "target_missed_count": missed_count,
         "corrective_action_required_count": corrective_action_count,
+        "corrective_action_traceability_attention_count": corrective_action_traceability_attention_count,
         "objectives_without_measurement_count": sum(not by_objective.get(item.id) for item in objectives),
         "items": items,
         "read_only": True,
-        "note": "仅汇总测量时间落在评审周期内的质量目标记录；原始 KPI 测量为只追加记录。",
+        "note": "仅汇总测量时间落在评审周期内的质量目标记录；原始 KPI 测量为只追加记录。未达标或要求纠正措施的测量目前未在 KPI 记录模型中保存正式 NC/CAPA 关联，因此明确列为追溯待补项，不推断或伪造关联。",
     }
 
 
