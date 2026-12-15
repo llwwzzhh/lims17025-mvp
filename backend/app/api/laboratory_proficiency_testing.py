@@ -460,6 +460,7 @@ async def list_provider_reports(program_id: int,
         "sha256": event.event_data.get("sha256"),
         "integrity_status": "consistent" if (
             event.event_data.get("evidence_file_id") in file_by_id
+            and file_by_id[event.event_data["evidence_file_id"]].program_id == program_id
             and file_by_id[event.event_data["evidence_file_id"]].evidence_type == "provider_report"
             and file_by_id[event.event_data["evidence_file_id"]].sha256 == event.event_data.get("sha256")
             and _verify_ptilc_evidence_file(file_by_id[event.event_data["evidence_file_id"]], _ptilc_evidence_root())
