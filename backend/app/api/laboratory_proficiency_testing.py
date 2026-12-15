@@ -398,6 +398,75 @@ async def correct_result(program_id: int, submission_id: int, payload: Submissio
         "status": program.status, "requires_new_evaluation_and_review": True}
 
 
+@router.post("/{program_id}/provider-reports", status_code=201)
+async def receive_provider_report(program_id: int, payload: ProviderReportCreate,
+    actor: Annotated[User, Depends(require_permission("laboratory.pt_ilc.submit"))],
+    db: Annotated[AsyncSession, Depends(get_db)]):
+    program = await db.scalar(select(ProficiencyTestingProgram).where(
+        ProficiencyTestingProgram.id == program_id))
+    if program is None:
+        raise HTTPException(404, "PT/ILC program not found")
+    evidence = await db.scalar(select(ProficiencyTestingEvidenceFile).where(
+        ProficiencyTestingEvidenceFile.id == payload.evidence_file_id,
+        ProficiencyTestingEvidenceFile.program_id == program_id))
+    if (evidence is None or evidence.evidence_type != "provider_report"
+        or not _verify_ptilc_evidence_file(evidence, _ptilc_evidence_root())):
+        raise HTTPException(422, "Provider report must reference a verified provider-report archive file")
+    existing_events = list((await db.scalars(select(ProficiencyTestingEvent).where(
+        ProficiencyTestingEvent.program_id == program_id,
+        ProficiencyTestingEvent.event_type == "provider_report_received"))).all())
+    if any(item.event_data.get("evidence_file_id") == evidence.id for item in existing_events):
+        raise HTTPException(409, "This provider report file has already been registered")
+    event = ProficiencyTestingEvent(program_id=program_id, event_type="provider_report_received",
+        actor_user_id=actor.id, notes=payload.notes,
+        event_data={"evidence_file_id": evidence.id, "sha256": evidence.sha256,
+            "report_reference": payload.report_reference, "issued_at": payload.issued_at.isoformat(),
+            "file_name": evidence.file_name})
+    db.add(event)
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.pt_ilc.provider_report_received",
+        entity_type="proficiency_testing_program", entity_id=str(program_id),
+        details={"evidence_file_id": evidence.id, "sha256": evidence.sha256,
+            "report_reference": payload.report_reference, "issued_at": payload.issued_at.isoformat()})
+    await db.commit()
+    await db.refresh(event)
+    return {"event_id": event.id, "program_id": program_id, "evidence_file_id": evidence.id,
+        "report_reference": payload.report_reference, "issued_at": payload.issued_at,
+        "received_at": event.occurred_at, "sha256": evidence.sha256}
+
+
+@router.get("/{program_id}/provider-reports")
+async def list_provider_reports(program_id: int,
+    _: Annotated[User, Depends(require_permission("laboratory.pt_ilc.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)]):
+    if not await db.scalar(select(ProficiencyTestingProgram.id).where(
+        ProficiencyTestingProgram.id == program_id)):
+        raise HTTPException(404, "PT/ILC program not found")
+    events = list((await db.scalars(select(ProficiencyTestingEvent).where(
+        ProficiencyTestingEvent.program_id == program_id,
+        ProficiencyTestingEvent.event_type == "provider_report_received"
+    ).order_by(ProficiencyTestingEvent.occurred_at.asc(), ProficiencyTestingEvent.id.asc()))).all())
+    file_ids = [item.event_data.get("evidence_file_id") for item in events
+        if type(item.event_data.get("evidence_file_id")) is int]
+    files = list((await db.scalars(select(ProficiencyTestingEvidenceFile).where(
+        ProficiencyTestingEvidenceFile.id.in_(file_ids)))).all()) if file_ids else []
+    file_by_id = {item.id: item for item in files}
+    return {"items": [{
+        "event_id": event.id, "report_reference": event.event_data.get("report_reference"),
+        "issued_at": event.event_data.get("issued_at"), "received_at": event.occurred_at,
+        "received_by": event.actor_user_id, "notes": event.notes,
+        "evidence_file_id": event.event_data.get("evidence_file_id"),
+        "file_name": file_by_id[event.event_data["evidence_file_id"]].file_name
+            if event.event_data.get("evidence_file_id") in file_by_id else None,
+        "sha256": event.event_data.get("sha256"),
+        "integrity_status": "consistent" if (
+            event.event_data.get("evidence_file_id") in file_by_id
+            and file_by_id[event.event_data["evidence_file_id"]].evidence_type == "provider_report"
+            and file_by_id[event.event_data["evidence_file_id"]].sha256 == event.event_data.get("sha256")
+            and _verify_ptilc_evidence_file(file_by_id[event.event_data["evidence_file_id"]], _ptilc_evidence_root())
+        ) else "attention_required",
+    } for event in events], "returned": len(events)}
+
+
 @router.post("/{program_id}/evaluations", status_code=201)
 async def evaluate_result(program_id: int, payload: EvaluationCreate,
     actor: Annotated[User, Depends(require_permission("laboratory.pt_ilc.evaluate"))],
