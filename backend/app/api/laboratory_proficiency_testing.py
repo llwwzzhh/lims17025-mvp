@@ -661,17 +661,25 @@ def _ptilc_evidence_integrity(program, submissions, evaluations, reviews, events
             for event in events
         ):
             issues.append({"code": "evidence_file_event_missing_or_mismatched", "evidence_file_id": evidence.id, "severity": "major"})
+    registered_provider_report_ids = set()
     for event in events:
         if event.event_type == "provider_report_received":
             file_id = event.event_data.get("evidence_file_id")
+            if type(file_id) is int:
+                registered_provider_report_ids.add(file_id)
             evidence = evidence_by_id.get(file_id) if type(file_id) is int else None
             if (evidence is None or evidence.program_id != program.id
-                or evidence.evidence_type != "provider_report"
+                or getattr(evidence, "evidence_type", None) != "provider_report"
                 or evidence.sha256 != event.event_data.get("sha256")
                 or len((event.event_data.get("report_reference") or "").strip()) < 2
                 or len((event.event_data.get("issued_at") or "").strip()) < 10
                 or not _verify_ptilc_evidence_file(evidence, _ptilc_evidence_root())):
                 issues.append({"code": "provider_report_archive_integrity_failed", "event_id": event.id, "severity": "critical"})
+    for evidence in evidence_by_id.values():
+        if (evidence.program_id == program.id
+            and getattr(evidence, "evidence_type", None) == "provider_report"
+            and evidence.id not in registered_provider_report_ids):
+            issues.append({"code": "provider_report_not_registered", "evidence_file_id": evidence.id, "severity": "major"})
     child_counts = {}
     root_submission_ids = [item.id for item in submissions
         if getattr(item, "supersedes_submission_id", None) is None]
