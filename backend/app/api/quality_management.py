@@ -721,6 +721,91 @@ async def _capture_management_review_governance_inputs(
     }
 
 
+def _management_review_workload_queries(period_start: datetime, period_end: datetime):
+    samples = (
+        select(Sample)
+        .where(
+            Sample.received_at >= period_start,
+            Sample.received_at <= period_end,
+        )
+        .order_by(Sample.received_at.asc(), Sample.id.asc())
+    )
+    activity = (
+        select(AuditLog)
+        .where(
+            AuditLog.entity_type.in_(["sample", "test_task"]),
+            AuditLog.created_at >= period_start,
+            AuditLog.created_at <= period_end,
+        )
+        .order_by(AuditLog.created_at.asc(), AuditLog.id.asc())
+    )
+    return samples, activity
+
+
+def _management_review_workload_snapshot(samples: list, activity_events: list, period_start: datetime, period_end: datetime) -> dict:
+    events = [
+        item for item in sorted(activity_events, key=lambda row: (row.created_at, row.id or 0))
+        if period_start <= item.created_at <= period_end
+    ]
+    sample_create_events: dict[str, int] = {}
+    task_action_counts: dict[str, int] = {}
+    task_events = []
+    for item in events:
+        if item.entity_type == "sample" and item.action == "sample.create":
+            sample_create_events[str(item.entity_id)] = sample_create_events.get(str(item.entity_id), 0) + 1
+        if item.entity_type == "test_task":
+            task_action_counts[item.action] = task_action_counts.get(item.action, 0) + 1
+            task_events.append({
+                "event_id": item.id,
+                "task_id": int(item.entity_id) if str(item.entity_id).isdigit() else None,
+                "action": item.action,
+                "actor_user_id": item.actor_user_id,
+                "occurred_at": item.created_at,
+                "details": dict(item.details or {}),
+            })
+    missing_sample_create_events = [
+        item.id for item in samples if sample_create_events.get(str(item.id), 0) != 1
+    ]
+    model_quantity: dict[str, int] = {}
+    for item in samples:
+        model_quantity[item.model] = model_quantity.get(item.model, 0) + item.quantity
+    return {
+        "sample_received_count": len(samples),
+        "sample_quantity_received": sum(item.quantity for item in samples),
+        "sample_model_counts": {
+            model: sum(item.model == model for item in samples)
+            for model in sorted({item.model for item in samples})
+        },
+        "sample_quantity_by_model": model_quantity,
+        "task_activity_event_counts": task_action_counts,
+        "task_created_count": task_action_counts.get("task.create", 0),
+        "task_started_count": task_action_counts.get("task.start", 0),
+        "task_completed_count": task_action_counts.get("task.complete", 0),
+        "task_cancelled_count": task_action_counts.get("task.cancel", 0),
+        "task_execution_hold_count": task_action_counts.get("task.execution_hold", 0),
+        "task_execution_resume_count": task_action_counts.get("task.execution_resume", 0),
+        "task_reassignment_count": task_action_counts.get("task.reassign", 0),
+        "task_activity_events": task_events,
+        "missing_sample_creation_audit_ids": missing_sample_create_events,
+        "traceability_status": "consistent" if not missing_sample_create_events and all(
+            event["task_id"] is not None and event["actor_user_id"] > 0 for event in task_events
+        ) else "attention_required",
+    }
+
+
+async def _capture_management_review_workload_inputs(db: AsyncSession, review: ManagementReview) -> dict:
+    samples_query, activity_query = _management_review_workload_queries(
+        review.period_start, review.period_end
+    )
+    samples = await _load_complete_management_review_rows(db, samples_query)
+    activity_events = await _load_complete_management_review_rows(db, activity_query)
+    return {
+        "workload_and_service_volume": _management_review_workload_snapshot(
+            samples, activity_events, review.period_start, review.period_end
+        )
+    }
+
+
 def _management_review_method_assurance_queries(period_end: datetime):
     validations = (
         select(MethodValidation)
@@ -1565,6 +1650,7 @@ async def _capture_management_review_source_evidence(
     environmental_inputs = await _capture_management_review_environmental_inputs(db, review)
     uncertainty_inputs = await _capture_management_review_uncertainty_inputs(db, review)
     method_assurance_inputs = await _capture_management_review_method_assurance_inputs(db, review)
+    workload_inputs = await _capture_management_review_workload_inputs(db, review)
 
     nc_first = await management_review_nonconformity_capa_input(
         review.id, actor, db, limit=500, offset=0
@@ -1605,6 +1691,7 @@ async def _capture_management_review_source_evidence(
         **jsonable_encoder(environmental_inputs),
         **jsonable_encoder(uncertainty_inputs),
         **jsonable_encoder(method_assurance_inputs),
+        **jsonable_encoder(workload_inputs),
     }
     return _management_review_source_evidence_manifest(sources, datetime.now(timezone.utc))
 
