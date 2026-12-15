@@ -15,7 +15,7 @@ from app.models.identity import User
 from app.models.quality import Nonconformity
 from app.models.laboratory_proficiency_testing import (
     ProficiencyTestingProgram, ProficiencyTestingSubmission,
-    ProficiencyTestingEvaluation, ProficiencyTestingEvent, ProficiencyTestingNCLink,
+    ProficiencyTestingEvaluation, ProficiencyTestingReview, ProficiencyTestingEvent, ProficiencyTestingNCLink,
 )
 
 router = APIRouter(prefix="/api/laboratory/proficiency-testing", tags=["PT/ILC"])
@@ -198,9 +198,9 @@ async def review_evaluation(program_id: int, evaluation_id: int, payload: Review
         ProficiencyTestingEvaluation.program_id == program_id).with_for_update())
     if not item: raise HTTPException(404, "Evaluation not found")
     if item.evaluated_by == actor.id: raise HTTPException(409, "Evaluator cannot independently review own evaluation")
-    if item.reviewed_by is not None: raise HTTPException(409, "Evaluation already reviewed")
-    item.reviewed_by = actor.id
-    item.review_notes = payload.review_notes
+    if await db.scalar(select(ProficiencyTestingReview.id).where(ProficiencyTestingReview.evaluation_id == evaluation_id)):
+        raise HTTPException(409, "Evaluation already reviewed")
+    db.add(ProficiencyTestingReview(evaluation_id=evaluation_id, reviewed_by=actor.id, review_notes=payload.review_notes))
     db.add(ProficiencyTestingEvent(program_id=program_id, event_type="reviewed",
         actor_user_id=actor.id, notes=payload.review_notes, event_data={"evaluation_id": evaluation_id}))
     if item.outcome == "unsatisfactory":
@@ -222,7 +222,7 @@ async def link_nc(program_id: int, evaluation_id: int, payload: NCLinkCreate,
     nc = await db.scalar(select(Nonconformity).where(Nonconformity.id == payload.nonconformity_id))
     if not evaluation or not nc: raise HTTPException(404, "Evaluation or nonconformity not found")
     if evaluation.outcome != "unsatisfactory": raise HTTPException(409, "Only unsatisfactory PT/ILC results require mandatory NC linkage")
-    if evaluation.reviewed_by is None: raise HTTPException(409, "Independent technical review is required before NC linkage")
+    if not await db.scalar(select(ProficiencyTestingReview.id).where(ProficiencyTestingReview.evaluation_id == evaluation_id)): raise HTTPException(409, "Independent technical review is required before NC linkage")
     if await db.scalar(select(ProficiencyTestingNCLink.id).where(ProficiencyTestingNCLink.evaluation_id == evaluation_id)):
         raise HTTPException(409, "Evaluation already linked to a nonconformity")
     link = ProficiencyTestingNCLink(evaluation_id=evaluation_id, nonconformity_id=nc.id,
@@ -246,9 +246,14 @@ async def list_evaluations(program_id: int,
     rows = list((await db.scalars(select(ProficiencyTestingEvaluation).where(
         ProficiencyTestingEvaluation.program_id == program_id
     ).order_by(ProficiencyTestingEvaluation.evaluated_at.asc(), ProficiencyTestingEvaluation.id.asc()))).all())
+    reviews = list((await db.scalars(select(ProficiencyTestingReview).where(
+        ProficiencyTestingReview.evaluation_id.in_([item.id for item in rows])
+    ))).all()) if rows else []
+    review_by_evaluation = {review.evaluation_id: review for review in reviews}
     return [{"id": item.id, "program_id": item.program_id, "submission_id": item.submission_id,
         "score": item.score, "outcome": item.outcome, "evaluated_by": item.evaluated_by,
-        "reviewed_by": item.reviewed_by, "review_notes": item.review_notes} for item in rows]
+        "reviewed_by": review_by_evaluation[item.id].reviewed_by if item.id in review_by_evaluation else None,
+        "review_notes": review_by_evaluation[item.id].review_notes if item.id in review_by_evaluation else None} for item in rows]
 
 @router.get("/dashboard/summary")
 async def dashboard(_: Annotated[User, Depends(require_permission("laboratory.pt_ilc.read"))],
