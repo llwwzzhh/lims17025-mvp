@@ -244,7 +244,9 @@ def test_ptilc_integrity_preserves_superseded_result_but_checks_current_correcti
     assert result["issue_count"] == 0
 
 
-def test_ptilc_integrity_flags_correction_without_matching_parent_or_event():
+def test_ptilc_integrity_flags_correction_without_matching_parent_or_event(monkeypatch):
+    from app.api import laboratory_proficiency_testing as ptilc_api
+    monkeypatch.setattr(ptilc_api, "_verify_ptilc_evidence_file", lambda item, root: True)
     program = SimpleNamespace(id=7, status="submitted",
         evaluation_criteria={"z_score_bands":{"satisfactory":2.0,"warning":3.0}})
     corrected = _ptilc_row(id=3, submission_id=3, evidence_sha256="c"*64,
