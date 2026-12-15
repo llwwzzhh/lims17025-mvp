@@ -58,6 +58,11 @@ def upgrade() -> None:
              OR evidence_row.sha256 <> NEW.event_data->>'sha256' THEN
             RAISE EXCEPTION 'PT/ILC provider report must reference its own archived provider-report file';
           END IF;
+          IF EXISTS (SELECT 1 FROM proficiency_testing_events
+              WHERE program_id=NEW.program_id AND event_type='provider_report_received'
+                AND event_data->>'evidence_file_id'=NEW.event_data->>'evidence_file_id') THEN
+            RAISE EXCEPTION 'PT/ILC provider report file can only be registered once';
+          END IF;
         END IF;
         SELECT is_active INTO actor_active FROM users WHERE id=NEW.actor_user_id FOR UPDATE;
         IF COALESCE(actor_active,false)=false THEN RAISE EXCEPTION 'PT/ILC event actor must be active'; END IF;
