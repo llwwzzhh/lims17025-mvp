@@ -3,7 +3,7 @@ import unittest
 import pytest
 from datetime import datetime, timedelta, timezone
 from pydantic import ValidationError
-from app.schemas_quality_objectives import QualityObjectiveCreate, QualityObjectiveMeasurementCreate
+from app.schemas_quality_objectives import QualityObjectiveCreate, QualityObjectiveMeasurementCreate, QualityObjectiveNonconformityLinkCreate
 
 
 class QualityObjectiveSchemaTests(unittest.TestCase):
@@ -237,3 +237,31 @@ def test_quality_objective_measurement_model_insert_rejects_invalid_direct_recor
     )
     with pytest.raises(ValueError, match="objective_id"):
         _validate_quality_objective_measurement_insert(None, object(), item)
+
+
+
+def test_kpi_nonconformity_link_requires_substantive_rationale_and_integer_id():
+    QualityObjectiveNonconformityLinkCreate(
+        nonconformity_id=17,
+        rationale="该 KPI 指标未达到既定目标，已按实验室不符合工作流程建立对应记录并开展原因调查。",
+    )
+    with pytest.raises(ValidationError):
+        QualityObjectiveNonconformityLinkCreate(
+            nonconformity_id=True,
+            rationale="该 KPI 指标未达到既定目标，已按实验室不符合工作流程建立对应记录并开展原因调查。",
+        )
+    with pytest.raises(ValidationError):
+        QualityObjectiveNonconformityLinkCreate(
+            nonconformity_id=17,
+            rationale="不符合",
+        )
+
+
+def test_kpi_nonconformity_links_are_append_only():
+    from app.models.quality_objectives import (
+        QualityObjectiveNonconformityLink,
+        _block_quality_objective_nc_link_mutation,
+    )
+    link = QualityObjectiveNonconformityLink()
+    with pytest.raises(ValueError, match="append-only"):
+        _block_quality_objective_nc_link_mutation(None, None, link)
