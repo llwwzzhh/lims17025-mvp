@@ -297,3 +297,41 @@ def test_risk_opportunity_creation_event_matches_exact_source_type_and_score():
     item.details["initial_score"] = 11
     with pytest.raises(ValueError, match="initial risk score"):
         _validate_risk_opportunity_event_insert(None, Connection(), item)
+
+
+@pytest.mark.asyncio
+async def test_risk_dashboard_summary_uses_untruncated_aggregate_counts():
+    from app.api.laboratory_risk import risk_opportunity_dashboard_summary
+
+    class GroupedResult:
+        def all(self):
+            return [
+                ("risk", "identified", 7),
+                ("risk", "in_progress", 3),
+                ("risk", "effective", 2),
+                ("opportunity", "accepted", 4),
+                ("opportunity", "ineffective", 1),
+            ]
+
+    class FakeDB:
+        def __init__(self):
+            self.scalar_values = iter([2, 1, 3])
+        async def execute(self, statement):
+            return GroupedResult()
+        async def scalar(self, statement):
+            return next(self.scalar_values)
+
+    result = await risk_opportunity_dashboard_summary(None, FakeDB())
+    assert result == {
+        "total": 17,
+        "by_type": {"risk": 12, "opportunity": 5},
+        "by_status": {
+            "identified": 7, "in_progress": 3, "effective": 2,
+            "accepted": 4, "ineffective": 1,
+        },
+        "high_initial_risk_count": 2,
+        "high_residual_risk_count": 1,
+        "overdue_action_count": 3,
+        "high_risk_threshold": 15,
+        "read_only": True,
+    }
