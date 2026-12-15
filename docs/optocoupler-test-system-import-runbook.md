@@ -79,3 +79,11 @@ The source-download response includes `X-Content-SHA256`. The server verifies th
 - During an audit, compare the report observation's personnel qualification snapshot with the original test-record audit event, then inspect the separate technical-review and approval audit events. Do not infer a person's current qualification from a historical snapshot.
 
 The report quality-traceability endpoint also reconciles each report version's persisted reviewer/approver IDs with the corresponding immutable audit events and signer snapshots. It returns the review and approval event evidence under `signer_traceability`; missing or mismatched signer identity/decision snapshots are surfaced as `attention_required` consistency warnings. This is a read-only integrity check and does not rewrite historical decisions.
+
+## 8. Personnel qualification change impact review
+
+- Use `GET /api/personnel-authorizations/{authorization_id}/qualification-impact` with `personnel.read` to review internal measurement records associated with a method authorization.
+- The read-only review compares each immutable measurement-time qualification snapshot with authorization revocation/expiry, competence review-due time, and subsequent non-competent assessment events. It reports measurements captured at or after a relevant change and includes the reason and effective time.
+- A measurement captured before a later revocation is not automatically classified as impacted. Historical snapshots and original measurement audit events are preserved; this endpoint never edits or invalidates test data or issued reports.
+- Results marked as requiring human impact disposition must be assessed under the laboratory's approved nonconforming-work, risk, and report-correction procedures. The endpoint is an identification aid, not an automatic decision that a result is invalid.
+- The endpoint currently examines up to the most recent 5,000 measurement and competence audit events. When `review_window_limited` is true, complete the impact review using the laboratory's controlled audit export and record the review scope; do not treat the returned list as exhaustive.
