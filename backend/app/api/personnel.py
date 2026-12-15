@@ -406,13 +406,13 @@ async def get_authorization_qualification_impact(
             AuditLog.entity_type == "laboratory_optocoupler_test_record",
             AuditLog.action == "laboratory.optocoupler_test.record",
             AuditLog.actor_user_id == authorization.user_id,
-        ).order_by(AuditLog.created_at, AuditLog.id).limit(5000)
+        ).order_by(AuditLog.created_at.desc(), AuditLog.id.desc()).limit(5000)
     )).all())
     competence_audits = list((await db.scalars(
         select(AuditLog).where(
             AuditLog.entity_type == "personnel_competence_assessment",
             AuditLog.action == "personnel.competence_assessment.create",
-        ).order_by(AuditLog.created_at, AuditLog.id).limit(5000)
+        ).order_by(AuditLog.created_at.desc(), AuditLog.id.desc()).limit(5000)
     )).all())
     result = _qualification_change_impact(
         authorization=authorization, record_audits=record_audits,
