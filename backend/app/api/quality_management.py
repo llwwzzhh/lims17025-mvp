@@ -4,6 +4,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from app.models.laboratory_risk import LaboratoryRiskOpportunity, LaboratoryRiskOpportunityEvent
+from app.models.quality import Nonconformity, NonconformityEvent
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
 from app.core.security import require_permission
@@ -304,6 +305,83 @@ async def create_management_review(payload: ManagementReviewCreate, actor: Annot
     await db.commit()
     await db.refresh(item)
     return item
+
+
+@router.get("/management-reviews/{review_id}/nonconformity-capa-input")
+async def management_review_nonconformity_capa_input(
+    review_id: int,
+    _: Annotated[User, Depends(require_permission("laboratory.management_review.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    limit: int = 100,
+    offset: int = 0,
+):
+    """Summarize NC/CAPA workflow events that occurred during the review period."""
+    if limit < 1 or limit > 500 or offset < 0:
+        raise HTTPException(422, "limit must be 1..500 and offset must be non-negative")
+    review = await db.get(ManagementReview, review_id)
+    if review is None:
+        raise HTTPException(404, "Management review not found")
+    period_filter = (
+        NonconformityEvent.created_at >= review.period_start,
+        NonconformityEvent.created_at <= review.period_end,
+    )
+    base = (
+        select(NonconformityEvent, Nonconformity.nc_code)
+        .join(Nonconformity, Nonconformity.id == NonconformityEvent.nonconformity_id)
+        .where(*period_filter)
+    )
+    total = int(await db.scalar(
+        select(func.count(NonconformityEvent.id)).where(*period_filter)
+    ) or 0)
+    rows = (await db.execute(
+        base.order_by(NonconformityEvent.created_at.asc(), NonconformityEvent.id.asc())
+        .limit(limit).offset(offset)
+    )).all()
+    grouped = await db.execute(
+        select(NonconformityEvent.event_type, func.count(NonconformityEvent.id))
+        .where(*period_filter)
+        .group_by(NonconformityEvent.event_type)
+        .order_by(NonconformityEvent.event_type.asc())
+    )
+    event_counts = {event_type: int(count) for event_type, count in grouped.all()}
+    created_nc_count = int(await db.scalar(
+        select(func.count(Nonconformity.id)).where(
+            Nonconformity.created_at >= review.period_start,
+            Nonconformity.created_at <= review.period_end,
+        )
+    ) or 0)
+    capa_event_count = sum(
+        count for event_type, count in event_counts.items()
+        if event_type.startswith("capa_") or event_type in {
+            "calibration_retest_failure_escalated", "external_provider_report_rejected"
+        }
+    )
+    return {
+        "review_id": review.id,
+        "review_code": review.review_code,
+        "period_start": review.period_start,
+        "period_end": review.period_end,
+        "new_nonconformity_count": created_nc_count,
+        "event_count": total,
+        "capa_related_event_count": capa_event_count,
+        "event_type_counts": event_counts,
+        "items": [
+            {
+                "event_id": event.id,
+                "nonconformity_code": nc_code,
+                "event_type": event.event_type,
+                "details": event.details,
+                "actor_id": event.actor_id,
+                "created_at": event.created_at,
+            }
+            for event, nc_code in rows
+        ],
+        "limit": limit,
+        "offset": offset,
+        "has_more": offset + len(rows) < total,
+        "read_only": True,
+        "note": "仅统计评审周期内实际发生的 NC/CAPA 事件；事件历史为只追加记录。",
+    }
 
 
 @router.get("/management-reviews/{review_id}/audit-input-snapshot")
