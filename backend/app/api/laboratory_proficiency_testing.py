@@ -122,11 +122,20 @@ class SubmissionCreate(BaseModel):
 class EvaluationCreate(BaseModel):
     submission_id: int = Field(gt=0)
     assigned_value: float
+    assigned_unit: str = Field(min_length=1, max_length=40)
     evaluation_method: str = Field(default="z_score", pattern="^(z_score|en_score)$")
     proficiency_sd: float | None = Field(default=None, gt=0)
     lab_expanded_uncertainty: float | None = Field(default=None, gt=0)
     provider_expanded_uncertainty: float | None = Field(default=None, gt=0)
     common_coverage_factor: float | None = Field(default=None, gt=0)
+
+    @field_validator("assigned_unit")
+    @classmethod
+    def assigned_unit_normalized(cls, value):
+        value = value.strip()
+        if not value:
+            raise ValueError("Provider assigned-value unit is required")
+        return value
 
     @field_validator("assigned_value", "proficiency_sd", "lab_expanded_uncertainty",
         "provider_expanded_uncertainty", "common_coverage_factor")
