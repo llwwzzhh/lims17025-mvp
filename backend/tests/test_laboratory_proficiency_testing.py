@@ -28,12 +28,12 @@ def test_pt_ilc_submission_requires_sha256_and_finite_result():
         SubmissionCreate(result_value=1.2, result_unit="V", evidence_filename="result.csv",
             evidence_sha256="bad", evidence_reference="archive://pt/1", result_note="Provider result submitted.")
 
-def test_pt_ilc_evaluation_requires_provider_specific_criteria():
-    assert EvaluationCreate(submission_id=1, assigned_value=1.0, proficiency_sd=0.1,
-        provider_criteria={"z_score_bands":{"satisfactory":2,"warning":3}})
+def test_pt_ilc_evaluation_uses_frozen_program_criteria_not_client_supplied_thresholds():
+    item = EvaluationCreate(submission_id=1, assigned_value=1.0, proficiency_sd=0.1)
+    assert item.submission_id == 1
+    assert not hasattr(item, "provider_criteria")
     with pytest.raises(ValidationError):
-        EvaluationCreate(submission_id=1, assigned_value=1.0, proficiency_sd=0.0,
-            provider_criteria={"z_score_bands":{"satisfactory":2,"warning":3}})
+        EvaluationCreate(submission_id=1, assigned_value=1.0, proficiency_sd=0.0)
 
 
 def test_pt_ilc_provider_z_score_bands_and_boundary_values():
