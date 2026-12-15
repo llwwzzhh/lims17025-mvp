@@ -728,6 +728,7 @@ async def test_ptilc_evaluation_endpoint_records_en_score_with_provider_uncertai
     assert evaluation.lab_expanded_uncertainty==1.2
     assert event.event_data["evaluation_method"]=="en_score"
     assert program.status=="evaluated"
+    program.status="submitted"
     mismatched_payload=payload.model_copy(update={"assigned_unit":"mV"})
     with pytest.raises(ptilc_api.HTTPException) as exc:
         await ptilc_api.evaluate_result(7,mismatched_payload,SimpleNamespace(id=30),FakeDB())
