@@ -1882,6 +1882,7 @@ def test_management_review_pt_ilc_snapshot_counts_outcomes_and_flags_missing_rev
     assert result["outcome_counts"] == {"satisfactory": 1, "warning": 0, "unsatisfactory": 1}
     assert result["overdue_unsubmitted_count"] == 1
     assert result["unsatisfactory_without_nc_count"] == 1
+    assert result["evaluation_without_independent_review_count"] == 1
     assert result["evaluations"][0]["nc_link_status"] == "required_missing"
     assert result["traceability_status"] == "attention_required"
 
