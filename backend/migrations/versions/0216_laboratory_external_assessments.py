@@ -46,7 +46,7 @@ def upgrade() -> None:
     op.execute("CREATE INDEX ix_external_assessment_event_assessment ON laboratory_external_assessment_events(assessment_id, occurred_at, id)")
     op.execute("""
         CREATE FUNCTION validate_external_assessment_event_insert()
-        RETURNS trigger LANGUAGE plpgsql AS $
+        RETURNS trigger LANGUAGE plpgsql AS $function$
         DECLARE actor_active boolean;
         BEGIN
             IF NEW.assessment_id IS NULL OR NEW.assessment_id <= 0
@@ -67,7 +67,7 @@ def upgrade() -> None:
             END IF;
             RETURN NEW;
         END;
-        $
+        $function$
     """)
     op.execute("""
         CREATE TRIGGER trg_external_assessment_event_insert_guard
