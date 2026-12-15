@@ -1,8 +1,8 @@
 """Management review action execution and immutable event history."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
@@ -20,6 +20,40 @@ def _locked_management_review_query(review_id: int):
 
 def _locked_management_review_action_query(action_id: int):
     return select(ManagementReviewAction).where(ManagementReviewAction.id == action_id).with_for_update()
+
+def _management_review_action_status_summary_query():
+    """Aggregate action counts by lifecycle state without loading action rows."""
+    return (
+        select(ManagementReviewAction.status, func.count(ManagementReviewAction.id))
+        .group_by(ManagementReviewAction.status)
+        .order_by(ManagementReviewAction.status.asc())
+    )
+
+
+def _management_review_action_overdue_owner_query(at: datetime):
+    """Aggregate overdue open actions by owner for management oversight."""
+    return (
+        select(
+            ManagementReviewAction.owner_id,
+            func.count(ManagementReviewAction.id),
+            func.min(ManagementReviewAction.due_at),
+        )
+        .where(
+            ManagementReviewAction.status.in_({"open", "in_progress"}),
+            ManagementReviewAction.due_at < at,
+        )
+        .group_by(ManagementReviewAction.owner_id)
+        .order_by(ManagementReviewAction.owner_id.asc())
+    )
+
+
+def _management_review_action_due_soon_query(at: datetime, until: datetime):
+    return select(func.count(ManagementReviewAction.id)).where(
+        ManagementReviewAction.status.in_({"open", "in_progress"}),
+        ManagementReviewAction.due_at >= at,
+        ManagementReviewAction.due_at <= until,
+    )
+
 
 def _overdue_management_review_actions_query(at: datetime):
     """Return open actions past their due date in a stable, reviewable order."""
@@ -78,6 +112,39 @@ async def create_action(payload:ManagementReviewActionCreate,actor:Annotated[Use
     db.add(ManagementReviewActionEvent(action_id=item.id,event_type="created",details={"review_id":review.id,"owner_id":owner.id,"due_at":payload.due_at.isoformat()},actor_id=actor.id))
     await write_audit(db,actor_user_id=actor.id,action="quality.management_review.action.create",entity_type="management_review_action",entity_id=str(item.id),details={"action_code":item.action_code})
     await db.commit(); await db.refresh(item); return item
+
+@router.get("/oversight-summary")
+async def management_review_action_oversight_summary(
+    _: Annotated[User, Depends(require_permission("laboratory.management_review.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    """Provide aggregate, read-only management-review follow-up indicators."""
+    now = datetime.now(timezone.utc)
+    status_rows = (await db.execute(_management_review_action_status_summary_query())).all()
+    status_counts = {status: int(count) for status, count in status_rows}
+    overdue_owners = (await db.execute(_management_review_action_overdue_owner_query(now))).all()
+    due_soon = await db.scalar(_management_review_action_due_soon_query(
+        now, now + timedelta(days=30)
+    ))
+    overdue_by_owner = [
+        {
+            "owner_id": owner_id,
+            "overdue_count": int(count),
+            "oldest_due_at": oldest_due_at,
+        }
+        for owner_id, count, oldest_due_at in overdue_owners
+    ]
+    return {
+        "as_of": now,
+        "total_actions": sum(status_counts.values()),
+        "status_counts": status_counts,
+        "overdue_count": sum(item["overdue_count"] for item in overdue_by_owner),
+        "due_within_30_days": int(due_soon or 0),
+        "overdue_by_owner": overdue_by_owner,
+        "read_only": True,
+        "management_review_input": True,
+    }
+
 
 @router.get("/overdue",response_model=list[ManagementReviewActionView])
 async def list_overdue_actions(
