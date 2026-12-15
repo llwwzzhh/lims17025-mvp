@@ -504,7 +504,13 @@ async def list_evaluations(program_id: int,
 async def dashboard(_: Annotated[User, Depends(require_permission("laboratory.pt_ilc.read"))],
     db: Annotated[AsyncSession, Depends(get_db)]):
     programs = list((await db.scalars(select(ProficiencyTestingProgram))).all())
-    evaluations = list((await db.scalars(select(ProficiencyTestingEvaluation))).all())
+    submissions = list((await db.scalars(select(ProficiencyTestingSubmission))).all())
+    superseded_ids = {item.supersedes_submission_id for item in submissions
+        if item.supersedes_submission_id is not None}
+    current_submission_ids = {item.id for item in submissions if item.id not in superseded_ids}
+    evaluations = list((await db.scalars(select(ProficiencyTestingEvaluation).where(
+        ProficiencyTestingEvaluation.submission_id.in_(current_submission_ids)
+    ))).all()) if current_submission_ids else []
     links = list((await db.scalars(select(ProficiencyTestingNCLink))).all())
     now = datetime.now(timezone.utc)
     return {"program_count": len(programs), "planned_or_active": sum(p.status in {"planned","in_progress","submitted"} for p in programs),
@@ -520,10 +526,6 @@ def _ptilc_evidence_integrity(program, submissions, evaluations, reviews, events
     submission_by_id = {item.id: item for item in submissions}
     evidence_by_id = {item.id: item for item in (evidence_files or [])}
     issues = []
-    if len(submissions) > 1:
-        issues.append({"code": "duplicate_submission", "severity": "critical"})
-    if len(evaluations) > 1:
-        issues.append({"code": "duplicate_evaluation", "severity": "critical"})
     for item in submissions:
         if (len(item.evidence_sha256 or "") != 64
             or any(ch not in "0123456789abcdefABCDEF" for ch in (item.evidence_sha256 or ""))):
@@ -546,6 +548,10 @@ def _ptilc_evidence_integrity(program, submissions, evaluations, reviews, events
         ):
             issues.append({"code": "evidence_file_event_missing_or_mismatched", "evidence_file_id": evidence.id, "severity": "major"})
     child_counts = {}
+    root_submission_ids = [item.id for item in submissions
+        if getattr(item, "supersedes_submission_id", None) is None]
+    if len(root_submission_ids) != 1 and submissions:
+        issues.append({"code": "invalid_submission_root_count", "severity": "critical"})
     for submission in submissions:
         parent_id = getattr(submission, "supersedes_submission_id", None)
         if parent_id is not None:
@@ -564,10 +570,11 @@ def _ptilc_evidence_integrity(program, submissions, evaluations, reviews, events
     for parent_id, count in child_counts.items():
         if count > 1:
             issues.append({"code": "submission_correction_has_multiple_successors", "submission_id": parent_id, "severity": "critical"})
+    superseded_submission_ids = set(child_counts)
+    current_evaluations = [item for item in evaluations if item.submission_id not in superseded_submission_ids]
     for item in evaluations:
-        if item.submission_id in child_counts:
-            issues.append({"code": "superseded_submission_evaluated", "evaluation_id": item.id, "severity": "critical"})
-    for item in evaluations:
+        if item.submission_id in superseded_submission_ids:
+            continue
         submission = submission_by_id.get(item.submission_id)
         if submission is None or item.program_id != program.id or submission.program_id != program.id:
             issues.append({"code": "evaluation_source_missing_or_mismatched", "evaluation_id": item.id, "severity": "critical"})
@@ -589,8 +596,8 @@ def _ptilc_evidence_integrity(program, submissions, evaluations, reviews, events
             issues.append({"code": "reviewer_not_independent", "evaluation_id": item.id, "severity": "critical"})
         if item.outcome == "unsatisfactory" and item.id not in link_by_eval:
             issues.append({"code": "unsatisfactory_without_nc", "evaluation_id": item.id, "severity": "major"})
-    if program.status == "evaluated" and not evaluations:
-        issues.append({"code": "status_without_evaluation", "severity": "major"})
+    if program.status == "evaluated" and not current_evaluations:
+        issues.append({"code": "status_without_current_evaluation", "severity": "major"})
     if program.status == "closed" and not any(item.event_type == "closed" for item in events):
         issues.append({"code": "closure_event_missing", "severity": "critical"})
     if program.status == "closed" and any(
@@ -662,8 +669,14 @@ async def close_program(program_id: int, payload: ProgramClose,
         raise HTTPException(404, "PT/ILC program not found")
     if program.status == "closed":
         raise HTTPException(409, "PT/ILC program is already closed")
-    evaluations = list((await db.scalars(select(ProficiencyTestingEvaluation).where(
+    all_evaluations = list((await db.scalars(select(ProficiencyTestingEvaluation).where(
         ProficiencyTestingEvaluation.program_id == program_id))).all())
+    all_submissions = list((await db.scalars(select(ProficiencyTestingSubmission).where(
+        ProficiencyTestingSubmission.program_id == program_id))).all())
+    superseded_ids = {item.supersedes_submission_id for item in all_submissions
+        if item.supersedes_submission_id is not None}
+    current_submission_ids = {item.id for item in all_submissions if item.id not in superseded_ids}
+    evaluations = [item for item in all_evaluations if item.submission_id in current_submission_ids]
     evaluation_ids = [item.id for item in evaluations]
     reviews = list((await db.scalars(select(ProficiencyTestingReview).where(
         ProficiencyTestingReview.evaluation_id.in_(evaluation_ids)))).all()) if evaluation_ids else []
