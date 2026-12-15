@@ -890,8 +890,33 @@ def _management_review_pt_ilc_snapshot(programs, submissions, evaluations, revie
             and event.actor_user_id == item.submitted_by for event in events)
         if not valid_parent or not valid_event:
             correction_lineage_issue_count += 1
+    risk_level_counts = {key: sum(getattr(item, "risk_level", None) == key for item in programs)
+        for key in ("low", "medium", "high")}
+    risk_plan_missing_count = sum(
+        not getattr(item, "risk_level", None)
+        or len((getattr(item, "participation_rationale", None) or "").strip()) < 20
+        or not isinstance(getattr(item, "participation_frequency_months", None), int)
+        or len((getattr(item, "interim_monitoring_plan", None) or "").strip()) < 20
+        or getattr(item, "strategy_review_due_at", None) is None
+        for item in programs
+    )
+    overdue_strategy_review_count = sum(
+        getattr(item, "strategy_review_due_at", None) is not None
+        and item.strategy_review_due_at <= period_end and item.status != "closed"
+        for item in programs
+    )
+    strategy_review_due_soon_count = sum(
+        getattr(item, "strategy_review_due_at", None) is not None
+        and period_end < item.strategy_review_due_at <= period_end + timedelta(days=30)
+        and item.status != "closed"
+        for item in programs
+    )
     return {
         "program_count": len(programs), "submission_count": len(submissions),
+        "risk_level_counts": risk_level_counts,
+        "risk_plan_missing_count": risk_plan_missing_count,
+        "overdue_strategy_review_count": overdue_strategy_review_count,
+        "strategy_review_due_soon_count": strategy_review_due_soon_count,
         "current_submission_count": len(current_submission_ids),
         "superseded_submission_count": len(superseded_submission_ids),
         "correction_count": sum(getattr(item, "supersedes_submission_id", None) is not None for item in submissions),
