@@ -2,7 +2,7 @@
 from datetime import datetime, timedelta, timezone
 import pytest
 from pydantic import ValidationError
-from app.api.laboratory_proficiency_testing import ProgramCreate, SubmissionCreate, EvaluationCreate, ProgramClose, _evaluate_z_score, _ptilc_closure_blockers
+from app.api.laboratory_proficiency_testing import ProgramCreate, SubmissionCreate, SubmissionCorrectionCreate, EvaluationCreate, ProgramClose, _evaluate_z_score, _ptilc_closure_blockers
 
 def _program(**overrides):
     data = dict(program_code="PT-2026-01", program_type="pt", provider_name="PT provider",
@@ -182,3 +182,79 @@ def test_ptilc_closure_gate_allows_reviewed_results_when_unsatisfactory_is_linke
     assert result["can_close"] is True
     assert result["unreviewed_evaluation_ids"] == []
     assert result["unsatisfactory_without_nc_ids"] == []
+
+
+def test_ptilc_correction_requires_finite_result_archived_file_and_reason():
+    correction = SubmissionCorrectionCreate(
+        result_value=1.25, result_unit="V", evidence_file_id=44,
+        result_note="Corrected result from verified retest.", correction_reason="Transcription error found during independent source data review."
+    )
+    assert correction.evidence_file_id == 44
+    with pytest.raises(ValidationError):
+        SubmissionCorrectionCreate(
+            result_value=1.25, result_unit="V", evidence_file_id=44,
+            result_note="Corrected result from verified retest.", correction_reason="wrong"
+        )
+    with pytest.raises(ValidationError):
+        SubmissionCorrectionCreate(
+            result_value=float("nan"), result_unit="V", evidence_file_id=44,
+            result_note="Corrected result from verified retest.", correction_reason="Transcription error found during independent source data review."
+        )
+
+
+def test_ptilc_integrity_preserves_superseded_result_but_checks_current_correction(monkeypatch):
+    from app.api import laboratory_proficiency_testing as ptilc_api
+    program = SimpleNamespace(id=7, status="evaluated",
+        evaluation_criteria={"z_score_bands":{"satisfactory":2.0,"warning":3.0}})
+    original = _ptilc_row(id=2, submission_id=2, result_value=13.0,
+        evidence_sha256="a"*64, outcome="unsatisfactory", score=3.0,
+        evaluated_by=20, supersedes_submission_id=None, correction_reason=None,
+        evidence_file_id=8, evidence_filename="original.csv",
+        evidence_reference="ptilc-evidence:8")
+    corrected = _ptilc_row(id=3, submission_id=3, result_value=11.0,
+        evidence_sha256="b"*64, outcome="satisfactory", score=1.0,
+        evaluated_by=22, supersedes_submission_id=2,
+        correction_reason="Original transcription error corrected after source review.",
+        evidence_file_id=9, evidence_filename="corrected.csv",
+        evidence_reference="ptilc-evidence:9")
+    old_evaluation = _ptilc_row(id=30, submission_id=2, score=3.0,
+        outcome="unsatisfactory", evaluated_by=21)
+    current_evaluation = _ptilc_row(id=31, submission_id=3, score=1.0,
+        outcome="satisfactory", evaluated_by=22)
+    reviews = [SimpleNamespace(evaluation_id=31, reviewed_by=23)]
+    events = [
+        SimpleNamespace(event_type="planned", event_data={}),
+        SimpleNamespace(event_type="evidence_file_uploaded", event_data={"evidence_file_id":8,"sha256":"a"*64}),
+        SimpleNamespace(event_type="evidence_file_uploaded", event_data={"evidence_file_id":9,"sha256":"b"*64}),
+        SimpleNamespace(event_type="result_submitted", event_data={"submission_sha256":"a"*64}),
+        SimpleNamespace(event_type="evaluated", event_data={"submission_id":2}),
+        SimpleNamespace(event_type="result_corrected", event_data={
+            "prior_submission_id":2, "new_submission_id":3, "new_evidence_sha256":"b"*64}),
+        SimpleNamespace(event_type="evaluated", event_data={"submission_id":3}),
+        SimpleNamespace(event_type="reviewed", event_data={"evaluation_id":31}),
+    ]
+    evidence = [
+        SimpleNamespace(id=8, program_id=7, sha256="a"*64, file_name="original.csv"),
+        SimpleNamespace(id=9, program_id=7, sha256="b"*64, file_name="corrected.csv"),
+    ]
+    monkeypatch.setattr(ptilc_api, "_verify_ptilc_evidence_file", lambda item, root: True)
+    result = _ptilc_evidence_integrity(program, [original, corrected],
+        [old_evaluation, current_evaluation], reviews, events, [], evidence)
+    assert result["status"] == "consistent"
+    assert result["issue_count"] == 0
+
+
+def test_ptilc_integrity_flags_correction_without_matching_parent_or_event():
+    program = SimpleNamespace(id=7, status="submitted",
+        evaluation_criteria={"z_score_bands":{"satisfactory":2.0,"warning":3.0}})
+    corrected = _ptilc_row(id=3, submission_id=3, evidence_sha256="c"*64,
+        supersedes_submission_id=99,
+        correction_reason="Correction made after reviewing source result.", evidence_file_id=9,
+        evidence_filename="corrected.csv", evidence_reference="ptilc-evidence:9")
+    events = [SimpleNamespace(event_type="planned", event_data={})]
+    result = _ptilc_evidence_integrity(program, [corrected], [], [], events, [],
+        [SimpleNamespace(id=9, program_id=7, sha256="c"*64, file_name="corrected.csv")])
+    codes = {item["code"] for item in result["issues"]}
+    assert "invalid_submission_root_count" in codes
+    assert "invalid_submission_correction_lineage" in codes
+    assert "submission_correction_event_missing_or_mismatched" in codes
