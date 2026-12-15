@@ -145,6 +145,38 @@ def upgrade() -> None:
         IF NOT transition_allowed THEN
           RAISE EXCEPTION 'Invalid PT/ILC program status transition';
         END IF;
+        IF NEW.status='closed' THEN
+          IF EXISTS (
+            SELECT 1 FROM proficiency_testing_submissions s
+            WHERE s.program_id=NEW.id
+              AND NOT EXISTS (SELECT 1 FROM proficiency_testing_submissions child
+                              WHERE child.supersedes_submission_id=s.id)
+              AND NOT EXISTS (SELECT 1 FROM proficiency_testing_evaluations e
+                              WHERE e.submission_id=s.id)
+          ) THEN
+            RAISE EXCEPTION 'PT/ILC round cannot close with an unevaluated current submission';
+          END IF;
+          IF EXISTS (
+            SELECT 1 FROM proficiency_testing_evaluations e
+            JOIN proficiency_testing_submissions s ON s.id=e.submission_id
+            WHERE s.program_id=NEW.id
+              AND NOT EXISTS (SELECT 1 FROM proficiency_testing_submissions child
+                              WHERE child.supersedes_submission_id=s.id)
+              AND NOT EXISTS (SELECT 1 FROM proficiency_testing_reviews r WHERE r.evaluation_id=e.id)
+          ) THEN
+            RAISE EXCEPTION 'PT/ILC round cannot close with an unreviewed current evaluation';
+          END IF;
+          IF EXISTS (
+            SELECT 1 FROM proficiency_testing_evaluations e
+            JOIN proficiency_testing_submissions s ON s.id=e.submission_id
+            WHERE s.program_id=NEW.id AND e.outcome='unsatisfactory'
+              AND NOT EXISTS (SELECT 1 FROM proficiency_testing_submissions child
+                              WHERE child.supersedes_submission_id=s.id)
+              AND NOT EXISTS (SELECT 1 FROM proficiency_testing_nc_links n WHERE n.evaluation_id=e.id)
+          ) THEN
+            RAISE EXCEPTION 'PT/ILC round cannot close with an unlinked unsatisfactory current result';
+          END IF;
+        END IF;
         RETURN NEW;
       END;
       $function$
