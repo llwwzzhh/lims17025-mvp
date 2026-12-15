@@ -821,3 +821,82 @@ def test_management_review_complaint_and_personnel_queries_are_period_bounded():
     assert "personnel_competence_assessments.assessed_at <=" in compiled[2]
     assert "personnel_authorizations.valid_from <=" in compiled[3]
     assert "personnel_authorizations.valid_until >=" in compiled[3]
+
+
+
+def test_management_review_external_provider_and_equipment_snapshots_capture_resource_health():
+    from types import SimpleNamespace
+    from app.api.quality_management import (
+        _management_review_provider_snapshot,
+        _management_review_equipment_snapshot,
+    )
+
+    providers = [SimpleNamespace(
+        id=10, provider_code="CAL-EXT-10", provider_name="External calibration lab",
+        service_category="calibration", supplied_scope="Electrical measurement calibration",
+        risk_level="high", status="suspended",
+        approved_at=datetime(2026, 1, 10, tzinfo=timezone.utc),
+        suspended_at=datetime(2026, 11, 20, tzinfo=timezone.utc),
+        suspension_reason="Unacceptable re-evaluation result",
+    )]
+    evaluations = [SimpleNamespace(
+        id=20, provider_id=10, result="unacceptable",
+        evaluation_date=datetime(2026, 11, 18, tzinfo=timezone.utc),
+        next_review_date=date(2027, 1, 1), criteria_summary="Traceability and uncertainty review failed.",
+        evidence_reference="EV-PROV-20", evaluated_by=31,
+    )]
+    provider_result = _management_review_provider_snapshot(providers, evaluations)
+    assert provider_result["provider_count"] == 1
+    assert provider_result["evaluation_result_counts"] == {"unacceptable": 1}
+    assert provider_result["unacceptable_or_conditional_evaluation_count"] == 1
+    assert provider_result["provider_status_counts_at_capture"]["suspended"] == 1
+    assert provider_result["traceability_status"] == "consistent"
+
+    equipment = [SimpleNamespace(
+        id=40, equipment_code="DMM-040", name="Digital multimeter",
+        model="DMM-X", status="restricted",
+        calibration_due_at=datetime(2027, 1, 1, tzinfo=timezone.utc),
+        maintenance_due_at=datetime(2027, 2, 1, tzinfo=timezone.utc),
+    )]
+    calibrations = [SimpleNamespace(
+        id=41, equipment_id=40, certificate_number="CAL-41",
+        calibrated_at=datetime(2026, 11, 1, tzinfo=timezone.utc),
+        valid_until=datetime(2027, 1, 1, tzinfo=timezone.utc),
+        result="fail", certificate_reference="CERT-41",
+    )]
+    checks = [SimpleNamespace(
+        id=42, equipment_id=40, check_type="intermediate",
+        checked_at=datetime(2026, 11, 5, tzinfo=timezone.utc),
+        result="fail", observations="Reference check outside acceptance limits.",
+        performed_by=32, reviewed_by=33,
+    )]
+    maintenance = [SimpleNamespace(
+        id=43, equipment_id=40, maintenance_type="repair",
+        description="Connector replacement and functional verification",
+        performed_at=datetime(2026, 11, 7, tzinfo=timezone.utc),
+        next_due_at=None, performed_by=34,
+    )]
+    equipment_result = _management_review_equipment_snapshot(
+        equipment, calibrations, checks, maintenance
+    )
+    assert equipment_result["equipment_count"] == 1
+    assert equipment_result["adverse_calibration_count"] == 1
+    assert equipment_result["failed_or_conditional_check_count"] == 1
+    assert equipment_result["maintenance_count"] == 1
+    assert equipment_result["traceability_status"] == "consistent"
+
+
+def test_management_review_provider_and_equipment_queries_are_period_bounded():
+    from sqlalchemy.dialects import postgresql
+    from app.api.quality_management import _management_review_provider_and_equipment_queries
+
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    end = datetime(2026, 12, 31, 23, 59, tzinfo=timezone.utc)
+    queries = _management_review_provider_and_equipment_queries(start, end)
+    compiled = [str(query.compile(dialect=postgresql.dialect())).lower() for query in queries]
+    assert "laboratory_external_provider_evaluations.evaluation_date >=" in compiled[0]
+    assert "laboratory_external_provider_evaluations.evaluation_date <=" in compiled[0]
+    assert "laboratory_external_providers.created_at <=" in compiled[1]
+    assert "equipment_calibrations.calibrated_at >=" in compiled[3]
+    assert "equipment_checks.checked_at >=" in compiled[4]
+    assert "equipment_maintenance.performed_at >=" in compiled[5]
