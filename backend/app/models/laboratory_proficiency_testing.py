@@ -53,6 +53,7 @@ class ProficiencyTestingEvaluation(Base):
     program_id: Mapped[int] = mapped_column(ForeignKey("proficiency_testing_programs.id", ondelete="RESTRICT"), index=True)
     submission_id: Mapped[int] = mapped_column(ForeignKey("proficiency_testing_submissions.id", ondelete="RESTRICT"), unique=True)
     assigned_value: Mapped[float] = mapped_column()
+    assigned_unit: Mapped[str] = mapped_column(String(40))
     evaluation_method: Mapped[str] = mapped_column(String(16), default="z_score")
     proficiency_sd: Mapped[float | None] = mapped_column(nullable=True)
     lab_expanded_uncertainty: Mapped[float | None] = mapped_column(nullable=True)
