@@ -136,6 +136,8 @@ class ProficiencyTestingEvidenceFile(Base):
 
 
 def _validate_ptilc_evidence_file_insert(mapper, connection, target):
+    if target.evidence_type is None:
+        target.evidence_type = "result_source"
     if type(target.program_id) is not int or target.program_id <= 0 or type(target.uploaded_by) is not int or target.uploaded_by <= 0:
         raise ValueError("PT/ILC evidence file requires valid program and uploader IDs")
     if not isinstance(target.storage_key, str) or len(target.storage_key) != 32:
