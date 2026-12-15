@@ -122,13 +122,30 @@ class SubmissionCreate(BaseModel):
 class EvaluationCreate(BaseModel):
     submission_id: int = Field(gt=0)
     assigned_value: float
-    proficiency_sd: float = Field(gt=0)
+    evaluation_method: str = Field(default="z_score", pattern="^(z_score|en_score)$")
+    proficiency_sd: float | None = Field(default=None, gt=0)
+    lab_expanded_uncertainty: float | None = Field(default=None, gt=0)
+    provider_expanded_uncertainty: float | None = Field(default=None, gt=0)
+    common_coverage_factor: float | None = Field(default=None, gt=0)
 
-    @field_validator("assigned_value")
+    @field_validator("assigned_value", "proficiency_sd", "lab_expanded_uncertainty",
+        "provider_expanded_uncertainty", "common_coverage_factor")
     @classmethod
-    def assigned_finite(cls, value):
-        if not math.isfinite(value): raise ValueError("Assigned value must be finite")
+    def numeric_finite(cls, value):
+        if value is not None and not math.isfinite(value):
+            raise ValueError("PT/ILC evaluation values must be finite")
         return value
+
+    @model_validator(mode="after")
+    def method_inputs(self):
+        uncertainty_values = (self.lab_expanded_uncertainty,
+            self.provider_expanded_uncertainty, self.common_coverage_factor)
+        if self.evaluation_method == "z_score":
+            if self.proficiency_sd is None or any(value is not None for value in uncertainty_values):
+                raise ValueError("z_score requires proficiency_sd and does not accept En-score uncertainty inputs")
+        elif self.proficiency_sd is not None or any(value is None for value in uncertainty_values):
+            raise ValueError("en_score requires both expanded uncertainties and a common coverage factor, without proficiency_sd")
+        return self
 
 
 class SubmissionCorrectionCreate(BaseModel):
