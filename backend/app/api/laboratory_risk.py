@@ -10,7 +10,7 @@ from app.core.security import require_permission
 from app.db import get_db
 from app.models.identity import User
 from app.models.laboratory_risk import LaboratoryRiskOpportunity, LaboratoryRiskOpportunityEvent
-from app.schemas_laboratory_risk import RiskOpportunityCreate, RiskOpportunityReview, RiskOpportunityView
+from app.schemas_laboratory_risk import RiskOpportunityCreate, RiskOpportunityReassignment, RiskOpportunityReview, RiskOpportunityView
 
 router = APIRouter(prefix="/api/laboratory-risk-opportunities", tags=["laboratory risk and opportunities"])
 
@@ -234,6 +234,42 @@ async def list_records(_: Annotated[User, Depends(require_permission("laboratory
         if status_filter not in {"identified", "in_progress", "effective", "accepted", "ineffective"}: raise HTTPException(422, "status_filter 无效")
         query = query.where(LaboratoryRiskOpportunity.status == status_filter)
     return list((await db.scalars(query)).all())
+
+@router.post("/{record_id}/reassign-owner", response_model=RiskOpportunityView)
+async def reassign_risk_opportunity_owner(
+    record_id: int,
+    payload: RiskOpportunityReassignment,
+    actor: Annotated[User, Depends(require_permission("laboratory.risk.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    """Reassign an open action to an active user and preserve immutable history."""
+    item = await db.scalar(_locked_risk_opportunity_query(record_id))
+    if item is None:
+        raise HTTPException(404, "风险/机遇记录不存在")
+    if item.status in {"effective", "accepted"}:
+        raise HTTPException(409, "已完成的记录不可变更责任人")
+    new_owner = await db.get(User, payload.owner_id, with_for_update=True)
+    if new_owner is None or not new_owner.is_active:
+        raise HTTPException(422, "新责任人必须是有效的实验室用户")
+    previous_owner_id = item.owner_id
+    if previous_owner_id == new_owner.id:
+        raise HTTPException(422, "新责任人与当前责任人相同")
+    item.owner_id = new_owner.id
+    db.add(LaboratoryRiskOpportunityEvent(
+        risk_opportunity_id=item.id, event_type="owner_reassigned",
+        details={"from_owner_id": previous_owner_id, "to_owner_id": new_owner.id},
+        actor_id=actor.id,
+    ))
+    await write_audit(
+        db, actor_user_id=actor.id,
+        action="laboratory.risk_opportunity.reassign_owner",
+        entity_type="laboratory_risk_opportunity", entity_id=str(item.id),
+        details={"from_owner_id": previous_owner_id, "to_owner_id": new_owner.id},
+    )
+    await db.commit()
+    await db.refresh(item)
+    return item
+
 
 @router.post("/{record_id}/review", response_model=RiskOpportunityView)
 async def review_record(record_id: int, payload: RiskOpportunityReview, actor: Annotated[User, Depends(require_permission("laboratory.risk.review"))], db: Annotated[AsyncSession, Depends(get_db)]):
