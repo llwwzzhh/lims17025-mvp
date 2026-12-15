@@ -1430,3 +1430,109 @@ def test_management_review_technical_scope_queries_are_cutoff_bounded():
     assert "laboratory_technical_scopes.created_at <=" in scope_sql
     assert "audit_logs.entity_type" in audit_sql
     assert "audit_logs.created_at <=" in audit_sql
+
+
+
+def test_management_review_environmental_snapshot_captures_limits_excursions_and_audit_lineage():
+    from types import SimpleNamespace
+    from app.api.quality_management import _management_review_environmental_snapshot
+
+    end = datetime(2026, 12, 31, 23, 59, tzinfo=timezone.utc)
+    limits = [SimpleNamespace(
+        id=601, limit_code="ENV-TEMP-01", location="Reliability laboratory",
+        parameter="temperature", unit="°C", minimum_value=20.0, maximum_value=26.0,
+        effective_from=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        effective_until=None, status="approved", created_by=10,
+        reviewed_by=11, reviewed_at=datetime(2026, 1, 2, tzinfo=timezone.utc),
+        method_reference="Laboratory environmental control procedure",
+    )]
+    readings = [
+        SimpleNamespace(
+            id=701, limit_id=601, measured_value=23.5,
+            measured_at=datetime(2026, 11, 1, tzinfo=timezone.utc),
+            instrument_reference="ENV-METER-01", within_limits=True,
+            nonconformity_id=None, recorded_by=12,
+            recorded_at=datetime(2026, 11, 1, 1, tzinfo=timezone.utc),
+        ),
+        SimpleNamespace(
+            id=702, limit_id=601, measured_value=28.0,
+            measured_at=datetime(2026, 11, 2, tzinfo=timezone.utc),
+            instrument_reference="ENV-METER-01", within_limits=False,
+            nonconformity_id=801, recorded_by=12,
+            recorded_at=datetime(2026, 11, 2, 1, tzinfo=timezone.utc),
+        ),
+    ]
+    events = [
+        SimpleNamespace(
+            id=1, entity_type="environmental_limit", entity_id="601",
+            action="laboratory.environment.limit.create", actor_user_id=10,
+            created_at=datetime(2026, 1, 1, tzinfo=timezone.utc), details={},
+        ),
+        SimpleNamespace(
+            id=2, entity_type="environmental_limit", entity_id="601",
+            action="laboratory.environment.limit.review", actor_user_id=11,
+            created_at=datetime(2026, 1, 2, tzinfo=timezone.utc), details={"status": "approved"},
+        ),
+        SimpleNamespace(
+            id=3, entity_type="environmental_reading", entity_id="701",
+            action="laboratory.environment.reading.record", actor_user_id=12,
+            created_at=datetime(2026, 11, 1, 1, tzinfo=timezone.utc),
+            details={"within_limits": True, "limit_id": 601},
+        ),
+        SimpleNamespace(
+            id=4, entity_type="environmental_reading", entity_id="702",
+            action="laboratory.environment.reading.record", actor_user_id=12,
+            created_at=datetime(2026, 11, 2, 1, tzinfo=timezone.utc),
+            details={"within_limits": False, "nonconformity_id": 801},
+        ),
+    ]
+    result = _management_review_environmental_snapshot(limits, readings, events, end)
+    assert result["environmental_limit_count"] == 1
+    assert result["environmental_limit_status_counts_as_of_period_end"] == {"approved": 1}
+    assert result["environmental_reading_count"] == 2
+    assert result["environmental_excursion_count"] == 1
+    assert result["environmental_excursion_nonconformity_ids"] == [801]
+    assert result["missing_limit_audit_ids"] == []
+    assert result["missing_reading_audit_ids"] == []
+    assert result["traceability_status"] == "consistent"
+
+
+def test_management_review_environmental_snapshot_flags_missing_audit_records():
+    from types import SimpleNamespace
+    from app.api.quality_management import _management_review_environmental_snapshot
+
+    limit = SimpleNamespace(
+        id=901, limit_code="ENV-HUM-01", location="Electrical laboratory",
+        parameter="humidity", unit="%", minimum_value=30.0, maximum_value=60.0,
+        effective_from=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        effective_until=None, status="approved", created_by=10,
+        reviewed_by=11, reviewed_at=datetime(2026, 1, 2, tzinfo=timezone.utc),
+        method_reference="Environmental control procedure",
+    )
+    result = _management_review_environmental_snapshot(
+        [limit], [], [], datetime(2026, 12, 31, tzinfo=timezone.utc)
+    )
+    assert result["missing_limit_audit_ids"] == [901]
+    assert result["traceability_status"] == "attention_required"
+
+
+def test_management_review_environmental_queries_are_period_bounded():
+    from sqlalchemy.dialects import postgresql
+    from app.api.quality_management import (
+        _management_review_environmental_queries,
+        _management_review_environmental_audit_query,
+    )
+
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    end = datetime(2026, 12, 31, 23, 59, tzinfo=timezone.utc)
+    limits, readings = _management_review_environmental_queries(start, end)
+    limit_sql = str(limits.compile(dialect=postgresql.dialect())).lower()
+    reading_sql = str(readings.compile(dialect=postgresql.dialect())).lower()
+    audit_sql = str(_management_review_environmental_audit_query([1], [2], end).compile(
+        dialect=postgresql.dialect()
+    )).lower()
+    assert "environmental_condition_limits.created_at <=" in limit_sql
+    assert "environmental_condition_limits.effective_from <=" in limit_sql
+    assert "environmental_condition_readings.measured_at >=" in reading_sql
+    assert "environmental_condition_readings.measured_at <=" in reading_sql
+    assert "audit_logs.created_at <=" in audit_sql
