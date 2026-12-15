@@ -1,0 +1,251 @@
+"""PT/ILC planning, result submission, evaluation and NC traceability."""
+import hashlib
+import math
+from datetime import datetime, timezone
+from typing import Annotated
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.audit import write_audit
+from app.core.security import require_permission
+from app.db import get_db
+from app.models.identity import User
+from app.models.quality import Nonconformity
+from app.models.laboratory_proficiency_testing import (
+    ProficiencyTestingProgram, ProficiencyTestingSubmission,
+    ProficiencyTestingEvaluation, ProficiencyTestingEvent, ProficiencyTestingNCLink,
+)
+
+router = APIRouter(prefix="/api/laboratory/proficiency-testing", tags=["PT/ILC"])
+
+class ProgramCreate(BaseModel):
+    program_code: str = Field(min_length=3, max_length=80)
+    program_type: str = Field(pattern="^(pt|ilc)$")
+    provider_name: str = Field(min_length=2, max_length=240)
+    round_reference: str = Field(min_length=1, max_length=160)
+    product_family: str = Field(min_length=2, max_length=160)
+    test_stage: str = Field(pattern="^(final|reliability|fa|electrical|package|other)$")
+    measurand: str = Field(min_length=2, max_length=240)
+    method_reference: str = Field(min_length=2, max_length=240)
+    planned_at: datetime
+    due_at: datetime
+    evaluation_criteria: dict
+    notes: str = Field(min_length=5, max_length=3000)
+    @model_validator(mode="after")
+    def dates(self):
+        for value in (self.planned_at, self.due_at):
+            if value.tzinfo is None or value.utcoffset() is None:
+                raise ValueError("PT/ILC dates must include timezone")
+        if self.due_at <= self.planned_at or not self.evaluation_criteria:
+            raise ValueError("Due date and provider criteria are required")
+        return self
+
+class SubmissionCreate(BaseModel):
+    result_value: float
+    result_unit: str = Field(min_length=1, max_length=80)
+    evidence_filename: str = Field(min_length=1, max_length=240)
+    evidence_sha256: str = Field(pattern="^[a-fA-F0-9]{64}$")
+    evidence_reference: str = Field(min_length=1, max_length=500)
+    result_note: str = Field(min_length=5, max_length=3000)
+    @field_validator("result_value")
+    @classmethod
+    def finite(cls, value):
+        if not math.isfinite(value): raise ValueError("Result must be finite")
+        return value
+
+class EvaluationCreate(BaseModel):
+    submission_id: int = Field(gt=0)
+    assigned_value: float
+    proficiency_sd: float = Field(gt=0)
+    provider_criteria: dict
+    @field_validator("assigned_value")
+    @classmethod
+    def assigned_finite(cls, value):
+        if not math.isfinite(value): raise ValueError("Assigned value must be finite")
+        return value
+    @model_validator(mode="after")
+    def criteria(self):
+        if not isinstance(self.provider_criteria, dict) or not self.provider_criteria:
+            raise ValueError("Provider-specific criteria are required")
+        return self
+
+class ReviewCreate(BaseModel):
+    review_notes: str = Field(min_length=10, max_length=3000)
+
+class NCLinkCreate(BaseModel):
+    nonconformity_id: int = Field(gt=0)
+    rationale: str = Field(min_length=20, max_length=3000)
+
+class ProgramView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    program_code: str
+    program_type: str
+    provider_name: str
+    round_reference: str
+    product_family: str
+    test_stage: str
+    measurand: str
+    method_reference: str
+    planned_at: datetime
+    due_at: datetime
+    evaluation_criteria: dict
+    notes: str
+    status: str
+    created_by: int
+    created_at: datetime
+
+@router.post("", response_model=ProgramView, status_code=201)
+async def create_program(payload: ProgramCreate,
+    actor: Annotated[User, Depends(require_permission("laboratory.pt_ilc.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)]):
+    item = ProficiencyTestingProgram(**payload.model_dump(), created_by=actor.id)
+    db.add(item)
+    try:
+        await db.flush()
+        db.add(ProficiencyTestingEvent(program_id=item.id, event_type="planned", actor_user_id=actor.id,
+            notes="PT/ILC round planned.", event_data={"program_code": item.program_code}))
+        await write_audit(db, actor_user_id=actor.id, action="laboratory.pt_ilc.plan",
+            entity_type="proficiency_testing_program", entity_id=str(item.id),
+            details={"program_code": item.program_code, "program_type": item.program_type})
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(409, "PT/ILC program code already exists") from exc
+    await db.refresh(item)
+    return item
+
+@router.get("", response_model=list[ProgramView])
+async def list_programs(_: Annotated[User, Depends(require_permission("laboratory.pt_ilc.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)]):
+    return list((await db.scalars(select(ProficiencyTestingProgram).order_by(
+        ProficiencyTestingProgram.planned_at.desc(), ProficiencyTestingProgram.id.desc()).limit(1000))).all())
+
+@router.post("/{program_id}/submissions", status_code=201)
+async def submit_result(program_id: int, payload: SubmissionCreate,
+    actor: Annotated[User, Depends(require_permission("laboratory.pt_ilc.submit"))],
+    db: Annotated[AsyncSession, Depends(get_db)]):
+    program = await db.scalar(select(ProficiencyTestingProgram).where(
+        ProficiencyTestingProgram.id == program_id).with_for_update())
+    if not program: raise HTTPException(404, "PT/ILC program not found")
+    if program.status not in {"planned", "in_progress"}: raise HTTPException(409, "Program is not accepting results")
+    if datetime.now(timezone.utc) > program.due_at: raise HTTPException(409, "Submission deadline has passed")
+    existing = await db.scalar(select(ProficiencyTestingSubmission.id).where(
+        ProficiencyTestingSubmission.program_id == program_id))
+    if existing: raise HTTPException(409, "A result has already been submitted; use a governed correction workflow")
+    item = ProficiencyTestingSubmission(program_id=program_id, submitted_by=actor.id,
+        evidence_sha256=payload.evidence_sha256.lower(), **payload.model_dump())
+    db.add(item)
+    program.status = "submitted"
+    db.add(ProficiencyTestingEvent(program_id=program_id, event_type="result_submitted",
+        actor_user_id=actor.id, notes="PT/ILC result submitted with source evidence digest.",
+        event_data={"submission_sha256": item.evidence_sha256, "filename": item.evidence_filename}))
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.pt_ilc.submit",
+        entity_type="proficiency_testing_program", entity_id=str(program_id),
+        details={"evidence_sha256": item.evidence_sha256})
+    await db.commit()
+    await db.refresh(item)
+    return {"id": item.id, "program_id": program_id, "submitted_at": item.submitted_at,
+        "evidence_sha256": item.evidence_sha256, "status": program.status}
+
+@router.post("/{program_id}/evaluations", status_code=201)
+async def evaluate_result(program_id: int, payload: EvaluationCreate,
+    actor: Annotated[User, Depends(require_permission("laboratory.pt_ilc.evaluate"))],
+    db: Annotated[AsyncSession, Depends(get_db)]):
+    program = await db.scalar(select(ProficiencyTestingProgram).where(
+        ProficiencyTestingProgram.id == program_id).with_for_update())
+    submission = await db.scalar(select(ProficiencyTestingSubmission).where(
+        ProficiencyTestingSubmission.id == payload.submission_id,
+        ProficiencyTestingSubmission.program_id == program_id))
+    if not program or not submission: raise HTTPException(404, "Program or submission not found")
+    if submission.submitted_by == actor.id: raise HTTPException(409, "Submitter cannot evaluate own result")
+    if await db.scalar(select(ProficiencyTestingEvaluation.id).where(
+        ProficiencyTestingEvaluation.submission_id == submission.id)):
+        raise HTTPException(409, "Submission already evaluated")
+    score = (submission.result_value - payload.assigned_value) / payload.proficiency_sd
+    # Provider's documented decision rules override the conventional default bands.
+    criteria = payload.provider_criteria
+    bands = criteria.get("z_score_bands", {"satisfactory": 2.0, "warning": 3.0})
+    satisfactory = bands.get("satisfactory")
+    warning = bands.get("warning")
+    if not isinstance(satisfactory, (int, float)) or not isinstance(warning, (int, float)) or satisfactory <= 0 or warning <= satisfactory:
+        raise HTTPException(422, "Provider z_score_bands must define positive increasing thresholds")
+    outcome = "satisfactory" if abs(score) <= satisfactory else ("warning" if abs(score) < warning else "unsatisfactory")
+    item = ProficiencyTestingEvaluation(program_id=program_id, submission_id=submission.id,
+        assigned_value=payload.assigned_value, proficiency_sd=payload.proficiency_sd,
+        score=score, outcome=outcome, provider_criteria=criteria, evaluated_by=actor.id)
+    db.add(item)
+    program.status = "evaluated"
+    db.add(ProficiencyTestingEvent(program_id=program_id, event_type="evaluated",
+        actor_user_id=actor.id, notes="PT/ILC result evaluated against provider criteria.",
+        event_data={"outcome": outcome, "score": score, "submission_id": submission.id}))
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.pt_ilc.evaluate",
+        entity_type="proficiency_testing_program", entity_id=str(program_id),
+        details={"outcome": outcome, "score": score})
+    await db.commit()
+    await db.refresh(item)
+    return {"id": item.id, "program_id": program_id, "score": item.score, "outcome": item.outcome,
+        "evaluated_by": actor.id, "review_required": True}
+
+@router.post("/{program_id}/evaluations/{evaluation_id}/review", status_code=201)
+async def review_evaluation(program_id: int, evaluation_id: int, payload: ReviewCreate,
+    actor: Annotated[User, Depends(require_permission("laboratory.pt_ilc.review"))],
+    db: Annotated[AsyncSession, Depends(get_db)]):
+    item = await db.scalar(select(ProficiencyTestingEvaluation).where(
+        ProficiencyTestingEvaluation.id == evaluation_id,
+        ProficiencyTestingEvaluation.program_id == program_id).with_for_update())
+    if not item: raise HTTPException(404, "Evaluation not found")
+    if item.evaluated_by == actor.id: raise HTTPException(409, "Evaluator cannot independently review own evaluation")
+    if item.reviewed_by is not None: raise HTTPException(409, "Evaluation already reviewed")
+    item.reviewed_by = actor.id
+    item.review_notes = payload.review_notes
+    db.add(ProficiencyTestingEvent(program_id=program_id, event_type="reviewed",
+        actor_user_id=actor.id, notes=payload.review_notes, event_data={"evaluation_id": evaluation_id}))
+    if item.outcome == "unsatisfactory":
+        # Keep the round visibly blocked until a formal NC is linked.
+        db.add(ProficiencyTestingEvent(program_id=program_id, event_type="nc_link_required",
+            actor_user_id=actor.id, notes="Unsatisfactory PT/ILC outcome requires formal NC linkage.",
+            event_data={"evaluation_id": evaluation_id}))
+    await db.commit()
+    return {"evaluation_id": evaluation_id, "reviewed_by": actor.id, "outcome": item.outcome,
+        "nc_link_required": item.outcome == "unsatisfactory"}
+
+@router.post("/{program_id}/evaluations/{evaluation_id}/nonconformity", status_code=201)
+async def link_nc(program_id: int, evaluation_id: int, payload: NCLinkCreate,
+    actor: Annotated[User, Depends(require_permission("laboratory.pt_ilc.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)]):
+    evaluation = await db.scalar(select(ProficiencyTestingEvaluation).where(
+        ProficiencyTestingEvaluation.id == evaluation_id,
+        ProficiencyTestingEvaluation.program_id == program_id).with_for_update())
+    nc = await db.scalar(select(Nonconformity).where(Nonconformity.id == payload.nonconformity_id))
+    if not evaluation or not nc: raise HTTPException(404, "Evaluation or nonconformity not found")
+    if evaluation.outcome != "unsatisfactory": raise HTTPException(409, "Only unsatisfactory PT/ILC results require mandatory NC linkage")
+    if evaluation.reviewed_by is None: raise HTTPException(409, "Independent technical review is required before NC linkage")
+    if await db.scalar(select(ProficiencyTestingNCLink.id).where(ProficiencyTestingNCLink.evaluation_id == evaluation_id)):
+        raise HTTPException(409, "Evaluation already linked to a nonconformity")
+    link = ProficiencyTestingNCLink(evaluation_id=evaluation_id, nonconformity_id=nc.id,
+        rationale=payload.rationale, linked_by=actor.id)
+    db.add(link)
+    db.add(ProficiencyTestingEvent(program_id=program_id, event_type="nc_linked",
+        actor_user_id=actor.id, notes=payload.rationale, event_data={"evaluation_id": evaluation_id, "nonconformity_id": nc.id}))
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.pt_ilc.nc_link",
+        entity_type="proficiency_testing_program", entity_id=str(program_id),
+        details={"evaluation_id": evaluation_id, "nonconformity_id": nc.id})
+    await db.commit()
+    return {"link_id": link.id, "evaluation_id": evaluation_id, "nonconformity_id": nc.id,
+        "traceability_status": "linked"}
+
+@router.get("/dashboard/summary")
+async def dashboard(_: Annotated[User, Depends(require_permission("laboratory.pt_ilc.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)]):
+    programs = list((await db.scalars(select(ProficiencyTestingProgram))).all())
+    evaluations = list((await db.scalars(select(ProficiencyTestingEvaluation))).all())
+    links = list((await db.scalars(select(ProficiencyTestingNCLink))).all())
+    now = datetime.now(timezone.utc)
+    return {"program_count": len(programs), "planned_or_active": sum(p.status in {"planned","in_progress","submitted"} for p in programs),
+        "overdue_count": sum(p.status not in {"evaluated","closed"} and p.due_at < now for p in programs),
+        "outcome_counts": {key: sum(e.outcome == key for e in evaluations) for key in ("satisfactory","warning","unsatisfactory")},
+        "unsatisfactory_without_nc": sum(e.outcome == "unsatisfactory" and e.id not in {x.evaluation_id for x in links} for e in evaluations),
+        "read_only": True}
