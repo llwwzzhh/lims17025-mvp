@@ -1,7 +1,7 @@
 """Management review action execution and immutable event history."""
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,6 +20,36 @@ def _locked_management_review_query(review_id: int):
 
 def _locked_management_review_action_query(action_id: int):
     return select(ManagementReviewAction).where(ManagementReviewAction.id == action_id).with_for_update()
+
+def _management_review_action_page_query(*, limit: int, offset: int, review_id: int | None = None, status_filter: str | None = None):
+    query = select(ManagementReviewAction)
+    count_query = select(func.count(ManagementReviewAction.id))
+    if review_id is not None:
+        query = query.where(ManagementReviewAction.review_id == review_id)
+        count_query = count_query.where(ManagementReviewAction.review_id == review_id)
+    if status_filter is not None:
+        query = query.where(ManagementReviewAction.status == status_filter)
+        count_query = count_query.where(ManagementReviewAction.status == status_filter)
+    return (
+        query.order_by(ManagementReviewAction.due_at.asc(), ManagementReviewAction.id.asc()).limit(limit).offset(offset),
+        count_query,
+    )
+
+
+def _management_review_action_overdue_page_query(at: datetime, *, limit: int, offset: int):
+    base = select(ManagementReviewAction).where(
+        ManagementReviewAction.status.in_({"open", "in_progress"}),
+        ManagementReviewAction.due_at < at,
+    )
+    count_query = select(func.count(ManagementReviewAction.id)).where(
+        ManagementReviewAction.status.in_({"open", "in_progress"}),
+        ManagementReviewAction.due_at < at,
+    )
+    return (
+        base.order_by(ManagementReviewAction.due_at.asc(), ManagementReviewAction.id.asc()).limit(limit).offset(offset),
+        count_query,
+    )
+
 
 def _management_review_action_status_summary_query():
     """Aggregate action counts by lifecycle state without loading action rows."""
@@ -112,6 +142,40 @@ async def create_action(payload:ManagementReviewActionCreate,actor:Annotated[Use
     db.add(ManagementReviewActionEvent(action_id=item.id,event_type="created",details={"review_id":review.id,"owner_id":owner.id,"due_at":payload.due_at.isoformat()},actor_id=actor.id))
     await write_audit(db,actor_user_id=actor.id,action="quality.management_review.action.create",entity_type="management_review_action",entity_id=str(item.id),details={"action_code":item.action_code})
     await db.commit(); await db.refresh(item); return item
+
+@router.get("/paged")
+async def list_actions_paged(
+    _: Annotated[User, Depends(require_permission("laboratory.management_review.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    review_id: int | None = Query(default=None, gt=0),
+    status_filter: str | None = Query(default=None, pattern="^(open|in_progress|completed|cancelled)$"),
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+):
+    """Return a stable page of management-review actions with an aggregate total."""
+    page_query, count_query = _management_review_action_page_query(
+        limit=limit, offset=offset, review_id=review_id, status_filter=status_filter
+    )
+    items = list((await db.scalars(page_query)).all())
+    total = int(await db.scalar(count_query) or 0)
+    return {"items": items, "total": total, "limit": limit, "offset": offset, "has_more": offset + len(items) < total}
+
+
+@router.get("/overdue/paged")
+async def list_overdue_actions_paged(
+    _: Annotated[User, Depends(require_permission("laboratory.management_review.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+):
+    """Return a stable page of overdue open actions and the full overdue total."""
+    page_query, count_query = _management_review_action_overdue_page_query(
+        datetime.now(timezone.utc), limit=limit, offset=offset
+    )
+    items = list((await db.scalars(page_query)).all())
+    total = int(await db.scalar(count_query) or 0)
+    return {"items": items, "total": total, "limit": limit, "offset": offset, "has_more": offset + len(items) < total}
+
 
 @router.get("/oversight-summary")
 async def management_review_action_oversight_summary(
