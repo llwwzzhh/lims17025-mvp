@@ -131,3 +131,6 @@ This endpoint is read-only and does not recalculate or alter historical KPI meas
 - Applicable confidentiality records are included when created and effective by the review-period end and not expired before the period began. The snapshot preserves record type, scope, effective/expiry dates and approval provenance.
 - These governance models do not expose append-only status-change timelines. Their status fields are therefore explicitly labelled as approval-time capture state, not reconstructed period-end state. The evidence manifest protects the exact captured state and reports this historical limitation rather than inventing an event history.
 - The full management review evidence bundle now covers ten source domains: KPI, internal audits, NC/CAPA, risk/opportunity, complaints/feedback, personnel competence/authorization, external providers, equipment resources, measurement/result validity, and impartiality/confidentiality.
+
+
+- All added source collections are loaded in deterministic pages of up to 500 records. The loader continues until the final partial page, preventing silent truncation at a fixed result limit. The evidence manifest counts all top-level record collections, including separate event timelines and related records.
