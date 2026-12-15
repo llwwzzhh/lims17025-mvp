@@ -2,7 +2,7 @@
 from datetime import datetime, timezone
 from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError
 from app.core.audit import write_audit
@@ -106,6 +106,66 @@ async def list_overdue_risk_opportunities(
         _overdue_risk_opportunities_query(datetime.now(timezone.utc))
     )
     return list(items.all())
+
+
+@router.get("/dashboard-summary")
+async def risk_opportunity_dashboard_summary(
+    _: Annotated[User, Depends(require_permission("laboratory.risk.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    """Return aggregate risk posture without truncating the register to its UI page size."""
+    grouped = await db.execute(
+        select(
+            LaboratoryRiskOpportunity.record_type,
+            LaboratoryRiskOpportunity.status,
+            func.count(LaboratoryRiskOpportunity.id),
+        ).group_by(
+            LaboratoryRiskOpportunity.record_type,
+            LaboratoryRiskOpportunity.status,
+        )
+    )
+    by_type = {"risk": 0, "opportunity": 0}
+    by_status = {
+        "identified": 0, "in_progress": 0, "effective": 0,
+        "accepted": 0, "ineffective": 0,
+    }
+    total = 0
+    for record_type, status, count in grouped.all():
+        total += count
+        by_type[record_type] = by_type.get(record_type, 0) + count
+        by_status[status] = by_status.get(status, 0) + count
+
+    high_initial = await db.scalar(
+        select(func.count(LaboratoryRiskOpportunity.id)).where(
+            LaboratoryRiskOpportunity.record_type == "risk",
+            LaboratoryRiskOpportunity.likelihood * LaboratoryRiskOpportunity.impact >= 15,
+        )
+    )
+    high_residual = await db.scalar(
+        select(func.count(LaboratoryRiskOpportunity.id)).where(
+            LaboratoryRiskOpportunity.record_type == "risk",
+            LaboratoryRiskOpportunity.residual_likelihood.is_not(None),
+            LaboratoryRiskOpportunity.residual_impact.is_not(None),
+            LaboratoryRiskOpportunity.residual_likelihood * LaboratoryRiskOpportunity.residual_impact >= 15,
+        )
+    )
+    overdue = await db.scalar(
+        select(func.count(LaboratoryRiskOpportunity.id)).where(
+            LaboratoryRiskOpportunity.status.in_({"identified", "in_progress", "ineffective"}),
+            LaboratoryRiskOpportunity.due_at.is_not(None),
+            LaboratoryRiskOpportunity.due_at < datetime.now(timezone.utc),
+        )
+    )
+    return {
+        "total": total,
+        "by_type": by_type,
+        "by_status": by_status,
+        "high_initial_risk_count": high_initial or 0,
+        "high_residual_risk_count": high_residual or 0,
+        "overdue_action_count": overdue or 0,
+        "high_risk_threshold": 15,
+        "read_only": True,
+    }
 
 
 @router.get("", response_model=list[RiskOpportunityView])
