@@ -1304,7 +1304,7 @@ def test_management_review_governance_audit_query_scopes_only_period_entities():
     assert "audit_logs.entity_type" in sql
     assert "audit_logs.entity_id" in sql
     assert "audit_logs.created_at <=" in sql
-    assert set(query.compile(dialect=postgresql.dialect()).params.values()) >= {
-        "laboratory_impartiality_risk", "laboratory_confidentiality_record",
-        "1", "2", "3",
-    }
+    literal_sql = str(query.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})).lower()
+    assert "laboratory_impartiality_risk" in literal_sql
+    assert "laboratory_confidentiality_record" in literal_sql
+    assert "'1'" in literal_sql and "'2'" in literal_sql and "'3'" in literal_sql
