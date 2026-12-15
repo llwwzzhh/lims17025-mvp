@@ -103,6 +103,7 @@ def _management_review_source_evidence_manifest(
         name: {
             "content_sha256": _management_review_content_sha256(payload),
             "record_count": (sum(len(value) for value in payload.values() if isinstance(value, list)) if isinstance(payload, dict) else None),
+            "traceability_status": (payload.get("traceability_status") if isinstance(payload, dict) else None),
         }
         for name, payload in sorted(encoded_sources.items())
     }
@@ -1741,9 +1742,15 @@ async def management_review_evidence_integrity(
     source_evidence_status = "not_available"
     if review.status == "approved" and event is not None and isinstance(recorded_source_evidence, dict):
         current_source_evidence = await _capture_management_review_source_evidence(db, review, _)
+        source_statuses = [
+            source.get("traceability_status")
+            for source in current_source_evidence.get("sources", {}).values()
+            if source.get("traceability_status") is not None
+        ]
         source_evidence_status = (
             "consistent"
             if current_source_evidence.get("bundle_sha256") == recorded_source_evidence.get("bundle_sha256")
+            and all(status == "consistent" for status in source_statuses)
             else "attention_required"
         )
     action_follow_up = await _management_review_action_follow_up_snapshot(review.id, _, db)
