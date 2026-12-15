@@ -168,6 +168,42 @@ async def risk_opportunity_dashboard_summary(
     }
 
 
+@router.get("/paged")
+async def list_records_paged(
+    _: Annotated[User, Depends(require_permission("laboratory.risk.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    record_type: str | None = None,
+    status_filter: str | None = None,
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+):
+    """Return a stable page of the risk register with full result-count metadata."""
+    filters = []
+    if record_type:
+        if record_type not in {"risk", "opportunity"}:
+            raise HTTPException(422, "record_type 无效")
+        filters.append(LaboratoryRiskOpportunity.record_type == record_type)
+    if status_filter:
+        if status_filter not in {"identified", "in_progress", "effective", "accepted", "ineffective"}:
+            raise HTTPException(422, "status_filter 无效")
+        filters.append(LaboratoryRiskOpportunity.status == status_filter)
+    total = await db.scalar(
+        select(func.count(LaboratoryRiskOpportunity.id)).where(*filters)
+    )
+    query = select(LaboratoryRiskOpportunity).where(*filters).order_by(
+        LaboratoryRiskOpportunity.created_at.desc(),
+        LaboratoryRiskOpportunity.id.desc(),
+    ).offset(offset).limit(limit)
+    items = list((await db.scalars(query)).all())
+    return {
+        "items": items,
+        "total": total or 0,
+        "limit": limit,
+        "offset": offset,
+        "has_more": offset + len(items) < (total or 0),
+    }
+
+
 @router.get("", response_model=list[RiskOpportunityView])
 async def list_records(_: Annotated[User, Depends(require_permission("laboratory.risk.read"))], db: Annotated[AsyncSession, Depends(get_db)], record_type: str | None = None, status_filter: str | None = None):
     query = select(LaboratoryRiskOpportunity).order_by(LaboratoryRiskOpportunity.created_at.desc()).limit(500)
