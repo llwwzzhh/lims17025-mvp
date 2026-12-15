@@ -1330,3 +1330,103 @@ def test_management_review_manifest_preserves_source_traceability_status():
     )
     assert manifest["sources"]["impartiality_and_confidentiality"]["traceability_status"] == "attention_required"
     assert manifest["sources"]["measurement_and_result_validity"]["traceability_status"] == "consistent"
+
+
+
+def test_management_review_technical_scope_snapshot_reconstructs_approved_and_superseded_revisions():
+    from types import SimpleNamespace
+    from app.api.quality_management import _management_review_technical_scope_snapshot
+
+    end = datetime(2026, 12, 31, 23, 59, tzinfo=timezone.utc)
+    scopes = [
+        SimpleNamespace(
+            id=401, scope_code="OPTO-CTR", revision=1, product_family="Optocoupler",
+            test_stage="final", test_item="Current transfer ratio", parameter_code="CTR",
+            method_document_id=51, method_version="2.0", range_min=50.0, range_max=600.0,
+            unit="%", facility="Electrical laboratory", measurement_uncertainty="U=2.0%",
+            decision_rule="Guard band", change_reason="Initial approved capability.",
+            status="superseded", created_by=10,
+            approved_at=datetime(2026, 2, 1, tzinfo=timezone.utc),
+        ),
+        SimpleNamespace(
+            id=402, scope_code="OPTO-CTR", revision=2, product_family="Optocoupler",
+            test_stage="final", test_item="Current transfer ratio", parameter_code="CTR",
+            method_document_id=51, method_version="2.1", range_min=40.0, range_max=650.0,
+            unit="%", facility="Electrical laboratory", measurement_uncertainty="U=1.8%",
+            decision_rule="Guard band", change_reason="Method revision update.",
+            status="active", created_by=11,
+            approved_at=datetime(2026, 10, 1, tzinfo=timezone.utc),
+        ),
+        SimpleNamespace(
+            id=403, scope_code="OPTO-HTOL", revision=1, product_family="Optocoupler",
+            test_stage="reliability", test_item="High temperature operating life",
+            parameter_code="HTOL", method_document_id=52, method_version="1.0",
+            range_min=0.0, range_max=1000.0, unit="h", facility="Reliability laboratory",
+            measurement_uncertainty=None, decision_rule="Pass/fail", change_reason="New scope draft.",
+            status="draft", created_by=12, approved_at=None,
+        ),
+    ]
+    events = [
+        SimpleNamespace(id=1, entity_id="401", action="laboratory.technical_scope.create",
+                        actor_user_id=10, created_at=datetime(2026, 1, 1, tzinfo=timezone.utc), details={}),
+        SimpleNamespace(id=2, entity_id="401", action="laboratory.technical_scope.approve",
+                        actor_user_id=13, created_at=datetime(2026, 2, 1, tzinfo=timezone.utc), details={"superseded_ids": []}),
+        SimpleNamespace(id=3, entity_id="402", action="laboratory.technical_scope.create",
+                        actor_user_id=11, created_at=datetime(2026, 9, 1, tzinfo=timezone.utc), details={}),
+        SimpleNamespace(id=4, entity_id="402", action="laboratory.technical_scope.approve",
+                        actor_user_id=14, created_at=datetime(2026, 10, 1, tzinfo=timezone.utc), details={"superseded_ids": [401]}),
+        SimpleNamespace(id=5, entity_id="403", action="laboratory.technical_scope.create",
+                        actor_user_id=12, created_at=datetime(2026, 12, 1, tzinfo=timezone.utc), details={}),
+    ]
+    result = _management_review_technical_scope_snapshot(scopes, events, end)
+    assert result["scope_revision_count"] == 3
+    assert result["scope_status_counts_as_of_period_end"] == {
+        "superseded": 1, "active": 1, "draft": 1
+    }
+    assert result["technical_scopes"][0]["superseded_by_scope_id"] == 402
+    assert result["technical_scopes"][1]["approved_by_as_of_period_end"] == 14
+    assert result["traceability_status"] == "consistent"
+
+
+def test_management_review_technical_scope_snapshot_excludes_future_approval_and_flags_missing_audit():
+    from types import SimpleNamespace
+    from app.api.quality_management import _management_review_technical_scope_snapshot
+
+    end = datetime(2026, 6, 30, tzinfo=timezone.utc)
+    scope = SimpleNamespace(
+        id=501, scope_code="OPTO-FA", revision=1, product_family="Optocoupler",
+        test_stage="fa", test_item="Failure analysis", parameter_code="FA",
+        method_document_id=61, method_version="1.0", range_min=0.0, range_max=1.0,
+        unit="case", facility="FA laboratory", measurement_uncertainty=None,
+        decision_rule="Qualitative", change_reason="New draft", status="active",
+        created_by=20, approved_at=datetime(2026, 7, 5, tzinfo=timezone.utc),
+    )
+    events = [
+        SimpleNamespace(id=1, entity_id="501", action="laboratory.technical_scope.create",
+                        actor_user_id=20, created_at=datetime(2026, 6, 1, tzinfo=timezone.utc), details={}),
+        SimpleNamespace(id=2, entity_id="501", action="laboratory.technical_scope.approve",
+                        actor_user_id=21, created_at=datetime(2026, 7, 5, tzinfo=timezone.utc), details={"superseded_ids": []}),
+    ]
+    result = _management_review_technical_scope_snapshot([scope], events, end)
+    assert result["scope_status_counts_as_of_period_end"] == {"draft": 1}
+    assert result["missing_approval_audit_scope_ids"] == []
+    assert result["traceability_status"] == "consistent"
+
+
+def test_management_review_technical_scope_queries_are_cutoff_bounded():
+    from sqlalchemy.dialects import postgresql
+    from app.api.quality_management import (
+        _management_review_technical_scope_queries,
+        _management_review_technical_scope_audit_query,
+    )
+
+    end = datetime(2026, 12, 31, 23, 59, tzinfo=timezone.utc)
+    scope_sql = str(_management_review_technical_scope_queries(end).compile(
+        dialect=postgresql.dialect()
+    )).lower()
+    audit_sql = str(_management_review_technical_scope_audit_query([1, 2], end).compile(
+        dialect=postgresql.dialect()
+    )).lower()
+    assert "laboratory_technical_scopes.created_at <=" in scope_sql
+    assert "audit_logs.entity_type" in audit_sql
+    assert "audit_logs.created_at <=" in audit_sql
