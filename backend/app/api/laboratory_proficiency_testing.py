@@ -622,25 +622,44 @@ async def evaluate_result(program_id: int, payload: EvaluationCreate,
         ProficiencyTestingEvaluation.submission_id == submission.id)):
         raise HTTPException(409, "Submission already evaluated")
     try:
-        score, outcome = _evaluate_z_score(
-            submission.result_value, payload.assigned_value, payload.proficiency_sd, program.evaluation_criteria
-        )
+        if payload.evaluation_method == "z_score":
+            score, outcome = _evaluate_z_score(
+                submission.result_value, payload.assigned_value, payload.proficiency_sd, program.evaluation_criteria
+            )
+        else:
+            score, outcome = _evaluate_en_score(
+                submission.result_value, payload.assigned_value,
+                payload.lab_expanded_uncertainty, payload.provider_expanded_uncertainty,
+                payload.common_coverage_factor, program.evaluation_criteria
+            )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     item = ProficiencyTestingEvaluation(program_id=program_id, submission_id=submission.id,
-        assigned_value=payload.assigned_value, proficiency_sd=payload.proficiency_sd,
+        assigned_value=payload.assigned_value, evaluation_method=payload.evaluation_method,
+        proficiency_sd=payload.proficiency_sd,
+        lab_expanded_uncertainty=payload.lab_expanded_uncertainty,
+        provider_expanded_uncertainty=payload.provider_expanded_uncertainty,
+        common_coverage_factor=payload.common_coverage_factor,
         score=score, outcome=outcome, provider_criteria=program.evaluation_criteria, evaluated_by=actor.id)
     db.add(item)
     program.status = "evaluated"
     db.add(ProficiencyTestingEvent(program_id=program_id, event_type="evaluated",
         actor_user_id=actor.id, notes="PT/ILC result evaluated against provider criteria.",
-        event_data={"outcome": outcome, "score": score, "submission_id": submission.id}))
+        event_data={"outcome": outcome, "score": score, "submission_id": submission.id,
+            "evaluation_method": payload.evaluation_method,
+            "lab_expanded_uncertainty": payload.lab_expanded_uncertainty,
+            "provider_expanded_uncertainty": payload.provider_expanded_uncertainty,
+            "common_coverage_factor": payload.common_coverage_factor}))
     await write_audit(db, actor_user_id=actor.id, action="laboratory.pt_ilc.evaluate",
         entity_type="proficiency_testing_program", entity_id=str(program_id),
-        details={"outcome": outcome, "score": score})
+        details={"outcome": outcome, "score": score, "evaluation_method": payload.evaluation_method})
     await db.commit()
     await db.refresh(item)
     return {"id": item.id, "program_id": program_id, "score": item.score, "outcome": item.outcome,
+        "evaluation_method": item.evaluation_method, "assigned_value": item.assigned_value,
+        "proficiency_sd": item.proficiency_sd, "lab_expanded_uncertainty": item.lab_expanded_uncertainty,
+        "provider_expanded_uncertainty": item.provider_expanded_uncertainty,
+        "common_coverage_factor": item.common_coverage_factor,
         "evaluated_by": actor.id, "review_required": True}
 
 @router.post("/{program_id}/evaluations/{evaluation_id}/review", status_code=201)
