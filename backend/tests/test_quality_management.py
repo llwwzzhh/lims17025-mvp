@@ -1301,7 +1301,10 @@ def test_management_review_governance_audit_query_scopes_only_period_entities():
     period_end = datetime(2026, 12, 31, 23, 59, tzinfo=timezone.utc)
     query = _management_review_governance_audit_query([1, 2], [3], period_end)
     sql = str(query.compile(dialect=postgresql.dialect())).lower()
-    assert "laboratory_impartiality_risk" in sql
-    assert "laboratory_confidentiality_record" in sql
+    assert "audit_logs.entity_type" in sql
+    assert "audit_logs.entity_id" in sql
     assert "audit_logs.created_at <=" in sql
-    assert "'1'" in sql and "'2'" in sql and "'3'" in sql
+    assert set(query.compile(dialect=postgresql.dialect()).params.values()) >= {
+        "laboratory_impartiality_risk", "laboratory_confidentiality_record",
+        "1", "2", "3",
+    }
