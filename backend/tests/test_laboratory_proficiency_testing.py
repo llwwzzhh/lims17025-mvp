@@ -391,7 +391,7 @@ async def test_ptilc_correction_endpoint_appends_new_version_without_mutating_or
     monkeypatch.setattr(ptilc_api, "write_audit", fake_write_audit)
 
     program = SimpleNamespace(id=7, status="evaluated")
-    prior = SimpleNamespace(id=10, program_id=7, submitted_by=20,
+    prior = SimpleNamespace(id=10, program_id=7, submitted_by=20, result_unit="V",
         evidence_sha256="a"*64, evidence_filename="original.csv")
     evidence = SimpleNamespace(id=91, program_id=7, evidence_type="correction_source",
         file_name="corrected.csv", sha256="b"*64)
@@ -435,6 +435,14 @@ async def test_ptilc_correction_endpoint_appends_new_version_without_mutating_or
     assert correction_event.event_type == "result_corrected"
     assert correction_event.event_data["new_submission_id"] == 11
     assert program.status == "submitted"
+
+    from fastapi import HTTPException
+    mismatched_payload = payload.model_copy(update={"result_unit": "mA"})
+    mismatch_db = FakeDB()
+    with pytest.raises(HTTPException) as exc:
+        await ptilc_api.correct_result(7, 10, mismatched_payload, SimpleNamespace(id=30), mismatch_db)
+    assert exc.value.status_code == 422
+    assert mismatch_db.added == []
 
 
 @pytest.mark.asyncio
