@@ -36,7 +36,7 @@ def upgrade() -> None:
         CREATE TABLE laboratory_external_assessment_events (
             id SERIAL PRIMARY KEY,
             assessment_id INTEGER NOT NULL REFERENCES laboratory_external_assessments(id) ON DELETE RESTRICT,
-            event_type VARCHAR(30) NOT NULL CHECK (event_type = 'recorded'),
+            event_type VARCHAR(30) NOT NULL CHECK (event_type IN ('recorded', 'finding_linked')),
             actor_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
             notes TEXT NOT NULL,
             event_data JSONB NOT NULL DEFAULT '{}'::jsonb,
