@@ -61,6 +61,7 @@ POST_BASELINE_TABLES = {
     "proficiency_testing_reviews",
     "proficiency_testing_events",
     "proficiency_testing_nc_links",
+    "proficiency_testing_evidence_files",
     "laboratory_complaint_events",
     "laboratory_complaint_nonconformities",
     "laboratory_complaints",
