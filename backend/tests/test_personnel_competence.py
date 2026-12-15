@@ -585,3 +585,86 @@ def test_personnel_authorization_orm_insert_requires_active_issuer():
             None, Connection([{"is_active": True}, {"is_active": False}]),
             item,
         )
+
+
+def test_qualification_change_impact_flags_measurements_after_revocation_and_noncompetent_assessment():
+    from types import SimpleNamespace
+    from app.api.personnel import _qualification_change_impact
+
+    captured = datetime(2026, 12, 10, 10, tzinfo=timezone.utc)
+    revoked = datetime(2026, 12, 9, 10, tzinfo=timezone.utc)
+    authorization = SimpleNamespace(
+        id=41, user_id=12, test_type="final", method_code="OPTO-FINAL-01",
+        status="revoked",
+    )
+    measurement = SimpleNamespace(
+        id=101, entity_type="laboratory_optocoupler_test_record", entity_id="501",
+        action="laboratory.optocoupler_test.record", created_at=captured,
+        details={
+            "sample_code": "S-2026-001", "parameter_code": "VCE_SAT",
+            "measured_at": captured.isoformat(),
+            "personnel_qualification_snapshot": {
+                "user_id": 12, "captured_at": captured.isoformat(),
+                "scopes": [{
+                    "test_type": "final",
+                    "authorization": {"id": 41, "valid_until": None},
+                    "competence_assessment": {"id": 7, "review_due_at": None},
+                }],
+            },
+        },
+    )
+    revocation = SimpleNamespace(
+        id=102, entity_type="personnel_authorization", entity_id="41",
+        action="personnel.authorization.revoke", created_at=revoked, details={},
+    )
+    failed_assessment = SimpleNamespace(
+        id=103, action="personnel.competence_assessment.create", created_at=revoked,
+        details={"assessment_id": 8, "user_id": 12, "test_type": "final",
+                 "method_code": "OPTO-FINAL-01", "outcome": "not_competent",
+                 "assessed_at": revoked.isoformat()},
+    )
+    result = _qualification_change_impact(
+        authorization=authorization, record_audits=[measurement],
+        revocation_audits=[revocation], competence_audits=[failed_assessment],
+    )
+    assert result["impact_count"] == 1
+    assert result["requires_human_impact_disposition"] is True
+    assert result["read_only"] is True
+    assert {reason["code"] for reason in result["impacted_measurements"][0]["reasons"]} == {
+        "measurement_after_authorization_revocation",
+        "measurement_after_noncompetent_assessment",
+    }
+
+
+def test_qualification_change_impact_does_not_flag_measurements_before_change():
+    from types import SimpleNamespace
+    from app.api.personnel import _qualification_change_impact
+
+    captured = datetime(2026, 12, 8, 10, tzinfo=timezone.utc)
+    changed = datetime(2026, 12, 9, 10, tzinfo=timezone.utc)
+    authorization = SimpleNamespace(
+        id=42, user_id=13, test_type="reliability", method_code="OPTO-HTRB-01",
+        status="revoked",
+    )
+    measurement = SimpleNamespace(
+        id=201, entity_type="laboratory_optocoupler_test_record", entity_id="601",
+        action="laboratory.optocoupler_test.record", created_at=captured,
+        details={"sample_code": "S-2026-002", "parameter_code": "HTRB",
+                 "measured_at": captured.isoformat(),
+                 "personnel_qualification_snapshot": {
+                     "user_id": 13, "captured_at": captured.isoformat(),
+                     "scopes": [{"test_type": "reliability",
+                                 "authorization": {"id": 42, "valid_until": None},
+                                 "competence_assessment": {"id": 9, "review_due_at": None}}],
+                 }},
+    )
+    revocation = SimpleNamespace(
+        id=202, entity_type="personnel_authorization", entity_id="42",
+        action="personnel.authorization.revoke", created_at=changed, details={},
+    )
+    result = _qualification_change_impact(
+        authorization=authorization, record_audits=[measurement],
+        revocation_audits=[revocation], competence_audits=[],
+    )
+    assert result["impact_count"] == 0
+    assert result["integrity_status"] == "consistent"
