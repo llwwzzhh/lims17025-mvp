@@ -22,8 +22,8 @@
 
 评价方法由提供方准则决定，不能由系统擅自选择统一阈值。当前支持：
 
-- **z 分数**：(z=(x-X)/s_{pt})，使用提供方定义的 `z_score_bands.satisfactory` 与 `z_score_bands.warning`。
-- **En 分数**：(E_n=(x-X)/\sqrt{U_{lab}^2+U_{ref}^2})，使用提供方定义的 `en_score_bands.satisfactory` 与 `en_score_bands.warning`。记录实验室与提供方的扩展不确定度及共同覆盖因子；当前公式假设两项不确定度分量相互独立且覆盖因子一致。
+- **z 分数**：`z = (x - X) / s_pt`，使用提供方定义的 `z_score_bands.satisfactory` 与 `z_score_bands.warning`。
+- **En 分数**：`En = (x - X) / sqrt(U_lab^2 + U_ref^2)`，使用提供方定义的 `en_score_bands.satisfactory` 与 `en_score_bands.warning`。记录实验室与提供方的扩展不确定度及共同覆盖因子；当前公式假设两项不确定度分量相互独立且覆盖因子一致。
 
 两种方法均按提供方给定的满意/警示阈值评价，超过警示阈值判为不满意。系统不会把 z 分数阈值直接套用到 En 分数。若不确定度存在不可忽略的相关性，或提供方采用其他统计方法，应按提供方规定方法处理，不能套用当前独立分量公式。
 
