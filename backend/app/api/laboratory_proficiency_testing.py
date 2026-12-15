@@ -757,7 +757,13 @@ async def list_evaluations(program_id: int,
     ))).all()) if rows else []
     review_by_evaluation = {review.evaluation_id: review for review in reviews}
     return [{"id": item.id, "program_id": item.program_id, "submission_id": item.submission_id,
-        "score": item.score, "outcome": item.outcome, "evaluated_by": item.evaluated_by,
+        "score": item.score, "outcome": item.outcome,
+        "evaluation_method": getattr(item, "evaluation_method", "z_score"),
+        "proficiency_sd": item.proficiency_sd,
+        "lab_expanded_uncertainty": getattr(item, "lab_expanded_uncertainty", None),
+        "provider_expanded_uncertainty": getattr(item, "provider_expanded_uncertainty", None),
+        "common_coverage_factor": getattr(item, "common_coverage_factor", None),
+        "evaluated_by": item.evaluated_by,
         "is_current": item.submission_id in current_submission_ids,
         "reviewed_by": review_by_evaluation[item.id].reviewed_by if item.id in review_by_evaluation else None,
         "review_notes": review_by_evaluation[item.id].review_notes if item.id in review_by_evaluation else None} for item in rows]
