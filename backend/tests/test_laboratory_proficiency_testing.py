@@ -609,3 +609,31 @@ async def test_ptilc_strategy_review_endpoint_requires_independent_reviewer(monk
     with pytest.raises(HTTPException) as exc:
         await ptilc_api.create_strategy_review(7,payload,SimpleNamespace(id=20),FakeDB())
     assert exc.value.status_code==409
+
+
+@pytest.mark.asyncio
+async def test_ptilc_dashboard_uses_latest_strategy_review_for_risk_due_indicators():
+    from types import SimpleNamespace
+    from app.api import laboratory_proficiency_testing as ptilc_api
+    now = datetime.now(timezone.utc)
+    program = SimpleNamespace(id=7, status="planned", due_at=now+timedelta(days=20),
+        risk_level="low", participation_rationale="Initial scope plan documents the need for comparison.",
+        participation_frequency_months=24,
+        interim_monitoring_plan="Initial plan uses reference samples and trend analysis.",
+        strategy_review_due_at=now+timedelta(days=180))
+    event = SimpleNamespace(program_id=7, event_data={
+        "risk_level":"high",
+        "participation_rationale":"High impact measurand needs more frequent external comparison.",
+        "participation_frequency_months":6,
+        "interim_monitoring_plan":"Reference samples and monthly trend analysis are used between rounds.",
+        "strategy_review_due_at":(now+timedelta(days=15)).isoformat()})
+    class FakeDB:
+        def __init__(self):
+            self.results=iter([[program], [], [], [event]])
+        async def scalars(self, statement):
+            return SimpleNamespace(all=lambda: next(self.results))
+    result=await ptilc_api.dashboard(SimpleNamespace(id=20),FakeDB())
+    assert result["risk_level_counts"] == {"low":0,"medium":0,"high":1}
+    assert result["risk_plan_missing_count"] == 0
+    assert result["strategy_review_due_soon_count"] == 1
+    assert result["overdue_strategy_review_count"] == 0
