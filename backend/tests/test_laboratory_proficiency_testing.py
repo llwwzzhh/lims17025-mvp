@@ -10,12 +10,31 @@ def _program(**overrides):
         measurand="Forward voltage", method_reference="WI-ELEC-001 Rev.2",
         planned_at=datetime.now(timezone.utc), due_at=datetime.now(timezone.utc)+timedelta(days=20),
         evaluation_criteria={"z_score_bands":{"satisfactory":2,"warning":3}},
+        risk_level="medium",
+        participation_rationale="Annual participation covers this critical electrical measurand and validates ongoing technical competence.",
+        participation_frequency_months=12,
+        interim_monitoring_plan="Use control samples, duplicate measurements and trend review between external comparison rounds.",
+        strategy_review_due_at=datetime.now(timezone.utc)+timedelta(days=180),
         notes="Annual external proficiency test participation.")
     data.update(overrides)
     return data
 
 def test_pt_ilc_program_requires_valid_type_dates_and_provider_criteria():
     assert ProgramCreate(**_program()).program_type == "pt"
+
+def test_pt_ilc_program_requires_risk_based_participation_plan():
+    valid = ProgramCreate(**_program())
+    assert valid.risk_level == "medium"
+    assert valid.participation_frequency_months == 12
+    with pytest.raises(ValidationError):
+        ProgramCreate(**_program(risk_level="critical"))
+    with pytest.raises(ValidationError):
+        ProgramCreate(**_program(participation_rationale="too short"))
+    with pytest.raises(ValidationError):
+        ProgramCreate(**_program(participation_frequency_months=0))
+    with pytest.raises(ValidationError):
+        ProgramCreate(**_program(strategy_review_due_at=datetime.now(timezone.utc)-timedelta(days=1)))
+
     with pytest.raises(ValidationError): ProgramCreate(**_program(program_type="external"))
     with pytest.raises(ValidationError): ProgramCreate(**_program(due_at=datetime.now(timezone.utc)))
     with pytest.raises(ValidationError): ProgramCreate(**_program(evaluation_criteria={}))
