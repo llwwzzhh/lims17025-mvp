@@ -205,15 +205,22 @@ async def upload_ptilc_evidence_file(program_id: int, file: Annotated[UploadFile
             signature = source.read(8)
         if suffix == ".pdf" and not signature.startswith(b"%PDF-"):
             raise HTTPException(422, "Evidence file does not contain a PDF signature")
-        if suffix in {".xlsx", ".xls"} and not signature.startswith((b"PK", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")):
-            raise HTTPException(422, "Evidence spreadsheet signature is invalid")
+        if suffix == ".xlsx" and not signature.startswith(b"PK"):
+            raise HTTPException(422, "XLSX evidence must be a ZIP-based Office Open XML file")
+        if suffix == ".xls" and not signature.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"):
+            raise HTTPException(422, "XLS evidence must use the legacy OLE compound-file signature")
         if suffix == ".csv":
             try:
                 with destination.open("r", encoding="utf-8-sig") as source:
                     source.read(4096)
             except UnicodeDecodeError as exc:
                 raise HTTPException(422, "CSV evidence must be UTF-8 encoded") from exc
-        content_type = file.content_type or "application/octet-stream"
+        content_type = {
+            ".pdf": "application/pdf",
+            ".csv": "text/csv",
+            ".xls": "application/vnd.ms-excel",
+            ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        }[suffix]
         item = ProficiencyTestingEvidenceFile(program_id=program_id, storage_key=storage_key,
             file_name=filename, content_type=content_type, size_bytes=size_bytes,
             sha256=digest.hexdigest(), uploaded_by=actor.id)
