@@ -99,6 +99,9 @@ class NCLinkCreate(BaseModel):
     nonconformity_id: int = Field(gt=0)
     rationale: str = Field(min_length=20, max_length=3000)
 
+class ProgramClose(BaseModel):
+    closure_reason: str = Field(min_length=20, max_length=3000)
+
 class ProgramView(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
@@ -464,6 +467,8 @@ def _ptilc_evidence_integrity(program, submissions, evaluations, reviews, events
             issues.append({"code": "unsatisfactory_without_nc", "evaluation_id": item.id, "severity": "major"})
     if program.status in {"evaluated", "closed"} and not evaluations:
         issues.append({"code": "status_without_evaluation", "severity": "major"})
+    if program.status == "closed" and not any(item.event_type == "closed" for item in events):
+        issues.append({"code": "closure_event_missing", "severity": "critical"})
     if program.status == "closed" and any(
         item.outcome == "unsatisfactory" and item.id not in link_by_eval for item in evaluations
     ):
@@ -495,6 +500,41 @@ def _ptilc_evidence_integrity(program, submissions, evaluations, reviews, events
         "issues": issues,
         "limitations": ["Archive verification reads the stored file bytes and recomputes SHA-256 at query time; storage durability and backup restoration remain infrastructure controls."],
     }
+
+
+@router.post("/{program_id}/close")
+async def close_program(program_id: int, payload: ProgramClose,
+    actor: Annotated[User, Depends(require_permission("laboratory.pt_ilc.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)]):
+    program = await db.scalar(select(ProficiencyTestingProgram).where(
+        ProficiencyTestingProgram.id == program_id).with_for_update())
+    if program is None:
+        raise HTTPException(404, "PT/ILC program not found")
+    if program.status == "closed":
+        raise HTTPException(409, "PT/ILC program is already closed")
+    evaluations = list((await db.scalars(select(ProficiencyTestingEvaluation).where(
+        ProficiencyTestingEvaluation.program_id == program_id))).all())
+    evaluation_ids = [item.id for item in evaluations]
+    reviews = list((await db.scalars(select(ProficiencyTestingReview).where(
+        ProficiencyTestingReview.evaluation_id.in_(evaluation_ids)))).all()) if evaluation_ids else []
+    links = list((await db.scalars(select(ProficiencyTestingNCLink).where(
+        ProficiencyTestingNCLink.evaluation_id.in_(evaluation_ids)))).all()) if evaluation_ids else []
+    reviewed_ids = {item.evaluation_id for item in reviews}
+    linked_ids = {item.evaluation_id for item in links}
+    if any(item.id not in reviewed_ids for item in evaluations):
+        raise HTTPException(409, "Every PT/ILC evaluation must have independent technical review before closure")
+    if any(item.outcome == "unsatisfactory" and item.id not in linked_ids for item in evaluations):
+        raise HTTPException(409, "Every unsatisfactory PT/ILC result must be linked to a formal NC before closure")
+    program.status = "closed"
+    db.add(ProficiencyTestingEvent(program_id=program_id, event_type="closed",
+        actor_user_id=actor.id, notes=payload.closure_reason,
+        event_data={"evaluation_count": len(evaluations), "review_count": len(reviews),
+                    "nc_link_count": len(links)}))
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.pt_ilc.close",
+        entity_type="proficiency_testing_program", entity_id=str(program_id),
+        details={"closure_reason": payload.closure_reason, "evaluation_count": len(evaluations)})
+    await db.commit()
+    return {"program_id": program_id, "status": "closed", "closed_by": actor.id}
 
 
 @router.get("/{program_id}/events")
