@@ -335,3 +335,33 @@ async def test_risk_dashboard_summary_uses_untruncated_aggregate_counts():
         "high_risk_threshold": 15,
         "read_only": True,
     }
+
+
+@pytest.mark.asyncio
+async def test_risk_event_history_is_bounded_and_reports_pagination_metadata():
+    from types import SimpleNamespace
+    from app.api.laboratory_risk import list_record_events
+
+    class FakeDB:
+        async def get(self, model, record_id):
+            return SimpleNamespace(id=record_id)
+        async def scalar(self, statement):
+            return 3
+        async def scalars(self, statement):
+            return SimpleNamespace(all=lambda: [
+                SimpleNamespace(
+                    id=2, event_type="reviewed", details={"to_status": "in_progress"},
+                    actor_id=7, created_at=datetime(2026, 12, 10, tzinfo=timezone.utc),
+                ),
+                SimpleNamespace(
+                    id=3, event_type="reviewed", details={"to_status": "effective"},
+                    actor_id=8, created_at=datetime(2026, 12, 11, tzinfo=timezone.utc),
+                ),
+            ])
+
+    result = await list_record_events(1, None, FakeDB(), limit=2, offset=1)
+    assert result["total"] == 3
+    assert result["limit"] == 2
+    assert result["offset"] == 1
+    assert result["has_more"] is False
+    assert [item["id"] for item in result["items"]] == [2, 3]
