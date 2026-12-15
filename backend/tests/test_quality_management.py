@@ -4,7 +4,7 @@ import pytest
 from datetime import datetime, timedelta, timezone
 from pydantic import ValidationError
 from app.schemas_quality_management import AuditCreate, AuditComplete, ManagementReviewCreate
-from app.api.quality_management import _quality_objective_corrective_action_traceability_status
+from app.api.quality_management import _quality_objective_corrective_action_traceability_status, _management_review_content_sha256
 
 
 class QualityManagementSchemaTests(unittest.TestCase):
@@ -699,3 +699,25 @@ def test_kpi_corrective_action_traceability_flags_unlinked_follow_up():
     assert _quality_objective_corrective_action_traceability_status(True, True, True) == "linked"
     assert _quality_objective_corrective_action_traceability_status(True, False) == "not_required"
     assert _quality_objective_corrective_action_traceability_status(None, False) == "not_required"
+
+
+
+def test_management_review_content_digest_is_stable_and_change_sensitive():
+    original = {
+        "review_code": "MR-TRACE-01",
+        "inputs": {"audit": "approved", "kpi": {"missed": 2}},
+        "outputs": {"resources": "training"},
+        "action_items": [{"action_code": "MR-ACT-01", "owner_id": 8}],
+    }
+    same_content_different_key_order = {
+        "action_items": [{"owner_id": 8, "action_code": "MR-ACT-01"}],
+        "outputs": {"resources": "training"},
+        "inputs": {"kpi": {"missed": 2}, "audit": "approved"},
+        "review_code": "MR-TRACE-01",
+    }
+    changed_content = {
+        **original,
+        "outputs": {"resources": "additional training"},
+    }
+    assert _management_review_content_sha256(original) == _management_review_content_sha256(same_content_different_key_order)
+    assert _management_review_content_sha256(original) != _management_review_content_sha256(changed_content)
