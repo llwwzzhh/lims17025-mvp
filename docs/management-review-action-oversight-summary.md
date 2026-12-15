@@ -79,3 +79,10 @@ This endpoint is read-only and does not recalculate or alter historical KPI meas
 - GET /api/quality-objectives/{objective_id}/measurements/{measurement_id}/nonconformity-links returns immutable links, NC codes, linking actor, timestamp and rationale.
 - Database constraints enforce measurement/NC/user references, require an active linking user and substantive rationale, and prohibit link updates or deletion. A measurement may link to more than one NC, but duplicate pairs are rejected.
 - The management-review KPI input reconciles these links and distinguishes linked, linkage_not_recorded and not_required. It does not infer links from free-text descriptions.
+
+## Approved management review evidence integrity
+
+- Approval audit details now include a deterministic SHA-256 digest of the management review code, dates, participants, preparer, inputs, outputs, action items, conclusion and approval provenance.
+- `GET /api/quality-management/management-reviews/{review_id}/evidence-integrity` verifies that exactly one immutable approval event exists, that the event actor and approval provenance match the review record, and that the current content digest matches the digest captured at approval.
+- A missing, duplicated, mismatched or changed approval record returns `attention_required`; the endpoint is read-only and never repairs or rewrites the original review.
+- The digest covers the approved review record itself. It does not replace the separate source traceability snapshots for audit, NC/CAPA, KPI and risk evidence.
