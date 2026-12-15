@@ -13,17 +13,23 @@ def upgrade() -> None:
         DROP CONSTRAINT IF EXISTS uq_ptilc_program_submission,
         ADD COLUMN supersedes_submission_id INTEGER
           REFERENCES proficiency_testing_submissions(id) ON DELETE RESTRICT,
-        ADD COLUMN correction_reason TEXT;
+        ADD COLUMN correction_reason TEXT
+    """)
+    op.execute("""
       CREATE UNIQUE INDEX uq_ptilc_root_submission_per_program
         ON proficiency_testing_submissions(program_id)
-        WHERE supersedes_submission_id IS NULL;
+        WHERE supersedes_submission_id IS NULL
+    """)
+    op.execute("""
       CREATE UNIQUE INDEX uq_ptilc_single_successor_per_submission
         ON proficiency_testing_submissions(supersedes_submission_id)
-        WHERE supersedes_submission_id IS NOT NULL;
+        WHERE supersedes_submission_id IS NOT NULL
+    """)
+    op.execute("""
       ALTER TABLE proficiency_testing_submissions
         ADD CONSTRAINT ck_ptilc_correction_reason
         CHECK ((supersedes_submission_id IS NULL AND correction_reason IS NULL)
-          OR (supersedes_submission_id IS NOT NULL AND length(trim(correction_reason)) >= 20));
+          OR (supersedes_submission_id IS NOT NULL AND length(trim(correction_reason)) >= 20))
     """)
     op.execute("""
       CREATE OR REPLACE FUNCTION validate_ptilc_submission_insert() RETURNS trigger LANGUAGE plpgsql AS $function$
@@ -281,7 +287,7 @@ def downgrade() -> None:
         DROP CONSTRAINT IF EXISTS ck_ptilc_correction_reason,
         DROP COLUMN IF EXISTS correction_reason,
         DROP COLUMN IF EXISTS supersedes_submission_id,
-        ADD CONSTRAINT uq_ptilc_program_submission UNIQUE(program_id);
-      DROP INDEX IF EXISTS uq_ptilc_root_submission_per_program;
-      DROP INDEX IF EXISTS uq_ptilc_single_successor_per_submission;
+        ADD CONSTRAINT uq_ptilc_program_submission UNIQUE(program_id)
     """)
+    op.execute("DROP INDEX IF EXISTS uq_ptilc_root_submission_per_program")
+    op.execute("DROP INDEX IF EXISTS uq_ptilc_single_successor_per_submission")
