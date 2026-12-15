@@ -97,3 +97,12 @@ This endpoint is read-only and does not recalculate or alter historical KPI meas
 - This manifest covers the four named source domains. The management review's own inputs, outputs, action items and approval provenance remain covered by the separate review-content digest.
 
 - The evidence-integrity response also includes a separate current-state follow-up snapshot for post-approval management review actions: lifecycle counts, overdue count, event-history traceability warnings and action owners. This execution snapshot is deliberately not folded into the approval-time evidence digest because action records are created and progressed after approval.
+
+
+## Additional management review inputs: customer feedback and personnel
+
+- The approval-time source evidence bundle now also captures customer complaints and appeals received during the review period, together with complaint workflow events that occurred during that period. The snapshot includes complaint category/source, subject, linked sample/report identifiers, status at capture, and event actor/timestamp/transition evidence.
+- The same bundle captures personnel competence assessments performed during the review period and authorizations whose effective periods overlap the review period. It includes method/test scope, assessment outcome, assessor, evidence reference, authorization issuer, validity boundaries and status at capture.
+- Complaint event evidence is read from the append-only complaint timeline. Competence assessment records are append-only; authorization records retain revocation history. The snapshot is read-only and does not infer that current authorization status is necessarily the status at every historical point in the review period.
+- These two source domains are included in the approval-time SHA-256 manifest and are reconstructed during evidence-integrity checks. Missing or changed records therefore change the relevant source digest and are surfaced as an integrity attention.
+- The frontend lists every source name and record count returned by the manifest, so newly added evidence domains appear without hard-coded per-source rendering.
