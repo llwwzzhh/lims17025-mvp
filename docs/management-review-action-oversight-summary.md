@@ -123,3 +123,11 @@ This endpoint is read-only and does not recalculate or alter historical KPI meas
 - Outsourced test-result submissions received during the period and their independent acceptance/rejection reviews performed during the period are captured with provider/task/report identifiers, report date, file SHA-256, review decision, reviewer and review timestamp.
 - This source domain supports management review of result validity and external result acceptance. It does not replace technical review of individual measurements or infer proficiency-testing/interlaboratory-comparison participation where no dedicated record type exists.
 - The resulting measurement_and_result_validity source digest is stored alongside the other management review sources and recalculated during integrity verification.
+
+
+## Impartiality and confidentiality inputs
+
+- Management review source evidence also captures the impartiality-risk register through the review-period end, including category, activity scope, risk source, affected party, inherent/residual scores, owner and latest review decision.
+- Applicable confidentiality records are included when created and effective by the review-period end and not expired before the period began. The snapshot preserves record type, scope, effective/expiry dates and approval provenance.
+- These governance models do not expose append-only status-change timelines. Their status fields are therefore explicitly labelled as approval-time capture state, not reconstructed period-end state. The evidence manifest protects the exact captured state and reports this historical limitation rather than inventing an event history.
+- The full management review evidence bundle now covers ten source domains: KPI, internal audits, NC/CAPA, risk/opportunity, complaints/feedback, personnel competence/authorization, external providers, equipment resources, measurement/result validity, and impartiality/confidentiality.
