@@ -50,8 +50,6 @@ class ProficiencyTestingEvaluation(Base):
     outcome: Mapped[str] = mapped_column(String(24), index=True)
     provider_criteria: Mapped[dict] = mapped_column(JSON)
     evaluated_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
-    reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
-    review_notes: Mapped[str | None] = mapped_column(Text)
     evaluated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 class ProficiencyTestingReview(Base):
