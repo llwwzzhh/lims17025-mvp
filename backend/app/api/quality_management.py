@@ -23,6 +23,7 @@ from app.models.laboratory_reliability import LaboratoryReliabilityStudy, Labora
 from app.models.external_test_results import ExternalTestResultSubmission, ExternalTestResultReview
 from app.models.optocoupler import LaboratoryOptocouplerTestRecord
 from app.models.laboratory_governance import LaboratoryImpartialityRisk, LaboratoryConfidentialityRecord
+from app.models.laboratory_external_assessments import LaboratoryExternalAssessment, LaboratoryExternalAssessmentEvent, LaboratoryExternalAssessmentFindingLink
 from app.api.management_review_actions import management_review_action_traceability
 from app.models.audit_finding_links import AuditFindingNonconformityLink
 from app.schemas_quality_management import AuditCreate, AuditComplete, AuditView, ManagementReviewCreate, ManagementReviewView
@@ -412,6 +413,134 @@ def _management_review_equipment_snapshot(
         "traceability_status": "consistent" if all(
             item.equipment_id > 0 for item in calibrations + checks + maintenance
         ) else "attention_required",
+    }
+
+
+def _management_review_external_assessment_queries(period_start: datetime, period_end: datetime):
+    assessments = (
+        select(LaboratoryExternalAssessment)
+        .where(
+            LaboratoryExternalAssessment.assessment_date >= period_start,
+            LaboratoryExternalAssessment.assessment_date <= period_end,
+        )
+        .order_by(
+            LaboratoryExternalAssessment.assessment_date.asc(),
+            LaboratoryExternalAssessment.id.asc(),
+        )
+    )
+    events = (
+        select(LaboratoryExternalAssessmentEvent)
+        .where(LaboratoryExternalAssessmentEvent.occurred_at <= period_end)
+        .order_by(
+            LaboratoryExternalAssessmentEvent.occurred_at.asc(),
+            LaboratoryExternalAssessmentEvent.id.asc(),
+        )
+    )
+    return assessments, events
+
+
+def _management_review_external_assessment_snapshot(
+    assessments: list, events: list, links: list
+) -> dict:
+    links_by_assessment: dict[int, dict[str, object]] = {}
+    for link in links:
+        links_by_assessment.setdefault(link.assessment_id, {})[link.finding_code] = link
+    events_by_assessment: dict[int, list] = {}
+    for entry in events:
+        events_by_assessment.setdefault(entry.assessment_id, []).append(entry)
+
+    items = []
+    missing_links = []
+    missing_record_events = []
+    outcome_counts: dict[str, int] = {}
+    for assessment in assessments:
+        assessment_links = links_by_assessment.get(assessment.id, {})
+        finding_items = []
+        for finding in assessment.findings or []:
+            code = finding.get("finding_code", "")
+            required = finding.get("classification") in {"minor_nc", "major_nc"}
+            link = assessment_links.get(code)
+            if required and link is None:
+                missing_links.append({"assessment_code": assessment.assessment_code, "finding_code": code})
+            finding_items.append({
+                **finding,
+                "formal_nc_required": required,
+                "nonconformity_id": link.nonconformity_id if link else None,
+                "link_id": link.id if link else None,
+                "traceability_status": (
+                    "linked" if link else "link_missing" if required else "not_required"
+                ),
+            })
+        assessment_events = events_by_assessment.get(assessment.id, [])
+        record_events = [entry for entry in assessment_events if entry.event_type == "recorded"]
+        if len(record_events) != 1:
+            missing_record_events.append(assessment.assessment_code)
+        outcome_counts[assessment.outcome] = outcome_counts.get(assessment.outcome, 0) + 1
+        items.append({
+            "assessment_id": assessment.id,
+            "assessment_code": assessment.assessment_code,
+            "assessment_type": assessment.assessment_type,
+            "assessing_organization": assessment.assessing_organization,
+            "assessment_reference": assessment.assessment_reference,
+            "assessment_date": assessment.assessment_date,
+            "scope": assessment.scope,
+            "criteria": assessment.criteria,
+            "outcome": assessment.outcome,
+            "summary": assessment.summary,
+            "findings": finding_items,
+            "event_count_through_period_end": len(assessment_events),
+            "traceability_status": (
+                "attention_required"
+                if len(record_events) != 1 or any(
+                    finding["traceability_status"] == "link_missing" for finding in finding_items
+                )
+                else "consistent"
+            ),
+        })
+    return {
+        "assessment_count": len(items),
+        "outcome_counts": outcome_counts,
+        "finding_count": sum(len(item["findings"]) for item in items),
+        "formal_nc_finding_count": sum(
+            finding["formal_nc_required"] for item in items for finding in item["findings"]
+        ),
+        "missing_nc_link_count": len(missing_links),
+        "missing_nc_links": missing_links,
+        "missing_record_event_assessment_codes": missing_record_events,
+        "event_count": len(events),
+        "link_count": len(links),
+        "items": items,
+        "traceability_status": "attention_required" if missing_links or missing_record_events else "consistent",
+    }
+
+
+async def _capture_management_review_external_assessment_inputs(
+    db: AsyncSession, review: ManagementReview
+) -> dict:
+    assessment_query, event_query = _management_review_external_assessment_queries(
+        review.period_start, review.period_end
+    )
+    assessments = await _load_complete_management_review_rows(db, assessment_query)
+    if assessments:
+        events = await _load_complete_management_review_rows(db, event_query.where(
+            LaboratoryExternalAssessmentEvent.assessment_id.in_([item.id for item in assessments])
+        ))
+        links = await _load_complete_management_review_rows(db, select(
+            LaboratoryExternalAssessmentFindingLink
+        ).where(
+            LaboratoryExternalAssessmentFindingLink.assessment_id.in_([item.id for item in assessments]),
+            LaboratoryExternalAssessmentFindingLink.linked_at <= review.period_end,
+        ).order_by(
+            LaboratoryExternalAssessmentFindingLink.assessment_id.asc(),
+            LaboratoryExternalAssessmentFindingLink.id.asc(),
+        ))
+    else:
+        events = []
+        links = []
+    return {
+        "external_assessments": _management_review_external_assessment_snapshot(
+            assessments, events, links
+        )
     }
 
 
@@ -872,6 +1001,7 @@ async def _capture_management_review_source_evidence(
     provider_equipment_inputs = await _capture_management_review_provider_and_equipment_inputs(db, review)
     validity_inputs = await _capture_management_review_result_validity_inputs(db, review)
     governance_inputs = await _capture_management_review_governance_inputs(db, review)
+    external_assessment_inputs = await _capture_management_review_external_assessment_inputs(db, review)
 
     nc_first = await management_review_nonconformity_capa_input(
         review.id, actor, db, limit=500, offset=0
@@ -907,6 +1037,7 @@ async def _capture_management_review_source_evidence(
         **jsonable_encoder(provider_equipment_inputs),
         **jsonable_encoder(validity_inputs),
         **jsonable_encoder(governance_inputs),
+        **jsonable_encoder(external_assessment_inputs),
     }
     return _management_review_source_evidence_manifest(sources, datetime.now(timezone.utc))
 
