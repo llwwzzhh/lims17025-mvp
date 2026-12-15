@@ -626,6 +626,8 @@ async def evaluate_result(program_id: int, payload: EvaluationCreate,
     if await db.scalar(select(ProficiencyTestingSubmission.id).where(
         ProficiencyTestingSubmission.supersedes_submission_id == submission.id)):
         raise HTTPException(409, "Superseded submissions cannot be evaluated; evaluate the latest version")
+    if payload.assigned_unit != submission.result_unit:
+        raise HTTPException(422, "Provider assigned-value unit must exactly match the submitted result unit")
     if submission.submitted_by == actor.id: raise HTTPException(409, "Submitter cannot evaluate own result")
     if await db.scalar(select(ProficiencyTestingEvaluation.id).where(
         ProficiencyTestingEvaluation.submission_id == submission.id)):
@@ -644,7 +646,8 @@ async def evaluate_result(program_id: int, payload: EvaluationCreate,
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     item = ProficiencyTestingEvaluation(program_id=program_id, submission_id=submission.id,
-        assigned_value=payload.assigned_value, evaluation_method=payload.evaluation_method,
+        assigned_value=payload.assigned_value, assigned_unit=payload.assigned_unit,
+        evaluation_method=payload.evaluation_method,
         proficiency_sd=payload.proficiency_sd,
         lab_expanded_uncertainty=payload.lab_expanded_uncertainty,
         provider_expanded_uncertainty=payload.provider_expanded_uncertainty,
@@ -655,17 +658,19 @@ async def evaluate_result(program_id: int, payload: EvaluationCreate,
     db.add(ProficiencyTestingEvent(program_id=program_id, event_type="evaluated",
         actor_user_id=actor.id, notes="PT/ILC result evaluated against provider criteria.",
         event_data={"outcome": outcome, "score": score, "submission_id": submission.id,
+            "assigned_value": payload.assigned_value, "assigned_unit": payload.assigned_unit,
             "evaluation_method": payload.evaluation_method,
             "lab_expanded_uncertainty": payload.lab_expanded_uncertainty,
             "provider_expanded_uncertainty": payload.provider_expanded_uncertainty,
             "common_coverage_factor": payload.common_coverage_factor}))
     await write_audit(db, actor_user_id=actor.id, action="laboratory.pt_ilc.evaluate",
         entity_type="proficiency_testing_program", entity_id=str(program_id),
-        details={"outcome": outcome, "score": score, "evaluation_method": payload.evaluation_method})
+        details={"outcome": outcome, "score": score, "evaluation_method": payload.evaluation_method,
+            "assigned_unit": payload.assigned_unit})
     await db.commit()
     await db.refresh(item)
     return {"id": item.id, "program_id": program_id, "score": item.score, "outcome": item.outcome,
-        "evaluation_method": item.evaluation_method, "assigned_value": item.assigned_value,
+        "evaluation_method": item.evaluation_method, "assigned_value": item.assigned_value, "assigned_unit": item.assigned_unit,
         "proficiency_sd": item.proficiency_sd, "lab_expanded_uncertainty": item.lab_expanded_uncertainty,
         "provider_expanded_uncertainty": item.provider_expanded_uncertainty,
         "common_coverage_factor": item.common_coverage_factor,
@@ -767,6 +772,7 @@ async def list_evaluations(program_id: int,
     review_by_evaluation = {review.evaluation_id: review for review in reviews}
     return [{"id": item.id, "program_id": item.program_id, "submission_id": item.submission_id,
         "score": item.score, "outcome": item.outcome,
+        "assigned_unit": getattr(item, "assigned_unit", None),
         "evaluation_method": getattr(item, "evaluation_method", "z_score"),
         "proficiency_sd": item.proficiency_sd,
         "lab_expanded_uncertainty": getattr(item, "lab_expanded_uncertainty", None),
