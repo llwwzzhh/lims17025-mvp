@@ -465,7 +465,7 @@ def _ptilc_evidence_integrity(program, submissions, evaluations, reviews, events
             issues.append({"code": "reviewer_not_independent", "evaluation_id": item.id, "severity": "critical"})
         if item.outcome == "unsatisfactory" and item.id not in link_by_eval:
             issues.append({"code": "unsatisfactory_without_nc", "evaluation_id": item.id, "severity": "major"})
-    if program.status in {"evaluated", "closed"} and not evaluations:
+    if program.status == "evaluated" and not evaluations:
         issues.append({"code": "status_without_evaluation", "severity": "major"})
     if program.status == "closed" and not any(item.event_type == "closed" for item in events):
         issues.append({"code": "closure_event_missing", "severity": "critical"})
