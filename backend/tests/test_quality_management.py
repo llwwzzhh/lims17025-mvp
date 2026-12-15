@@ -695,5 +695,7 @@ def test_management_review_quality_objective_queries_overlap_period_and_bound_me
 def test_kpi_corrective_action_traceability_flags_unlinked_follow_up():
     assert _quality_objective_corrective_action_traceability_status(False, False) == "linkage_not_recorded"
     assert _quality_objective_corrective_action_traceability_status(True, True) == "linkage_not_recorded"
+    assert _quality_objective_corrective_action_traceability_status(False, False, True) == "linked"
+    assert _quality_objective_corrective_action_traceability_status(True, True, True) == "linked"
     assert _quality_objective_corrective_action_traceability_status(True, False) == "not_required"
     assert _quality_objective_corrective_action_traceability_status(None, False) == "not_required"
