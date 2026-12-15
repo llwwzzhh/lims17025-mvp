@@ -189,7 +189,9 @@ def _quality_objective_corrective_action_traceability_status(target_met: object,
     """Expose follow-up gaps without inferring an NC/CAPA link not stored on KPI rows."""
     if target_met is False or corrective_action_required:
         return "linked" if linked else "linkage_not_recorded"
-    return "not_required"
+    if target_met is True:
+        return "not_required"
+    return "result_unknown"
 
 def _management_review_quality_objective_query(period_start: datetime, period_end: datetime):
     return (
@@ -418,7 +420,7 @@ async def management_review_quality_objectives_input(
             traceability_status = _quality_objective_corrective_action_traceability_status(
                 met, row.corrective_action_required, bool(linked_nonconformities)
             )
-            if traceability_status == "linkage_not_recorded":
+            if traceability_status in {"linkage_not_recorded", "result_unknown"}:
                 corrective_action_traceability_attention_count += 1
             measured_items.append({
                 "measurement_id": row.id,
@@ -461,7 +463,7 @@ async def management_review_quality_objectives_input(
         "objectives_without_measurement_count": sum(not by_objective.get(item.id) for item in objectives),
         "items": items,
         "read_only": True,
-        "note": "仅汇总测量时间落在评审周期内的质量目标记录；原始 KPI 测量为只追加记录。未达标或要求纠正措施的测量必须通过受控关联接口连接正式 NC；已关联记录显示 NC 编号，未关联记录列为追溯待补项。",
+        "note": "仅汇总测量时间落在评审周期内的质量目标记录；原始 KPI 测量为只追加记录。未达标或要求纠正措施的测量必须通过受控关联接口连接正式 NC；已关联记录显示 NC 编号，未关联记录列为追溯待补项，缺少有效目标判定的记录列为结果待核查。",
     }
 
 
