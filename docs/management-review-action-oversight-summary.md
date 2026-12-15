@@ -64,3 +64,11 @@ The source audit findings are immutable after completion. This endpoint is read-
 Requires `laboratory.management_review.read`. Supports `limit` (1–500, default 100) and `offset`. It summarizes nonconformities created during the review period and the append-only NC event timeline within the period, grouped by event type. CAPA-related event counts include event types prefixed with `capa_` and designated escalation/rejection events. The event list includes the NC code, event type, structured details, actor and timestamp.
 
 This is a read-only, period-bounded activity summary. It does not infer current NC/CAPA status from event counts and does not replace the individual NC/CAPA records or their evidence.
+
+## Quality objective and KPI input
+
+`GET /api/quality-management/management-reviews/{review_id}/quality-objectives-input`
+
+Requires `laboratory.management_review.read`. It selects objectives whose defined periods overlap the management review period and includes only immutable measurements whose `measured_at` timestamps fall inside that review period. It reports target-met/target-missed counts, measurements requiring corrective action, and objectives without a measurement in the review window. Each measurement retains its objective snapshot, source reference, analysis and recorder.
+
+This endpoint is read-only and does not recalculate or alter historical KPI measurements. Missing measurements are surfaced as a review input, not automatically treated as a failed target.
