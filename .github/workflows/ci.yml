@@ -80,7 +80,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Validate backup scripts syntax
-        run: bash -n scripts/backup-postgres.sh scripts/verify-postgres-backup.sh
+        run: bash -n scripts/backup-postgres.sh scripts/verify-postgres-backup.sh scripts/backup-lims.sh scripts/verify-lims-backup.sh
       - name: Validate Compose configuration
         run: |
           cp .env.example .env
