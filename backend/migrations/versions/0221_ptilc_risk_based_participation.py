@@ -61,7 +61,8 @@ def downgrade() -> None:
       BEGIN
         IF EXISTS (SELECT 1 FROM proficiency_testing_programs WHERE risk_level IS NOT NULL
           OR participation_rationale IS NOT NULL OR participation_frequency_months IS NOT NULL
-          OR interim_monitoring_plan IS NOT NULL OR strategy_review_due_at IS NOT NULL) THEN
+          OR interim_monitoring_plan IS NOT NULL OR strategy_review_due_at IS NOT NULL)
+           OR EXISTS (SELECT 1 FROM proficiency_testing_events WHERE event_type='strategy_reviewed') THEN
           RAISE EXCEPTION 'Cannot downgrade PT/ILC risk planning while risk-based strategy records exist';
         END IF;
       END;
