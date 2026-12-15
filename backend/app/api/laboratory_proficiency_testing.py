@@ -113,6 +113,15 @@ class SubmissionCreate(BaseModel):
     result_unit: str = Field(min_length=1, max_length=80)
     evidence_file_id: int = Field(gt=0)
     result_note: str = Field(min_length=5, max_length=3000)
+
+    @field_validator("result_unit")
+    @classmethod
+    def result_unit_normalized(cls, value):
+        value = value.strip()
+        if not value:
+            raise ValueError("Result unit is required")
+        return value
+
     @field_validator("result_value")
     @classmethod
     def finite(cls, value):
