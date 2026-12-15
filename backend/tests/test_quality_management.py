@@ -1792,3 +1792,70 @@ def test_management_review_method_assurance_queries_are_cutoff_bounded():
     assert "method_validations.created_at <=" in validation_sql
     assert "method_change_impact_assessments.created_at <=" in change_sql
     assert "audit_logs.created_at <=" in audit_sql
+
+
+
+def test_management_review_workload_snapshot_summarizes_semiconductor_sample_and_task_volume():
+    from types import SimpleNamespace
+    from app.api.quality_management import _management_review_workload_snapshot
+
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    end = datetime(2026, 12, 31, 23, 59, tzinfo=timezone.utc)
+    samples = [
+        SimpleNamespace(id=1501, sample_code="S-1501", model="Optocoupler-A", quantity=100, received_at=datetime(2026, 11, 1, tzinfo=timezone.utc)),
+        SimpleNamespace(id=1502, sample_code="S-1502", model="Optocoupler-A", quantity=200, received_at=datetime(2026, 11, 2, tzinfo=timezone.utc)),
+        SimpleNamespace(id=1503, sample_code="S-1503", model="Optocoupler-B", quantity=50, received_at=datetime(2026, 11, 3, tzinfo=timezone.utc)),
+    ]
+    events = [
+        SimpleNamespace(id=1, entity_type="sample", entity_id="1501", action="sample.create", actor_user_id=10, created_at=datetime(2026, 11, 1, tzinfo=timezone.utc), details={}),
+        SimpleNamespace(id=2, entity_type="sample", entity_id="1502", action="sample.create", actor_user_id=10, created_at=datetime(2026, 11, 2, tzinfo=timezone.utc), details={}),
+        SimpleNamespace(id=3, entity_type="sample", entity_id="1503", action="sample.create", actor_user_id=10, created_at=datetime(2026, 11, 3, tzinfo=timezone.utc), details={}),
+        SimpleNamespace(id=4, entity_type="test_task", entity_id="1601", action="task.create", actor_user_id=11, created_at=datetime(2026, 11, 4, tzinfo=timezone.utc), details={"task_code": "TASK-1601"}),
+        SimpleNamespace(id=5, entity_type="test_task", entity_id="1601", action="task.start", actor_user_id=12, created_at=datetime(2026, 11, 5, tzinfo=timezone.utc), details={}),
+        SimpleNamespace(id=6, entity_type="test_task", entity_id="1601", action="task.complete", actor_user_id=12, created_at=datetime(2026, 11, 6, tzinfo=timezone.utc), details={}),
+        SimpleNamespace(id=7, entity_type="test_task", entity_id="1602", action="task.execution_hold", actor_user_id=13, created_at=datetime(2026, 11, 7, tzinfo=timezone.utc), details={}),
+        SimpleNamespace(id=8, entity_type="test_task", entity_id="1602", action="task.execution_resume", actor_user_id=13, created_at=datetime(2026, 11, 8, tzinfo=timezone.utc), details={}),
+    ]
+    result = _management_review_workload_snapshot(samples, events, start, end)
+    assert result["sample_received_count"] == 3
+    assert result["sample_quantity_received"] == 350
+    assert result["sample_model_counts"] == {"Optocoupler-A": 2, "Optocoupler-B": 1}
+    assert result["sample_quantity_by_model"] == {"Optocoupler-A": 300, "Optocoupler-B": 50}
+    assert result["task_created_count"] == 1
+    assert result["task_started_count"] == 1
+    assert result["task_completed_count"] == 1
+    assert result["task_execution_hold_count"] == 1
+    assert result["task_execution_resume_count"] == 1
+    assert result["traceability_status"] == "consistent"
+
+
+def test_management_review_workload_snapshot_flags_missing_sample_create_audit_and_excludes_out_of_period_events():
+    from types import SimpleNamespace
+    from app.api.quality_management import _management_review_workload_snapshot
+
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    end = datetime(2026, 6, 30, tzinfo=timezone.utc)
+    sample = SimpleNamespace(id=1701, sample_code="S-1701", model="Optocoupler-C", quantity=10, received_at=datetime(2026, 6, 1, tzinfo=timezone.utc))
+    future_task = SimpleNamespace(
+        id=9, entity_type="test_task", entity_id="1702", action="task.complete",
+        actor_user_id=12, created_at=datetime(2026, 7, 1, tzinfo=timezone.utc), details={},
+    )
+    result = _management_review_workload_snapshot([sample], [future_task], start, end)
+    assert result["task_completed_count"] == 0
+    assert result["missing_sample_creation_audit_ids"] == [1701]
+    assert result["traceability_status"] == "attention_required"
+
+
+def test_management_review_workload_queries_are_period_bounded():
+    from sqlalchemy.dialects import postgresql
+    from app.api.quality_management import _management_review_workload_queries
+
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    end = datetime(2026, 12, 31, 23, 59, tzinfo=timezone.utc)
+    samples, activity = _management_review_workload_queries(start, end)
+    sample_sql = str(samples.compile(dialect=postgresql.dialect())).lower()
+    activity_sql = str(activity.compile(dialect=postgresql.dialect())).lower()
+    assert "samples.received_at >=" in sample_sql
+    assert "samples.received_at <=" in sample_sql
+    assert "audit_logs.created_at >=" in activity_sql
+    assert "audit_logs.created_at <=" in activity_sql
