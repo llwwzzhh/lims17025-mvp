@@ -2,7 +2,7 @@
 from datetime import datetime, timedelta, timezone
 import pytest
 from pydantic import ValidationError
-from app.api.laboratory_proficiency_testing import ProgramCreate, SubmissionCreate, EvaluationCreate, ProgramClose, _evaluate_z_score
+from app.api.laboratory_proficiency_testing import ProgramCreate, SubmissionCreate, EvaluationCreate, ProgramClose, _evaluate_z_score, _ptilc_closure_blockers
 
 def _program(**overrides):
     data = dict(program_code="PT-2026-01", program_type="pt", provider_name="PT provider",
@@ -156,3 +156,29 @@ def test_ptilc_closure_requires_substantive_reason():
     assert len(ProgramClose(closure_reason="Round reviewed and all required actions were linked.").closure_reason) >= 20
     with pytest.raises(ValidationError):
         ProgramClose(closure_reason="closed")
+
+
+def test_ptilc_closure_gate_requires_review_and_nc_for_unsatisfactory_results():
+    evaluations = [
+        SimpleNamespace(id=1, outcome="satisfactory"),
+        SimpleNamespace(id=2, outcome="unsatisfactory"),
+    ]
+    reviews = [SimpleNamespace(evaluation_id=1)]
+    links = []
+    result = _ptilc_closure_blockers(evaluations, reviews, links)
+    assert result["can_close"] is False
+    assert result["unreviewed_evaluation_ids"] == [2]
+    assert result["unsatisfactory_without_nc_ids"] == [2]
+
+
+def test_ptilc_closure_gate_allows_reviewed_results_when_unsatisfactory_is_linked():
+    evaluations = [
+        SimpleNamespace(id=1, outcome="satisfactory"),
+        SimpleNamespace(id=2, outcome="unsatisfactory"),
+    ]
+    reviews = [SimpleNamespace(evaluation_id=1), SimpleNamespace(evaluation_id=2)]
+    links = [SimpleNamespace(evaluation_id=2)]
+    result = _ptilc_closure_blockers(evaluations, reviews, links)
+    assert result["can_close"] is True
+    assert result["unreviewed_evaluation_ids"] == []
+    assert result["unsatisfactory_without_nc_ids"] == []
