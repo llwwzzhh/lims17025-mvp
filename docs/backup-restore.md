@@ -26,6 +26,24 @@ bash scripts/verify-postgres-backup.sh backups/lims-postgres-<UTC时间>.dump
 
 校验包括 SHA-256 一致性和 `pg_restore --list` 对归档目录的解析。此检查不能证明备份可完整恢复，也不能代替恢复演练。
 
+## 完整 LIMS 数据集备份（数据库 + 附件）
+
+PT/ILC 原始证据、受控文件 PDF、报告文件等存放在独立附件卷 `lims_attachments`，只备份 PostgreSQL 会遗漏这些文件。建议使用完整备份脚本，在同一批次内备份数据库和附件卷：
+
+```bash
+bash scripts/backup-lims.sh
+```
+
+脚本会在备份期间暂停 API 写入，导出 PostgreSQL custom-format 数据库，并归档 API 容器挂载的附件卷；生成包含数据库/附件文件名、SHA-256、UTC 时间和 Git revision 的清单。若 API 备份前正在运行，脚本退出时会尝试恢复其运行状态；若备份前未运行，脚本不会擅自启动它。
+
+校验同一批次：
+
+```bash
+bash scripts/verify-lims-backup.sh backups/lims-backup-<UTC时间>.manifest
+```
+
+校验包括数据库 SHA-256、PostgreSQL 归档目录、附件 SHA-256 和 tar 目录结构。校验通过仍不等同于实际恢复演练；必须在隔离环境恢复数据库和附件卷，并抽查文件摘要、报告 PDF、原始检测文件及数据库附件引用。
+
 ## 恢复前的强制检查
 
 恢复可能覆盖目标数据库中的对象和数据。**不要对生产数据库直接试运行恢复命令。**
