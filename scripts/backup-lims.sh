@@ -25,6 +25,7 @@ fi
 
 cleanup() {
   local status=$?
+  trap - EXIT
   if [[ $API_WAS_RUNNING -eq 1 ]]; then
     docker compose start api >/dev/null 2>&1 || echo "警告：备份结束后 API 未能自动启动，请检查部署状态。" >&2
   fi
@@ -33,7 +34,9 @@ cleanup() {
   fi
   exit "$status"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 docker compose ps -q db | grep -q . || { echo "数据库容器未运行，请先启动 Compose 数据库。" >&2; exit 1; }
 docker compose create --no-deps api >/dev/null
