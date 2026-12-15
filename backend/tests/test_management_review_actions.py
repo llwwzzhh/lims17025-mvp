@@ -292,3 +292,62 @@ def test_management_review_action_pagination_uses_stable_order_and_matching_filt
     assert "limit" in overdue_sql and "offset" in overdue_sql
     assert "management_review_actions.due_at <" in overdue_sql
     assert "management_review_actions.due_at <" in overdue_count_sql
+
+
+
+def test_management_review_action_traceability_reconciles_immutable_event_history():
+    from types import SimpleNamespace
+    from app.api.management_review_actions import _build_management_review_action_traceability
+
+    created_at = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    updated_at = datetime(2026, 12, 2, tzinfo=timezone.utc)
+    action = SimpleNamespace(
+        id=71, action_code="MR-ACT-TRACE-71", review_id=8, owner_id=9,
+        due_at=datetime(2026, 12, 31, tzinfo=timezone.utc),
+        status="completed",
+        completion_evidence="Validated method, reviewed raw data and archived approval evidence.",
+    )
+    events = [
+        SimpleNamespace(
+            id=1, event_type="created", details={"review_id": 8, "owner_id": 9},
+            actor_id=10, created_at=created_at,
+        ),
+        SimpleNamespace(
+            id=2, event_type="status_changed",
+            details={
+                "from": "open", "to": "in_progress", "evidence": None,
+                "cancellation_reason": None,
+            },
+            actor_id=9, created_at=updated_at,
+        ),
+        SimpleNamespace(
+            id=3, event_type="status_changed",
+            details={
+                "from": "in_progress", "to": "completed",
+                "evidence": action.completion_evidence,
+                "cancellation_reason": None,
+            },
+            actor_id=9, created_at=updated_at.replace(day=3),
+        ),
+    ]
+    result = _build_management_review_action_traceability(action, events)
+    assert result["traceability_status"] == "consistent"
+    assert result["warnings"] == []
+    assert result["event_count"] == 3
+    assert result["events"][-1]["details"]["evidence"] == action.completion_evidence
+
+
+def test_management_review_action_traceability_flags_missing_or_mismatched_events():
+    from types import SimpleNamespace
+    from app.api.management_review_actions import _build_management_review_action_traceability
+
+    action = SimpleNamespace(
+        id=72, action_code="MR-ACT-TRACE-72", review_id=8, owner_id=9,
+        due_at=datetime(2026, 12, 31, tzinfo=timezone.utc),
+        status="completed", completion_evidence="Evidence stored in current action row.",
+    )
+    result = _build_management_review_action_traceability(action, [])
+    assert result["traceability_status"] == "attention_required"
+    assert "created_event_missing_or_duplicated" in result["warnings"]
+    assert "current_status_differs_from_event_history" in result["warnings"]
+    assert "completion_evidence_differs_from_event_history" in result["warnings"]
