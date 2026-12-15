@@ -675,11 +675,14 @@ def _ptilc_closure_blockers(evaluations, reviews, links, submissions=None) -> di
         item.id for item in evaluations
         if item.outcome == "unsatisfactory" and item.id not in linked_ids
     )
-    superseded_ids = {item.supersedes_submission_id for item in (submissions or [])
-        if getattr(item, "supersedes_submission_id", None) is not None}
-    current_submission_ids = {item.id for item in (submissions or []) if item.id not in superseded_ids}
-    evaluated_submission_ids = {item.submission_id for item in evaluations}
-    unevaluated_submission_ids = sorted(current_submission_ids - evaluated_submission_ids)
+    if submissions is None:
+        unevaluated_submission_ids = []
+    else:
+        superseded_ids = {item.supersedes_submission_id for item in submissions
+            if getattr(item, "supersedes_submission_id", None) is not None}
+        current_submission_ids = {item.id for item in submissions if item.id not in superseded_ids}
+        evaluated_submission_ids = {item.submission_id for item in evaluations}
+        unevaluated_submission_ids = sorted(current_submission_ids - evaluated_submission_ids)
     return {
         "unreviewed_evaluation_ids": unreviewed_ids,
         "unsatisfactory_without_nc_ids": unsatisfactory_without_nc_ids,
