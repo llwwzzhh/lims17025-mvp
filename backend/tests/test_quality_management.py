@@ -2004,7 +2004,14 @@ def test_management_review_uses_latest_independent_pt_ilc_strategy_review():
         participation_frequency_months=24,
         interim_monitoring_plan="Initial interim controls use reference samples and trend review.",
         strategy_review_due_at=period_end+timedelta(days=180))]
-    events = [SimpleNamespace(id=55, program_id=1, event_type="strategy_reviewed",
+    events = [
+        SimpleNamespace(id=54, program_id=1, event_type="planned", event_data={
+            "risk_level":"low",
+            "participation_rationale":"Initial plan covers an electrical measurand.",
+            "participation_frequency_months":24,
+            "interim_monitoring_plan":"Initial interim controls use reference samples and trend review.",
+            "strategy_review_due_at":programs[0].strategy_review_due_at.isoformat()}),
+        SimpleNamespace(id=55, program_id=1, event_type="strategy_reviewed",
         actor_user_id=9, occurred_at=period_end-timedelta(days=2), notes="Independent strategy review completed.",
         event_data={"risk_level":"high",
             "participation_rationale":"High impact characteristic now requires more frequent external comparison.",
