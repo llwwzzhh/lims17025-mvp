@@ -10,7 +10,7 @@ depends_on = None
 def upgrade() -> None:
     op.execute("""
       ALTER TABLE proficiency_testing_evaluations
-        ADD COLUMN assigned_unit VARCHAR(40)
+        ADD COLUMN assigned_unit VARCHAR(80)
     """)
     op.execute("""
       UPDATE proficiency_testing_evaluations e
@@ -21,7 +21,7 @@ def upgrade() -> None:
     op.execute("""
       ALTER TABLE proficiency_testing_evaluations
         ALTER COLUMN assigned_unit SET NOT NULL,
-        ADD CONSTRAINT ck_ptilc_assigned_unit CHECK (length(trim(assigned_unit)) BETWEEN 1 AND 40)
+        ADD CONSTRAINT ck_ptilc_assigned_unit CHECK (length(trim(assigned_unit)) BETWEEN 1 AND 80)
     """)
     op.execute("""
       CREATE OR REPLACE FUNCTION validate_ptilc_evaluation_insert() RETURNS trigger LANGUAGE plpgsql AS $function$
