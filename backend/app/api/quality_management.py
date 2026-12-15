@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
 from app.models.laboratory_risk import LaboratoryRiskOpportunity, LaboratoryRiskOpportunityEvent
 from app.models.quality import Nonconformity, NonconformityEvent
+from app.models.quality_objectives import QualityObjective, QualityObjectiveMeasurement
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
 from app.core.security import require_permission
@@ -317,6 +318,95 @@ async def create_management_review(payload: ManagementReviewCreate, actor: Annot
     await db.commit()
     await db.refresh(item)
     return item
+
+
+@router.get("/management-reviews/{review_id}/quality-objectives-input")
+async def management_review_quality_objectives_input(
+    review_id: int,
+    _: Annotated[User, Depends(require_permission("laboratory.management_review.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    """Summarize immutable KPI measurements whose timestamps fall within the review period."""
+    review = await db.get(ManagementReview, review_id)
+    if review is None:
+        raise HTTPException(404, "Management review not found")
+    objectives = list((await db.scalars(
+        select(QualityObjective)
+        .where(
+            QualityObjective.period_start <= review.period_end,
+            QualityObjective.period_end >= review.period_start,
+        )
+        .order_by(QualityObjective.objective_code.asc(), QualityObjective.id.asc())
+    )).all())
+    objective_ids = [item.id for item in objectives]
+    measurements = []
+    if objective_ids:
+        measurements = list((await db.scalars(
+            select(QualityObjectiveMeasurement)
+            .where(
+                QualityObjectiveMeasurement.objective_id.in_(objective_ids),
+                QualityObjectiveMeasurement.measured_at >= review.period_start,
+                QualityObjectiveMeasurement.measured_at <= review.period_end,
+            )
+            .order_by(QualityObjectiveMeasurement.measured_at.asc(),
+                      QualityObjectiveMeasurement.id.asc())
+        )).all())
+    by_objective: dict[int, list[QualityObjectiveMeasurement]] = {}
+    for measurement in measurements:
+        by_objective.setdefault(measurement.objective_id, []).append(measurement)
+    items = []
+    met_count = missed_count = corrective_action_count = 0
+    for objective in objectives:
+        rows = by_objective.get(objective.id, [])
+        measured_items = []
+        for row in rows:
+            met = (row.snapshot or {}).get("target_met")
+            if met is True:
+                met_count += 1
+            elif met is False:
+                missed_count += 1
+            if row.corrective_action_required:
+                corrective_action_count += 1
+            measured_items.append({
+                "measurement_id": row.id,
+                "period_label": row.period_label,
+                "measured_value": row.measured_value,
+                "measured_at": row.measured_at,
+                "target_met": met,
+                "corrective_action_required": row.corrective_action_required,
+                "data_reference": row.data_reference,
+                "analysis": row.analysis,
+                "recorded_by": row.recorded_by,
+                "snapshot": row.snapshot,
+            })
+        items.append({
+            "objective_id": objective.id,
+            "objective_code": objective.objective_code,
+            "title": objective.title,
+            "metric_name": objective.metric_name,
+            "unit": objective.unit,
+            "target_operator": objective.target_operator,
+            "target_value": objective.target_value,
+            "owner_id": objective.owner_id,
+            "status": objective.status,
+            "measurement_count": len(rows),
+            "measurements": measured_items,
+        })
+    return {
+        "review_id": review.id,
+        "review_code": review.review_code,
+        "period_start": review.period_start,
+        "period_end": review.period_end,
+        "objective_count": len(objectives),
+        "measurement_count": len(measurements),
+        "target_met_count": met_count,
+        "target_missed_count": missed_count,
+        "corrective_action_required_count": corrective_action_count,
+        "objectives_without_measurement_count": sum(not by_objective.get(item.id) for item in objectives),
+        "items": items,
+        "read_only": True,
+        "note": "仅汇总测量时间落在评审周期内的质量目标记录；原始 KPI 测量为只追加记录。",
+    }
 
 
 @router.get("/management-reviews/{review_id}/nonconformity-capa-input")
