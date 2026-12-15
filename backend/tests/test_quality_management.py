@@ -1044,7 +1044,7 @@ def test_management_review_governance_snapshot_preserves_impartiality_and_confid
     assert result["confidentiality_record_count"] == 1
     assert result["confidentiality_status_counts_at_capture"] == {"approved": 1}
     assert result["traceability_status"] == "consistent"
-    assert "not reconstructed period-end state" in result["historical_status_limitation"]
+    assert "not represented as reconstructed period-end state" in result["historical_status_limitation"]
 
 
 def test_management_review_governance_queries_respect_review_period():
