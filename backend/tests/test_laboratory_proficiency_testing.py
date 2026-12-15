@@ -737,6 +737,7 @@ def test_ptilc_integrity_recalculates_en_score_from_archived_submission(monkeypa
         evidence_reference="ptilc-evidence:8",supersedes_submission_id=None)
     evidence=SimpleNamespace(id=8,program_id=7,sha256="a"*64,file_name="result.csv",evidence_type="result_source")
     criteria={"en_score_bands":{"satisfactory":1.0,"warning":2.0}}
+    program.evaluation_criteria=criteria
     evaluation=SimpleNamespace(id=20,program_id=7,submission_id=10,assigned_value=100.0,
         evaluation_method="en_score",proficiency_sd=None,lab_expanded_uncertainty=1.2,
         provider_expanded_uncertainty=1.6,common_coverage_factor=2.0,score=1.5,
