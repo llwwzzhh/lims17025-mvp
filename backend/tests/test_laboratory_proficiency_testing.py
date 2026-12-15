@@ -579,7 +579,7 @@ async def test_ptilc_strategy_review_endpoint_requires_independent_reviewer(monk
     async def fake_write_audit(*args, **kwargs):
         return None
     monkeypatch.setattr(ptilc_api, "write_audit", fake_write_audit)
-    program = SimpleNamespace(id=7, created_by=20)
+    program = SimpleNamespace(id=7, created_by=20, planned_at=datetime.now(timezone.utc)-timedelta(days=10))
     class FakeDB:
         def __init__(self):
             self.added=[]
