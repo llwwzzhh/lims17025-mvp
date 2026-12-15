@@ -1,5 +1,5 @@
 """Risk and opportunity register endpoints."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
@@ -141,22 +141,26 @@ async def overdue_risk_opportunity_aging_summary(
         LaboratoryRiskOpportunity.due_at.is_not(None),
         LaboratoryRiskOpportunity.due_at < now,
     )
-    boundaries = {
-        "1_to_7_days": now - __import__("datetime").timedelta(days=7),
-        "8_to_30_days": now - __import__("datetime").timedelta(days=30),
-    }
-    counts = {}
-    for key, cutoff in boundaries.items():
-        counts[key] = await db.scalar(
+    seven_days_ago = now - timedelta(days=7)
+    thirty_days_ago = now - timedelta(days=30)
+    counts = {
+        "1_to_7_days": await db.scalar(
             select(func.count(LaboratoryRiskOpportunity.id)).where(
-                *active, LaboratoryRiskOpportunity.due_at >= cutoff
+                *active, LaboratoryRiskOpportunity.due_at >= seven_days_ago
             )
-        ) or 0
-    counts["over_30_days"] = await db.scalar(
-        select(func.count(LaboratoryRiskOpportunity.id)).where(
-            *active, LaboratoryRiskOpportunity.due_at < boundaries["8_to_30_days"]
-        )
-    ) or 0
+        ) or 0,
+        "8_to_30_days": await db.scalar(
+            select(func.count(LaboratoryRiskOpportunity.id)).where(
+                *active, LaboratoryRiskOpportunity.due_at < seven_days_ago,
+                LaboratoryRiskOpportunity.due_at >= thirty_days_ago,
+            )
+        ) or 0,
+        "over_30_days": await db.scalar(
+            select(func.count(LaboratoryRiskOpportunity.id)).where(
+                *active, LaboratoryRiskOpportunity.due_at < thirty_days_ago
+            )
+        ) or 0,
+    }
     by_owner_result = await db.execute(
         select(
             LaboratoryRiskOpportunity.owner_id,
