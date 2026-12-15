@@ -545,7 +545,9 @@ def test_ptilc_integrity_accepts_independent_strategy_review_event():
             "participation_frequency_months":6,
             "interim_monitoring_plan":"Use reference samples and monthly trend review between PT rounds.",
             "strategy_review_due_at":(datetime.now(timezone.utc)+timedelta(days=90)).isoformat()})
-    result = _ptilc_evidence_integrity(program, [], [], [], [event], [], [])
+    result = _ptilc_evidence_integrity(program, [], [], [], [
+        SimpleNamespace(event_type="planned", event_data={}), event
+    ], [], [])
     assert result["status"] == "consistent"
 
 
@@ -563,7 +565,9 @@ def test_ptilc_integrity_flags_strategy_review_by_plan_creator():
             "participation_frequency_months":6,
             "interim_monitoring_plan":"Use reference samples and monthly trend review between PT rounds.",
             "strategy_review_due_at":(datetime.now(timezone.utc)+timedelta(days=90)).isoformat()})
-    result = _ptilc_evidence_integrity(program, [], [], [], [event], [], [])
+    result = _ptilc_evidence_integrity(program, [], [], [], [
+        SimpleNamespace(event_type="planned", event_data={}), event
+    ], [], [])
     assert "strategy_review_event_invalid" in {item["code"] for item in result["issues"]}
 
 
