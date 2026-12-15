@@ -87,3 +87,27 @@ jobs:
           docker compose config --quiet
       - name: Build application containers
         run: docker compose build
+      - name: Exercise coordinated database and attachment backup
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          cleanup() {
+            docker compose down --volumes --remove-orphans >/dev/null 2>&1 || true
+            rm -rf backups
+          }
+          trap cleanup EXIT
+          docker compose up -d db attachments-init api
+          for attempt in {1..60}; do
+            if [[ -n "$(docker compose ps --status running -q api 2>/dev/null || true)" ]]; then
+              break
+            fi
+            sleep 2
+          done
+          API_CID="$(docker compose ps --status running -q api)"
+          [[ -n "$API_CID" ]]
+          docker compose exec -T api sh -ec 'mkdir -p /app/var/lims-attachments/ci-backup-check && printf "backup-check" > /app/var/lims-attachments/ci-backup-check/probe.txt'
+          bash scripts/backup-lims.sh
+          MANIFEST="$(find backups -maxdepth 1 -type f -name 'lims-backup-*.manifest' -print -quit)"
+          [[ -n "$MANIFEST" ]]
+          bash scripts/verify-lims-backup.sh "$MANIFEST"
+          [[ -n "$(docker compose ps --status running -q api)" ]]
