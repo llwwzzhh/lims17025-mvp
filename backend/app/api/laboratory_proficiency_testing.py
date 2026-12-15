@@ -1,14 +1,18 @@
 """PT/ILC planning, result submission, evaluation and NC traceability."""
 import hashlib
 import math
+import uuid
+from pathlib import Path
 from datetime import datetime, timezone
 from typing import Annotated
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, File, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
+from app.core.config import settings
 from app.core.security import require_permission
 from app.db import get_db
 from app.models.identity import User
@@ -141,6 +145,115 @@ async def list_programs(_: Annotated[User, Depends(require_permission("laborator
     return list((await db.scalars(select(ProficiencyTestingProgram).order_by(
         ProficiencyTestingProgram.planned_at.desc(), ProficiencyTestingProgram.id.desc()).limit(1000))).all())
 
+def _ptilc_evidence_root() -> Path:
+    return Path(settings.attachment_storage_root).expanduser().resolve() / "pt-ilc"
+
+
+def _verify_ptilc_evidence_file(item: ProficiencyTestingEvidenceFile, storage_root: Path) -> bool:
+    try:
+        root = storage_root.expanduser().resolve()
+        archived = (root / item.storage_key).resolve()
+        if archived.parent != root or not archived.is_file() or archived.stat().st_size != item.size_bytes:
+            return False
+        digest = hashlib.sha256()
+        with archived.open("rb") as source:
+            for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest() == item.sha256
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+@router.post("/{program_id}/evidence-files", status_code=201)
+async def upload_ptilc_evidence_file(program_id: int, file: Annotated[UploadFile, File(...)],
+    actor: Annotated[User, Depends(require_permission("laboratory.pt_ilc.submit"))],
+    db: Annotated[AsyncSession, Depends(get_db)]):
+    program = await db.scalar(select(ProficiencyTestingProgram).where(
+        ProficiencyTestingProgram.id == program_id).with_for_update())
+    if program is None:
+        raise HTTPException(404, "PT/ILC program not found")
+    if program.status not in {"planned", "in_progress"} or datetime.now(timezone.utc) > program.due_at:
+        raise HTTPException(409, "PT/ILC program is not accepting evidence files")
+    filename = file.filename or ""
+    suffix = Path(filename).suffix.lower()
+    if (not filename or len(filename) > 240 or Path(filename).name != filename
+        or "/" in filename or chr(92) in filename or suffix not in {".pdf", ".csv", ".xls", ".xlsx"}):
+        raise HTTPException(422, "Only plain-named PDF, CSV, XLS or XLSX evidence files are accepted")
+    root = _ptilc_evidence_root()
+    root.mkdir(parents=True, exist_ok=True)
+    storage_key = uuid.uuid4().hex
+    destination = root / storage_key
+    digest = hashlib.sha256()
+    size_bytes = 0
+    committed = False
+    try:
+        with destination.open("xb") as output:
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                size_bytes += len(chunk)
+                if size_bytes > settings.attachment_max_bytes:
+                    raise HTTPException(413, "PT/ILC evidence exceeds configured attachment size limit")
+                digest.update(chunk)
+                output.write(chunk)
+        if size_bytes == 0:
+            raise HTTPException(422, "PT/ILC evidence file is empty")
+        with destination.open("rb") as source:
+            signature = source.read(8)
+        if suffix == ".pdf" and not signature.startswith(b"%PDF-"):
+            raise HTTPException(422, "Evidence file does not contain a PDF signature")
+        if suffix in {".xlsx", ".xls"} and not signature.startswith((b"PK", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")):
+            raise HTTPException(422, "Evidence spreadsheet signature is invalid")
+        if suffix == ".csv":
+            try:
+                with destination.open("r", encoding="utf-8-sig") as source:
+                    source.read(4096)
+            except UnicodeDecodeError as exc:
+                raise HTTPException(422, "CSV evidence must be UTF-8 encoded") from exc
+        content_type = file.content_type or "application/octet-stream"
+        item = ProficiencyTestingEvidenceFile(program_id=program_id, storage_key=storage_key,
+            file_name=filename, content_type=content_type, size_bytes=size_bytes,
+            sha256=digest.hexdigest(), uploaded_by=actor.id)
+        db.add(item)
+        await db.flush()
+        await write_audit(db, actor_user_id=actor.id, action="laboratory.pt_ilc.evidence_upload",
+            entity_type="proficiency_testing_evidence_file", entity_id=str(item.id),
+            details={"program_id": program_id, "file_name": filename, "size_bytes": size_bytes, "sha256": item.sha256})
+        await db.commit()
+        committed = True
+        await db.refresh(item)
+        return {"id": item.id, "program_id": item.program_id, "file_name": item.file_name,
+            "size_bytes": item.size_bytes, "sha256": item.sha256, "uploaded_at": item.uploaded_at}
+    except Exception:
+        if not committed:
+            await db.rollback()
+            destination.unlink(missing_ok=True)
+        raise
+    finally:
+        await file.close()
+
+
+@router.get("/{program_id}/evidence-files/{file_id}")
+async def download_ptilc_evidence_file(program_id: int, file_id: int,
+    actor: Annotated[User, Depends(require_permission("laboratory.pt_ilc.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)]):
+    item = await db.scalar(select(ProficiencyTestingEvidenceFile).where(
+        ProficiencyTestingEvidenceFile.id == file_id,
+        ProficiencyTestingEvidenceFile.program_id == program_id))
+    if item is None:
+        raise HTTPException(404, "PT/ILC evidence file not found")
+    root = _ptilc_evidence_root()
+    archived = (root / item.storage_key).resolve()
+    if not _verify_ptilc_evidence_file(item, root):
+        raise HTTPException(410, "PT/ILC archived evidence is unavailable or failed SHA-256 verification")
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.pt_ilc.evidence_download",
+        entity_type="proficiency_testing_evidence_file", entity_id=str(item.id),
+        details={"program_id": program_id, "sha256": item.sha256})
+    await db.commit()
+    return FileResponse(archived, media_type=item.content_type, filename=item.file_name)
+
+
 @router.post("/{program_id}/submissions", status_code=201)
 async def submit_result(program_id: int, payload: SubmissionCreate,
     actor: Annotated[User, Depends(require_permission("laboratory.pt_ilc.submit"))],
@@ -153,8 +266,18 @@ async def submit_result(program_id: int, payload: SubmissionCreate,
     existing = await db.scalar(select(ProficiencyTestingSubmission.id).where(
         ProficiencyTestingSubmission.program_id == program_id))
     if existing: raise HTTPException(409, "A result has already been submitted; use a governed correction workflow")
+    evidence_file = await db.scalar(select(ProficiencyTestingEvidenceFile).where(
+        ProficiencyTestingEvidenceFile.id == payload.evidence_file_id,
+        ProficiencyTestingEvidenceFile.program_id == program_id))
+    if evidence_file is None:
+        raise HTTPException(422, "Select an archived evidence file belonging to this PT/ILC round")
+    if not _verify_ptilc_evidence_file(evidence_file, _ptilc_evidence_root()):
+        raise HTTPException(409, "Archived PT/ILC evidence failed SHA-256 verification")
     item = ProficiencyTestingSubmission(program_id=program_id, submitted_by=actor.id,
-        evidence_sha256=payload.evidence_sha256.lower(), **payload.model_dump())
+        evidence_filename=evidence_file.file_name, evidence_sha256=evidence_file.sha256,
+        evidence_reference=f"ptilc-evidence:{evidence_file.id}",
+        evidence_file_id=evidence_file.id, result_value=payload.result_value,
+        result_unit=payload.result_unit, result_note=payload.result_note)
     db.add(item)
     program.status = "submitted"
     db.add(ProficiencyTestingEvent(program_id=program_id, event_type="result_submitted",
