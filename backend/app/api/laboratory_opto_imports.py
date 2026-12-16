@@ -41,6 +41,18 @@ from app.models.semiconductor import ICProduct
 
 router = APIRouter(prefix="/api/laboratory/optocoupler-tests/imports", tags=["independent laboratory test-system file imports"])
 
+async def _load_complete_opto_register_rows(db: AsyncSession, query, batch_size: int = 500):
+    """Read every matching optocoupler register row in bounded batches."""
+    rows = []
+    offset = 0
+    while True:
+        batch = list((await db.scalars(query.limit(batch_size).offset(offset))).all())
+        rows.extend(batch)
+        if len(batch) < batch_size:
+            return rows
+        offset += len(batch)
+
+
 
 def _build_import_nonconformity_source_details(*, batch: LaboratoryOptocouplerImportBatch, record: LaboratoryOptocouplerTestRecord, sample: Sample) -> dict[str, Any]:
     """Capture a stable link from an imported failure to its exact source file and row."""
@@ -1020,10 +1032,10 @@ async def list_import_batches(
 ):
     query = select(LaboratoryOptocouplerImportBatch).order_by(
         LaboratoryOptocouplerImportBatch.imported_at.desc(), LaboratoryOptocouplerImportBatch.id.desc()
-    ).limit(200)
+    )
     if sample_id is not None:
         query = query.where(LaboratoryOptocouplerImportBatch.sample_id == sample_id)
-    batches = (await db.scalars(query)).all()
+    batches = await _load_complete_opto_register_rows(db, query)
     return [_batch_view(batch) | {"rows": []} for batch in batches]
 
 
