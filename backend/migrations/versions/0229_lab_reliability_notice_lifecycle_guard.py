@@ -116,5 +116,9 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # Drop both the canonical trigger name and the earlier descriptive name
+    # used by the first migration draft. The function cannot be removed while
+    # any trigger still references it.
     op.execute("DROP TRIGGER IF EXISTS trg_lab_reliability_notice_lifecycle_guard ON laboratory_reliability_report_notices")
+    op.execute("DROP TRIGGER IF EXISTS trg_lab_reliability_report_notice_lifecycle_guard ON laboratory_reliability_report_notices")
     op.execute("DROP FUNCTION IF EXISTS guard_lab_reliability_report_notice_lifecycle()")
