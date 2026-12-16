@@ -36,17 +36,22 @@ def upgrade() -> None:
 
                 IF EXISTS (
                     SELECT 1
-                      FROM json_array_elements_text(NEW.auditor_ids) AS roster(user_id)
-                     WHERE roster.user_id IS NULL OR roster.user_id !~ '^[1-9][0-9]*
+                      FROM jsonb_array_elements(NEW.auditor_ids::jsonb) AS roster(value)
+                     WHERE CASE
+                         WHEN jsonb_typeof(roster.value) = 'number'
+                         THEN (roster.value #>> '{}')::numeric > 0
+                              AND trunc((roster.value #>> '{}')::numeric) = (roster.value #>> '{}')::numeric
+                         ELSE false
+                     END IS NOT TRUE
                 ) OR EXISTS (
                     SELECT 1
-                      FROM json_array_elements_text(NEW.auditor_ids) AS roster(user_id)
-                     GROUP BY roster.user_id
+                      FROM jsonb_array_elements(NEW.auditor_ids::jsonb) AS roster(value)
+                     GROUP BY roster.value
                     HAVING count(*) > 1
                 ) OR EXISTS (
                     SELECT 1
-                      FROM json_array_elements_text(NEW.auditor_ids) AS roster(user_id)
-                     WHERE roster.user_id::bigint = NEW.lead_auditor_id
+                      FROM jsonb_array_elements(NEW.auditor_ids::jsonb) AS roster(value)
+                     WHERE roster.value = to_jsonb(NEW.lead_auditor_id)
                 ) THEN
                     RAISE EXCEPTION 'Internal audit roster must contain unique positive users and exclude the lead auditor';
                 END IF;
@@ -129,17 +134,22 @@ def upgrade() -> None:
 
                 IF EXISTS (
                     SELECT 1
-                      FROM json_array_elements_text(NEW.participants) AS participant(user_id)
-                     WHERE participant.user_id IS NULL OR participant.user_id !~ '^[1-9][0-9]*
+                      FROM jsonb_array_elements(NEW.participants::jsonb) AS participant(value)
+                     WHERE CASE
+                         WHEN jsonb_typeof(participant.value) = 'number'
+                         THEN (participant.value #>> '{}')::numeric > 0
+                              AND trunc((participant.value #>> '{}')::numeric) = (participant.value #>> '{}')::numeric
+                         ELSE false
+                     END IS NOT TRUE
                 ) OR EXISTS (
                     SELECT 1
-                      FROM json_array_elements_text(NEW.participants) AS participant(user_id)
-                     GROUP BY participant.user_id
+                      FROM jsonb_array_elements(NEW.participants::jsonb) AS participant(value)
+                     GROUP BY participant.value
                     HAVING count(*) > 1
                 ) OR EXISTS (
                     SELECT 1
-                      FROM json_array_elements_text(NEW.participants) AS participant(user_id)
-                     WHERE participant.user_id::bigint = NEW.prepared_by
+                      FROM jsonb_array_elements(NEW.participants::jsonb) AS participant(value)
+                     WHERE participant.value = to_jsonb(NEW.prepared_by)
                 ) THEN
                     RAISE EXCEPTION 'Management review participants must be unique positive users and exclude the preparer';
                 END IF;
