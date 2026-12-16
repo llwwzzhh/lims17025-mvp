@@ -64,13 +64,13 @@ def upgrade() -> None:
                 IF NOT EXISTS (SELECT 1 FROM users WHERE id = NEW.requested_by AND is_active = TRUE) THEN
                     RAISE EXCEPTION 'Document retirement requester must be an active user';
                 END IF;
-                SELECT status INTO doc_status FROM controlled_documents WHERE id = NEW.document_id;
+                SELECT status INTO doc_status FROM controlled_documents WHERE id = NEW.document_id FOR UPDATE;
                 IF doc_status IS DISTINCT FROM 'active' THEN
                     RAISE EXCEPTION 'Only active controlled documents can be submitted for retirement';
                 END IF;
                 IF NEW.replacement_document_id IS NOT NULL THEN
                     SELECT status INTO replacement_status FROM controlled_documents
-                    WHERE id = NEW.replacement_document_id;
+                    WHERE id = NEW.replacement_document_id FOR UPDATE;
                     IF replacement_status IS DISTINCT FROM 'active' THEN
                         RAISE EXCEPTION 'Replacement controlled document must be active';
                     END IF;
@@ -148,7 +148,11 @@ def upgrade() -> None:
             IF NEW.status IS DISTINCT FROM OLD.status THEN
                 IF OLD.status = 'draft' AND NEW.status = 'active' THEN
                     NULL;
-                ELSIF OLD.status = 'active' AND NEW.status = 'draft' AND version_changed THEN
+                ELSIF OLD.status = 'active' AND NEW.status = 'draft' AND version_changed
+                    AND NOT EXISTS (
+                        SELECT 1 FROM document_retirement_requests
+                        WHERE document_id = OLD.id AND status = 'pending'
+                    ) THEN
                     NULL;
                 ELSIF OLD.status = 'active' AND NEW.status = 'obsolete'
                     AND EXISTS (
