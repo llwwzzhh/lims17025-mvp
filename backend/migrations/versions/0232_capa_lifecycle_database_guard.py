@@ -327,7 +327,7 @@ def upgrade() -> None:
     """)
     op.execute("""
         CREATE OR REPLACE FUNCTION require_capa_extension_timeline_event()
-        RETURNS trigger LANGUAGE plpgsql AS $
+        RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
             IF TG_OP = 'INSERT' THEN
                 IF NOT EXISTS (
@@ -367,7 +367,7 @@ def upgrade() -> None:
             END IF;
             RETURN NULL;
         END;
-        $;
+        $$;
     """)
     op.execute("""
         CREATE CONSTRAINT TRIGGER trg_capa_extension_timeline_event_required
@@ -377,7 +377,7 @@ def upgrade() -> None:
     """)
     op.execute("""
         CREATE OR REPLACE FUNCTION require_capa_action_timeline_event()
-        RETURNS trigger LANGUAGE plpgsql AS $
+        RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
             IF TG_OP = 'INSERT' THEN
                 IF NOT EXISTS (
@@ -454,7 +454,7 @@ def upgrade() -> None:
             END IF;
             RETURN NULL;
         END;
-        $;
+        $$;
     """)
     op.execute("""
         CREATE CONSTRAINT TRIGGER trg_capa_action_timeline_event_required
@@ -464,7 +464,7 @@ def upgrade() -> None:
     """)
     op.execute("""
         CREATE OR REPLACE FUNCTION require_capa_evidence_timeline_event()
-        RETURNS trigger LANGUAGE plpgsql AS $
+        RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
             IF NOT EXISTS (
                 SELECT 1
@@ -484,7 +484,7 @@ def upgrade() -> None:
             END IF;
             RETURN NULL;
         END;
-        $;
+        $$;
     """)
     op.execute("""
         CREATE CONSTRAINT TRIGGER trg_capa_evidence_timeline_event_required
