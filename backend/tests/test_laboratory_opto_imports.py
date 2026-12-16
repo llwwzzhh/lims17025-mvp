@@ -42,12 +42,13 @@ from app.api.laboratory_opto_imports import (
 
 class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
     def test_retest_relationship_allows_only_one_direct_retest_per_original_failure(self):
+        from sqlalchemy import UniqueConstraint
         from app.models.optocoupler import LaboratoryOptocouplerRetest
 
         constraints = {
             constraint.name: tuple(constraint.columns.keys())
             for constraint in LaboratoryOptocouplerRetest.__table__.constraints
-            if isinstance(constraint, __import__("sqlalchemy").UniqueConstraint)
+            if isinstance(constraint, UniqueConstraint)
         }
         self.assertEqual(
             constraints.get("uq_lab_opto_retest_original"),
