@@ -91,8 +91,8 @@ def test_equipment_maintenance_audit_snapshot_captures_performer_and_schedule_st
 def test_equipment_due_page_query_has_stable_order_and_matching_count():
     cutoff = datetime(2026, 12, 31, tzinfo=timezone.utc)
     page, count = _equipment_due_page_query(cutoff, limit=100, offset=200)
-    page_sql = str(page.compile(dialect=postgresql.dialect())).lower()
-    count_sql = str(count.compile(dialect=postgresql.dialect())).lower()
+    page_sql = str(page.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})).lower()
+    count_sql = str(count.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})).lower()
     assert "order by equipment.equipment_code asc, equipment.id asc" in page_sql
     assert "limit 100 offset 200" in page_sql
     assert "count(equipment.id)" in count_sql
