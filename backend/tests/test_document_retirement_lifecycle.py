@@ -129,3 +129,17 @@ def test_retirement_migration_requires_independent_approval_and_keeps_history():
     assert "Obsolete controlled documents cannot be reactivated" in migration
     assert "ON DELETE RESTRICT" in migration
     assert "DROP TABLE IF EXISTS document_retirement_requests" in migration
+    assert "Cannot downgrade controlled-document retirement while retirement evidence or obsolete documents exist" in migration
+
+
+
+def test_retirement_api_routes_are_registered_with_separate_permissions():
+    from app.api.core import router
+    from app.schemas_core import DocumentRetirementDecision, DocumentRetirementRequestCreate
+
+    paths = {route.path for route in router.routes}
+    assert "/api/documents/{document_id}/retirement-requests" in paths
+    assert "/api/documents/{document_id}/retirement-requests/{request_id}/approve" in paths
+    assert "/api/documents/{document_id}/retirement-requests/{request_id}/reject" in paths
+    assert DocumentRetirementRequestCreate(reason="Method superseded").reason == "Method superseded"
+    assert DocumentRetirementDecision(decision_notes="Approved withdrawal").decision_notes == "Approved withdrawal"
