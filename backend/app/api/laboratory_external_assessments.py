@@ -2,9 +2,9 @@
 from datetime import datetime, timezone
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -209,6 +209,35 @@ async def list_external_assessments(
         .order_by(LaboratoryExternalAssessment.assessment_date.desc(), LaboratoryExternalAssessment.id.desc())
         .limit(1000)
     )).all())
+
+
+@router.get("/paged")
+async def list_external_assessments_paged(
+    _: Annotated[User, Depends(require_permission("laboratory.external_assessments.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+):
+    """Return a stable, count-aware page of external assessment evidence."""
+    total = int(await db.scalar(
+        select(func.count(LaboratoryExternalAssessment.id))
+    ) or 0)
+    items = list((await db.scalars(
+        select(LaboratoryExternalAssessment)
+        .order_by(
+            LaboratoryExternalAssessment.assessment_date.desc(),
+            LaboratoryExternalAssessment.id.desc(),
+        )
+        .offset(offset)
+        .limit(limit)
+    )).all())
+    return {
+        "items": items,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "has_more": offset + len(items) < total,
+    }
 
 
 @router.post("/{assessment_id}/finding-links", status_code=201)
