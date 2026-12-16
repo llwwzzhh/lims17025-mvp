@@ -18,6 +18,7 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
                     "record_id": 31, "import_batch_id": 7,
                     "source_filename": "CTR-2026-001.xlsx",
                     "source_file_sha256": digest,
+                    "source_template": {"name": "CTR导入模板", "version": 3},
                 },
                 {
                     "record_id": 32, "import_batch_id": None,
@@ -27,12 +28,13 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
                     "record_id": 33, "import_batch_id": 8,
                     "source_filename": "FA export.csv",
                     "source_file_sha256": "b" * 64,
+                    "source_template": None,
                 },
             ]
         })
         self.assertEqual(rows, [
-            ["31", "7", "CTR-2026-001.xlsx", digest],
-            ["33", "8", "FA export.csv", "b" * 64],
+            ["31", "7", "CTR-2026-001.xlsx", digest, "CTR导入模板 v3"],
+            ["33", "8", "FA export.csv", "b" * 64, "手工列映射"],
         ])
         self.assertEqual(len(rows[0][3]), 64)
 
