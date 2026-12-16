@@ -1,6 +1,10 @@
 """Regression tests for IC failure-analysis case lifecycle protection."""
 
 import unittest
+import hashlib
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
 from datetime import datetime, timezone
 
 from sqlalchemy.orm.attributes import set_committed_value
@@ -13,6 +17,34 @@ from app.models.semiconductor_quality import (
 
 
 class ICFailureAnalysisCaseGuardTests(unittest.TestCase):
+    def test_fa_attachment_integrity_requires_exact_storage_key_size_and_digest(self):
+        from app.api.semiconductor_quality import _failure_case_attachment_is_intact
+
+        payload = b"%PDF-1.7\nFA evidence\n"
+        digest = hashlib.sha256(payload).hexdigest()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / ("a" * 32)).write_bytes(payload)
+            valid = SimpleNamespace(
+                storage_key="a" * 32, size_bytes=len(payload), sha256=digest,
+            )
+            self.assertTrue(_failure_case_attachment_is_intact(valid, root))
+
+            for changed in (
+                {"size_bytes": len(payload) + 1},
+                {"sha256": "0" * 64},
+                {"storage_key": "../" + "a" * 29},
+                {"storage_key": "b" * 32},
+                {"size_bytes": True},
+            ):
+                with self.subTest(changed=changed):
+                    candidate = SimpleNamespace(
+                        storage_key="a" * 32, size_bytes=len(payload), sha256=digest,
+                    )
+                    for key, value in changed.items():
+                        setattr(candidate, key, value)
+                    self.assertFalse(_failure_case_attachment_is_intact(candidate, root))
+
     def make_case(self, status="open"):
         item = ICFailureAnalysisCase(
             id=31, case_number="FA-031", product_id=4, lot_id=5,
