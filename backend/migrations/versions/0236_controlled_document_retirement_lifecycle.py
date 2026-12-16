@@ -11,14 +11,14 @@ depends_on = None
 def upgrade() -> None:
     op.execute("""
         CREATE TABLE document_retirement_requests (
-            id BIGSERIAL PRIMARY KEY,
-            document_id BIGINT NOT NULL REFERENCES controlled_documents(id) ON DELETE RESTRICT,
+            id SERIAL PRIMARY KEY,
+            document_id INTEGER NOT NULL REFERENCES controlled_documents(id) ON DELETE RESTRICT,
             reason TEXT NOT NULL,
-            replacement_document_id BIGINT NULL REFERENCES controlled_documents(id) ON DELETE RESTRICT,
-            requested_by BIGINT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+            replacement_document_id INTEGER NULL REFERENCES controlled_documents(id) ON DELETE RESTRICT,
+            requested_by INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
             requested_at TIMESTAMPTZ NOT NULL,
             status VARCHAR(20) NOT NULL DEFAULT 'pending',
-            decided_by BIGINT NULL REFERENCES users(id) ON DELETE RESTRICT,
+            decided_by INTEGER NULL REFERENCES users(id) ON DELETE RESTRICT,
             decided_at TIMESTAMPTZ NULL,
             decision_notes TEXT NULL,
             CONSTRAINT ck_document_retirement_request_status
@@ -56,6 +56,9 @@ def upgrade() -> None:
                 IF NEW.requested_at > CURRENT_TIMESTAMP OR length(btrim(NEW.reason)) < 10 THEN
                     RAISE EXCEPTION 'Document retirement request requires a valid reason and non-future timestamp';
                 END IF;
+                IF NOT EXISTS (SELECT 1 FROM users WHERE id = NEW.requested_by AND is_active = TRUE) THEN
+                    RAISE EXCEPTION 'Document retirement requester must be an active user';
+                END IF;
                 SELECT status INTO doc_status FROM controlled_documents WHERE id = NEW.document_id;
                 IF doc_status IS DISTINCT FROM 'active' THEN
                     RAISE EXCEPTION 'Only active controlled documents can be submitted for retirement';
@@ -80,6 +83,9 @@ def upgrade() -> None:
                OR NEW.decided_at > CURRENT_TIMESTAMP
                OR length(btrim(COALESCE(NEW.decision_notes, ''))) < 10 THEN
                 RAISE EXCEPTION 'Retirement decision requires a distinct approver, valid timestamp and substantive notes';
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM users WHERE id = NEW.decided_by AND is_active = TRUE) THEN
+                RAISE EXCEPTION 'Document retirement approver must be an active user';
             END IF;
             IF NEW.status = 'approved' THEN
                 IF NEW.replacement_document_id IS NOT NULL THEN
