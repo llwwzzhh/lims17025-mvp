@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import aliased
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -381,6 +381,29 @@ async def list_authorizations(
 
 
 
+@router.get("/expiring/paged")
+async def list_authorizations_expiring_paged(
+    _: Annotated[User, Depends(require_permission("personnel.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    within_days: int = 30,
+    limit: int = 100,
+    offset: int = 0,
+):
+    """Return a complete, pageable personnel authorization expiry worklist."""
+    if within_days < 0 or within_days > 365:
+        raise HTTPException(422, "within_days must be between 0 and 365")
+    if limit < 1 or limit > 500 or offset < 0:
+        raise HTTPException(422, "limit must be between 1 and 500 and offset must be non-negative")
+    now = datetime.now(timezone.utc)
+    cutoff = now + timedelta(days=within_days)
+    base_query = _authorization_expiry_query(now=now, cutoff=cutoff)
+    page_query = base_query.limit(limit).offset(offset)
+    count_query = select(func.count()).select_from(base_query.order_by(None).limit(None).subquery())
+    items = list((await db.scalars(page_query)).all())
+    total = int(await db.scalar(count_query) or 0)
+    return {"items": items, "total": total, "limit": limit, "offset": offset, "has_more": offset + len(items) < total}
+
+
 @router.get("/expiring", response_model=list[AuthorizationView])
 async def list_authorizations_expiring(
     _: Annotated[User, Depends(require_permission("personnel.read"))],
@@ -478,6 +501,28 @@ async def create_competence_assessment(
     await db.commit()
     await db.refresh(item)
     return item
+
+
+@router.get("/competence-assessments/review-due/paged")
+async def list_competence_reviews_due_paged(
+    _: Annotated[User, Depends(require_permission("personnel.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    within_days: int = 30,
+    limit: int = 100,
+    offset: int = 0,
+):
+    """Return a complete, pageable latest-assessment review-due worklist."""
+    if within_days < 0 or within_days > 365:
+        raise HTTPException(422, "within_days must be between 0 and 365")
+    if limit < 1 or limit > 500 or offset < 0:
+        raise HTTPException(422, "limit must be between 1 and 500 and offset must be non-negative")
+    cutoff = datetime.now(timezone.utc) + timedelta(days=within_days)
+    base_query = _competence_review_due_query(at=cutoff)
+    page_query = base_query.limit(limit).offset(offset)
+    count_query = select(func.count()).select_from(base_query.order_by(None).limit(None).subquery())
+    items = list((await db.scalars(page_query)).all())
+    total = int(await db.scalar(count_query) or 0)
+    return {"items": items, "total": total, "limit": limit, "offset": offset, "has_more": offset + len(items) < total}
 
 
 @router.get("/competence-assessments/review-due", response_model=list[CompetenceAssessmentView])
