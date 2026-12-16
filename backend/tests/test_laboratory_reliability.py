@@ -739,6 +739,7 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
             "observations": [{
                 "id": 11, "unit_identifier": "U001",
                 "observation_time_hours": 168, "result": "pass",
+                "measurement_time_basis": "source_export",
                 "measurements": {"CTR": 82.5},
                 "import_batch_id": 4, "source_file_row": 2,
                 "source_filename": "reliability.csv",
@@ -852,6 +853,7 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
         base_row = {
             "id": 11, "unit_identifier": "U001",
             "observation_time_hours": 168, "result": "pass",
+            "measurement_time_basis": "source_export",
             "measurements": {"CTR": 82.5},
             "import_batch_id": 4, "source_file_row": 2,
             "source_filename": "reliability.csv",
@@ -2490,6 +2492,7 @@ def test_reliability_report_export_revalidates_predecessor_snapshot_and_status()
         "observations": [{
             "id": 1, "unit_identifier": "UNIT-001",
             "observation_time_hours": 24, "result": "pass",
+            "measurement_time_basis": "recorded_at_import",
             "measurements": {},
         }],
         "events": [],
