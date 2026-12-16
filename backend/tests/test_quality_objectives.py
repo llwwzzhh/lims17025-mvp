@@ -150,7 +150,7 @@ def test_quality_objective_model_insert_rejects_invalid_direct_database_records(
 
     now = datetime(2026, 12, 10, tzinfo=timezone.utc)
     valid = SimpleNamespace(
-        status="active", owner_id=1, created_by=2, target_value=95.0,
+        status="draft", approved_by=None, approved_at=None, owner_id=1, created_by=2, target_value=95.0,
         target_operator="gte", measurement_frequency="monthly",
         objective_code="QO-MODEL-01", title="Optocoupler report on-time rate",
         description="Monitor timely completion and delivery of optocoupler reports.",
@@ -178,6 +178,73 @@ def test_quality_objective_definition_cannot_be_updated_or_deleted_directly():
     objective = object()
     with pytest.raises(ValueError, match="immutable"):
         _block_quality_objective_mutation(None, None, objective)
+
+
+def test_quality_objective_approval_is_one_time_independent_and_definition_immutable():
+    from sqlalchemy.orm.attributes import set_committed_value
+    from app.models.quality_objectives import QualityObjective, _guard_quality_objective_update
+
+    now = datetime.now(timezone.utc)
+    item = QualityObjective(
+        id=1, objective_code="QO-APPROVAL-01", title="Optocoupler quality KPI",
+        description="Monitor quality performance for optocoupler laboratory testing.",
+        metric_name="Report on-time rate", unit="%", target_operator="gte",
+        target_value=95.0, measurement_frequency="monthly",
+        data_source="Controlled report delivery ledger", owner_id=3,
+        period_start=now, period_end=now + timedelta(days=365),
+        status="draft", approved_by=None, approved_at=None, created_by=7,
+        created_at=now,
+    )
+    for column in item.__table__.columns:
+        set_committed_value(item, column.key, getattr(item, column.key))
+    item.status = "active"
+    item.approved_by = 8
+    item.approved_at = now
+    _guard_quality_objective_update(None, None, item)
+
+    item.title = "Unauthorized changed title"
+    with pytest.raises(ValueError, match="immutable"):
+        _guard_quality_objective_update(None, None, item)
+
+    item.title = "Optocoupler quality KPI"
+    item.approved_by = 7
+    with pytest.raises(ValueError, match="independent"):
+        _guard_quality_objective_update(None, None, item)
+
+
+def test_quality_objective_creation_defaults_to_draft_and_requires_no_approval_provenance():
+    from types import SimpleNamespace
+    from app.models.quality_objectives import _validate_quality_objective_insert
+
+    now = datetime.now(timezone.utc)
+    item = SimpleNamespace(
+        status=None, approved_by=None, approved_at=None,
+        owner_id=1, created_by=2, target_value=95.0, target_operator="gte",
+        measurement_frequency="monthly", objective_code="QO-DRAFT-01",
+        title="Optocoupler quality KPI", description="Monitor optocoupler laboratory quality performance.",
+        metric_name="Report on-time rate", unit="%", data_source="Report delivery ledger",
+        period_start=now, period_end=now + timedelta(days=365), created_at=None,
+    )
+    _validate_quality_objective_insert(None, None, item)
+    assert item.status == "draft"
+    item.approved_by = 2
+    with pytest.raises(ValueError, match="approval provenance"):
+        _validate_quality_objective_insert(None, None, item)
+
+
+def test_quality_objective_approval_migration_preserves_legacy_records_and_adds_database_guard():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    migration = (root / "migrations" / "versions" / "0234_quality_objective_approval_lifecycle.py").read_text(encoding="utf-8")
+    api = (root / "app" / "api" / "quality_objectives.py").read_text(encoding="utf-8")
+    assert 'down_revision = "0233_quality_objective_measurement_period_unique"' in migration
+    assert "Existing active objectives are retained as legacy records" in migration
+    assert "approved_by" in migration and "approved_at" in migration
+    assert "NEW.approved_by <> NEW.created_by" in migration
+    assert "one independent draft-to-active approval transition" in migration
+    assert '@router.post("/{objective_id}/approve"' in api
+    assert "The quality objective creator cannot approve their own objective" in api
 
 
 
