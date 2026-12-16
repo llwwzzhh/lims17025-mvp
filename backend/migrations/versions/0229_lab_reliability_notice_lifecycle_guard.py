@@ -93,6 +93,7 @@ def upgrade() -> None:
                 ])
                    OR OLD.acknowledged_at IS NOT NULL
                    OR OLD.acknowledgement_reference IS NOT NULL
+                   OR OLD.acknowledgement_notes IS NOT NULL
                    OR OLD.acknowledged_by IS NOT NULL
                    OR NEW.acknowledged_at IS NULL
                    OR NULLIF(BTRIM(NEW.acknowledgement_reference), '') IS NULL
