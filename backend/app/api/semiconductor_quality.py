@@ -43,6 +43,26 @@ def _reject_boolean_number(value):
 router = APIRouter(prefix="/api/ic/quality", tags=["IC quality"])
 
 
+async def _load_complete_ic_quality_rows(db: AsyncSession, query, batch_size: int = 500):
+    """Read every matching historical row in bounded batches for legacy list clients."""
+    rows = []
+    offset = 0
+    while True:
+        batch = list((await db.scalars(query.limit(batch_size).offset(offset))).all())
+        rows.extend(batch)
+        if len(batch) < batch_size:
+            return rows
+        offset += len(batch)
+
+
+async def _load_ic_quality_page(db: AsyncSession, query, *, limit: int, offset: int):
+    """Return a stable, bounded page with total-count metadata."""
+    total = int(await db.scalar(select(func.count()).select_from(query.order_by(None).subquery())) or 0)
+    items = list((await db.scalars(query.limit(limit).offset(offset))).all())
+    return {"items": items, "total": total, "limit": limit, "offset": offset,
+            "has_more": offset + len(items) < total}
+
+
 def _locked_failure_case_query(case_id: int):
     """Serialize all mutations against the same FA case, including closure."""
     return select(ICFailureAnalysisCase).where(ICFailureAnalysisCase.id == case_id).with_for_update()
@@ -575,7 +595,19 @@ async def create_reliability_study(payload: ReliabilityStudyCreate, actor: Annot
 
 @router.get("/reliability-studies")
 async def list_reliability_studies(_: Annotated[User, Depends(require_permission("ic.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    return list((await db.scalars(select(ICReliabilityStudy).order_by(ICReliabilityStudy.id.desc()).limit(500))).all())
+    query = select(ICReliabilityStudy).order_by(ICReliabilityStudy.id.desc())
+    return await _load_complete_ic_quality_rows(db, query)
+
+
+@router.get("/reliability-studies/paged")
+async def list_reliability_studies_paged(
+    _: Annotated[User, Depends(require_permission("ic.read"))], db: Annotated[AsyncSession, Depends(get_db)],
+    limit: int = 100, offset: int = 0,
+):
+    if not 1 <= limit <= 500 or offset < 0:
+        raise HTTPException(422, "limit must be 1-500 and offset must be non-negative")
+    query = select(ICReliabilityStudy).order_by(ICReliabilityStudy.id.desc())
+    return await _load_ic_quality_page(db, query, limit=limit, offset=offset)
 
 
 @router.post("/reliability-studies/{study_id}/start")
@@ -969,10 +1001,23 @@ async def add_electrical_measurement(payload: ElectricalMeasurementCreate, actor
 
 @router.get("/electrical-measurements")
 async def list_electrical_measurements(_: Annotated[User, Depends(require_permission("ic.read"))], db: Annotated[AsyncSession, Depends(get_db)], lot_id: int | None = None):
-    query = select(ICElectricalMeasurement).order_by(ICElectricalMeasurement.id.desc()).limit(1000)
+    query = select(ICElectricalMeasurement).order_by(ICElectricalMeasurement.id.desc())
     if lot_id is not None:
         query = query.where(ICElectricalMeasurement.lot_id == lot_id)
-    return list((await db.scalars(query)).all())
+    return await _load_complete_ic_quality_rows(db, query)
+
+
+@router.get("/electrical-measurements/paged")
+async def list_electrical_measurements_paged(
+    _: Annotated[User, Depends(require_permission("ic.read"))], db: Annotated[AsyncSession, Depends(get_db)],
+    lot_id: int | None = None, limit: int = 100, offset: int = 0,
+):
+    if not 1 <= limit <= 500 or offset < 0:
+        raise HTTPException(422, "limit must be 1-500 and offset must be non-negative")
+    query = select(ICElectricalMeasurement).order_by(ICElectricalMeasurement.id.desc())
+    if lot_id is not None:
+        query = query.where(ICElectricalMeasurement.lot_id == lot_id)
+    return await _load_ic_quality_page(db, query, limit=limit, offset=offset)
 
 
 class PackageInspectionProfileItem(BaseModel):
@@ -1159,10 +1204,23 @@ async def add_package_inspection(payload: PackageInspectionCreate, actor: Annota
 
 @router.get("/package-inspections")
 async def list_package_inspections(_: Annotated[User, Depends(require_permission("ic.read"))], db: Annotated[AsyncSession, Depends(get_db)], lot_id: int | None = None):
-    query = select(ICPackageInspection).order_by(ICPackageInspection.id.desc()).limit(1000)
+    query = select(ICPackageInspection).order_by(ICPackageInspection.id.desc())
     if lot_id is not None:
         query = query.where(ICPackageInspection.lot_id == lot_id)
-    return list((await db.scalars(query)).all())
+    return await _load_complete_ic_quality_rows(db, query)
+
+
+@router.get("/package-inspections/paged")
+async def list_package_inspections_paged(
+    _: Annotated[User, Depends(require_permission("ic.read"))], db: Annotated[AsyncSession, Depends(get_db)],
+    lot_id: int | None = None, limit: int = 100, offset: int = 0,
+):
+    if not 1 <= limit <= 500 or offset < 0:
+        raise HTTPException(422, "limit must be 1-500 and offset must be non-negative")
+    query = select(ICPackageInspection).order_by(ICPackageInspection.id.desc())
+    if lot_id is not None:
+        query = query.where(ICPackageInspection.lot_id == lot_id)
+    return await _load_ic_quality_page(db, query, limit=limit, offset=offset)
 
 
 @router.post("/failure-cases", status_code=201)
@@ -1372,7 +1430,19 @@ async def list_failure_case_events(case_id: int, _: Annotated[User, Depends(requ
 
 @router.get("/failure-cases")
 async def list_failure_cases(_: Annotated[User, Depends(require_permission("ic.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    return list((await db.scalars(select(ICFailureAnalysisCase).order_by(ICFailureAnalysisCase.id.desc()).limit(500))).all())
+    query = select(ICFailureAnalysisCase).order_by(ICFailureAnalysisCase.id.desc())
+    return await _load_complete_ic_quality_rows(db, query)
+
+
+@router.get("/failure-cases/paged")
+async def list_failure_cases_paged(
+    _: Annotated[User, Depends(require_permission("ic.read"))], db: Annotated[AsyncSession, Depends(get_db)],
+    limit: int = 100, offset: int = 0,
+):
+    if not 1 <= limit <= 500 or offset < 0:
+        raise HTTPException(422, "limit must be 1-500 and offset must be non-negative")
+    query = select(ICFailureAnalysisCase).order_by(ICFailureAnalysisCase.id.desc())
+    return await _load_ic_quality_page(db, query, limit=limit, offset=offset)
 
 
 _ALLOWED_FA_UPLOADS = {
