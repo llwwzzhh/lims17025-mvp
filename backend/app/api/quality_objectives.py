@@ -11,7 +11,7 @@ from app.db import get_db
 from app.models.identity import User
 from app.models.quality import Nonconformity
 from app.models.quality_objectives import QualityObjective, QualityObjectiveMeasurement, QualityObjectiveNonconformityLink
-from app.schemas_quality_objectives import QualityObjectiveCreate, QualityObjectiveMeasurementCreate, QualityObjectiveView, QualityObjectiveMeasurementView, QualityObjectiveNonconformityLinkCreate
+from app.schemas_quality_objectives import QualityObjectiveCreate, QualityObjectiveMeasurementCreate, QualityObjectiveView, QualityObjectiveMeasurementView, QualityObjectiveNonconformityLinkCreate, QualityObjectiveLifecycleAction
 
 router = APIRouter(prefix="/api/quality-objectives", tags=["quality objectives and KPIs"])
 
@@ -115,6 +115,80 @@ async def approve_objective(
     await db.commit()
     await db.refresh(item)
     return item
+
+
+async def _transition_quality_objective(
+    objective_id: int,
+    *,
+    target_status: str,
+    allowed_current_statuses: set[str],
+    rationale: str,
+    actor: User,
+    db: AsyncSession,
+):
+    item = await db.scalar(_locked_quality_objective_query(objective_id))
+    if item is None:
+        raise HTTPException(404, "Quality objective not found")
+    if item.status not in allowed_current_statuses:
+        raise HTTPException(
+            409,
+            f"Quality objective cannot transition from {item.status} to {target_status}",
+        )
+    if item.approved_by is None or item.approved_at is None:
+        raise HTTPException(409, "Only an independently approved quality objective can be paused or closed")
+    previous_status = item.status
+    item.status = target_status
+    await write_audit(
+        db,
+        actor_user_id=actor.id,
+        action=f"quality.objective.{target_status}",
+        entity_type="quality_objective",
+        entity_id=str(item.id),
+        details={
+            "objective_code": item.objective_code,
+            "previous_status": previous_status,
+            "new_status": target_status,
+            "approved_by": item.approved_by,
+            "rationale": rationale,
+        },
+    )
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.post("/{objective_id}/pause", response_model=QualityObjectiveView)
+async def pause_objective(
+    objective_id: int,
+    payload: QualityObjectiveLifecycleAction,
+    actor: Annotated[User, Depends(require_permission("laboratory.quality_objectives.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    return await _transition_quality_objective(
+        objective_id,
+        target_status="paused",
+        allowed_current_statuses={"active"},
+        rationale=payload.rationale,
+        actor=actor,
+        db=db,
+    )
+
+
+@router.post("/{objective_id}/close", response_model=QualityObjectiveView)
+async def close_objective(
+    objective_id: int,
+    payload: QualityObjectiveLifecycleAction,
+    actor: Annotated[User, Depends(require_permission("laboratory.quality_objectives.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    return await _transition_quality_objective(
+        objective_id,
+        target_status="closed",
+        allowed_current_statuses={"active", "paused"},
+        rationale=payload.rationale,
+        actor=actor,
+        db=db,
+    )
 
 
 @router.get("", response_model=list[QualityObjectiveView])
