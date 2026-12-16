@@ -24,8 +24,8 @@ class _PagedFakeDB:
         self.calls = []
 
     async def scalars(self, query):
-        limit = int(query._limit_clause) if query._limit_clause is not None else len(self.rows)
-        offset = int(query._offset_clause) if query._offset_clause is not None else 0
+        limit = int(query._limit_clause.value) if query._limit_clause is not None else len(self.rows)
+        offset = int(query._offset_clause.value) if query._offset_clause is not None else 0
         self.calls.append((limit, offset))
         return _Rows(self.rows[offset:offset + limit])
 
