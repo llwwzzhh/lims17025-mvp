@@ -1885,6 +1885,14 @@ async def add_document_version(document_id: int, payload: DocumentVersionCreate,
     document = await db.scalar(select(ControlledDocument).where(ControlledDocument.id == document_id).with_for_update())
     if document is None:
         raise HTTPException(404, "Document not found")
+    pending_retirement = await db.scalar(
+        select(DocumentRetirementRequest.id).where(
+            DocumentRetirementRequest.document_id == document.id,
+            DocumentRetirementRequest.status == "pending",
+        ).limit(1)
+    )
+    if pending_retirement is not None:
+        raise HTTPException(409, "A new version cannot be created while a document retirement request is pending")
     duplicate_version = await db.scalar(select(DocumentVersion.id).where(
         DocumentVersion.document_id == document.id,
         DocumentVersion.version == payload.version,
