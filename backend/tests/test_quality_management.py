@@ -2027,3 +2027,77 @@ def test_management_review_uses_latest_independent_pt_ilc_strategy_review():
     assert result["strategy_review_integrity_issue_count"] == 0
     assert result["strategy_review_due_soon_count"] == 1
     assert result["strategy_reviews"][0]["reviewed_by"] == 9
+
+
+
+def test_internal_audit_can_complete_once_without_rewriting_its_plan():
+    from app.models.quality_management import InternalAudit, _protect_completed_internal_audit
+    from sqlalchemy.orm.attributes import set_committed_value
+
+    audit = InternalAudit(
+        audit_code="IA-LIFECYCLE-01",
+        title="Independent laboratory audit",
+        scope="Optocoupler final and reliability testing",
+        criteria="ISO/IEC 17025:2017",
+        audit_type="technical",
+        planned_start=datetime(2026, 12, 1, tzinfo=timezone.utc),
+        planned_end=datetime(2026, 12, 2, tzinfo=timezone.utc),
+        lead_auditor_id=11,
+        auditor_ids=[12],
+        checklist=[{"clause": "7.5", "topic": "Technical records"}],
+        findings=[],
+        conclusion=None,
+        status="planned",
+        created_by=10,
+        approved_by=None,
+        created_at=datetime(2026, 11, 20, tzinfo=timezone.utc),
+        completed_at=None,
+        approved_at=None,
+    )
+    for column in audit.__table__.columns:
+        set_committed_value(audit, column.key, getattr(audit, column.key))
+
+    audit.findings = [{
+        "finding_code": "IA-LIFECYCLE-01",
+        "classification": "observation",
+        "requirement": "ISO/IEC 17025 clause 7.5",
+        "objective_evidence": "Original test export is traceable",
+        "description": "Technical records are traceable",
+    }]
+    audit.conclusion = "The audit is complete and its findings are recorded."
+    audit.status = "completed"
+    audit.completed_at = datetime(2026, 12, 2, 16, tzinfo=timezone.utc)
+
+    _protect_completed_internal_audit(None, None, audit)
+
+
+def test_internal_audit_completion_rejects_plan_rewrite_and_missing_provenance():
+    from app.models.quality_management import InternalAudit, _protect_completed_internal_audit
+    from sqlalchemy.orm.attributes import set_committed_value
+
+    def planned_audit():
+        audit = InternalAudit(
+            status="planned", planned_start=datetime(2026, 12, 1, tzinfo=timezone.utc),
+            planned_end=datetime(2026, 12, 2, tzinfo=timezone.utc),
+            lead_auditor_id=11, auditor_ids=[12], created_by=10,
+            findings=[], conclusion=None, completed_at=None,
+            approved_by=None, approved_at=None,
+        )
+        for column in audit.__table__.columns:
+            set_committed_value(audit, column.key, getattr(audit, column.key))
+        return audit
+
+    rewritten = planned_audit()
+    rewritten.scope = "Changed after audit planning"
+    rewritten.status = "completed"
+    rewritten.findings = []
+    rewritten.conclusion = "Audit complete with documented findings."
+    rewritten.completed_at = datetime(2026, 12, 2, tzinfo=timezone.utc)
+    with pytest.raises(ValueError, match="preserving the approved plan"):
+        _protect_completed_internal_audit(None, None, rewritten)
+
+    missing_timestamp = planned_audit()
+    missing_timestamp.status = "completed"
+    missing_timestamp.conclusion = "Audit complete with documented findings."
+    with pytest.raises(ValueError, match="completion requires findings"):
+        _protect_completed_internal_audit(None, None, missing_timestamp)
