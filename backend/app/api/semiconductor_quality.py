@@ -442,6 +442,35 @@ def _apply_reliability_failure_hold(*, lot: ICLot, nonconformity: Nonconformity,
     return True
 
 
+def _failure_case_attachment_is_intact(item: Any, storage_root: Path | None = None) -> bool:
+    """Verify the exact retained FA evidence bytes before allowing case closure."""
+    storage_key = getattr(item, "storage_key", None)
+    digest = getattr(item, "sha256", None)
+    size_bytes = getattr(item, "size_bytes", None)
+    if (
+        not isinstance(storage_key, str)
+        or len(storage_key) != 32
+        or any(character not in "0123456789abcdef" for character in storage_key)
+        or type(size_bytes) is not int
+        or size_bytes <= 0
+        or not isinstance(digest, str)
+        or len(digest) != 64
+        or any(character not in "0123456789abcdef" for character in digest)
+    ):
+        return False
+    root = (storage_root or Path(settings.attachment_storage_root)).expanduser().resolve()
+    path = (root / storage_key).resolve()
+    if path.parent != root or not path.is_file():
+        return False
+    try:
+        if path.stat().st_size != size_bytes:
+            return False
+        actual = hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return False
+    return actual == digest
+
+
 def _validate_failure_case_closure(case: Any, actor_user_id: int, evidence_count: int = 0) -> None:
     if case.status == "closed":
         raise HTTPException(409, "FA case is already closed")
@@ -1154,8 +1183,22 @@ async def close_failure_case(case_id: int, actor: Annotated[User, Depends(requir
     if item is None:
         raise HTTPException(404, "Failure case not found")
     linked_count = await db.scalar(select(func.count(ICFailureAnalysisEvidence.id)).where(ICFailureAnalysisEvidence.case_id == item.id))
-    attachment_count = await db.scalar(select(func.count(ICFailureAnalysisAttachment.id)).where(ICFailureAnalysisAttachment.case_id == item.id))
-    _validate_failure_case_closure(item, actor.id, (linked_count or 0) + (attachment_count or 0))
+    attachments = list((await db.scalars(
+        select(ICFailureAnalysisAttachment)
+        .where(ICFailureAnalysisAttachment.case_id == item.id)
+        .order_by(ICFailureAnalysisAttachment.id)
+    )).all())
+    invalid_attachments = [
+        attachment.id for attachment in attachments
+        if not _failure_case_attachment_is_intact(attachment)
+    ]
+    if invalid_attachments:
+        raise HTTPException(
+            409,
+            "FA closure is blocked because retained attachment content is missing or failed size/SHA-256 verification: "
+            + ", ".join(str(value) for value in invalid_attachments),
+        )
+    _validate_failure_case_closure(item, actor.id, (linked_count or 0) + len(attachments))
     item.status, item.closed_at = "closed", datetime.now(timezone.utc)
     db.add(ICFailureAnalysisEvent(case_id=item.id, event_type="closed", event_data={"root_cause": item.root_cause, "corrective_action": item.corrective_action, "effectiveness_verification": item.effectiveness_verification}, actor_user_id=actor.id))
     await write_audit(db, actor_user_id=actor.id, action="ic.fa.close", entity_type="ic_failure_analysis_case", entity_id=item.case_number)
