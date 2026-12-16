@@ -23,6 +23,18 @@ from app.models.laboratory_reliability import LaboratoryReliabilityStudy, Labora
 
 router = APIRouter(prefix="/api/equipment", tags=["equipment lifecycle"])
 
+async def _load_complete_equipment_rows(db: AsyncSession, query, batch_size: int = 500):
+    """Read all matching equipment history in bounded, deterministic batches."""
+    rows = []
+    offset = 0
+    while True:
+        batch = list((await db.scalars(query.limit(batch_size).offset(offset))).all())
+        rows.extend(batch)
+        if len(batch) < batch_size:
+            return rows
+        offset += len(batch)
+
+
 
 def _require_aware_timestamp(value: datetime, field_name: str) -> datetime:
     if value.tzinfo is None or value.utcoffset() is None:
@@ -103,7 +115,6 @@ def _equipment_due_query(cutoff: datetime):
             Equipment.maintenance_due_at <= cutoff,
         ))
         .order_by(Equipment.equipment_code.asc(), Equipment.id.asc())
-        .limit(500)
     )
 
 
@@ -914,13 +925,10 @@ async def list_equipment_usage(
 ):
     if await db.get(Equipment, equipment_id) is None:
         raise HTTPException(404, "Equipment not found")
-    rows = await db.scalars(
+    return await _load_complete_equipment_rows(db,
         select(EquipmentUsageRecord)
         .where(EquipmentUsageRecord.equipment_id == equipment_id)
-        .order_by(EquipmentUsageRecord.started_at.desc(), EquipmentUsageRecord.id.desc())
-        .limit(500)
-    )
-    return list(rows.all())
+        .order_by(EquipmentUsageRecord.started_at.desc(), EquipmentUsageRecord.id.desc()))
 
 
 @router.post("/{equipment_id}/calibrations", status_code=201)
