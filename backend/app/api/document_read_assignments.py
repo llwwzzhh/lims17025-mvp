@@ -13,6 +13,17 @@ from app.models.document_read_assignments import DocumentReadAssignment,Document
 from app.schemas_document_read_assignments import DocumentReadAssignmentCreate,DocumentReadAcknowledge,DocumentReadAssignmentView
 router=APIRouter(prefix="/api/document-read-assignments",tags=["controlled document reading"])
 
+async def _load_complete_document_read_rows(db: AsyncSession, query, batch_size: int = 500):
+    rows = []
+    offset = 0
+    while True:
+        batch = list((await db.scalars(query.limit(batch_size).offset(offset))).all())
+        rows.extend(batch)
+        if len(batch) < batch_size:
+            return rows
+        offset += len(batch)
+
+
 def _locked_document_read_assignment_query(assignment_id:int):
  return select(DocumentReadAssignment).where(DocumentReadAssignment.id==assignment_id).with_for_update()
 
@@ -47,15 +58,15 @@ async def assign_reading(payload:DocumentReadAssignmentCreate,actor:Annotated[Us
  await db.commit();await db.refresh(item);return item
 @router.get("/mine",response_model=list[DocumentReadAssignmentView])
 async def my_assignments(actor:Annotated[User,Depends(require_permission("documents.read"))],db:Annotated[AsyncSession,Depends(get_db)]):
- return list((await db.scalars(select(DocumentReadAssignment).where(DocumentReadAssignment.user_id==actor.id).order_by(DocumentReadAssignment.created_at.desc()).limit(500))).all())
+ return await _load_complete_document_read_rows(db,select(DocumentReadAssignment).where(DocumentReadAssignment.user_id==actor.id).order_by(DocumentReadAssignment.created_at.desc(),DocumentReadAssignment.id.desc()))
 @router.get("",response_model=list[DocumentReadAssignmentView])
 async def list_assignments(_:Annotated[User,Depends(require_permission("documents.manage"))],db:Annotated[AsyncSession,Depends(get_db)],user_id:int|None=None,status_filter:str|None=None):
- q=select(DocumentReadAssignment).order_by(DocumentReadAssignment.created_at.desc()).limit(1000)
+ q=select(DocumentReadAssignment).order_by(DocumentReadAssignment.created_at.desc(),DocumentReadAssignment.id.desc())
  if user_id is not None:q=q.where(DocumentReadAssignment.user_id==user_id)
  if status_filter:
   if status_filter not in {"assigned","acknowledged"}:raise HTTPException(422,"Invalid status filter")
   q=q.where(DocumentReadAssignment.status==status_filter)
- return list((await db.scalars(q)).all())
+ return await _load_complete_document_read_rows(db,q)
 @router.post("/{assignment_id}/acknowledge",response_model=DocumentReadAssignmentView)
 async def acknowledge(assignment_id:int,payload:DocumentReadAcknowledge,actor:Annotated[User,Depends(require_permission("documents.read"))],db:Annotated[AsyncSession,Depends(get_db)]):
  item=await db.scalar(_locked_document_read_assignment_query(assignment_id))
