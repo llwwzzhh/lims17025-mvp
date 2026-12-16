@@ -8,7 +8,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, File, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import write_audit
@@ -119,6 +119,19 @@ def _equipment_due_query(cutoff: datetime):
     )
 
 
+def _equipment_due_page_query(cutoff: datetime, *, limit: int, offset: int):
+    """Build a stable page and matching total for the complete equipment due worklist."""
+    conditions = or_(
+        Equipment.calibration_due_at <= cutoff,
+        Equipment.maintenance_due_at <= cutoff,
+    )
+    page = select(Equipment).where(conditions).order_by(
+        Equipment.equipment_code.asc(), Equipment.id.asc()
+    ).limit(limit).offset(offset)
+    count = select(func.count(Equipment.id)).where(conditions)
+    return page, count
+
+
 @router.get("/due")
 async def list_equipment_due(
     _: Annotated[User, Depends(require_permission("equipment.read"))],
@@ -147,6 +160,42 @@ async def list_equipment_due(
             "maintenance_overdue": _is_equipment_deadline_overdue(item.maintenance_due_at, now),
         })
     return result
+
+
+@router.get("/due/paged")
+async def list_equipment_due_paged(
+    _: Annotated[User, Depends(require_permission("equipment.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    within_days: int = 30,
+    limit: int = 100,
+    offset: int = 0,
+):
+    """Return a page of due equipment while exposing the complete matching total."""
+    if within_days < 0 or within_days > 365:
+        raise HTTPException(422, "within_days must be between 0 and 365")
+    if limit < 1 or limit > 500 or offset < 0:
+        raise HTTPException(422, "limit must be between 1 and 500 and offset must be non-negative")
+    now = datetime.now(timezone.utc)
+    cutoff = now + timedelta(days=within_days)
+    page_query, count_query = _equipment_due_page_query(cutoff, limit=limit, offset=offset)
+    equipment = list((await db.scalars(page_query)).all())
+    total = int(await db.scalar(count_query) or 0)
+    items = []
+    for item in equipment:
+        items.append({
+            "id": item.id,
+            "equipment_code": item.equipment_code,
+            "name": item.name,
+            "status": item.status,
+            "calibration_due_at": item.calibration_due_at,
+            "maintenance_due_at": item.maintenance_due_at,
+            "calibration_overdue": _is_equipment_deadline_overdue(item.calibration_due_at, now),
+            "maintenance_overdue": _is_equipment_deadline_overdue(item.maintenance_due_at, now),
+        })
+    return {
+        "items": items, "total": total, "limit": limit, "offset": offset,
+        "has_more": offset + len(items) < total,
+    }
 
 
 class CalibrationCreate(BaseModel):
