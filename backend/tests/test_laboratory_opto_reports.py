@@ -2099,8 +2099,8 @@ class EquipmentCalibrationAtMeasurementTests(unittest.TestCase):
     def test_uses_latest_passing_calibration_valid_at_measurement_time(self):
         result = self.assess(
             calibrations=[
-                {"id": 1, "certificate_number": "CAL-OLD", "calibrated_at": "2026-01-01T00:00:00+00:00", "valid_until": "2026-06-01T00:00:00+00:00", "result": "pass"},
-                {"id": 2, "certificate_number": "CAL-NEW", "calibrated_at": "2026-06-02T00:00:00+00:00", "valid_until": "2027-06-02T00:00:00+00:00", "result": "pass"},
+                {"id": 1, "certificate_number": "CAL-OLD", "calibrated_at": "2026-01-01T00:00:00+00:00", "valid_until": "2026-06-01T00:00:00+00:00", "result": "pass", "certificate_archive": {"file_id": 21, "file_name": "CAL-OLD.pdf", "sha256": "a" * 64}},
+                {"id": 2, "certificate_number": "CAL-NEW", "calibrated_at": "2026-06-02T00:00:00+00:00", "valid_until": "2027-06-02T00:00:00+00:00", "result": "pass", "certificate_archive": {"file_id": 22, "file_name": "CAL-NEW.pdf", "sha256": "b" * 64}},
             ],
             measured_at="2026-12-01T12:00:00+00:00",
         )
@@ -2124,6 +2124,27 @@ class EquipmentCalibrationAtMeasurementTests(unittest.TestCase):
         self.assertEqual(result["status"], "pass")
         self.assertEqual(result["certificate_archive"]["file_id"], 33)
         self.assertEqual(result["certificate_archive"]["sha256"], "b" * 64)
+
+    def test_missing_or_malformed_certificate_archive_never_counts_as_calibration_pass(self):
+        base = {
+            "id": 15, "certificate_number": "CAL-NO-ARCHIVE",
+            "calibrated_at": "2026-11-01T00:00:00+00:00",
+            "valid_until": "2027-11-01T00:00:00+00:00", "result": "pass",
+        }
+        for archive in (
+            None,
+            {},
+            {"file_id": 0, "file_name": "certificate.pdf", "sha256": "c" * 64},
+            {"file_id": 15, "file_name": "certificate.pdf", "sha256": "not-a-digest"},
+            {"file_id": True, "file_name": "certificate.pdf", "sha256": "c" * 64},
+        ):
+            with self.subTest(archive=archive):
+                result = self.assess(
+                    calibrations=[base | {"certificate_archive": archive}],
+                    measured_at="2026-12-01T00:00:00+00:00",
+                )
+                self.assertEqual(result["status"], "warning")
+                self.assertEqual(result["reason"], "calibration_certificate_archive_missing_or_invalid")
 
     def test_does_not_fall_back_to_older_pass_when_latest_calibration_failed(self):
         result = self.assess(
