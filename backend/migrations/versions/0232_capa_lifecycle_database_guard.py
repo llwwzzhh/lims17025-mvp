@@ -121,6 +121,7 @@ def upgrade() -> None:
                    OR NEW.approved_by IS NULL OR NEW.approved_by <= 0
                    OR NEW.approved_by IN (NEW.proposed_by, NEW.owner_id)
                    OR NEW.approved_at IS NULL OR NEW.approved_at > now()
+                   OR NEW.approved_at < NEW.proposed_at
                    OR NULLIF(BTRIM(NEW.approval_notes), '') IS NULL THEN
                     RAISE EXCEPTION 'CAPA approval or rejection requires an independent reviewer, notes and timestamp';
                 END IF;
@@ -137,6 +138,7 @@ def upgrade() -> None:
                    (to_jsonb(NEW) - ARRAY['status', 'implementation_summary', 'implementation_evidence', 'implemented_by', 'implemented_at'])
                    OR NEW.implemented_by IS DISTINCT FROM NEW.owner_id
                    OR NEW.implemented_at IS NULL OR NEW.implemented_at > now()
+                   OR NEW.implemented_at < NEW.approved_at
                    OR NULLIF(BTRIM(NEW.implementation_summary), '') IS NULL
                    OR NULLIF(BTRIM(NEW.implementation_evidence), '') IS NULL THEN
                     RAISE EXCEPTION 'CAPA implementation must be completed by its assigned owner with summary, evidence and timestamp';
@@ -159,6 +161,7 @@ def upgrade() -> None:
                    OR NEW.verified_by IS NULL OR NEW.verified_by <= 0
                    OR NEW.verified_by IN (NEW.proposed_by, NEW.owner_id, NEW.implemented_by)
                    OR NEW.verified_at IS NULL OR NEW.verified_at > now()
+                   OR NEW.verified_at < NEW.implemented_at
                    OR NULLIF(BTRIM(NEW.verification_evidence), '') IS NULL
                    OR NULLIF(BTRIM(NEW.verification_notes), '') IS NULL
                    OR NOT EXISTS (
@@ -311,6 +314,7 @@ def upgrade() -> None:
                OR NEW.reviewed_by IS NULL OR NEW.reviewed_by <= 0
                OR NEW.reviewed_by = NEW.requested_by
                OR NEW.reviewed_at IS NULL OR NEW.reviewed_at > now()
+               OR NEW.reviewed_at < NEW.requested_at
                OR NULLIF(BTRIM(NEW.review_notes), '') IS NULL THEN
                 RAISE EXCEPTION 'CAPA extension permits one immutable pending-to-final independent review';
             END IF;
