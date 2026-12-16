@@ -422,6 +422,7 @@ class LaboratoryOptocouplerRetest(Base):
     """Immutable relationship between an original failed result and a separately imported retest."""
     __tablename__ = "laboratory_optocoupler_retests"
     __table_args__ = (
+        UniqueConstraint("original_test_record_id", name="uq_lab_opto_retest_original"),
         UniqueConstraint("retest_test_record_id", name="uq_lab_opto_retest_record"),
         CheckConstraint(
             "original_test_record_id != retest_test_record_id",
