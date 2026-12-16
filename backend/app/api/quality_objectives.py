@@ -19,6 +19,13 @@ router = APIRouter(prefix="/api/quality-objectives", tags=["quality objectives a
 def _locked_quality_objective_query(objective_id: int):
     return select(QualityObjective).where(QualityObjective.id == objective_id).with_for_update()
 
+def _is_measurement_period_unique_violation(exc: IntegrityError) -> bool:
+    """Return true only for the KPI objective/period unique constraint."""
+    original = getattr(exc, "orig", None)
+    diagnostic = getattr(original, "diag", None)
+    return getattr(diagnostic, "constraint_name", None) == "uq_quality_objective_measurement_period"
+
+
 
 def _as_utc(value: datetime) -> datetime:
     if value.tzinfo is None:
@@ -110,6 +117,8 @@ async def record_measurement(objective_id: int, payload: QualityObjectiveMeasure
         await db.flush()
     except IntegrityError as exc:
         await db.rollback()
+        if not _is_measurement_period_unique_violation(exc):
+            raise
         raise HTTPException(
             409,
             "A measurement for this objective and period already exists; corrections require a separate controlled process",
