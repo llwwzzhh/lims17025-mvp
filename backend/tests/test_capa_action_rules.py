@@ -711,82 +711,52 @@ def test_capa_api_timeline_payloads_match_deferred_database_guards():
     migration = (root / "migrations" / "versions" / "0232_capa_lifecycle_database_guard.py").read_text(encoding="utf-8")
 
     contracts = (
-        (
-            "async def create_capa_action",
-            'event_type="capa_action_proposed"',
-            '"action_type": item.action_type',
-            '"description": item.description',
-            '"owner_id": item.owner_id',
-            '"due_at": item.due_at.isoformat()',
-            "e.details->>'action_type' = NEW.action_type",
-            "e.details->>'description' = NEW.description",
-            "(e.details->>'owner_id')::integer = NEW.owner_id",
-            "(e.details->>'due_at')::timestamptz = NEW.due_at",
-        ),
-        (
-            "async def review_capa_action",
-            'event_type="capa_action_reviewed"',
-            '"decision": payload.decision',
-            '"notes": payload.notes',
-            "e.details->>'decision' = NEW.status",
-            "e.details->>'notes' = NEW.approval_notes",
-        ),
-        (
-            "async def implement_capa_action",
-            'event_type="capa_action_implemented"',
-            '"summary": payload.summary',
-            '"evidence_reference": payload.evidence_reference',
-            "e.details->>'summary' = NEW.implementation_summary",
-            "e.details->>'evidence_reference' = NEW.implementation_evidence",
-        ),
-        (
-            "async def verify_capa_action",
-            'event_type="capa_action_verified"',
-            '"outcome": payload.outcome',
-            '"evidence_reference": payload.evidence_reference',
-            '"notes": payload.notes',
-            "e.details->>'outcome' = NEW.verification_outcome",
-            "e.details->>'evidence_reference' = NEW.verification_evidence",
-            "e.details->>'notes' = NEW.verification_notes",
-        ),
-        (
-            "async def link_capa_evidence",
-            'event_type="capa_evidence_linked"',
-            '"filename": evidence.original_filename',
-            '"sha256": evidence.sha256',
-            '"link_type": payload.link_type',
-            '"note": payload.note',
-            "e.details->>'filename' = n.original_filename",
-            "e.details->>'sha256' = n.sha256",
-            "e.details->>'link_type' = NEW.link_type",
-            "e.details->>'note' IS NOT DISTINCT FROM NEW.note",
-        ),
-        (
-            "async def request_capa_due_date_extension",
-            'event_type="capa_due_date_extension_requested"',
-            '"extension_id": extension.id',
-            '"previous_due_at": current_due.isoformat()',
-            '"requested_due_at": requested_due.isoformat()',
-            "e.details->>'reason' = NEW.reason",
-            "e.details->>'evidence_reference' = NEW.evidence_reference",
-        ),
-        (
-            "async def review_capa_due_date_extension",
-            'event_type="capa_due_date_extension_reviewed"',
-            '"decision": payload.decision',
-            '"effective_due_at": extension.requested_due_at.isoformat() if payload.decision == "approved" else current_due.isoformat()',
-            '"notes": payload.notes',
-            "e.details->>'decision' = NEW.status",
-            "e.details->>'notes' = NEW.review_notes",
-        ),
+        ("async def create_capa_action",
+         ('event_type="capa_action_proposed"', '"action_type": item.action_type',
+          '"description": item.description', '"owner_id": item.owner_id',
+          '"due_at": item.due_at.isoformat()'),
+         ("e.details->>'action_type' = NEW.action_type", "e.details->>'description' = NEW.description",
+          "(e.details->>'owner_id')::integer = NEW.owner_id",
+          "(e.details->>'due_at')::timestamptz = NEW.due_at")),
+        ("async def review_capa_action",
+         ('event_type="capa_action_reviewed"', '"decision": payload.decision', '"notes": payload.notes'),
+         ("e.details->>'decision' = NEW.status", "e.details->>'notes' = NEW.approval_notes")),
+        ("async def implement_capa_action",
+         ('event_type="capa_action_implemented"', '"summary": payload.summary',
+          '"evidence_reference": payload.evidence_reference'),
+         ("e.details->>'summary' = NEW.implementation_summary",
+          "e.details->>'evidence_reference' = NEW.implementation_evidence")),
+        ("async def verify_capa_action",
+         ('event_type="capa_action_verified"', '"outcome": payload.outcome',
+          '"evidence_reference": payload.evidence_reference', '"notes": payload.notes'),
+         ("e.details->>'outcome' = NEW.verification_outcome",
+          "e.details->>'evidence_reference' = NEW.verification_evidence",
+          "e.details->>'notes' = NEW.verification_notes")),
+        ("async def link_capa_evidence",
+         ('event_type="capa_evidence_linked"', '"filename": evidence.original_filename',
+          '"sha256": evidence.sha256', '"link_type": payload.link_type', '"note": payload.note'),
+         ("e.details->>'filename' = n.original_filename", "e.details->>'sha256' = n.sha256",
+          "e.details->>'link_type' = NEW.link_type",
+          "e.details->>'note' IS NOT DISTINCT FROM NEW.note")),
+        ("async def request_capa_due_date_extension",
+         ('event_type="capa_due_date_extension_requested"', '"extension_id": extension.id',
+          '"previous_due_at": current_due.isoformat()', '"requested_due_at": requested_due.isoformat()'),
+         ("e.details->>'reason' = NEW.reason",
+          "e.details->>'evidence_reference' = NEW.evidence_reference")),
+        ("async def review_capa_due_date_extension",
+         ('event_type="capa_due_date_extension_reviewed"', '"decision": payload.decision',
+          '"effective_due_at": extension.requested_due_at.isoformat() if payload.decision == "approved" else current_due.isoformat()',
+          '"notes": payload.notes'),
+         ("e.details->>'decision' = NEW.status", "e.details->>'notes' = NEW.review_notes")),
     )
 
-    for contract in contracts:
-        endpoint, *tokens = contract
+    for endpoint, api_tokens, database_tokens in contracts:
         start = api.index(endpoint)
         next_endpoint = api.find("\\n@router.", start + len(endpoint))
         body = api[start:next_endpoint if next_endpoint >= 0 else len(api)]
-        for token in tokens[:len(tokens) // 2]:
+        for token in api_tokens:
             assert token in body, f"{endpoint} is missing event payload field: {token}"
-        for token in tokens[len(tokens) // 2:]:
+        for token in database_tokens:
             assert token in migration, f"Database provenance guard is missing: {token}"
+
+
