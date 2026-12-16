@@ -91,3 +91,47 @@ def test_external_assessment_records_and_finding_links_are_append_only():
         _block_external_assessment_mutation(None, None, SimpleNamespace())
     with pytest.raises(ValueError, match="append-only"):
         _block_external_assessment_link_mutation(None, None, SimpleNamespace())
+
+
+@pytest.mark.asyncio
+async def test_external_assessment_register_pagination_returns_stable_metadata():
+    from app.api.laboratory_external_assessments import list_external_assessments_paged
+
+    rows = [SimpleNamespace(id=12, assessment_code="EXT-012")]
+    class FakeDB:
+        async def scalar(self, statement):
+            return 5
+
+        async def scalars(self, statement):
+            return SimpleNamespace(all=lambda: rows)
+
+    result = await list_external_assessments_paged(
+        None, FakeDB(), limit=2, offset=2
+    )
+    assert result == {
+        "items": rows,
+        "total": 5,
+        "limit": 2,
+        "offset": 2,
+        "has_more": True,
+    }
+
+
+@pytest.mark.asyncio
+async def test_external_assessment_register_pagination_reports_last_page():
+    from app.api.laboratory_external_assessments import list_external_assessments_paged
+
+    rows = [SimpleNamespace(id=15, assessment_code="EXT-015")]
+    class FakeDB:
+        async def scalar(self, statement):
+            return 5
+
+        async def scalars(self, statement):
+            return SimpleNamespace(all=lambda: rows)
+
+    result = await list_external_assessments_paged(
+        None, FakeDB(), limit=2, offset=4
+    )
+    assert result["items"] == rows
+    assert result["has_more"] is False
+    assert result["total"] == 5
