@@ -51,7 +51,7 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
             if isinstance(constraint, UniqueConstraint)
         }
         self.assertEqual(
-            constraints.get("uq_lab_opto_retest_original"),
+            constraints.get("uq_lab_opto_retest_single_followup"),
             ("original_test_record_id",),
         )
         self.assertEqual(
