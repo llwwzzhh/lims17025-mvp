@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 from typing import Annotated
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.encoders import jsonable_encoder
 from sqlalchemy import and_, func, or_, select
 from app.models.laboratory_risk import LaboratoryRiskOpportunity, LaboratoryRiskOpportunityEvent
@@ -2049,6 +2049,41 @@ async def create_internal_audit(payload: AuditCreate, actor: Annotated[User, Dep
 @router.get("/internal-audits", response_model=list[AuditView])
 async def list_internal_audits(_: Annotated[User, Depends(require_permission("laboratory.audit.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
     return list((await db.scalars(select(InternalAudit).order_by(InternalAudit.planned_start.desc()).limit(500))).all())
+
+
+@router.get("/internal-audits/paged")
+async def list_internal_audits_paged(
+    _: Annotated[User, Depends(require_permission("laboratory.audit.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    status_filter: str | None = None,
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+):
+    """Return a stable, count-aware page of the complete internal-audit register."""
+    allowed_statuses = {"planned", "completed", "approved"}
+    if status_filter is not None and status_filter not in allowed_statuses:
+        raise HTTPException(422, "内部审核状态筛选值无效")
+    filters = []
+    if status_filter is not None:
+        filters.append(InternalAudit.status == status_filter)
+    total = await db.scalar(
+        select(func.count(InternalAudit.id)).where(*filters)
+    )
+    query = (
+        select(InternalAudit)
+        .where(*filters)
+        .order_by(InternalAudit.planned_start.desc(), InternalAudit.id.desc())
+        .offset(offset)
+        .limit(limit)
+    )
+    items = list((await db.scalars(query)).all())
+    return {
+        "items": items,
+        "total": total or 0,
+        "limit": limit,
+        "offset": offset,
+        "has_more": offset + len(items) < (total or 0),
+    }
 
 
 @router.post("/internal-audits/{audit_id}/complete", response_model=AuditView)
