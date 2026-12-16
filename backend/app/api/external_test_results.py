@@ -543,10 +543,10 @@ async def list_external_result_nonconformity_links(
 ):
     if await db.get(ExternalTestResultSubmission, submission_id) is None:
         raise HTTPException(404, "External test result not found")
-    return await _load_complete_external_result_rows(db, select(ExternalTestResultNonconformityLink)
-        .where(ExternalTestResultNonconformityLink.submission_id == submission_id)
-        .order_by(ExternalTestResultNonconformityLink.linked_at.desc(), ExternalTestResultNonconformityLink.id.desc())
-        .limit(500))).all())
+    query = select(ExternalTestResultNonconformityLink).where(
+        ExternalTestResultNonconformityLink.submission_id == submission_id
+    ).order_by(ExternalTestResultNonconformityLink.linked_at.desc(), ExternalTestResultNonconformityLink.id.desc())
+    return await _load_complete_external_result_rows(db, query)
 
 ALLOWED_EXTERNAL_REPORT_EXTENSIONS = {".pdf", ".xls", ".xlsx", ".csv", ".doc", ".docx", ".png", ".jpg", ".jpeg", ".zip"}
 
