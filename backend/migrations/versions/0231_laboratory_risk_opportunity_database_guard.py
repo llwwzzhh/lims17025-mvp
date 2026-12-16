@@ -1,6 +1,7 @@
 """Enforce risk/opportunity register and immutable event history in PostgreSQL."""
 
 from alembic import op
+import sqlalchemy as sa
 
 revision = "0231_laboratory_risk_opportunity_database_guard"
 down_revision = "0230_quality_management_lifecycle_database_guard"
@@ -203,21 +204,19 @@ def upgrade() -> None:
         BEFORE INSERT OR UPDATE OR DELETE ON laboratory_risk_opportunity_events
         FOR EACH ROW EXECUTE FUNCTION guard_laboratory_risk_opportunity_event()
     """)
-    op.execute("""
-        DO $
-        BEGIN
-            IF EXISTS (
-                SELECT 1
-                  FROM laboratory_risk_opportunity_events
-                 WHERE event_type = 'created'
-                 GROUP BY risk_opportunity_id
-                HAVING count(*) > 1
-            ) THEN
-                RAISE EXCEPTION 'Duplicate historical risk/opportunity creation events must be reconciled before adding the unique guard';
-            END IF;
-        END;
-        $
-    """)
+    has_duplicate_created_events = op.get_bind().execute(sa.text("""
+        SELECT EXISTS (
+            SELECT 1
+              FROM laboratory_risk_opportunity_events
+             WHERE event_type = 'created'
+             GROUP BY risk_opportunity_id
+            HAVING count(*) > 1
+        )
+    """)).scalar()
+    if has_duplicate_created_events:
+        raise RuntimeError(
+            "Duplicate historical risk/opportunity creation events must be reconciled before adding the unique guard"
+        )
     op.execute("""
         CREATE UNIQUE INDEX uq_laboratory_risk_opportunity_created_event
         ON laboratory_risk_opportunity_events (risk_opportunity_id)
