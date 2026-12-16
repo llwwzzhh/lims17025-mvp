@@ -242,6 +242,8 @@ def test_quality_objective_approval_migration_preserves_legacy_records_and_adds_
     assert "Existing active objectives are retained as legacy records" in migration
     assert "approved_by" in migration and "approved_at" in migration
     assert "NEW.approved_by <> NEW.created_by" in migration
+    assert "BEFORE INSERT OR UPDATE OR DELETE ON quality_objectives" in migration
+    assert "New quality objectives must start in draft" in migration
     assert "one independent draft-to-active approval transition" in migration
     assert '@router.post("/{objective_id}/approve"' in api
     assert "The quality objective creator cannot approve their own objective" in api
