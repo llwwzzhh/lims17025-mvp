@@ -837,7 +837,7 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
             ).encode("utf-8")).hexdigest()
             return SimpleNamespace(study_id=7, content=content, snapshot_sha256=digest)
 
-        self.assertEqual(_validate_reliability_report_snapshot(report_for()).startswith(""), True)
+        self.assertEqual(len(_validate_reliability_report_snapshot(report_for())), 64)
         for invalid_basis in (None, "", "future_timestamp_guess", "source_export "):
             content["observations"][0]["measurement_time_basis"] = invalid_basis
             with self.subTest(measurement_time_basis=invalid_basis):
