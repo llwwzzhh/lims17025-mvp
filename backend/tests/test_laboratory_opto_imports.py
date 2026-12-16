@@ -32,6 +32,7 @@ from app.api.laboratory_opto_imports import (
     _verify_import_batch_integrity,
     _required_import_authorization_types,
     _validate_import_method_version,
+    _validate_import_equipment_readiness,
     _ensure_source_parse_errors_preserved,
     _validate_retest_time_order,
     _ensure_retest_target_is_latest_failure,
@@ -740,3 +741,34 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LaboratoryOptocouplerImportEquipmentReadinessTests(unittest.TestCase):
+    def test_import_requires_explicit_current_calibration_and_maintenance(self):
+        from datetime import datetime, timezone, timedelta
+        from fastapi import HTTPException
+
+        now = datetime(2026, 12, 16, 10, 0, tzinfo=timezone.utc)
+        _validate_import_equipment_readiness(
+            status="available", calibration_due_at=now + timedelta(seconds=1),
+            maintenance_due_at=now + timedelta(seconds=1), now=now,
+        )
+        invalid = (
+            {"status": "available", "calibration_due_at": None, "maintenance_due_at": None},
+            {"status": "available", "calibration_due_at": now, "maintenance_due_at": None},
+            {"status": "available", "calibration_due_at": now + timedelta(days=1), "maintenance_due_at": now},
+            {"status": "maintenance", "calibration_due_at": now + timedelta(days=1), "maintenance_due_at": None},
+        )
+        for values in invalid:
+            with self.subTest(values=values):
+                with self.assertRaises(HTTPException) as raised:
+                    _validate_import_equipment_readiness(**values, now=now)
+                self.assertEqual(raised.exception.status_code, 409)
+
+    def test_import_equipment_readiness_normalizes_legacy_naive_utc_timestamps(self):
+        from datetime import datetime, timezone, timedelta
+        now = datetime(2026, 12, 16, 10, 0, tzinfo=timezone.utc)
+        _validate_import_equipment_readiness(
+            status="available", calibration_due_at=datetime(2026, 12, 17, 10, 0),
+            maintenance_due_at=datetime(2026, 12, 18, 10, 0), now=now,
+        )
