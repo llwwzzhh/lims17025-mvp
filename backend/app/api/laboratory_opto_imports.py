@@ -89,7 +89,6 @@ async def _lock_import_batch_after_sample(db: AsyncSession, batch_id: int):
 
 
 
-
 def _committed_import_file_query(sample_id: int, sha256: str, *, exclude_batch_id: int | None = None):
     """Find a previously committed copy of this exact source file for one sample."""
     statement = select(LaboratoryOptocouplerImportBatch.id).where(
@@ -100,6 +99,7 @@ def _committed_import_file_query(sample_id: int, sha256: str, *, exclude_batch_i
     if exclude_batch_id is not None:
         statement = statement.where(LaboratoryOptocouplerImportBatch.id != exclude_batch_id)
     return statement
+
 
 def _locked_import_batch_query(batch_id: int):
     """Serialize confirmation of a single immutable source-file import batch."""
