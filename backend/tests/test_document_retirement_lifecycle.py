@@ -128,6 +128,8 @@ def test_retirement_migration_requires_independent_approval_and_keeps_history():
     assert "CREATE TRIGGER trg_apply_document_retirement_approval" in migration
     assert "AFTER UPDATE OF status ON document_retirement_requests" in migration
     assert "SET status = 'obsolete'" in migration
+    assert "task.status IN ('planned', 'in_progress')" in migration
+    assert "Cannot retire a controlled method while planned or in-progress tasks still reference it" in migration
     assert "Obsolete controlled documents cannot be reactivated" in migration
     assert "ON DELETE RESTRICT" in migration
     assert "DROP TABLE IF EXISTS document_retirement_requests" in migration
@@ -170,3 +172,14 @@ def test_retirement_and_quality_objective_migration_heads_are_merged():
     assert 'revision = "0237_merge_document_retirement_quality_objective_lifecycle"' in merge
     assert '"0236_controlled_document_retirement_lifecycle"' in merge
     assert '"0236_quality_objective_pause_close"' in merge
+
+
+
+def test_retirement_is_blocked_until_all_referencing_tasks_are_closed():
+    from fastapi import HTTPException
+    from app.api.core import _validate_document_retirement_has_no_open_tasks
+
+    assert _validate_document_retirement_has_no_open_tasks(open_task_exists=False) is None
+    with pytest.raises(HTTPException) as exc:
+        _validate_document_retirement_has_no_open_tasks(open_task_exists=True)
+    assert exc.value.status_code == 409
