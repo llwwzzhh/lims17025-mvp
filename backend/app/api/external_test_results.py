@@ -26,6 +26,17 @@ from app.models.quality import Nonconformity, NonconformityEvent, CAPAAction
 
 router = APIRouter(prefix="/api/laboratory", tags=["external test results"])
 
+async def _load_complete_external_result_rows(db: AsyncSession, query, batch_size: int = 500):
+    rows = []
+    offset = 0
+    while True:
+        batch = list((await db.scalars(query.limit(batch_size).offset(offset))).all())
+        rows.extend(batch)
+        if len(batch) < batch_size:
+            return rows
+        offset += len(batch)
+
+
 
 def _locked_external_result_task_query(task_id: int):
     return select(TestTask).where(TestTask.id == task_id).with_for_update()
@@ -425,10 +436,9 @@ async def list_external_task_deadline_history(
     task = await db.get(TestTask, task_id)
     if task is None:
         raise HTTPException(404, "Test task not found")
-    return list((await db.scalars(select(ExternalTaskDeliveryDeadlineEvent)
+    return await _load_complete_external_result_rows(db, select(ExternalTaskDeliveryDeadlineEvent)
         .where(ExternalTaskDeliveryDeadlineEvent.task_id == task_id)
-        .order_by(ExternalTaskDeliveryDeadlineEvent.changed_at.desc(), ExternalTaskDeliveryDeadlineEvent.id.desc())
-        .limit(500))).all())
+        .order_by(ExternalTaskDeliveryDeadlineEvent.changed_at.desc(), ExternalTaskDeliveryDeadlineEvent.id.desc())))
 
 
 @router.get("/external-task-delivery-alerts")
@@ -532,7 +542,7 @@ async def list_external_result_nonconformity_links(
 ):
     if await db.get(ExternalTestResultSubmission, submission_id) is None:
         raise HTTPException(404, "External test result not found")
-    return list((await db.scalars(select(ExternalTestResultNonconformityLink)
+    return await _load_complete_external_result_rows(db, select(ExternalTestResultNonconformityLink)
         .where(ExternalTestResultNonconformityLink.submission_id == submission_id)
         .order_by(ExternalTestResultNonconformityLink.linked_at.desc(), ExternalTestResultNonconformityLink.id.desc())
         .limit(500))).all())
