@@ -3139,3 +3139,46 @@ class ReportSignerSnapshotTests(unittest.TestCase):
         self.assertIn("report_author_is_technical_reviewer", codes)
         self.assertIn("report_author_is_approver", codes)
         self.assertEqual(result["integrity_status"], "attention_required")
+
+
+class ReportPersonnelQualificationLinkTests(unittest.TestCase):
+    def test_personnel_evidence_is_joined_by_record_id_not_list_order(self):
+        from app.api.laboratory_opto_reports import _validate_report_personnel_qualification_links
+
+        first = SimpleNamespace(id=10, recorded_by=7)
+        second = SimpleNamespace(id=20, recorded_by=8)
+        observations = [
+            {"record_id": 20, "personnel_qualification_snapshot": {"user_id": 8, "qualification": "Q2"}},
+            {"record_id": 10, "personnel_qualification_snapshot": {"user_id": 7, "qualification": "Q1"}},
+        ]
+        audit_logs = [
+            SimpleNamespace(entity_id="10", details={"personnel_qualification_snapshot": {"user_id": 7, "qualification": "Q1"}}),
+            SimpleNamespace(entity_id="20", details={"personnel_qualification_snapshot": {"user_id": 8, "qualification": "Q2"}}),
+        ]
+
+        # Database records are returned in ID order, while snapshot observations
+        # are intentionally reversed. Identity-based reconciliation must still pass.
+        _validate_report_personnel_qualification_links(
+            observations=observations, records=[first, second], audit_logs=audit_logs,
+        )
+
+    def test_personnel_evidence_rejects_missing_or_mismatched_audit_snapshot(self):
+        from app.api.laboratory_opto_reports import _validate_report_personnel_qualification_links
+
+        record = SimpleNamespace(id=10, recorded_by=7)
+        observation = {"record_id": 10, "personnel_qualification_snapshot": {"user_id": 7, "qualification": "Q1"}}
+        with self.assertRaises(HTTPException) as missing:
+            _validate_report_personnel_qualification_links(
+                observations=[observation], records=[record], audit_logs=[],
+            )
+        self.assertEqual(missing.exception.status_code, 409)
+
+        mismatched = SimpleNamespace(
+            entity_id="10",
+            details={"personnel_qualification_snapshot": {"user_id": 99, "qualification": "Q1"}},
+        )
+        with self.assertRaises(HTTPException) as changed:
+            _validate_report_personnel_qualification_links(
+                observations=[observation], records=[record], audit_logs=[mismatched],
+            )
+        self.assertEqual(changed.exception.status_code, 409)
