@@ -436,9 +436,10 @@ async def list_external_task_deadline_history(
     task = await db.get(TestTask, task_id)
     if task is None:
         raise HTTPException(404, "Test task not found")
-    return await _load_complete_external_result_rows(db, select(ExternalTaskDeliveryDeadlineEvent)
-        .where(ExternalTaskDeliveryDeadlineEvent.task_id == task_id)
-        .order_by(ExternalTaskDeliveryDeadlineEvent.changed_at.desc(), ExternalTaskDeliveryDeadlineEvent.id.desc())))
+    query = select(ExternalTaskDeliveryDeadlineEvent).where(
+        ExternalTaskDeliveryDeadlineEvent.task_id == task_id
+    ).order_by(ExternalTaskDeliveryDeadlineEvent.changed_at.desc(), ExternalTaskDeliveryDeadlineEvent.id.desc())
+    return await _load_complete_external_result_rows(db, query)
 
 
 @router.get("/external-task-delivery-alerts")
