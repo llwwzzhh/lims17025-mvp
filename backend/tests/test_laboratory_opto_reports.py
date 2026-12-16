@@ -3279,3 +3279,65 @@ class ReportSpecificationSnapshotTests(unittest.TestCase):
                     _build_report_specification_snapshot(specification)
                 self.assertEqual(raised.exception.status_code, 409)
 
+
+
+class ReportPdfApprovalProvenanceTests(unittest.TestCase):
+    def test_pdf_approval_rows_capture_report_and_specification_approvers(self):
+        from app.api.laboratory_opto_reports import _report_pdf_approval_rows
+        report = SimpleNamespace(
+            technical_reviewed_by=21,
+            technical_reviewed_at=datetime(2026, 12, 15, 9, tzinfo=timezone.utc),
+            approved_by=22,
+            approved_at=datetime(2026, 12, 15, 10, tzinfo=timezone.utc),
+            content={"specification": {
+                "approved_by": 23,
+                "approved_at": "2026-12-14T08:00:00+00:00",
+                "status_at_report_creation": "approved",
+            }},
+        )
+        rows = _report_pdf_approval_rows(report)
+        self.assertEqual(rows[0][0:2], ["技术审核人", "21"])
+        self.assertEqual(rows[1][0:2], ["报告批准人", "22"])
+        self.assertEqual(rows[2][0:2], ["规格批准人", "23"])
+        self.assertIn("2026-12-14T08:00:00", rows[2][3])
+
+    def test_pdf_approval_rows_fail_closed_on_missing_or_naive_approval_time(self):
+        from app.api.laboratory_opto_reports import _report_pdf_approval_rows
+        invalid_reports = (
+            SimpleNamespace(technical_reviewed_by=21, technical_reviewed_at=None,
+                approved_by=22, approved_at=datetime(2026, 12, 15, 10, tzinfo=timezone.utc),
+                content={}),
+            SimpleNamespace(technical_reviewed_by=True,
+                technical_reviewed_at=datetime(2026, 12, 15, 9, tzinfo=timezone.utc),
+                approved_by=22, approved_at=datetime(2026, 12, 15, 10, tzinfo=timezone.utc),
+                content={}),
+            SimpleNamespace(technical_reviewed_by=21,
+                technical_reviewed_at=datetime(2026, 12, 15, 9),
+                approved_by=22, approved_at=datetime(2026, 12, 15, 10, tzinfo=timezone.utc),
+                content={}),
+        )
+        for report in invalid_reports:
+            with self.subTest(report=report):
+                with self.assertRaises(HTTPException) as error:
+                    _report_pdf_approval_rows(report)
+                self.assertEqual(error.exception.status_code, 409)
+
+    def test_pdf_approval_rows_reject_invalid_specification_approval_snapshot(self):
+        from app.api.laboratory_opto_reports import _report_pdf_approval_rows
+        base = {
+            "technical_reviewed_by": 21,
+            "technical_reviewed_at": datetime(2026, 12, 15, 9, tzinfo=timezone.utc),
+            "approved_by": 22,
+            "approved_at": datetime(2026, 12, 15, 10, tzinfo=timezone.utc),
+        }
+        invalid_specs = (
+            {"approved_by": True, "approved_at": "2026-12-14T08:00:00+00:00", "status_at_report_creation": "approved"},
+            {"approved_by": 23, "approved_at": "2026-12-14T08:00:00", "status_at_report_creation": "approved"},
+            {"approved_by": 23, "approved_at": "2026-12-14T08:00:00+00:00", "status_at_report_creation": "draft"},
+        )
+        for specification in invalid_specs:
+            with self.subTest(specification=specification):
+                report = SimpleNamespace(**base, content={"specification": specification})
+                with self.assertRaises(HTTPException) as error:
+                    _report_pdf_approval_rows(report)
+                self.assertEqual(error.exception.status_code, 409)
