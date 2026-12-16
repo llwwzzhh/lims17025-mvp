@@ -20,7 +20,7 @@ from app.models.quality import Nonconformity
 from app.models.laboratory_proficiency_testing import (
     ProficiencyTestingProgram, ProficiencyTestingSubmission,
     ProficiencyTestingEvaluation, ProficiencyTestingReview, ProficiencyTestingEvent, ProficiencyTestingNCLink,
-    ProficiencyTestingEvidenceFile,
+    ProficiencyTestingEvidenceFile, ProficiencyTestingItem, ProficiencyTestingSample,
 )
 
 router = APIRouter(prefix="/api/laboratory/proficiency-testing", tags=["PT/ILC"])
@@ -274,6 +274,70 @@ class ProgramView(BaseModel):
     created_by: int
     created_at: datetime
 
+
+class PTILCItemCreate(BaseModel):
+    item_code: str = Field(min_length=1, max_length=80)
+    measurand: str = Field(min_length=2, max_length=240)
+    method_reference: str = Field(min_length=2, max_length=240)
+    result_type: str = Field(default="numeric", pattern="^(numeric|qualitative)$")
+    result_unit: str | None = Field(default=None, max_length=80)
+    evaluation_criteria: dict
+
+    @field_validator("item_code", "measurand", "method_reference")
+    @classmethod
+    def normalize_item_text(cls, value):
+        value = value.strip()
+        if not value:
+            raise ValueError("PT/ILC item text is required")
+        return value
+
+    @field_validator("result_unit")
+    @classmethod
+    def normalize_item_unit(cls, value):
+        if value is None:
+            return None
+        value = value.strip()
+        return value or None
+
+    @model_validator(mode="after")
+    def item_rules(self):
+        if not self.evaluation_criteria:
+            raise ValueError("Provider-defined item evaluation criteria are required")
+        if self.result_type == "numeric" and not self.result_unit:
+            raise ValueError("Numeric item requires a result unit")
+        if self.result_type == "qualitative" and self.result_unit is not None:
+            raise ValueError("Qualitative item must not have a numeric unit")
+        if self.result_type == "qualitative":
+            categories = self.evaluation_criteria.get("qualitative_categories")
+            expected = self.evaluation_criteria.get("expected_category")
+            if (not isinstance(categories, list) or not categories
+                or any(not isinstance(x, str) or not x.strip() for x in categories)
+                or len({x.strip() for x in categories}) != len(categories)
+                or not isinstance(expected, str) or expected not in [x.strip() for x in categories]):
+                raise ValueError("Qualitative criteria must define unique categories and an expected_category")
+        return self
+
+class PTILCSampleCreate(BaseModel):
+    sample_code: str = Field(min_length=1, max_length=100)
+    product_family: str = Field(min_length=1, max_length=160)
+    sample_description: str = Field(min_length=5, max_length=3000)
+    received_at: datetime | None = None
+
+    @field_validator("sample_code", "product_family", "sample_description")
+    @classmethod
+    def normalize_sample_text(cls, value):
+        value = value.strip()
+        if not value:
+            raise ValueError("PT/ILC sample text is required")
+        return value
+
+    @field_validator("received_at")
+    @classmethod
+    def received_timezone(cls, value):
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+            raise ValueError("Sample received date must include timezone")
+        return value
+
 @router.post("", response_model=ProgramView, status_code=201)
 async def create_program(payload: ProgramCreate,
     actor: Annotated[User, Depends(require_permission("laboratory.pt_ilc.manage"))],
@@ -301,6 +365,97 @@ async def create_program(payload: ProgramCreate,
         raise HTTPException(409, "PT/ILC program code already exists") from exc
     await db.refresh(item)
     return item
+
+
+@router.post("/{program_id}/items", status_code=201)
+async def create_ptilc_item(program_id: int, payload: PTILCItemCreate,
+    actor: Annotated[User, Depends(require_permission("laboratory.pt_ilc.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)]):
+    program = await db.scalar(select(ProficiencyTestingProgram).where(
+        ProficiencyTestingProgram.id == program_id).with_for_update())
+    if program is None:
+        raise HTTPException(404, "PT/ILC program not found")
+    if program.status not in {"planned", "in_progress"}:
+        raise HTTPException(409, "PT/ILC items can only be configured before result submission")
+    item = ProficiencyTestingItem(program_id=program_id, created_by=actor.id, **payload.model_dump())
+    db.add(item)
+    await db.flush()
+    db.add(ProficiencyTestingEvent(program_id=program_id, event_type="item_configured",
+        actor_user_id=actor.id, notes="PT/ILC measurand item configured.",
+        event_data={"item_id": item.id, "item_code": item.item_code, "result_type": item.result_type,
+            "measurand": item.measurand, "method_reference": item.method_reference,
+            "result_unit": item.result_unit, "evaluation_criteria": item.evaluation_criteria}))
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.pt_ilc.item_configure",
+        entity_type="proficiency_testing_program", entity_id=str(program_id),
+        details={"item_id": item.id, "item_code": item.item_code, "result_type": item.result_type})
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(409, "PT/ILC item code already exists in this round") from exc
+    await db.refresh(item)
+    return {"id": item.id, "program_id": item.program_id, "item_code": item.item_code,
+        "measurand": item.measurand, "method_reference": item.method_reference,
+        "result_type": item.result_type, "result_unit": item.result_unit,
+        "evaluation_criteria": item.evaluation_criteria, "created_by": item.created_by,
+        "created_at": item.created_at}
+
+@router.get("/{program_id}/items")
+async def list_ptilc_items(program_id: int,
+    _: Annotated[User, Depends(require_permission("laboratory.pt_ilc.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)]):
+    if not await db.scalar(select(ProficiencyTestingProgram.id).where(ProficiencyTestingProgram.id == program_id)):
+        raise HTTPException(404, "PT/ILC program not found")
+    rows = list((await db.scalars(select(ProficiencyTestingItem).where(
+        ProficiencyTestingItem.program_id == program_id).order_by(ProficiencyTestingItem.id))).all())
+    return [{"id": x.id, "program_id": x.program_id, "item_code": x.item_code,
+        "measurand": x.measurand, "method_reference": x.method_reference,
+        "result_type": x.result_type, "result_unit": x.result_unit,
+        "evaluation_criteria": x.evaluation_criteria, "created_by": x.created_by,
+        "created_at": x.created_at} for x in rows]
+
+@router.post("/{program_id}/samples", status_code=201)
+async def create_ptilc_sample(program_id: int, payload: PTILCSampleCreate,
+    actor: Annotated[User, Depends(require_permission("laboratory.pt_ilc.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)]):
+    program = await db.scalar(select(ProficiencyTestingProgram).where(
+        ProficiencyTestingProgram.id == program_id).with_for_update())
+    if program is None:
+        raise HTTPException(404, "PT/ILC program not found")
+    if program.status not in {"planned", "in_progress"}:
+        raise HTTPException(409, "PT/ILC samples can only be configured before result submission")
+    sample = ProficiencyTestingSample(program_id=program_id, created_by=actor.id, **payload.model_dump())
+    db.add(sample)
+    await db.flush()
+    db.add(ProficiencyTestingEvent(program_id=program_id, event_type="sample_registered",
+        actor_user_id=actor.id, notes="PT/ILC sample registered.",
+        event_data={"sample_id": sample.id, "sample_code": sample.sample_code,
+            "product_family": sample.product_family,
+            "received_at": sample.received_at.isoformat() if sample.received_at else None}))
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.pt_ilc.sample_register",
+        entity_type="proficiency_testing_program", entity_id=str(program_id),
+        details={"sample_id": sample.id, "sample_code": sample.sample_code})
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(409, "PT/ILC sample code already exists in this round") from exc
+    await db.refresh(sample)
+    return {"id": sample.id, "program_id": sample.program_id, "sample_code": sample.sample_code,
+        "product_family": sample.product_family, "sample_description": sample.sample_description,
+        "received_at": sample.received_at, "created_by": sample.created_by, "created_at": sample.created_at}
+
+@router.get("/{program_id}/samples")
+async def list_ptilc_samples(program_id: int,
+    _: Annotated[User, Depends(require_permission("laboratory.pt_ilc.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)]):
+    if not await db.scalar(select(ProficiencyTestingProgram.id).where(ProficiencyTestingProgram.id == program_id)):
+        raise HTTPException(404, "PT/ILC program not found")
+    rows = list((await db.scalars(select(ProficiencyTestingSample).where(
+        ProficiencyTestingSample.program_id == program_id).order_by(ProficiencyTestingSample.id))).all())
+    return [{"id": x.id, "program_id": x.program_id, "sample_code": x.sample_code,
+        "product_family": x.product_family, "sample_description": x.sample_description,
+        "received_at": x.received_at, "created_by": x.created_by, "created_at": x.created_at} for x in rows]
 
 @router.get("", response_model=list[ProgramView])
 async def list_programs(_: Annotated[User, Depends(require_permission("laboratory.pt_ilc.read"))],
