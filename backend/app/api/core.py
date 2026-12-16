@@ -1959,9 +1959,15 @@ async def create_document_retirement_request(
     actor: Annotated[User, Depends(require_permission("documents.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    document = await db.scalar(
-        select(ControlledDocument).where(ControlledDocument.id == document_id).with_for_update()
-    )
+    lock_ids = sorted({document_id, payload.replacement_document_id} - {None})
+    locked_documents = list(await db.scalars(
+        select(ControlledDocument)
+        .where(ControlledDocument.id.in_(lock_ids))
+        .order_by(ControlledDocument.id)
+        .with_for_update()
+    ))
+    documents_by_id = {item.id: item for item in locked_documents}
+    document = documents_by_id.get(document_id)
     if document is None:
         raise HTTPException(404, "Controlled document not found")
     if document.status != "active":
@@ -1974,15 +1980,8 @@ async def create_document_retirement_request(
     )
     if pending is not None:
         raise HTTPException(409, "A retirement request is already pending for this controlled document")
-    replacement = None
     if payload.replacement_document_id is not None:
-        if payload.replacement_document_id == document_id:
-            raise HTTPException(422, "A controlled document cannot replace itself")
-        replacement = await db.scalar(
-            select(ControlledDocument).where(
-                ControlledDocument.id == payload.replacement_document_id
-            )
-        )
+        replacement = documents_by_id.get(payload.replacement_document_id)
         if replacement is None or replacement.status != "active":
             raise HTTPException(409, "Replacement controlled document must exist and be active")
     item = DocumentRetirementRequest(
@@ -2030,9 +2029,18 @@ async def _decide_document_retirement_request(
     *, document_id: int, request_id: int, actor: User,
     payload: DocumentRetirementDecision, db: AsyncSession, decision: str,
 ):
-    document = await db.scalar(
-        select(ControlledDocument).where(ControlledDocument.id == document_id).with_for_update()
-    )
+    request_snapshot = await db.get(DocumentRetirementRequest, request_id)
+    if request_snapshot is None or request_snapshot.document_id != document_id:
+        raise HTTPException(404, "Document retirement request not found")
+    lock_ids = sorted({document_id, request_snapshot.replacement_document_id} - {None})
+    locked_documents = list(await db.scalars(
+        select(ControlledDocument)
+        .where(ControlledDocument.id.in_(lock_ids))
+        .order_by(ControlledDocument.id)
+        .with_for_update()
+    ))
+    documents_by_id = {row.id: row for row in locked_documents}
+    document = documents_by_id.get(document_id)
     if document is None:
         raise HTTPException(404, "Controlled document not found")
     item = await db.scalar(
@@ -2050,7 +2058,7 @@ async def _decide_document_retirement_request(
     if document.status != "active":
         raise HTTPException(409, "Only an active controlled document can receive a retirement decision")
     if decision == "approved" and item.replacement_document_id is not None:
-        replacement = await db.get(ControlledDocument, item.replacement_document_id)
+        replacement = documents_by_id.get(item.replacement_document_id)
         if replacement is None or replacement.status != "active":
             raise HTTPException(409, "Replacement controlled document must remain active at approval")
     item.status = decision
