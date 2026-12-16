@@ -306,6 +306,56 @@ def upgrade() -> None:
         FOR EACH ROW EXECUTE FUNCTION guard_capa_extension_lifecycle()
     """)
     op.execute("""
+        CREATE OR REPLACE FUNCTION require_capa_extension_timeline_event()
+        RETURNS trigger LANGUAGE plpgsql AS $
+        BEGIN
+            IF TG_OP = 'INSERT' THEN
+                IF NOT EXISTS (
+                    SELECT 1 FROM nonconformity_events e
+                     WHERE e.nonconformity_id = (
+                         SELECT nonconformity_id FROM capa_actions WHERE id = NEW.action_id
+                     )
+                       AND e.event_type = 'capa_due_date_extension_requested'
+                       AND e.actor_id = NEW.requested_by
+                       AND (e.details->>'action_id')::integer = NEW.action_id
+                       AND (e.details->>'extension_id')::integer = NEW.id
+                       AND (e.details->>'previous_due_at')::timestamptz = NEW.previous_due_at
+                       AND (e.details->>'requested_due_at')::timestamptz = NEW.requested_due_at
+                       AND e.details->>'reason' = NEW.reason
+                       AND e.details->>'evidence_reference' = NEW.evidence_reference
+                ) THEN
+                    RAISE EXCEPTION 'CAPA extension request requires its immutable timeline event';
+                END IF;
+            ELSE
+                IF NOT EXISTS (
+                    SELECT 1 FROM nonconformity_events e
+                     WHERE e.nonconformity_id = (
+                         SELECT nonconformity_id FROM capa_actions WHERE id = NEW.action_id
+                     )
+                       AND e.event_type = 'capa_due_date_extension_reviewed'
+                       AND e.actor_id = NEW.reviewed_by
+                       AND (e.details->>'action_id')::integer = NEW.action_id
+                       AND (e.details->>'extension_id')::integer = NEW.id
+                       AND e.details->>'decision' = NEW.status
+                       AND (e.details->>'previous_due_at')::timestamptz = NEW.previous_due_at
+                       AND (e.details->>'effective_due_at')::timestamptz =
+                           CASE WHEN NEW.status = 'approved' THEN NEW.requested_due_at ELSE NEW.previous_due_at END
+                       AND e.details->>'notes' = NEW.review_notes
+                ) THEN
+                    RAISE EXCEPTION 'CAPA extension decision requires its immutable timeline event';
+                END IF;
+            END IF;
+            RETURN NULL;
+        END;
+        $;
+    """)
+    op.execute("""
+        CREATE CONSTRAINT TRIGGER trg_capa_extension_timeline_event_required
+        AFTER INSERT OR UPDATE ON capa_due_date_extensions
+        DEFERRABLE INITIALLY DEFERRED
+        FOR EACH ROW EXECUTE FUNCTION require_capa_extension_timeline_event()
+    """)
+    op.execute("""
         CREATE OR REPLACE FUNCTION require_capa_action_timeline_event()
         RETURNS trigger LANGUAGE plpgsql AS $
         BEGIN
@@ -319,6 +369,7 @@ def upgrade() -> None:
                        AND e.details->>'action_type' = NEW.action_type
                        AND e.details->>'description' = NEW.description
                        AND (e.details->>'owner_id')::integer = NEW.owner_id
+                       AND (e.details->>'due_at')::timestamptz = NEW.due_at
                        AND COALESCE((e.details->>'supersedes_action_id')::integer, 0)
                            = COALESCE(NEW.supersedes_action_id, 0)
                 ) THEN
@@ -424,6 +475,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("DROP TRIGGER IF EXISTS trg_capa_extension_timeline_event_required ON capa_due_date_extensions")
+    op.execute("DROP FUNCTION IF EXISTS require_capa_extension_timeline_event()")
     op.execute("DROP TRIGGER IF EXISTS trg_capa_evidence_timeline_event_required ON capa_evidence_links")
     op.execute("DROP FUNCTION IF EXISTS require_capa_evidence_timeline_event()")
     op.execute("DROP TRIGGER IF EXISTS trg_capa_action_timeline_event_required ON capa_actions")
