@@ -66,6 +66,7 @@ export default function ControlledDocumentsWorkspace({
   const pending=requests.filter(x=>x.status==='pending');
   const active=documents.filter(x=>x.status==='active');
   const docName=(id:number)=>documents.find(x=>x.id===id)?.document_code??String(id);
+  const statusLabel=(status:string)=>({draft:'草稿',active:'有效',obsolete:'已废止',pending:'待审批',approved:'已批准',rejected:'已驳回'}[status]??status);
 
   return <div className="dashboard-grid">
     <article className="panel wide">
@@ -73,7 +74,7 @@ export default function ControlledDocumentsWorkspace({
       {error&&<p role="status" className="error-banner">{error}</p>}
       <h3>受控文件台账</h3>
       <table><thead><tr>{['文件编号','文件名称','类型','当前版本','状态'].map(x=><th key={x}>{x}</th>)}</tr></thead>
-        <tbody>{documents.map(doc=><tr key={doc.id}><td>{doc.document_code}</td><td>{doc.title}</td><td>{doc.document_type}</td><td>{doc.current_version}</td><td>{doc.status}</td></tr>)}
+        <tbody>{documents.map(doc=><tr key={doc.id}><td>{doc.document_code}</td><td>{doc.title}</td><td>{doc.document_type}</td><td>{doc.current_version}</td><td>{statusLabel(doc.status)}</td></tr>)}
         {documents.length===0&&<tr><td colSpan={5}>暂无受控文件记录。</td></tr>}</tbody>
       </table>
       {canManage&&<form className="form-grid" onSubmit={requestRetirement} style={{marginTop:20}}>
@@ -103,7 +104,7 @@ export default function ControlledDocumentsWorkspace({
       <h3>废止申请历史</h3>
       <table><thead><tr>{['申请编号','文件','状态','申请人','审批人','申请时间','审批时间','审批说明'].map(x=><th key={x}>{x}</th>)}</tr></thead>
         <tbody>{requests.map(item=><tr key={item.id}>
-          <td>#{item.id}</td><td>{docName(item.document_id)}</td><td>{item.status}</td>
+          <td>#{item.id}</td><td>{docName(item.document_id)}</td><td>{statusLabel(item.status)}</td>
           <td>{item.requested_by}</td><td>{item.decided_by??'—'}</td>
           <td>{new Date(item.requested_at).toLocaleString()}</td>
           <td>{item.decided_at?new Date(item.decided_at).toLocaleString():'—'}</td>
