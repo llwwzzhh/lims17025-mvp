@@ -3220,3 +3220,62 @@ class ReportPersonnelQualificationLinkTests(unittest.TestCase):
                 observations=[observation], records=[record], audit_logs=[mismatched],
             )
         self.assertEqual(changed.exception.status_code, 409)
+
+class ReportSpecificationSnapshotTests(unittest.TestCase):
+    def _specification(self, **overrides):
+        from datetime import datetime, timezone
+        values = {
+            "id": 61, "product_id": 9, "specification_revision": "R7",
+            "status": "approved", "approved_by": 12,
+            "approved_at": datetime(2026, 12, 15, 8, 0, tzinfo=timezone.utc),
+            "acceptance_limits": {"CTR": {"lower": 50, "upper": 600}},
+            "required_test_parameters": ["CTR", "VF"],
+            "required_sample_quantity": 5,
+            "channel_count": 2, "output_topology": "phototransistor",
+            "isolation_voltage_vrms": 3750, "ctr_min_percent": 50,
+            "ctr_max_percent": 600, "led_forward_current_ma": 10,
+            "led_forward_voltage_max_v": 1.5, "collector_emitter_voltage_max_v": 80,
+            "collector_current_max_ma": 50,
+            "collector_emitter_saturation_voltage_max_v": 0.4,
+            "dark_current_max_ua": 0.1, "rise_time_max_us": 10,
+            "fall_time_max_us": 10, "propagation_delay_max_us": 20,
+            "cmti_min_kv_per_us": 10, "isolation_resistance_min_gohm": 7,
+            "input_output_capacitance_max_pf": 1,
+            "led_reverse_voltage_max_v": 6,
+            "collector_emitter_breakdown_min_v": 80,
+            "operating_temperature_min_c": -40,
+            "operating_temperature_max_c": 125,
+            "creepage_distance_min_mm": 5, "clearance_distance_min_mm": 5,
+        }
+        values.update(overrides)
+        return SimpleNamespace(**values)
+
+    def test_snapshot_captures_approved_revision_and_acceptance_criteria(self):
+        from app.api.laboratory_opto_reports import _build_report_specification_snapshot
+        snapshot = _build_report_specification_snapshot(self._specification())
+        self.assertEqual(snapshot["specification_id"], 61)
+        self.assertEqual(snapshot["product_id"], 9)
+        self.assertEqual(snapshot["revision"], "R7")
+        self.assertEqual(snapshot["approved_by"], 12)
+        self.assertEqual(snapshot["status_at_report_creation"], "approved")
+        self.assertEqual(snapshot["acceptance_limits"]["CTR"]["upper"], 600)
+        self.assertEqual(snapshot["required_test_parameters"], ["CTR", "VF"])
+        self.assertEqual(snapshot["technical_limits"]["isolation_voltage_vrms"], 3750)
+
+    def test_snapshot_rejects_missing_unapproved_or_undocumented_approval(self):
+        from app.api.laboratory_opto_reports import _build_report_specification_snapshot
+        from fastapi import HTTPException
+        from datetime import datetime
+        invalid = (
+            None,
+            self._specification(status="draft"),
+            self._specification(approved_by=None),
+            self._specification(approved_at=None),
+            self._specification(approved_at=datetime(2026, 12, 15, 8, 0)),
+        )
+        for specification in invalid:
+            with self.subTest(specification=specification):
+                with self.assertRaises(HTTPException) as raised:
+                    _build_report_specification_snapshot(specification)
+                self.assertEqual(raised.exception.status_code, 409)
+
