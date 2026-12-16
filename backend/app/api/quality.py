@@ -765,6 +765,22 @@ async def list_raw_data(_: Annotated[User, Depends(require_permission("data.read
     return await _load_complete_quality_rows(db, query)
 
 
+@router.post("/raw-data/{record_id}/corrections"
+
+@router.get("/raw-data/paged")
+async def list_raw_data_paged(
+    _: Annotated[User, Depends(require_permission("data.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    task_id: int | None = None, limit: int = 100, offset: int = 0,
+):
+    if not 1 <= limit <= 500 or offset < 0:
+        raise HTTPException(422, "limit must be 1-500 and offset must be non-negative")
+    query = select(RawDataRecord).order_by(RawDataRecord.recorded_at.desc(), RawDataRecord.id.desc())
+    if task_id is not None:
+        query = query.where(RawDataRecord.task_id == task_id)
+    return await _load_quality_page(db, query, limit=limit, offset=offset)
+
+
 @router.post("/raw-data/{record_id}/corrections", response_model=DataCorrectionView, status_code=201)
 async def correct_raw_data(record_id: int, payload: DataCorrectionCreate, actor: Annotated[User, Depends(require_permission("data.correct"))], db: Annotated[AsyncSession, Depends(get_db)]):
     candidate = await db.get(RawDataRecord, record_id)
@@ -1102,6 +1118,19 @@ async def create_report(payload: ReportCreate, actor: Annotated[User, Depends(re
 @router.get("/reports", response_model=list[ReportView])
 async def list_reports(_: Annotated[User, Depends(require_permission("reports.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
     return await _load_complete_quality_rows(db, select(Report).order_by(Report.created_at.desc(), Report.id.desc()))
+
+
+@router.post("/reports/{report_id}/approve"
+
+@router.get("/reports/paged")
+async def list_reports_paged(
+    _: Annotated[User, Depends(require_permission("reports.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)], limit: int = 100, offset: int = 0,
+):
+    if not 1 <= limit <= 500 or offset < 0:
+        raise HTTPException(422, "limit must be 1-500 and offset must be non-negative")
+    query = select(Report).order_by(Report.created_at.desc(), Report.id.desc())
+    return await _load_quality_page(db, query, limit=limit, offset=offset)
 
 
 @router.post("/reports/{report_id}/approve", response_model=ReportView)
@@ -1472,6 +1501,19 @@ async def list_overdue_nonconformities(_: Annotated[User, Depends(require_permis
 @router.get("/nonconformities", response_model=list[NonconformityView])
 async def list_nonconformities(_: Annotated[User, Depends(require_permission("nonconformities.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
     return await _load_complete_quality_rows(db, select(Nonconformity).order_by(Nonconformity.created_at.desc(), Nonconformity.id.desc()))
+
+
+@router.patch("/nonconformities/{nc_id}"
+
+@router.get("/nonconformities/paged")
+async def list_nonconformities_paged(
+    _: Annotated[User, Depends(require_permission("nonconformities.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)], limit: int = 100, offset: int = 0,
+):
+    if not 1 <= limit <= 500 or offset < 0:
+        raise HTTPException(422, "limit must be 1-500 and offset must be non-negative")
+    query = select(Nonconformity).order_by(Nonconformity.created_at.desc(), Nonconformity.id.desc())
+    return await _load_quality_page(db, query, limit=limit, offset=offset)
 
 
 @router.patch("/nonconformities/{nc_id}", response_model=NonconformityView)
@@ -2067,6 +2109,19 @@ async def list_validations(_: Annotated[User, Depends(require_permission("system
     return await _load_complete_quality_rows(db, select(SystemValidationRecord).order_by(SystemValidationRecord.performed_at.desc(), SystemValidationRecord.id.desc()))
 
 
+@router.post("/system-validations/{record_id}/approve"
+
+@router.get("/system-validations/paged")
+async def list_validations_paged(
+    _: Annotated[User, Depends(require_permission("system_validation.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)], limit: int = 100, offset: int = 0,
+):
+    if not 1 <= limit <= 500 or offset < 0:
+        raise HTTPException(422, "limit must be 1-500 and offset must be non-negative")
+    query = select(SystemValidationRecord).order_by(SystemValidationRecord.performed_at.desc(), SystemValidationRecord.id.desc())
+    return await _load_quality_page(db, query, limit=limit, offset=offset)
+
+
 @router.post("/system-validations/{record_id}/approve", response_model=ValidationView)
 async def approve_validation(record_id: int, actor: Annotated[User, Depends(require_permission("system_validation.approve"))], db: Annotated[AsyncSession, Depends(get_db)]):
     item = await db.get(SystemValidationRecord, record_id, with_for_update=True)
@@ -2469,6 +2524,23 @@ async def list_my_capa_reminders(
     if unread_only:
         query = query.where(CAPAReminder.read_at.is_(None))
     return await _load_complete_quality_rows(db, query.order_by(CAPAReminder.created_at.desc(), CAPAReminder.id.desc()))
+
+
+@router.post("/capa-reminders/{reminder_id}/read"
+
+@router.get("/capa-reminders/mine/paged")
+async def list_my_capa_reminders_paged(
+    actor: Annotated[User, Depends(require_permission("nonconformities.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)], unread_only: bool = False,
+    limit: int = 100, offset: int = 0,
+):
+    if not 1 <= limit <= 500 or offset < 0:
+        raise HTTPException(422, "limit must be 1-500 and offset must be non-negative")
+    query = select(CAPAReminder).where(CAPAReminder.recipient_id == actor.id)
+    if unread_only:
+        query = query.where(CAPAReminder.read_at.is_(None))
+    query = query.order_by(CAPAReminder.created_at.desc(), CAPAReminder.id.desc())
+    return await _load_quality_page(db, query, limit=limit, offset=offset)
 
 
 @router.post("/capa-reminders/{reminder_id}/read", response_model=CAPAReminderView)
