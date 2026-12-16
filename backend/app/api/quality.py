@@ -765,8 +765,6 @@ async def list_raw_data(_: Annotated[User, Depends(require_permission("data.read
     return await _load_complete_quality_rows(db, query)
 
 
-@router.post("/raw-data/{record_id}/corrections"
-
 @router.get("/raw-data/paged")
 async def list_raw_data_paged(
     _: Annotated[User, Depends(require_permission("data.read"))],
@@ -1119,8 +1117,6 @@ async def create_report(payload: ReportCreate, actor: Annotated[User, Depends(re
 async def list_reports(_: Annotated[User, Depends(require_permission("reports.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
     return await _load_complete_quality_rows(db, select(Report).order_by(Report.created_at.desc(), Report.id.desc()))
 
-
-@router.post("/reports/{report_id}/approve"
 
 @router.get("/reports/paged")
 async def list_reports_paged(
@@ -1502,8 +1498,6 @@ async def list_overdue_nonconformities(_: Annotated[User, Depends(require_permis
 async def list_nonconformities(_: Annotated[User, Depends(require_permission("nonconformities.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
     return await _load_complete_quality_rows(db, select(Nonconformity).order_by(Nonconformity.created_at.desc(), Nonconformity.id.desc()))
 
-
-@router.patch("/nonconformities/{nc_id}"
 
 @router.get("/nonconformities/paged")
 async def list_nonconformities_paged(
@@ -2109,8 +2103,6 @@ async def list_validations(_: Annotated[User, Depends(require_permission("system
     return await _load_complete_quality_rows(db, select(SystemValidationRecord).order_by(SystemValidationRecord.performed_at.desc(), SystemValidationRecord.id.desc()))
 
 
-@router.post("/system-validations/{record_id}/approve"
-
 @router.get("/system-validations/paged")
 async def list_validations_paged(
     _: Annotated[User, Depends(require_permission("system_validation.read"))],
@@ -2525,8 +2517,6 @@ async def list_my_capa_reminders(
         query = query.where(CAPAReminder.read_at.is_(None))
     return await _load_complete_quality_rows(db, query.order_by(CAPAReminder.created_at.desc(), CAPAReminder.id.desc()))
 
-
-@router.post("/capa-reminders/{reminder_id}/read"
 
 @router.get("/capa-reminders/mine/paged")
 async def list_my_capa_reminders_paged(
