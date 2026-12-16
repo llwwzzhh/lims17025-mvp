@@ -25,6 +25,18 @@ from app.models.semiconductor_quality import ICReliabilityStudy, ICReliabilityOb
 
 router = APIRouter(prefix="/api/ic/optocouplers", tags=["optocouplers"])
 
+async def _load_complete_optocoupler_rows(db: AsyncSession, query, batch_size: int = 500):
+    """Load complete optocoupler registers and exports in bounded batches."""
+    rows = []
+    offset = 0
+    while True:
+        batch = list((await db.scalars(query.limit(batch_size).offset(offset))).all())
+        rows.extend(batch)
+        if len(batch) < batch_size:
+            return rows
+        offset += len(batch)
+
+
 def _locked_opto_report_query(report_id: int):
     """Serialize optocoupler report review and approval decisions."""
     return select(ICOptocouplerReport).where(ICOptocouplerReport.id == report_id).with_for_update()
