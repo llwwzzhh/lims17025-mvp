@@ -44,6 +44,21 @@ class ICFailureAnalysisCaseGuardTests(unittest.TestCase):
                 with self.assertRaises(HTTPException):
                     _validate_fa_raw_data_evidence_integrity(record)
 
+    def test_fa_evidence_rejects_duplicate_source_links(self):
+        from app.api.semiconductor_quality import _validate_failure_case_evidence_not_duplicated
+
+        existing = [
+            SimpleNamespace(raw_data_record_id=41, document_version_id=None),
+            SimpleNamespace(raw_data_record_id=None, document_version_id=52),
+        ]
+        _validate_failure_case_evidence_not_duplicated(existing, "raw_data_record_id", 42)
+        _validate_failure_case_evidence_not_duplicated(existing, "document_version_id", 53)
+        for key, source_id in (("raw_data_record_id", 41), ("document_version_id", 52)):
+            with self.subTest(key=key, source_id=source_id):
+                with self.assertRaises(HTTPException) as caught:
+                    _validate_failure_case_evidence_not_duplicated(existing, key, source_id)
+                self.assertEqual(caught.exception.status_code, 409)
+
     def test_fa_attachment_integrity_requires_exact_storage_key_size_and_digest(self):
         from app.api.semiconductor_quality import _failure_case_attachment_is_intact
 
