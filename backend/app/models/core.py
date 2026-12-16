@@ -185,6 +185,75 @@ class ControlledDocument(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class DocumentRetirementRequest(Base):
+    """Append-only request and independent decision evidence for document retirement."""
+    __tablename__ = "document_retirement_requests"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    document_id: Mapped[int] = mapped_column(ForeignKey("controlled_documents.id", ondelete="RESTRICT"), index=True)
+    reason: Mapped[str] = mapped_column(Text)
+    replacement_document_id: Mapped[int | None] = mapped_column(ForeignKey("controlled_documents.id", ondelete="RESTRICT"))
+    requested_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False, index=True)
+    decided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decision_notes: Mapped[str | None] = mapped_column(Text)
+
+
+def _validate_document_retirement_request_insert(mapper, connection, target):
+    for field in ("document_id", "requested_by"):
+        value = getattr(target, field, None)
+        if type(value) is not int or value <= 0:
+            raise ValueError(f"Document retirement {field} must be a positive integer")
+    if target.replacement_document_id is not None:
+        if type(target.replacement_document_id) is not int or target.replacement_document_id <= 0:
+            raise ValueError("Replacement document id must be a positive integer")
+        if target.replacement_document_id == target.document_id:
+            raise ValueError("A document cannot replace itself")
+    if not isinstance(target.reason, str) or len(target.reason.strip()) < 10:
+        raise ValueError("Document retirement requires a substantive reason")
+    target.reason = target.reason.strip()
+    if target.status != "pending" or target.decided_by is not None or target.decided_at is not None or target.decision_notes is not None:
+        raise ValueError("New document retirement requests must start pending without decision provenance")
+    target.requested_at = target.requested_at or utcnow()
+    if not isinstance(target.requested_at, datetime) or target.requested_at.tzinfo is None or target.requested_at.utcoffset() is None:
+        raise ValueError("Document retirement request timestamp must be timezone-aware")
+    if target.requested_at.astimezone(timezone.utc) > utcnow():
+        raise ValueError("Document retirement request timestamp cannot be in the future")
+
+
+def _guard_document_retirement_request_update(mapper, connection, target):
+    state = inspect(target)
+    changed = {attr.key for attr in state.attrs if attr.history.has_changes()}
+    if not changed or not changed.issubset({"status", "decided_by", "decided_at", "decision_notes"}):
+        raise ValueError("Document retirement request identity and rationale are immutable")
+    status_history = state.attrs.status.history
+    old_status = status_history.deleted[0] if status_history.deleted else None
+    if not status_history.has_changes() or old_status != "pending" or target.status not in {"approved", "rejected"}:
+        raise ValueError("Only a pending document retirement request can receive one decision")
+    if type(target.decided_by) is not int or target.decided_by <= 0 or target.decided_by == target.requested_by:
+        raise ValueError("Document retirement requires an independent approver")
+    if not isinstance(target.decided_at, datetime) or target.decided_at.tzinfo is None or target.decided_at.utcoffset() is None:
+        raise ValueError("Document retirement decision timestamp must be timezone-aware")
+    decided_at = target.decided_at.astimezone(timezone.utc)
+    requested_at = target.requested_at.astimezone(timezone.utc)
+    if decided_at < requested_at or decided_at > utcnow():
+        raise ValueError("Document retirement decision timestamp must follow the request and cannot be in the future")
+    if not isinstance(target.decision_notes, str) or len(target.decision_notes.strip()) < 10:
+        raise ValueError("Document retirement decision requires substantive notes")
+    target.decision_notes = target.decision_notes.strip()
+
+
+def _block_document_retirement_request_delete(mapper, connection, target):
+    raise ValueError("Document retirement request and decision evidence cannot be deleted")
+
+
+event.listen(DocumentRetirementRequest, "before_insert", _validate_document_retirement_request_insert)
+event.listen(DocumentRetirementRequest, "before_update", _guard_document_retirement_request_update)
+event.listen(DocumentRetirementRequest, "before_delete", _block_document_retirement_request_delete)
+
+
 class DocumentVersion(Base):
     __tablename__ = "document_versions"
     __table_args__ = (
