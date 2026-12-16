@@ -15,6 +15,18 @@ from app.schemas_management_review_actions import ManagementReviewActionCreate, 
 
 router=APIRouter(prefix="/api/quality-management/actions",tags=["management review action tracking"])
 
+async def _load_complete_management_action_rows(db: AsyncSession, query, batch_size: int = 500):
+    """Read the complete action register in bounded, stable batches."""
+    rows = []
+    offset = 0
+    while True:
+        batch = list((await db.scalars(query.limit(batch_size).offset(offset))).all())
+        rows.extend(batch)
+        if len(batch) < batch_size:
+            return rows
+        offset += len(batch)
+
+
 def _locked_management_review_query(review_id: int):
     return select(ManagementReview).where(ManagementReview.id == review_id).with_for_update()
 
@@ -322,9 +334,9 @@ async def list_overdue_actions(
 
 @router.get("",response_model=list[ManagementReviewActionView])
 async def list_actions(_:Annotated[User,Depends(require_permission("laboratory.management_review.read"))],db:Annotated[AsyncSession,Depends(get_db)],review_id:int|None=None):
-    q=select(ManagementReviewAction).order_by(ManagementReviewAction.due_at.asc()).limit(500)
+    q=select(ManagementReviewAction).order_by(ManagementReviewAction.due_at.asc(), ManagementReviewAction.id.asc())
     if review_id is not None:q=q.where(ManagementReviewAction.review_id==review_id)
-    return list((await db.scalars(q)).all())
+    return await _load_complete_management_action_rows(db, q)
 
 @router.post("/{action_id}/update",response_model=ManagementReviewActionView)
 async def update_action(action_id:int,payload:ManagementReviewActionUpdate,actor:Annotated[User,Depends(require_permission("laboratory.management_review.manage"))],db:Annotated[AsyncSession,Depends(get_db)]):
