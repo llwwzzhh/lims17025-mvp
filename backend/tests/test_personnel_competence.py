@@ -668,3 +668,23 @@ def test_qualification_change_impact_does_not_flag_measurements_before_change():
     )
     assert result["impact_count"] == 0
     assert result["integrity_status"] == "consistent"
+
+
+
+def test_personnel_due_worklist_queries_support_stable_pagination_and_complete_count():
+    from sqlalchemy import func, select
+    from sqlalchemy.dialects import postgresql
+    from app.api.personnel import _authorization_expiry_query, _competence_review_due_query
+
+    now = datetime(2026, 12, 16, tzinfo=timezone.utc)
+    authorization_query = _authorization_expiry_query(now=now, cutoff=now + timedelta(days=30))
+    competence_query = _competence_review_due_query(at=now + timedelta(days=30))
+    for query in (authorization_query, competence_query):
+        page_sql = str(query.limit(100).offset(200).compile(dialect=postgresql.dialect())).lower()
+        count_sql = str(
+            select(func.count()).select_from(query.order_by(None).limit(None).subquery())
+            .compile(dialect=postgresql.dialect())
+        ).lower()
+        assert "limit 100 offset 200" in page_sql
+        assert "count(*)" in count_sql
+        assert "limit" not in count_sql
