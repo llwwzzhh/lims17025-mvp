@@ -836,9 +836,9 @@ async def list_reliability_reports(
     _: Annotated[User, Depends(require_permission("reports.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    rows = list((await db.scalars(
-        select(ICReliabilityReport).order_by(ICReliabilityReport.created_at.desc(), ICReliabilityReport.id.desc()).limit(500)
-    )).all())
+    rows = await _load_complete_ic_quality_rows(
+        db, select(ICReliabilityReport).order_by(ICReliabilityReport.created_at.desc(), ICReliabilityReport.id.desc())
+    )
     return [_reliability_report_view(row) for row in rows]
 
 
@@ -1083,7 +1083,7 @@ class PackageInspectionProfileCreate(BaseModel):
 
 @router.get("/package-inspection-profiles")
 async def list_package_inspection_profiles(_: Annotated[User, Depends(require_permission("ic.read"))], db: Annotated[AsyncSession, Depends(get_db)], package_type: str | None = None, status_filter: str | None = None):
-    query = select(ICPackageInspectionProfile).order_by(ICPackageInspectionProfile.profile_code, ICPackageInspectionProfile.revision.desc()).limit(500)
+    query = select(ICPackageInspectionProfile).order_by(ICPackageInspectionProfile.profile_code, ICPackageInspectionProfile.revision.desc())
     if package_type:
         query = query.where(ICPackageInspectionProfile.package_type == package_type)
     if status_filter:
@@ -1885,8 +1885,9 @@ async def list_package_inspection_reports(
     _: Annotated[User, Depends(require_permission("reports.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    rows = list((await db.scalars(select(ICPackageInspectionReport)
-        .order_by(ICPackageInspectionReport.created_at.desc(), ICPackageInspectionReport.id.desc()).limit(500))).all())
+    rows = await _load_complete_ic_quality_rows(
+        db, select(ICPackageInspectionReport).order_by(ICPackageInspectionReport.created_at.desc(), ICPackageInspectionReport.id.desc())
+    )
     return [_package_report_view(row) for row in rows]
 
 
