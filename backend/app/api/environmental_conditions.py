@@ -15,6 +15,18 @@ from app.models.quality import Nonconformity,NonconformityEvent
 from app.schemas_environmental_conditions import EnvironmentalLimitCreate,EnvironmentalLimitReview,EnvironmentalLimitView,EnvironmentalReadingCreate,EnvironmentalReadingView,EnvironmentalImpactAssessmentReview
 router=APIRouter(prefix="/api/environmental-conditions",tags=["laboratory environment monitoring"])
 
+async def _load_complete_environmental_rows(db: AsyncSession, query, batch_size: int = 500):
+    """Load complete environmental registers and review history in bounded batches."""
+    rows = []
+    offset = 0
+    while True:
+        batch = list((await db.scalars(query.limit(batch_size).offset(offset))).all())
+        rows.extend(batch)
+        if len(batch) < batch_size:
+            return rows
+        offset += len(batch)
+
+
 
 
 def _locked_environmental_limit_scope_query(location: str, parameter: str):
@@ -67,7 +79,7 @@ def _environmental_impact_review_history_query(nonconformity_id: int):
  return select(NonconformityEvent).where(
   NonconformityEvent.nonconformity_id == nonconformity_id,
   NonconformityEvent.event_type == "environmental_impact_assessment_reviewed",
- ).order_by(NonconformityEvent.created_at, NonconformityEvent.id).limit(500)
+ ).order_by(NonconformityEvent.created_at, NonconformityEvent.id)
 
 def _validate_environmental_impact_review(*, outcome: str, reviewed_task_ids: list[int], reviewed_usage_record_ids: list[int], candidate_task_ids: set[int], candidate_usage_record_ids: set[int], nonconformity_created_by: int, reviewer_id: int) -> None:
  if reviewer_id == nonconformity_created_by:
@@ -159,7 +171,7 @@ async def create_limit(payload:EnvironmentalLimitCreate,actor:Annotated[User,Dep
  await db.commit();await db.refresh(item);return item
 @router.get("/limits",response_model=list[EnvironmentalLimitView])
 async def list_limits(_:Annotated[User,Depends(require_permission("laboratory.environment.read"))],db:Annotated[AsyncSession,Depends(get_db)]):
- return list((await db.scalars(select(EnvironmentalConditionLimit).order_by(EnvironmentalConditionLimit.location,EnvironmentalConditionLimit.parameter).limit(500))).all())
+ return await _load_complete_environmental_rows(db, select(EnvironmentalConditionLimit).order_by(EnvironmentalConditionLimit.location, EnvironmentalConditionLimit.parameter, EnvironmentalConditionLimit.id))
 @router.post("/limits/{limit_id}/review",response_model=EnvironmentalLimitView)
 async def review_limit(limit_id:int,payload:EnvironmentalLimitReview,actor:Annotated[User,Depends(require_permission("laboratory.environment.review"))],db:Annotated[AsyncSession,Depends(get_db)]):
  candidate=await db.get(EnvironmentalConditionLimit,limit_id)
@@ -277,7 +289,7 @@ async def list_environmental_reading_impact_assessments(reading_id: int, _: Anno
 
 @router.get("/readings",response_model=list[EnvironmentalReadingView])
 async def list_readings(_:Annotated[User,Depends(require_permission("laboratory.environment.read"))],db:Annotated[AsyncSession,Depends(get_db)],limit_id:int|None=None,excursions_only:bool=False):
- q=select(EnvironmentalConditionReading).order_by(EnvironmentalConditionReading.measured_at.desc()).limit(1000)
+ q=select(EnvironmentalConditionReading).order_by(EnvironmentalConditionReading.measured_at.desc(), EnvironmentalConditionReading.id.desc())
  if limit_id is not None:q=q.where(EnvironmentalConditionReading.limit_id==limit_id)
  if excursions_only:q=q.where(EnvironmentalConditionReading.within_limits.is_(False))
- return list((await db.scalars(q)).all())
+ return await _load_complete_environmental_rows(db, q)
