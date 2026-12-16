@@ -171,7 +171,7 @@ def upgrade() -> None:
                         WHERE l.action_id = NEW.id
                           AND l.link_type = 'effectiveness'
                           AND e.evidence_type = 'effectiveness'
-                          AND e.sha256 ~ '^[0-9a-f]{64}
+                          AND e.sha256 ~ '^[0-9a-f]{64}$'
                     RAISE EXCEPTION 'CAPA verification requires an independent verifier, matching outcome, evidence, notes and timestamp';
                 END IF;
                 SELECT is_active INTO reviewer_active FROM users WHERE id = NEW.verified_by FOR KEY SHARE;
