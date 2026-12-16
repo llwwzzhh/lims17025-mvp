@@ -16,6 +16,17 @@ from app.models.laboratory_governance import LaboratoryConfidentialityRecord
 
 router = APIRouter(prefix="/api/laboratory", tags=["independent laboratory governance"])
 
+async def _load_complete_confidentiality_rows(db: AsyncSession, query, batch_size: int = 500):
+    rows = []
+    offset = 0
+    while True:
+        batch = list((await db.scalars(query.limit(batch_size).offset(offset))).all())
+        rows.extend(batch)
+        if len(batch) < batch_size:
+            return rows
+        offset += len(batch)
+
+
 
 def _locked_confidentiality_record_query(record_id: int):
     return select(LaboratoryConfidentialityRecord).where(LaboratoryConfidentialityRecord.id == record_id).with_for_update()
@@ -128,12 +139,12 @@ async def list_confidentiality_records(
     db: Annotated[AsyncSession, Depends(get_db)],
     status_filter: str | None = None,
 ):
-    query = select(LaboratoryConfidentialityRecord).order_by(LaboratoryConfidentialityRecord.created_at.desc()).limit(500)
+    query = select(LaboratoryConfidentialityRecord).order_by(LaboratoryConfidentialityRecord.created_at.desc(), LaboratoryConfidentialityRecord.id.desc())
     if status_filter:
         if status_filter not in {"draft", "approved", "rejected", "expired"}:
             raise HTTPException(422, "Invalid confidentiality record status")
         query = query.where(LaboratoryConfidentialityRecord.status == status_filter)
-    return list((await db.scalars(query)).all())
+    return await _load_complete_confidentiality_rows(db, query)
 
 
 @router.post("/confidentiality-records/{record_id}/review", response_model=ConfidentialityRecordView)
