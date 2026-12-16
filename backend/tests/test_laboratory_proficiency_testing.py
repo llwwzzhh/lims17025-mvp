@@ -807,3 +807,48 @@ def test_ptilc_correction_normalizes_unit_and_rejects_invalid_numeric_values():
             result_note="Corrected value from verified source data.",
             correction_reason="The original transcription was checked against the archived source file and corrected."
         )
+
+
+
+def test_ptilc_rejects_boolean_values_for_submissions_and_evaluations():
+    with pytest.raises(ValidationError):
+        SubmissionCreate(
+            result_value=True,
+            result_unit="V",
+            evidence_file_id=1,
+            result_note="Archived laboratory result for this PT round."
+        )
+    with pytest.raises(ValidationError):
+        EvaluationCreate(
+            submission_id=1,
+            assigned_value=True,
+            assigned_unit="V",
+            proficiency_sd=2
+        )
+    with pytest.raises(ValidationError):
+        EvaluationCreate(
+            submission_id=1,
+            assigned_value=100,
+            assigned_unit="V",
+            proficiency_sd=True
+        )
+    with pytest.raises(ValidationError):
+        EvaluationCreate(
+            submission_id=1,
+            assigned_value=100,
+            assigned_unit="V",
+            evaluation_method="en_score",
+            lab_expanded_uncertainty=1.2,
+            provider_expanded_uncertainty=True,
+            common_coverage_factor=2
+        )
+    with pytest.raises(ValidationError):
+        EvaluationCreate(
+            submission_id=1,
+            assigned_value=100,
+            assigned_unit="V",
+            evaluation_method="en_score",
+            lab_expanded_uncertainty=1.2,
+            provider_expanded_uncertainty=1.6,
+            common_coverage_factor=False
+        )
