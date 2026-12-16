@@ -14,6 +14,18 @@ from app.models.method_validation import MethodValidation
 from app.schemas_method_validation import MethodValidationCreate,MethodValidationReview,MethodValidationView
 router=APIRouter(prefix="/api/method-validations",tags=["method verification and validation"])
 
+async def _load_complete_register_rows(db: AsyncSession, query, batch_size: int = 500):
+    """Read the complete register in bounded database batches."""
+    rows = []
+    offset = 0
+    while True:
+        batch = list((await db.scalars(query.limit(batch_size).offset(offset))).all())
+        rows.extend(batch)
+        if len(batch) < batch_size:
+            return rows
+        offset += len(batch)
+
+
 
 
 def _locked_method_validation_query(validation_id: int):
@@ -65,12 +77,12 @@ async def create_validation(payload:MethodValidationCreate,actor:Annotated[User,
     await db.commit();await db.refresh(item);return item
 @router.get("",response_model=list[MethodValidationView])
 async def list_validations(_:Annotated[User,Depends(require_permission("laboratory.methods.read"))],db:Annotated[AsyncSession,Depends(get_db)],status_filter:str|None=None,product_family:str|None=None):
-    q=select(MethodValidation).order_by(MethodValidation.created_at.desc()).limit(500)
+    q=select(MethodValidation).order_by(MethodValidation.created_at.desc(), MethodValidation.id.desc())
     if status_filter:
         if status_filter not in {"draft","approved","rejected","needs_action","superseded"}:raise HTTPException(422,"Invalid status filter")
         q=q.where(MethodValidation.status==status_filter)
     if product_family:q=q.where(MethodValidation.product_family==product_family.strip())
-    return list((await db.scalars(q)).all())
+    return await _load_complete_register_rows(db, q)
 @router.post("/{validation_id}/review",response_model=MethodValidationView)
 async def review_validation(validation_id:int,payload:MethodValidationReview,actor:Annotated[User,Depends(require_permission("laboratory.methods.review"))],db:Annotated[AsyncSession,Depends(get_db)]):
     item=await db.scalar(_locked_method_validation_query(validation_id))
