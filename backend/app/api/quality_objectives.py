@@ -77,7 +77,7 @@ async def create_objective(payload: QualityObjectiveCreate, actor: Annotated[Use
         raise HTTPException(422, "Quality objective owner must be an active user")
     if await db.scalar(select(QualityObjective.id).where(QualityObjective.objective_code == payload.objective_code)):
         raise HTTPException(409, "Quality objective code already exists")
-    item = QualityObjective(**payload.model_dump(), created_by=actor.id)
+    item = QualityObjective(**payload.model_dump(), status="draft", created_by=actor.id)
     db.add(item)
     try:
         await db.flush()
@@ -85,6 +85,33 @@ async def create_objective(payload: QualityObjectiveCreate, actor: Annotated[Use
         await db.rollback()
         raise HTTPException(409, "Quality objective code already exists") from exc
     await write_audit(db, actor_user_id=actor.id, action="quality.objective.create", entity_type="quality_objective", entity_id=str(item.id), details={"objective_code": item.objective_code, "metric_name": item.metric_name})
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.post("/{objective_id}/approve", response_model=QualityObjectiveView)
+async def approve_objective(
+    objective_id: int,
+    actor: Annotated[User, Depends(require_permission("laboratory.quality_objectives.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    item = await db.scalar(select(QualityObjective).where(QualityObjective.id == objective_id).with_for_update())
+    if item is None:
+        raise HTTPException(404, "Quality objective not found")
+    if item.status != "draft":
+        raise HTTPException(409, "Only a draft quality objective can be approved")
+    if item.created_by == actor.id:
+        raise HTTPException(409, "The quality objective creator cannot approve their own objective")
+    item.status = "active"
+    item.approved_by = actor.id
+    item.approved_at = datetime.now(timezone.utc)
+    await write_audit(
+        db, actor_user_id=actor.id, action="quality.objective.approve",
+        entity_type="quality_objective", entity_id=str(item.id),
+        details={"objective_code": item.objective_code, "created_by": item.created_by,
+                 "approved_by": actor.id, "approved_at": item.approved_at.isoformat()},
+    )
     await db.commit()
     await db.refresh(item)
     return item
