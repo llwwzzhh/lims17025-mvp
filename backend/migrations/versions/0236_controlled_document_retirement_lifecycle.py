@@ -160,8 +160,25 @@ def upgrade() -> None:
     op.execute("""
         CREATE FUNCTION apply_document_retirement_approval()
         RETURNS trigger LANGUAGE plpgsql AS $retirement$
+        DECLARE
+            open_task_id INTEGER;
         BEGIN
             IF NEW.status = 'approved' THEN
+                PERFORM 1 FROM controlled_documents
+                WHERE id = NEW.document_id AND status = 'active'
+                FOR UPDATE;
+                IF NOT FOUND THEN
+                    RAISE EXCEPTION 'Only an active controlled document can be retired';
+                END IF;
+                SELECT task.id INTO open_task_id
+                FROM test_tasks AS task
+                JOIN test_templates AS template ON template.id = task.template_id
+                WHERE template.method_document_id = NEW.document_id
+                  AND task.status IN ('planned', 'in_progress')
+                LIMIT 1;
+                IF open_task_id IS NOT NULL THEN
+                    RAISE EXCEPTION 'Cannot retire a controlled method while planned or in-progress tasks still reference it';
+                END IF;
                 UPDATE controlled_documents
                 SET status = 'obsolete'
                 WHERE id = NEW.document_id AND status = 'active';
