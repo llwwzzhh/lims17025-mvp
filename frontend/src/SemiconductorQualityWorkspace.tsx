@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { api } from './api';
 
+type PagedRows<T> = { items:T[]; total:number; limit:number; offset:number; has_more:boolean };
 type Product = { id:number; product_code:string; product_name:string; package_type?:string|null; lifecycle_status:string; lifecycle_changed_by?:number|null; lifecycle_changed_at?:string|null; lifecycle_change_reason?:string|null };
 type Lot = { id:number; product_id:number; lot_number:string; status:string; quantity:number };
 type Equipment = { id:number; equipment_code:string; name:string; status:string; calibration_due_at?:string|null; maintenance_due_at?:string|null };
@@ -27,6 +28,11 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
   const [inspections,setInspections]=useState<Inspection[]>([]);
   const [cases,setCases]=useState<FailureCase[]>([]);
   const [reports,setReports]=useState<PackageReport[]>([]);
+  const [inspectionTotal,setInspectionTotal]=useState(0);
+  const [caseTotal,setCaseTotal]=useState(0);
+  const [inspectionHasMore,setInspectionHasMore]=useState(false);
+  const [caseHasMore,setCaseHasMore]=useState(false);
+  const [loadingMore,setLoadingMore]=useState(false);
   const [reportCode,setReportCode]=useState('');
   const [selectedProductId,setSelectedProductId]=useState('');
   const [nextLifecycle,setNextLifecycle]=useState('');
@@ -60,8 +66,8 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
       api<Equipment[]>('/api/equipment',token),
       api<Method[]>('/api/documents',token),
       api<Profile[]>('/api/ic/quality/package-inspection-profiles',token),
-      api<Inspection[]>('/api/ic/quality/package-inspections',token),
-      api<FailureCase[]>('/api/ic/quality/failure-cases',token),
+      api<PagedRows<Inspection>>('/api/ic/quality/package-inspections/paged?limit=100&offset=0',token),
+      api<PagedRows<FailureCase>>('/api/ic/quality/failure-cases/paged?limit=100&offset=0',token),
     ]);
     const [p,l,e,m,pr,ins,fa]=results;
     if(p.status==='fulfilled')setProducts(p.value);
@@ -69,11 +75,27 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
     if(e.status==='fulfilled')setEquipment(e.value);
     if(m.status==='fulfilled')setMethods(m.value);
     if(pr.status==='fulfilled')setProfiles(pr.value);
-    if(ins.status==='fulfilled')setInspections(ins.value);
-    if(fa.status==='fulfilled')setCases(fa.value);
+    if(ins.status==='fulfilled'){setInspections(ins.value.items);setInspectionTotal(ins.value.total);setInspectionHasMore(ins.value.has_more)}
+    if(fa.status==='fulfilled'){setCases(fa.value.items);setCaseTotal(fa.value.total);setCaseHasMore(fa.value.has_more)}
     const failures=results.filter(x=>x.status==='rejected');
     if(failures.length===results.length)setError('无法加载半导体质量数据，请检查账户权限或服务连接。');
   }
+
+  async function loadMoreQualityRows(kind:'inspections'|'cases') {
+    if(loadingMore)return;
+    setLoadingMore(true);setError('');
+    try {
+      if(kind==='inspections'&&inspectionHasMore){
+        const page=await api<PagedRows<Inspection>>(`/api/ic/quality/package-inspections/paged?limit=100&offset=${inspections.length}`,token);
+        setInspections(old=>[...old,...page.items]);setInspectionTotal(page.total);setInspectionHasMore(page.has_more);
+      } else if(kind==='cases'&&caseHasMore){
+        const page=await api<PagedRows<FailureCase>>(`/api/ic/quality/failure-cases/paged?limit=100&offset=${cases.length}`,token);
+        setCases(old=>[...old,...page.items]);setCaseTotal(page.total);setCaseHasMore(page.has_more);
+      }
+    } catch(e) {setError(e instanceof Error?e.message:'加载更多半导体质量记录失败')}
+    finally {setLoadingMore(false)}
+  }
+
   useEffect(()=>{void loadAll()},[token]);
   useEffect(()=>{
     if(!canReadReports){setReports([]);return}
@@ -339,6 +361,8 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
       {inspections.map(x=><tr key={x.id}><td>{new Date(x.inspected_at).toLocaleString()}</td><td>{products.find(p=>p.id===x.product_id)?.product_code??x.product_id} / {lots.find(l=>l.id===x.lot_id)?.lot_number??x.lot_id}</td><td>{x.unit_identifier}</td><td>{x.inspection_item}</td><td>{x.result}</td><td>{x.disposition}</td><td>{x.nonconformity_id??'—'}</td></tr>)}
       {!inspections.length&&<tr><td colSpan={7} className="muted">暂无封装检查记录</td></tr>}
     </tbody></table></div>
+    <p className="muted">已加载 {inspections.length} / {inspectionTotal} 条封装检查记录</p>
+    {inspectionHasMore&&<button className="secondary" disabled={loadingMore} onClick={()=>void loadMoreQualityRows('inspections')}>{loadingMore?'加载中…':'加载更多封装检查记录'}</button>}
     {canReadReports&&<><h3>封装检查报告</h3>
       {canCreateReport&&<form className="form-grid" onSubmit={createPackageReport}>
         <label>报告编号<input required minLength={3} maxLength={80} value={reportCode} onChange={e=>setReportCode(e.target.value)}/></label>
@@ -368,6 +392,8 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
       {cases.map(x=><tr key={x.id} onClick={()=>{setSelectedCase(String(x.id));setInvestigation({failureMode:x.failure_mode??'',analysisMethod:x.analysis_method??'',rootCause:x.root_cause??'',correctiveAction:x.corrective_action??'',effectivenessVerification:x.effectiveness_verification??''})}} className={selectedCase===String(x.id)?'selected-row':''}><td>{x.case_number}</td><td>{products.find(p=>p.id===x.product_id)?.product_code??x.product_id}</td><td>{lots.find(l=>l.id===x.lot_id)?.lot_number??'—'}</td><td>{x.unit_identifier}</td><td>{x.failure_symptom}</td><td>{x.status}</td><td>{selectedCase===String(x.id)?attachments.length:'点击查看'}</td></tr>)}
       {!cases.length&&<tr><td colSpan={7} className="muted">暂无失效分析案件</td></tr>}
     </tbody></table></div>
+    <p className="muted">已加载 {cases.length} / {caseTotal} 条失效分析案件</p>
+    {caseHasMore&&<button className="secondary" disabled={loadingMore} onClick={()=>void loadMoreQualityRows('cases')}>{loadingMore?'加载中…':'加载更多失效分析案件'}</button>}
     {selectedCase&&<section className="panel"><div className="panel-head"><div><h3>案件 #{selectedCase} 的调查与证据</h3><p>原始文件不可覆盖；每个附件均有独立 SHA-256。</p></div><button className="secondary" onClick={()=>setSelectedCase('')}>关闭</button></div>
       {canManage&&cases.find(x=>String(x.id)===selectedCase)?.status==='open'&&<>
         <form className="form-grid" onSubmit={linkSourceEvidence}>
