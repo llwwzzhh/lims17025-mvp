@@ -2188,3 +2188,47 @@ async def test_management_review_register_pagination_rejects_unknown_status():
         await list_management_reviews_paged(None, FakeDB(), status_filter="closed")
     assert exc.value.status_code == 422
 
+
+
+@pytest.mark.asyncio
+async def test_legacy_internal_audit_register_does_not_truncate_at_500(monkeypatch):
+    from types import SimpleNamespace
+    import app.api.quality_management as quality_management
+
+    rows = [SimpleNamespace(id=index) for index in range(501)]
+    calls = []
+
+    async def load_all(db, query):
+        calls.append((db, query))
+        return rows
+
+    monkeypatch.setattr(
+        quality_management, "_load_complete_management_review_rows", load_all
+    )
+    result = await quality_management.list_internal_audits(None, object())
+
+    assert result is rows
+    assert len(result) == 501
+    assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_legacy_management_review_register_does_not_truncate_at_500(monkeypatch):
+    from types import SimpleNamespace
+    import app.api.quality_management as quality_management
+
+    rows = [SimpleNamespace(id=index) for index in range(501)]
+    calls = []
+
+    async def load_all(db, query):
+        calls.append((db, query))
+        return rows
+
+    monkeypatch.setattr(
+        quality_management, "_load_complete_management_review_rows", load_all
+    )
+    result = await quality_management.list_management_reviews(None, object())
+
+    assert result is rows
+    assert len(result) == 501
+    assert len(calls) == 1
