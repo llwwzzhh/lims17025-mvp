@@ -1,6 +1,7 @@
 """Regression tests for IC failure-analysis case lifecycle protection."""
 
 import unittest
+from fastapi import HTTPException
 import hashlib
 import tempfile
 from pathlib import Path
@@ -39,7 +40,7 @@ class ICFailureAnalysisCaseGuardTests(unittest.TestCase):
         )
         for record in invalid_cases:
             with self.subTest(record=record):
-                with self.assertRaises(Exception):
+                with self.assertRaises(HTTPException):
                     _validate_fa_raw_data_evidence_integrity(record)
 
     def test_fa_attachment_integrity_requires_exact_storage_key_size_and_digest(self):
