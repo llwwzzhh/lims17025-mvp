@@ -20,26 +20,26 @@ def upgrade() -> None:
         "electrical_measurement_id",
         "package_inspection_id",
     )
+    bind = op.get_bind()
     for column in source_columns:
         # Fail with an actionable migration error rather than relying on the
         # database's generic duplicate-key message if legacy rows violate the
         # invariant before this guard is installed.
-        op.execute(sa.text(f"""
-            DO $
-            BEGIN
-                IF EXISTS (
-                    SELECT 1
-                      FROM ic_failure_analysis_evidence
-                     WHERE {column} IS NOT NULL
-                     GROUP BY case_id, {column}
-                    HAVING count(*) > 1
-                ) THEN
-                    RAISE EXCEPTION
-                        'Cannot install FA evidence uniqueness guard: duplicate case/source pairs exist for {column}; reconcile legacy evidence without deleting audit history';
-                END IF;
-            END;
-            $
-        """))
+        duplicate_exists = bind.execute(sa.text(f"""
+            SELECT EXISTS (
+                SELECT 1
+                  FROM ic_failure_analysis_evidence
+                 WHERE {column} IS NOT NULL
+                 GROUP BY case_id, {column}
+                HAVING count(*) > 1
+            )
+        """)).scalar()
+        if duplicate_exists:
+            raise RuntimeError(
+                "Cannot install FA evidence uniqueness guard: duplicate "
+                f"case/source pairs exist for {column}; reconcile legacy "
+                "evidence without deleting audit history"
+            )
         op.create_index(
             f"uq_ic_fa_evidence_case_{column}",
             "ic_failure_analysis_evidence",
