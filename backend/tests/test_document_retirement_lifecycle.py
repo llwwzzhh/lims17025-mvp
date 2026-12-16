@@ -158,3 +158,15 @@ def test_pending_retirement_blocks_new_document_revision():
     assert "A new version cannot be created while a document retirement request is pending" in api
     assert "WHERE document_id = OLD.id AND status = 'pending'" in migration
     assert "FOR UPDATE" in migration
+
+
+
+def test_retirement_and_quality_objective_migration_heads_are_merged():
+    root = Path(__file__).resolve().parents[1]
+    merge = (
+        root / "migrations" / "versions"
+        / "0237_merge_document_retirement_quality_objective_lifecycle.py"
+    ).read_text(encoding="utf-8")
+    assert 'revision = "0237_merge_document_retirement_quality_objective_lifecycle"' in merge
+    assert '"0236_controlled_document_retirement_lifecycle"' in merge
+    assert '"0236_quality_objective_pause_close"' in merge
