@@ -130,6 +130,9 @@ def test_retirement_migration_requires_independent_approval_and_keeps_history():
     assert "SET status = 'obsolete'" in migration
     assert "task.status IN ('planned', 'in_progress')" in migration
     assert "Cannot retire a controlled method while planned or in-progress tasks still reference it" in migration
+    assert "CREATE TRIGGER trg_test_task_active_controlled_method" in migration
+    assert "BEFORE INSERT ON test_tasks" in migration
+    assert "New test tasks must pin the current approved revision of an active controlled method" in migration
     assert "Obsolete controlled documents cannot be reactivated" in migration
     assert "ON DELETE RESTRICT" in migration
     assert "DROP TABLE IF EXISTS document_retirement_requests" in migration
