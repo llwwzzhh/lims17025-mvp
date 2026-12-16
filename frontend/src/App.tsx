@@ -9,6 +9,7 @@ import MethodChangeImpactWorkspace from './MethodChangeImpactWorkspace';
 import MeasurementUncertaintyWorkspace from './MeasurementUncertaintyWorkspace';
 import EnvironmentalConditionsWorkspace from './EnvironmentalConditionsWorkspace';
 import DocumentReadingWorkspace from './DocumentReadingWorkspace';
+import ControlledDocumentsWorkspace from './ControlledDocumentsWorkspace';
 import CalibrationImpactWorkspace from './CalibrationImpactWorkspace';
 import EquipmentDueWorkspace from './EquipmentDueWorkspace';
 import UsersWorkspace from './UsersWorkspace';
@@ -20,7 +21,7 @@ import ProficiencyTestingWorkspace from './ProficiencyTestingWorkspace';
 import TaskSupervisorWorkspace from './TaskSupervisorWorkspace';
 import { api, type Contract, type Customer, type Equipment, type Nonconformity, type RawData, type Report, type Sample, type Task, type Template, type User, type ExternalProvider, type SampleCustodyTransfer, type SampleCustodian, type SampleAliquot, type SamplePreparationMethod, type SampleRetentionPlan, type SampleDisposition, type LaboratoryTechnicalScope, type LaboratoryComplaint, type LaboratoryComplaintEvent, type LaboratoryOptocouplerTestRecord, type LabOptoCorrection, label } from './api';
 
-type Section = 'overview' | 'customers' | 'contracts' | 'samples' | 'tasks' | 'equipment' | 'reports' | 'quality' | 'impartiality' | 'confidentiality' | 'scope' | 'complaints' | 'sampleOptoTests' | 'reliability' | 'optocouplers' | 'personnel' | 'qualityManagement' | 'qualityObjectives' | 'laboratoryRisk' | 'methodValidation' | 'measurementUncertainty' | 'environmentalConditions' | 'documentReading' | 'methodChangeImpact' | 'calibrationImpact' | 'electrical' | 'users' | 'externalProviders' | 'proficiencyTesting' | 'semiconductorQuality';
+type Section = 'overview' | 'customers' | 'contracts' | 'samples' | 'tasks' | 'equipment' | 'reports' | 'quality' | 'impartiality' | 'confidentiality' | 'scope' | 'complaints' | 'sampleOptoTests' | 'reliability' | 'optocouplers' | 'personnel' | 'qualityManagement' | 'qualityObjectives' | 'laboratoryRisk' | 'methodValidation' | 'measurementUncertainty' | 'environmentalConditions' | 'documentReading' | 'controlledDocuments' | 'methodChangeImpact' | 'calibrationImpact' | 'electrical' | 'users' | 'externalProviders' | 'proficiencyTesting' | 'semiconductorQuality';
 type LoginResponse = { access_token: string; token_type: string };
 type NonconformityEventRow = { id: number; event_type: string; details: Record<string, unknown>; actor_id: number; created_at: string };
 type CAPAActionRow = { id:number; nonconformity_id:number; action_type:string; description:string; owner_id:number; due_at:string; status:string; proposed_by:number };
@@ -49,6 +50,7 @@ const sections: { key: Section; title: string; permission?: string }[] = [
   { key: 'measurementUncertainty', title: '测量不确定度', permission: 'laboratory.uncertainty.read' },
   { key: 'environmentalConditions', title: '环境设施条件监控', permission: 'laboratory.environment.read' },
   { key: 'documentReading', title: '受控文件阅读确认', permission: 'documents.read' },
+  { key: 'controlledDocuments', title: '受控文件台账与废止', permission: 'documents.read' },
   { key: 'reports', title: '报告', permission: 'reports.read' },
   { key: 'quality', title: '质量管理', permission: 'nonconformities.read' },
   { key: 'impartiality', title: '公正性风险', permission: 'laboratory.impartiality.read' },
@@ -358,6 +360,7 @@ function App() {
         {section === 'measurementUncertainty' && <MeasurementUncertaintyWorkspace token={token} canManage={can('laboratory.uncertainty.manage')} canReview={can('laboratory.uncertainty.review')} />}
         {section === 'environmentalConditions' && <EnvironmentalConditionsWorkspace token={token} canManage={can('laboratory.environment.manage')} canReview={can('laboratory.environment.review')} />}
         {section === 'documentReading' && <DocumentReadingWorkspace token={token} canManage={can('documents.manage')} />}
+        {section === 'controlledDocuments' && <ControlledDocumentsWorkspace token={token} canManage={can('documents.manage')} canApprove={can('documents.approve')} />}
         {section === 'calibrationImpact' && <CalibrationImpactWorkspace token={token} equipment={equipment} canManage={can('equipment.manage')} canApprove={can('reports.approve')} canExecute={can('laboratory.opto_tests.execute')} />}
         {section === 'equipment' && <><DataTable columns={['设备编号', '设备名称', '状态', '校准到期']} rows={equipment.map(x => [x.equipment_code, x.name, label(x.status), x.calibration_due_at ? new Date(x.calibration_due_at).toLocaleDateString() : '未设置'])} empty="暂无设备" /><EquipmentDueWorkspace token={token} /></>}
         {section === 'reports' && <DataTable columns={['报告编号', '任务 ID', '版本', '状态', '创建时间']} rows={reports.map(x => [x.report_code, String(x.task_id), `v${x.version}`, label(x.status), new Date(x.created_at).toLocaleDateString()])} empty="暂无报告" />}
