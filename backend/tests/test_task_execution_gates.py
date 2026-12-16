@@ -803,3 +803,16 @@ def test_new_task_creation_requires_an_active_controlled_method_and_current_revi
             current_version="REV-04",
         )
     assert exc.value.status_code == 409
+
+
+
+def test_task_creation_checks_controlled_method_before_optional_assignment():
+    from pathlib import Path
+
+    api = (Path(__file__).resolve().parents[1] / "app" / "api" / "core.py").read_text(encoding="utf-8")
+    start = api.index("async def create_task(")
+    end = api.index('@router.post("/tasks/{task_id}/reassign"', start)
+    body = api[start:end]
+    assert "_validate_task_method_document_for_creation(" in body
+    assert body.index("_validate_task_method_document_for_creation(") < body.index("if payload.assigned_to is not None:")
+    assert ".with_for_update()" in body
