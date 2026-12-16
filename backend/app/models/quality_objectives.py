@@ -92,6 +92,12 @@ def _block_quality_objective_measurement_delete(mapper, connection, target):
 
 class QualityObjectiveMeasurement(Base):
     __tablename__ = "quality_objective_measurements"
+    __table_args__ = (
+        UniqueConstraint(
+            "objective_id", "period_label",
+            name="uq_quality_objective_measurement_period",
+        ),
+    )
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     objective_id: Mapped[int] = mapped_column(ForeignKey("quality_objectives.id", ondelete="RESTRICT"), index=True)
     period_label: Mapped[str] = mapped_column(String(80))
