@@ -36,6 +36,7 @@ class ICFailureAnalysisCaseGuardTests(unittest.TestCase):
             SimpleNamespace(values=values, values_sha256="0" * 64, source_filename=None, source_sha256=None),
             SimpleNamespace(values=values, values_sha256=_canonical_raw_data_digest(values), source_filename="export.csv", source_sha256=None),
             SimpleNamespace(values=values, values_sha256=_canonical_raw_data_digest(values), source_filename="export.csv", source_sha256="bad"),
+            SimpleNamespace(values=values, values_sha256=_canonical_raw_data_digest(values), source_filename="", source_sha256="a" * 64),
             SimpleNamespace(values={"value": float("nan")}, values_sha256="a" * 64, source_filename=None, source_sha256=None),
         )
         for record in invalid_cases:
