@@ -120,7 +120,7 @@ def test_retirement_migration_requires_independent_approval_and_keeps_history():
 
     assert 'revision = "0236_controlled_document_retirement_lifecycle"' in migration
     assert 'down_revision = "0235_quality_objective_active_user_guard"' in migration
-    assert "CREATE TABLE document_retirement_requests" in migration
+    assert "CREATE TABLE IF NOT EXISTS document_retirement_requests" in migration
     assert "CREATE UNIQUE INDEX uq_document_retirement_one_pending" in migration
     assert "WHERE status = 'pending'" in migration
     assert "NEW.decided_by = OLD.requested_by" in migration
