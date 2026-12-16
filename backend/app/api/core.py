@@ -359,6 +359,16 @@ def _validate_task_method_revision(task_version: str | None, template_version: s
     return pinned
 
 
+def _validate_task_method_document_for_creation(
+    *, document_status: str, task_version: str | None,
+    template_version: str | None, current_version: str,
+) -> str:
+    """Reject new planned tasks against retired methods and pin the approved current revision."""
+    if document_status != "active":
+        raise HTTPException(409, "New test tasks require an active controlled method document")
+    return _validate_task_method_revision(task_version, template_version, current_version)
+
+
 def _method_validation_requirement(template: TestTemplate) -> str | None:
     """Return the required product family for templates that mandate method validation."""
     parameters = template.parameters or {}
@@ -2262,6 +2272,21 @@ async def create_task(payload: TaskCreate, actor: Annotated[User, Depends(requir
         raise HTTPException(422, "Sample and active test template are required")
     if sample.receipt_status != "accepted" or sample.status not in {"accepted_for_testing", "in_testing"}:
         raise HTTPException(409, "Sample must remain accepted and in laboratory custody before a test task can be created")
+    if template.method_document_id is None:
+        raise HTTPException(409, "A controlled method document must be linked before creating a test task")
+    method_document = await db.scalar(
+        select(ControlledDocument)
+        .where(ControlledDocument.id == template.method_document_id)
+        .with_for_update()
+    )
+    if method_document is None:
+        raise HTTPException(409, "The test template's controlled method document does not exist")
+    payload.method_version = _validate_task_method_document_for_creation(
+        document_status=method_document.status,
+        task_version=payload.method_version,
+        template_version=template.method_version,
+        current_version=method_document.current_version,
+    )
     await _ensure_no_pending_custody_transfer(db, sample.id)
     await _ensure_no_whole_sample_lifecycle_reservation(db, sample.id)
     await _ensure_no_open_reliability_studies(db, sample.id)
@@ -2278,11 +2303,6 @@ async def create_task(payload: TaskCreate, actor: Annotated[User, Depends(requir
             person_active=bool(assignee.is_active) if assignee is not None else False,
         )
         if payload.external_provider_id is None:
-            if template.method_document_id is None:
-                raise HTTPException(409, "An internally assigned task must reference its controlled test method")
-            method_document = await db.get(ControlledDocument, template.method_document_id)
-            if method_document is None or method_document.status != "active":
-                raise HTTPException(409, "The assigned task's controlled method must be active")
             await _require_task_executor_authorization(
                 db, actor_id=payload.assigned_to, template=template,
                 method_document=method_document, at=datetime.now(timezone.utc),
