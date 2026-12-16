@@ -32,7 +32,7 @@ from app.core.security import require_permission
 from app.db import get_db
 from app.models.core import Contract, Customer, Equipment, EquipmentCalibration, EquipmentCalibrationCertificateFile, EquipmentCalibrationImpactAssessment, Sample, SampleDisposition, ControlledDocument, DocumentVersion, EquipmentCalibrationReportRestriction, TestTask, TestTemplate
 from app.models.identity import AuditLog, User
-from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportArtifact, LaboratoryOptocouplerLegacyDeliveryArtifact, LaboratoryOptocouplerLegacySnapshotVerification, LaboratoryOptocouplerDataCorrection, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerReportNoticeFollowUpEvent, LaboratoryOptocouplerReportDisputeQualityLink, LaboratoryOptocouplerImportBatch, LaboratoryOptocouplerRetest
+from app.models.optocoupler import ICOptocouplerSpecification, LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportArtifact, LaboratoryOptocouplerLegacyDeliveryArtifact, LaboratoryOptocouplerLegacySnapshotVerification, LaboratoryOptocouplerDataCorrection, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerReportNoticeFollowUpEvent, LaboratoryOptocouplerReportDisputeQualityLink, LaboratoryOptocouplerImportBatch, LaboratoryOptocouplerRetest
 from app.models.laboratory_complaints import LaboratoryComplaint, LaboratoryComplaintEvent, LaboratoryComplaintNonconformity
 from app.models.quality import CAPAAction, Nonconformity
 from app.models.method_change_impact import MethodChangeImpactAssessment, MethodChangeImpactEvent
@@ -395,6 +395,43 @@ def _assess_equipment_calibration_at_measurement(*, calibrations: list[dict[str,
     ):
         return {"status": "warning", "reason": "calibration_certificate_archive_missing_or_invalid", **evidence}
     return {"status": "pass", "reason": "valid_pass_calibration_at_measurement", **evidence}
+
+
+
+def _build_report_specification_snapshot(specification) -> dict[str, Any]:
+    """Capture the approved optocoupler specification and its approval provenance."""
+    if specification is None:
+        raise HTTPException(409, "The report has no approved product specification revision")
+    if (specification.status != "approved" or specification.approved_by is None
+            or specification.approved_at is None):
+        raise HTTPException(409, "The report specification revision must have independent approval evidence")
+    approved_at = specification.approved_at
+    if approved_at.tzinfo is None or approved_at.utcoffset() is None:
+        raise HTTPException(409, "The report specification approval timestamp must be timezone-aware")
+    fields = (
+        "channel_count", "output_topology", "isolation_voltage_vrms",
+        "ctr_min_percent", "ctr_max_percent", "led_forward_current_ma",
+        "led_forward_voltage_max_v", "collector_emitter_voltage_max_v",
+        "collector_current_max_ma", "collector_emitter_saturation_voltage_max_v",
+        "dark_current_max_ua", "rise_time_max_us", "fall_time_max_us",
+        "propagation_delay_max_us", "cmti_min_kv_per_us",
+        "isolation_resistance_min_gohm", "input_output_capacitance_max_pf",
+        "led_reverse_voltage_max_v", "collector_emitter_breakdown_min_v",
+        "operating_temperature_min_c", "operating_temperature_max_c",
+        "creepage_distance_min_mm", "clearance_distance_min_mm",
+    )
+    return {
+        "specification_id": specification.id,
+        "product_id": specification.product_id,
+        "revision": specification.specification_revision,
+        "status_at_report_creation": specification.status,
+        "approved_by": specification.approved_by,
+        "approved_at": approved_at.isoformat(),
+        "acceptance_limits": json.loads(json.dumps(specification.acceptance_limits or {}, ensure_ascii=False, allow_nan=False)),
+        "required_test_parameters": json.loads(json.dumps(specification.required_test_parameters or [], ensure_ascii=False, allow_nan=False)),
+        "required_sample_quantity": specification.required_sample_quantity,
+        "technical_limits": {field: getattr(specification, field) for field in fields},
+    }
 
 
 def _build_report_quality_checklist(*, sample: dict[str, Any], specification_revision: str, observations: list[dict[str, Any]], technical_scope_assessment: dict[str, Any] | None) -> dict[str, Any]:
@@ -1972,6 +2009,15 @@ async def create_report(
     product = await db.scalar(_locked_report_snapshot_source_query(ICProduct, next(iter(product_ids))))
     if product is None:
         raise HTTPException(409, "The product referenced by test records no longer exists")
+    specification = await db.scalar(
+        _locked_report_snapshot_source_query(
+            ICOptocouplerSpecification,
+            {"product_id": product.id, "specification_revision": next(iter(revisions))},
+        )
+    )
+    specification_snapshot = _build_report_specification_snapshot(specification)
+    if specification.product_id != product.id or specification.specification_revision != next(iter(revisions)):
+        raise HTTPException(409, "The approved specification does not match the report product and revision")
     equipment_ids = {row.equipment_id for row in candidate_records if row.equipment_id is not None}
     locked_equipments = list((await db.scalars(
         _locked_report_equipments_query(equipment_ids)
@@ -2230,6 +2276,7 @@ async def create_report(
         },
         "product": {"id": product.id, "code": product.product_code, "name": product.product_name},
         "specification_revision": records[0].specification_revision,
+        "specification_snapshot": specification_snapshot,
         "observation_count": len(observations),
         "pass_count": sum(row["verdict"] == "pass" for row in observations),
         "fail_count": sum(row["verdict"] == "fail" for row in observations),
