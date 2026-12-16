@@ -208,12 +208,22 @@ def _guard_quality_objective_update(mapper, connection, target):
     if changed != approval_fields:
         raise ValueError("Quality objective definitions are immutable; create a new controlled objective revision")
     history = state.attrs.status.history
-    if target.status != "active" or history.deleted != ["draft"]:
-        raise ValueError("Quality objective approval must be a one-time draft-to-active transition")
-    if not _objective_valid_id(target.approved_by) or target.approved_by == target.created_by:
-        raise ValueError("Quality objective approval requires an independent positive user identifier")
-    if not _objective_aware(target.approved_at) or target.approved_at > utcnow():
-        raise ValueError("Quality objective approval timestamp must be timezone-aware and non-future")
+    previous_status = history.deleted[0] if len(history.deleted) == 1 else None
+    if previous_status == "draft" and target.status == "active":
+        if not _objective_valid_id(target.approved_by) or target.approved_by == target.created_by:
+            raise ValueError("Quality objective approval requires an independent positive user identifier")
+        if not _objective_aware(target.approved_at) or target.approved_at > utcnow():
+            raise ValueError("Quality objective approval timestamp must be timezone-aware and non-future")
+        return
+    allowed_transitions = {
+        ("active", "paused"),
+        ("active", "closed"),
+        ("paused", "closed"),
+    }
+    if (previous_status, target.status) not in allowed_transitions:
+        raise ValueError("Quality objective permits approval, controlled pause, or controlled closure only")
+    if target.approved_by is None or target.approved_at is None:
+        raise ValueError("Only an independently approved quality objective can be paused or closed")
 
 
 def _block_quality_objective_mutation(mapper, connection, target):
