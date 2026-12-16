@@ -1455,13 +1455,12 @@ async def download_failure_case_attachment(
     item = await db.get(ICFailureAnalysisAttachment, attachment_id)
     if item is None or item.case_id != case_id:
         raise HTTPException(404, "FA attachment not found")
-    root = Path(settings.attachment_storage_root).resolve()
+    root = Path(settings.attachment_storage_root).expanduser().resolve()
     path = (root / item.storage_key).resolve()
     if path.parent != root or not path.is_file():
         raise HTTPException(404, "FA attachment content is unavailable")
-    actual = hashlib.sha256(path.read_bytes()).hexdigest()
-    if actual != item.sha256:
-        raise HTTPException(409, "FA attachment integrity check failed")
+    if not _failure_case_attachment_is_intact(item, root):
+        raise HTTPException(409, "FA attachment size or SHA-256 integrity check failed")
     return FileResponse(
         path,
         media_type=item.media_type,
