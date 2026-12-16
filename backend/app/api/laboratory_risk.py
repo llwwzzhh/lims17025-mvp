@@ -14,6 +14,18 @@ from app.schemas_laboratory_risk import RiskOpportunityCreate, RiskOpportunityRe
 
 router = APIRouter(prefix="/api/laboratory-risk-opportunities", tags=["laboratory risk and opportunities"])
 
+async def _load_complete_risk_rows(db: AsyncSession, query, batch_size: int = 500):
+    """Load all matching risk/opportunity register rows in bounded batches."""
+    rows = []
+    offset = 0
+    while True:
+        batch = list((await db.scalars(query.limit(batch_size).offset(offset))).all())
+        rows.extend(batch)
+        if len(batch) < batch_size:
+            return rows
+        offset += len(batch)
+
+
 
 def _locked_risk_opportunity_query(record_id: int):
     return select(LaboratoryRiskOpportunity).where(LaboratoryRiskOpportunity.id == record_id).with_for_update()
@@ -282,14 +294,14 @@ async def list_records_paged(
 
 @router.get("", response_model=list[RiskOpportunityView])
 async def list_records(_: Annotated[User, Depends(require_permission("laboratory.risk.read"))], db: Annotated[AsyncSession, Depends(get_db)], record_type: str | None = None, status_filter: str | None = None):
-    query = select(LaboratoryRiskOpportunity).order_by(LaboratoryRiskOpportunity.created_at.desc()).limit(500)
+    query = select(LaboratoryRiskOpportunity).order_by(LaboratoryRiskOpportunity.created_at.desc(), LaboratoryRiskOpportunity.id.desc())
     if record_type:
         if record_type not in {"risk", "opportunity"}: raise HTTPException(422, "record_type 无效")
         query = query.where(LaboratoryRiskOpportunity.record_type == record_type)
     if status_filter:
         if status_filter not in {"identified", "in_progress", "effective", "accepted", "ineffective"}: raise HTTPException(422, "status_filter 无效")
         query = query.where(LaboratoryRiskOpportunity.status == status_filter)
-    return list((await db.scalars(query)).all())
+    return await _load_complete_risk_rows(db, query)
 
 @router.post("/{record_id}/reassign-owner", response_model=RiskOpportunityView)
 async def reassign_risk_opportunity_owner(
