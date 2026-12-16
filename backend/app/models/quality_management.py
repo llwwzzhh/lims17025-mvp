@@ -109,7 +109,7 @@ def _protect_completed_internal_audit(mapper, connection, target) -> None:
             and target.approved_at is None
         ):
             return
-        raise ValueError("Internal audit completion requires findings, a conclusion and timezone-aware completion provenance without approval")
+        raise ValueError("Internal audit completion requires findings, a conclusion and timezone-aware completion provenance while preserving the approved plan and without approval")
 
     if old_status == "completed" and new_status == "approved":
         allowed = {"status", "approved_by", "approved_at"}
