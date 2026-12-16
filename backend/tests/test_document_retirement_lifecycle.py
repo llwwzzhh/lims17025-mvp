@@ -1,0 +1,131 @@
+"""Regression tests for controlled-document retirement provenance and DB guards."""
+
+from datetime import datetime, timezone, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from sqlalchemy.orm.attributes import set_committed_value
+
+from app.models.core import (
+    DocumentRetirementRequest,
+    _validate_document_retirement_request_insert,
+    _guard_document_retirement_request_update,
+    _block_document_retirement_request_delete,
+)
+
+
+def _committed_request(**changes):
+    values = dict(
+        id=11,
+        document_id=3,
+        reason="Method superseded by the approved revision",
+        replacement_document_id=4,
+        requested_by=7,
+        requested_at=datetime.now(timezone.utc) - timedelta(minutes=2),
+        status="pending",
+        decided_by=None,
+        decided_at=None,
+        decision_notes=None,
+    )
+    values.update(changes)
+    item = DocumentRetirementRequest(**values)
+    for column in item.__table__.columns:
+        set_committed_value(item, column.key, getattr(item, column.key))
+    return item
+
+
+def test_retirement_request_insert_requires_substantive_reason_and_clean_pending_state():
+    now = datetime.now(timezone.utc)
+    base = dict(
+        document_id=3,
+        reason="  Method replaced by approved revision  ",
+        replacement_document_id=4,
+        requested_by=7,
+        requested_at=now,
+        status="pending",
+        decided_by=None,
+        decided_at=None,
+        decision_notes=None,
+    )
+    item = SimpleNamespace(**base)
+    _validate_document_retirement_request_insert(None, None, item)
+    assert item.reason == "Method replaced by approved revision"
+
+    for field, value in (
+        ("document_id", True),
+        ("requested_by", 0),
+        ("replacement_document_id", 3),
+        ("reason", "short"),
+        ("status", "approved"),
+        ("decided_by", 9),
+        ("requested_at", datetime(2026, 12, 1)),
+        ("requested_at", datetime.now(timezone.utc).replace(year=2030)),
+    ):
+        with pytest.raises(ValueError):
+            _validate_document_retirement_request_insert(
+                None, None, SimpleNamespace(**{**base, field: value})
+            )
+
+
+def test_retirement_request_requires_one_independent_decision():
+    item = _committed_request()
+    item.status = "approved"
+    item.decided_by = 9
+    item.decided_at = datetime.now(timezone.utc)
+    item.decision_notes = "Confirmed replacement and withdrawal from use"
+    _guard_document_retirement_request_update(None, None, item)
+
+    self_approval = _committed_request()
+    self_approval.status = "approved"
+    self_approval.decided_by = self_approval.requested_by
+    self_approval.decided_at = datetime.now(timezone.utc)
+    self_approval.decision_notes = "Confirmed replacement and withdrawal from use"
+    with pytest.raises(ValueError, match="independent approver"):
+        _guard_document_retirement_request_update(None, None, self_approval)
+
+    missing_notes = _committed_request()
+    missing_notes.status = "rejected"
+    missing_notes.decided_by = 9
+    missing_notes.decided_at = datetime.now(timezone.utc)
+    missing_notes.decision_notes = " "
+    with pytest.raises(ValueError, match="substantive notes"):
+        _guard_document_retirement_request_update(None, None, missing_notes)
+
+    future = _committed_request()
+    future.status = "approved"
+    future.decided_by = 9
+    future.decided_at = datetime.now(timezone.utc).replace(year=2030)
+    future.decision_notes = "Confirmed replacement and withdrawal from use"
+    with pytest.raises(ValueError, match="cannot be in the future"):
+        _guard_document_retirement_request_update(None, None, future)
+
+
+def test_retirement_request_identity_is_immutable_and_cannot_be_deleted():
+    item = _committed_request()
+    item.reason = "Changed after submission"
+    with pytest.raises(ValueError, match="identity and rationale are immutable"):
+        _guard_document_retirement_request_update(None, None, item)
+
+    with pytest.raises(ValueError, match="cannot be deleted"):
+        _block_document_retirement_request_delete(None, None, SimpleNamespace())
+
+
+def test_retirement_migration_requires_independent_approval_and_keeps_history():
+    root = Path(__file__).resolve().parents[1]
+    migration = (
+        root / "migrations" / "versions"
+        / "0236_controlled_document_retirement_lifecycle.py"
+    ).read_text(encoding="utf-8")
+
+    assert 'revision = "0236_controlled_document_retirement_lifecycle"' in migration
+    assert 'down_revision = "0235_quality_objective_active_user_guard"' in migration
+    assert "CREATE TABLE document_retirement_requests" in migration
+    assert "NEW.decided_by = OLD.requested_by" in migration
+    assert "NEW.decided_at > CURRENT_TIMESTAMP" in migration
+    assert "CREATE TRIGGER trg_apply_document_retirement_approval" in migration
+    assert "AFTER UPDATE OF status ON document_retirement_requests" in migration
+    assert "SET status = 'obsolete'" in migration
+    assert "Obsolete controlled documents cannot be reactivated" in migration
+    assert "ON DELETE RESTRICT" in migration
+    assert "DROP TABLE IF EXISTS document_retirement_requests" in migration
