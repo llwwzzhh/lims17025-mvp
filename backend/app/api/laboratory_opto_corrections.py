@@ -23,6 +23,17 @@ from app.models.optocoupler import (
 
 router = APIRouter(prefix="/api/laboratory/optocoupler-tests/corrections", tags=["optocoupler result corrections"])
 
+async def _load_complete_correction_rows(db: AsyncSession, query, batch_size: int = 500):
+    rows = []
+    offset = 0
+    while True:
+        batch = list((await db.scalars(query.limit(batch_size).offset(offset))).all())
+        rows.extend(batch)
+        if len(batch) < batch_size:
+            return rows
+        offset += len(batch)
+
+
 
 class CorrectionCreate(BaseModel):
     @field_validator("report_id", "complaint_id", "test_record_id", mode="before")
@@ -272,10 +283,10 @@ async def list_result_corrections(
     query = select(LaboratoryOptocouplerDataCorrection).order_by(
         LaboratoryOptocouplerDataCorrection.requested_at.desc(),
         LaboratoryOptocouplerDataCorrection.id.desc(),
-    ).limit(1000)
+    )
     if report_id is not None:
         query = query.where(LaboratoryOptocouplerDataCorrection.report_id == report_id)
-    return list((await db.scalars(query)).all())
+    return await _load_complete_correction_rows(db, query)
 
 
 @router.post("/{correction_id}/review")
