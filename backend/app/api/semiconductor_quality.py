@@ -1278,7 +1278,6 @@ class FailureCaseEvidenceCreate(BaseModel):
         return value
 
 
-@router.post("/failure-cases/{case_id}/evidence", status_code=201)
 def _validate_failure_case_evidence_not_duplicated(existing: list[Any], source_key: str, source_id: int) -> None:
     """Prevent duplicate links from inflating the evidence count required for FA closure."""
     if source_key not in {
@@ -1290,6 +1289,7 @@ def _validate_failure_case_evidence_not_duplicated(existing: list[Any], source_k
         raise HTTPException(409, "This source record is already linked to the FA case")
 
 
+@router.post("/failure-cases/{case_id}/evidence", status_code=201)
 async def link_failure_case_evidence(case_id: int, payload: FailureCaseEvidenceCreate, actor: Annotated[User, Depends(require_permission("ic.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
     case = await db.scalar(_locked_failure_case_query(case_id))
     if case is None:
