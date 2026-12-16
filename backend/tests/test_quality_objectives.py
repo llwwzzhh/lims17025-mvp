@@ -323,6 +323,7 @@ def test_quality_objective_measurement_period_has_database_unique_constraint():
     assert "GROUP BY objective_id, period_label" in migration
     assert "HAVING count(*) > 1" in migration
     assert "Reconcile them through a controlled quality-record review first" in migration
-    assert 'name="uq_quality_objective_measurement_period"' in migration
+    assert "op.create_unique_constraint(" in migration
+    assert '"uq_quality_objective_measurement_period"' in migration
     assert "except IntegrityError as exc:" in api
     assert "A measurement for this objective and period already exists" in api
