@@ -88,6 +88,19 @@ async def _lock_import_batch_after_sample(db: AsyncSession, batch_id: int):
     return batch, sample
 
 
+
+
+def _committed_import_file_query(sample_id: int, sha256: str, *, exclude_batch_id: int | None = None):
+    """Find a previously committed copy of this exact source file for one sample."""
+    statement = select(LaboratoryOptocouplerImportBatch.id).where(
+        LaboratoryOptocouplerImportBatch.sample_id == sample_id,
+        LaboratoryOptocouplerImportBatch.sha256 == sha256,
+        LaboratoryOptocouplerImportBatch.status == "committed",
+    )
+    if exclude_batch_id is not None:
+        statement = statement.where(LaboratoryOptocouplerImportBatch.id != exclude_batch_id)
+    return statement
+
 def _locked_import_batch_query(batch_id: int):
     """Serialize confirmation of a single immutable source-file import batch."""
     return select(LaboratoryOptocouplerImportBatch).where(
@@ -921,16 +934,13 @@ async def preview_test_system_export(
         _validate_retest_time_order(rows[0].get("measured_at"), retest_target.measured_at)
     elif retest_reason and retest_reason.strip():
         raise HTTPException(422, "填写复测原因时必须同时指定首次失败记录")
-    prior = await db.scalar(select(LaboratoryOptocouplerImportBatch.id).where(
-        LaboratoryOptocouplerImportBatch.sha256 == hashlib.sha256(data).hexdigest(),
-        LaboratoryOptocouplerImportBatch.sample_id == sample_id,
-        LaboratoryOptocouplerImportBatch.status == "committed",
-    ))
+    source_sha256 = hashlib.sha256(data).hexdigest()
+    prior = await db.scalar(_committed_import_file_query(sample_id, source_sha256))
     if prior is not None:
         raise HTTPException(409, "相同文件已对该样品成功导入，请勿重复导入")
     batch = LaboratoryOptocouplerImportBatch(
         original_filename=filename, file_format=suffix[1:], content_type=file.content_type,
-        file_size=len(data), sha256=hashlib.sha256(data).hexdigest(), raw_file_data=data,
+        file_size=len(data), sha256=source_sha256, raw_file_data=data,
         column_mapping={**DEFAULT_MAPPING, **mapping}, source_headers=headers,
         template_id=template.id if template else None,
         template_snapshot=({
@@ -1044,12 +1054,9 @@ async def commit_import_batch(
         raise HTTPException(409, "批次存在校验失败行，必须先修正源文件并重新预览")
     sample, _, _, _, spec = await _validate_batch_context(db, batch, actor, sample=locked_sample)
     now = datetime.now(timezone.utc)
-    prior_committed_file = await db.scalar(select(LaboratoryOptocouplerImportBatch.id).where(
-        LaboratoryOptocouplerImportBatch.sample_id == batch.sample_id,
-        LaboratoryOptocouplerImportBatch.sha256 == batch.sha256,
-        LaboratoryOptocouplerImportBatch.status == "committed",
-        LaboratoryOptocouplerImportBatch.id != batch.id,
-    ))
+    prior_committed_file = await db.scalar(
+        _committed_import_file_query(batch.sample_id, batch.sha256, exclude_batch_id=batch.id)
+    )
     if prior_committed_file is not None:
         raise HTTPException(409, "该原始文件已对当前样品成功导入，禁止通过其他预览批次重复提交")
     retest_target = None
