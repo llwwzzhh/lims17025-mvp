@@ -279,6 +279,7 @@ def upgrade() -> None:
                    OR NEW.status <> 'pending'
                    OR NEW.previous_due_at IS DISTINCT FROM action_row.due_at
                    OR NEW.requested_due_at <= NEW.previous_due_at
+                   OR NEW.requested_due_at <= now()
                    OR NULLIF(BTRIM(NEW.reason), '') IS NULL
                    OR NULLIF(BTRIM(NEW.evidence_reference), '') IS NULL
                    OR NEW.requested_by IS NULL OR NEW.requested_by <= 0
