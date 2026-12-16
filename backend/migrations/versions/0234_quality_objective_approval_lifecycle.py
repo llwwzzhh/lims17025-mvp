@@ -31,6 +31,14 @@ def upgrade() -> None:
         CREATE OR REPLACE FUNCTION guard_quality_objective_approval_lifecycle()
         RETURNS trigger AS $$
         BEGIN
+            IF TG_OP = 'INSERT' THEN
+                IF NEW.status <> 'draft'
+                   OR NEW.approved_by IS NOT NULL
+                   OR NEW.approved_at IS NOT NULL THEN
+                    RAISE EXCEPTION 'New quality objectives must start in draft without approval provenance';
+                END IF;
+                RETURN NEW;
+            END IF;
             IF TG_OP = 'DELETE' THEN
                 RAISE EXCEPTION 'Quality objective definitions cannot be deleted';
             END IF;
@@ -64,7 +72,7 @@ def upgrade() -> None:
     """)
     op.execute("""
         CREATE TRIGGER trg_quality_objective_approval_lifecycle
-        BEFORE UPDATE OR DELETE ON quality_objectives
+        BEFORE INSERT OR UPDATE OR DELETE ON quality_objectives
         FOR EACH ROW EXECUTE FUNCTION guard_quality_objective_approval_lifecycle();
     """)
 
