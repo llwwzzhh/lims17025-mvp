@@ -46,6 +46,7 @@ def upgrade() -> None:
                AND NEW.status = 'active'
                AND NEW.approved_by IS NOT NULL
                AND NEW.approved_at IS NOT NULL
+               AND NEW.approved_at <= CURRENT_TIMESTAMP
                AND NEW.approved_by <> NEW.created_by
                AND NEW.id = OLD.id
                AND NEW.objective_code = OLD.objective_code
