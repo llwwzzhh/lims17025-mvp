@@ -16,6 +16,18 @@ from app.models.method_change_impact import MethodChangeImpactAssessment,MethodC
 from app.schemas_method_change_impact import MethodChangeImpactCreate,MethodChangeImpactReview,MethodChangeImpactView
 router=APIRouter(prefix="/api/method-change-impacts",tags=["controlled method change control"])
 
+async def _load_complete_register_rows(db: AsyncSession, query, batch_size: int = 500):
+    """Read the complete register in bounded database batches."""
+    rows = []
+    offset = 0
+    while True:
+        batch = list((await db.scalars(query.limit(batch_size).offset(offset))).all())
+        rows.extend(batch)
+        if len(batch) < batch_size:
+            return rows
+        offset += len(batch)
+
+
 def _locked_method_change_templates_query(document_id: int, from_version: str):
  return select(TestTemplate).where(
   TestTemplate.method_document_id==document_id,
@@ -93,11 +105,11 @@ async def create_change_impact(payload:MethodChangeImpactCreate,actor:Annotated[
  await db.commit();await db.refresh(item);return item
 @router.get("",response_model=list[MethodChangeImpactView])
 async def list_change_impacts(_:Annotated[User,Depends(require_permission("laboratory.methods.read"))],db:Annotated[AsyncSession,Depends(get_db)],status_filter:str|None=None):
- q=select(MethodChangeImpactAssessment).order_by(MethodChangeImpactAssessment.created_at.desc()).limit(500)
+ q=select(MethodChangeImpactAssessment).order_by(MethodChangeImpactAssessment.created_at.desc(), MethodChangeImpactAssessment.id.desc())
  if status_filter:
   if status_filter not in {"pending","approved","rejected"}:raise HTTPException(422,"Invalid status filter")
   q=q.where(MethodChangeImpactAssessment.status==status_filter)
- return list((await db.scalars(q)).all())
+ return await _load_complete_register_rows(db, q)
 @router.post("/{assessment_id}/review",response_model=MethodChangeImpactView)
 async def review_change_impact(assessment_id:int,payload:MethodChangeImpactReview,actor:Annotated[User,Depends(require_permission("laboratory.methods.review"))],db:Annotated[AsyncSession,Depends(get_db)]):
  candidate=await db.get(MethodChangeImpactAssessment,assessment_id)
