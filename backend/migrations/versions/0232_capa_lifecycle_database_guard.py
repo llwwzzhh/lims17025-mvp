@@ -281,7 +281,7 @@ def upgrade() -> None:
                OR OLD.status <> 'pending'
                OR NEW.status NOT IN ('approved', 'rejected')
                OR NEW.reviewed_by IS NULL OR NEW.reviewed_by <= 0
-               OR NEW.reviewed_by IN (NEW.requested_by, action_row.owner_id)
+               OR NEW.reviewed_by = NEW.requested_by
                OR NEW.reviewed_at IS NULL OR NEW.reviewed_at > now()
                OR NULLIF(BTRIM(NEW.review_notes), '') IS NULL THEN
                 RAISE EXCEPTION 'CAPA extension permits one immutable pending-to-final independent review';
@@ -305,9 +305,129 @@ def upgrade() -> None:
         BEFORE INSERT OR UPDATE OR DELETE ON capa_due_date_extensions
         FOR EACH ROW EXECUTE FUNCTION guard_capa_extension_lifecycle()
     """)
+    op.execute("""
+        CREATE OR REPLACE FUNCTION require_capa_action_timeline_event()
+        RETURNS trigger LANGUAGE plpgsql AS $
+        BEGIN
+            IF TG_OP = 'INSERT' THEN
+                IF NOT EXISTS (
+                    SELECT 1 FROM nonconformity_events e
+                     WHERE e.nonconformity_id = NEW.nonconformity_id
+                       AND e.event_type = 'capa_action_proposed'
+                       AND e.actor_id = NEW.proposed_by
+                       AND (e.details->>'action_id')::integer = NEW.id
+                       AND e.details->>'action_type' = NEW.action_type
+                       AND e.details->>'description' = NEW.description
+                       AND (e.details->>'owner_id')::integer = NEW.owner_id
+                       AND COALESCE((e.details->>'supersedes_action_id')::integer, 0)
+                           = COALESCE(NEW.supersedes_action_id, 0)
+                ) THEN
+                    RAISE EXCEPTION 'CAPA proposal requires its immutable nonconformity timeline event';
+                END IF;
+            ELSIF NEW.due_at IS DISTINCT FROM OLD.due_at THEN
+                IF NOT EXISTS (
+                    SELECT 1
+                      FROM nonconformity_events e
+                      JOIN capa_due_date_extensions x
+                        ON x.id = (e.details->>'extension_id')::integer
+                     WHERE e.nonconformity_id = NEW.nonconformity_id
+                       AND e.event_type = 'capa_due_date_extension_reviewed'
+                       AND e.actor_id = x.reviewed_by
+                       AND x.action_id = NEW.id
+                       AND x.status = 'approved'
+                       AND e.details->>'decision' = 'approved'
+                       AND (e.details->>'previous_due_at')::timestamptz = OLD.due_at
+                       AND (e.details->>'effective_due_at')::timestamptz = NEW.due_at
+                ) THEN
+                    RAISE EXCEPTION 'CAPA due-date extension requires its immutable approval event';
+                END IF;
+            ELSIF NEW.status IS DISTINCT FROM OLD.status THEN
+                IF OLD.status = 'proposed' AND NEW.status IN ('approved', 'rejected') THEN
+                    IF NOT EXISTS (
+                        SELECT 1 FROM nonconformity_events e
+                         WHERE e.nonconformity_id = NEW.nonconformity_id
+                           AND e.event_type = 'capa_action_reviewed'
+                           AND e.actor_id = NEW.approved_by
+                           AND (e.details->>'action_id')::integer = NEW.id
+                           AND e.details->>'decision' = NEW.status
+                           AND e.details->>'notes' = NEW.approval_notes
+                    ) THEN
+                        RAISE EXCEPTION 'CAPA review requires its immutable decision event';
+                    END IF;
+                ELSIF OLD.status = 'approved' AND NEW.status = 'implemented' THEN
+                    IF NOT EXISTS (
+                        SELECT 1 FROM nonconformity_events e
+                         WHERE e.nonconformity_id = NEW.nonconformity_id
+                           AND e.event_type = 'capa_action_implemented'
+                           AND e.actor_id = NEW.implemented_by
+                           AND (e.details->>'action_id')::integer = NEW.id
+                           AND e.details->>'summary' = NEW.implementation_summary
+                           AND e.details->>'evidence_reference' = NEW.implementation_evidence
+                    ) THEN
+                        RAISE EXCEPTION 'CAPA implementation requires its immutable implementation event';
+                    END IF;
+                ELSIF OLD.status = 'implemented' AND NEW.status IN ('verified', 'ineffective') THEN
+                    IF NOT EXISTS (
+                        SELECT 1 FROM nonconformity_events e
+                         WHERE e.nonconformity_id = NEW.nonconformity_id
+                           AND e.event_type = 'capa_action_verified'
+                           AND e.actor_id = NEW.verified_by
+                           AND (e.details->>'action_id')::integer = NEW.id
+                           AND e.details->>'outcome' = NEW.verification_outcome
+                           AND e.details->>'evidence_reference' = NEW.verification_evidence
+                           AND e.details->>'notes' = NEW.verification_notes
+                    ) THEN
+                        RAISE EXCEPTION 'CAPA verification requires its immutable verification event';
+                    END IF;
+                END IF;
+            END IF;
+            RETURN NULL;
+        END;
+        $;
+    """)
+    op.execute("""
+        CREATE CONSTRAINT TRIGGER trg_capa_action_timeline_event_required
+        AFTER INSERT OR UPDATE ON capa_actions
+        DEFERRABLE INITIALLY DEFERRED
+        FOR EACH ROW EXECUTE FUNCTION require_capa_action_timeline_event()
+    """)
+    op.execute("""
+        CREATE OR REPLACE FUNCTION require_capa_evidence_timeline_event()
+        RETURNS trigger LANGUAGE plpgsql AS $
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1
+                  FROM nonconformity_events e
+                  JOIN nonconformity_evidence n ON n.id = NEW.evidence_id
+                 WHERE e.nonconformity_id = n.nonconformity_id
+                   AND e.event_type = 'capa_evidence_linked'
+                   AND e.actor_id = NEW.linked_by
+                   AND (e.details->>'action_id')::integer = NEW.action_id
+                   AND (e.details->>'evidence_id')::integer = NEW.evidence_id
+                   AND e.details->>'filename' = n.original_filename
+                   AND e.details->>'sha256' = n.sha256
+                   AND e.details->>'link_type' = NEW.link_type
+                   AND e.details->>'note' IS NOT DISTINCT FROM NEW.note
+            ) THEN
+                RAISE EXCEPTION 'CAPA evidence link requires its immutable nonconformity timeline event';
+            END IF;
+            RETURN NULL;
+        END;
+        $;
+    """)
+    op.execute("""
+        CREATE CONSTRAINT TRIGGER trg_capa_evidence_timeline_event_required
+        AFTER INSERT ON capa_evidence_links
+        DEFERRABLE INITIALLY DEFERRED
+        FOR EACH ROW EXECUTE FUNCTION require_capa_evidence_timeline_event()
+    """)
 
 
 def downgrade() -> None:
+    op.execute("DROP TRIGGER IF EXISTS trg_capa_evidence_timeline_event_required ON capa_evidence_links")
+    op.execute("DROP FUNCTION IF EXISTS require_capa_evidence_timeline_event()")
+    op.execute("DROP TRIGGER IF EXISTS trg_capa_action_timeline_event_required ON capa_actions")
+    op.execute("DROP FUNCTION IF EXISTS require_capa_action_timeline_event()")
     op.execute("DROP TRIGGER IF EXISTS trg_capa_extension_lifecycle_guard ON capa_due_date_extensions")
     op.execute("DROP FUNCTION IF EXISTS guard_capa_extension_lifecycle()")
     op.execute("DROP TRIGGER IF EXISTS trg_nonconformity_event_append_only ON nonconformity_events")
