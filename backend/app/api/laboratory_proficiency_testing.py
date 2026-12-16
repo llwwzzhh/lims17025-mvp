@@ -25,6 +25,18 @@ from app.models.laboratory_proficiency_testing import (
 
 router = APIRouter(prefix="/api/laboratory/proficiency-testing", tags=["PT/ILC"])
 
+
+async def _load_complete_ptilc_programs(db: AsyncSession, query, batch_size: int = 500):
+    """Load every PT/ILC program while keeping database reads bounded."""
+    rows = []
+    offset = 0
+    while True:
+        batch = list((await db.scalars(query.limit(batch_size).offset(offset))).all())
+        rows.extend(batch)
+        if len(batch) < batch_size:
+            return rows
+        offset += len(batch)
+
 def _evaluate_z_score(result_value: float, assigned_value: float, proficiency_sd: float, criteria: dict) -> tuple[float, str]:
     if not all(math.isfinite(value) for value in (result_value, assigned_value, proficiency_sd)) or proficiency_sd <= 0:
         raise ValueError("PT/ILC numeric values must be finite and proficiency SD must be positive")
@@ -460,8 +472,8 @@ async def list_ptilc_samples(program_id: int,
 @router.get("", response_model=list[ProgramView])
 async def list_programs(_: Annotated[User, Depends(require_permission("laboratory.pt_ilc.read"))],
     db: Annotated[AsyncSession, Depends(get_db)]):
-    return list((await db.scalars(select(ProficiencyTestingProgram).order_by(
-        ProficiencyTestingProgram.planned_at.desc(), ProficiencyTestingProgram.id.desc()).limit(1000))).all())
+    return await _load_complete_ptilc_programs(db, select(ProficiencyTestingProgram).order_by(
+        ProficiencyTestingProgram.planned_at.desc(), ProficiencyTestingProgram.id.desc()))
 
 def _ptilc_evidence_root() -> Path:
     return Path(settings.attachment_storage_root).expanduser().resolve() / "pt-ilc"
