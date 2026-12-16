@@ -1,6 +1,7 @@
 """Enforce CAPA lifecycle, evidence links and extension history in PostgreSQL."""
 
 from alembic import op
+import sqlalchemy as sa
 
 revision = "0232_capa_lifecycle_database_guard"
 down_revision = "0231_laboratory_risk_opportunity_database_guard"
@@ -9,6 +10,18 @@ depends_on = None
 
 
 def upgrade() -> None:
+    has_duplicate_pending = op.get_bind().execute(sa.text("""
+        SELECT EXISTS (
+            SELECT 1 FROM capa_due_date_extensions
+             WHERE status = 'pending'
+             GROUP BY action_id
+            HAVING count(*) > 1
+        )
+    """)).scalar()
+    if has_duplicate_pending:
+        raise RuntimeError(
+            "Duplicate pending CAPA due-date extension requests must be reconciled before adding the unique guard"
+        )
     op.execute("""
         CREATE UNIQUE INDEX uq_capa_due_date_extension_one_pending
         ON capa_due_date_extensions (action_id)
