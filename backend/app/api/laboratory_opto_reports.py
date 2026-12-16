@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 import hashlib
 import hmac
 from io import BytesIO
+from pathlib import Path
 import json
 import math
 import re
@@ -26,6 +27,7 @@ from reportlab.pdfbase.cidfonts import UnicodeCIDFont
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from app.core.audit import write_audit
+from app.core.config import settings
 from app.core.security import require_permission
 from app.db import get_db
 from app.models.core import Contract, Customer, Equipment, EquipmentCalibration, EquipmentCalibrationCertificateFile, EquipmentCalibrationImpactAssessment, Sample, SampleDisposition, ControlledDocument, DocumentVersion, EquipmentCalibrationReportRestriction, TestTask, TestTemplate
@@ -389,6 +391,7 @@ def _assess_equipment_calibration_at_measurement(*, calibrations: list[dict[str,
         or not archive.get("file_name").strip()
         or not isinstance(archive.get("sha256"), str)
         or not re.fullmatch(r"[0-9a-f]{64}", archive.get("sha256"))
+        or archive.get("integrity_verified") is not True
     ):
         return {"status": "warning", "reason": "calibration_certificate_archive_missing_or_invalid", **evidence}
     return {"status": "pass", "reason": "valid_pass_calibration_at_measurement", **evidence}
@@ -1979,6 +1982,10 @@ async def create_report(
         .where(EquipmentCalibration.equipment_id.in_(sorted(equipment_ids)))
         .order_by(EquipmentCalibration.equipment_id, EquipmentCalibration.calibrated_at, EquipmentCalibration.id)
     )).all()) if equipment_ids else []
+    # Reuse the equipment certificate verifier so a plausible DB digest cannot
+    # stand in for the actual archived PDF bytes during report preparation.
+    from app.api.equipment import _verify_calibration_certificate_file
+    certificate_storage_root = Path(settings.attachment_storage_root).expanduser().resolve() / "equipment-calibration"
     calibration_ids = [row.id for row in calibration_rows]
     certificate_files = list((await db.scalars(
         select(EquipmentCalibrationCertificateFile)
@@ -2003,6 +2010,9 @@ async def create_report(
                 "size_bytes": certificate.size_bytes,
                 "sha256": certificate.sha256,
                 "uploaded_at": certificate.uploaded_at.isoformat() if certificate.uploaded_at else None,
+                "integrity_verified": _verify_calibration_certificate_file(
+                    item=certificate, storage_root=certificate_storage_root,
+                ),
             } if certificate is not None else None),
         })
     records = list((await db.scalars(
