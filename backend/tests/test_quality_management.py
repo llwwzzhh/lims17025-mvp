@@ -2232,3 +2232,29 @@ async def test_legacy_management_review_register_does_not_truncate_at_500(monkey
     assert result is rows
     assert len(result) == 501
     assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_complete_quality_register_loader_reads_all_rows_in_bounded_pages():
+    from types import SimpleNamespace
+    from app.api.quality_management import _load_complete_management_review_rows
+
+    first_page = [SimpleNamespace(id=index) for index in range(500)]
+    second_page = [SimpleNamespace(id=500)]
+    pages = [first_page, second_page]
+    calls = []
+
+    class FakeDB:
+        async def scalars(self, statement):
+            calls.append(statement)
+            page = pages.pop(0)
+            return SimpleNamespace(all=lambda: page)
+
+    result = await _load_complete_management_review_rows(
+        FakeDB(), object(), batch_size=500
+    )
+
+    assert len(result) == 501
+    assert result[:500] == first_page
+    assert result[500:] == second_page
+    assert len(calls) == 2
