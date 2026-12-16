@@ -15,23 +15,30 @@ def upgrade() -> None:
         CREATE FUNCTION guard_quality_objective_active_users()
         RETURNS trigger AS $$
         BEGIN
-            IF NOT EXISTS (
-                SELECT 1 FROM users
-                WHERE id = NEW.owner_id AND is_active = TRUE
-            ) THEN
-                RAISE EXCEPTION 'Quality objective owner must be an active user';
+            IF TG_OP = 'INSERT' OR NEW.owner_id IS DISTINCT FROM OLD.owner_id THEN
+                IF NOT EXISTS (
+                    SELECT 1 FROM users
+                    WHERE id = NEW.owner_id AND is_active = TRUE
+                ) THEN
+                    RAISE EXCEPTION 'Quality objective owner must be an active user';
+                END IF;
             END IF;
-            IF NOT EXISTS (
-                SELECT 1 FROM users
-                WHERE id = NEW.created_by AND is_active = TRUE
-            ) THEN
-                RAISE EXCEPTION 'Quality objective creator must be an active user';
+            IF TG_OP = 'INSERT' OR NEW.created_by IS DISTINCT FROM OLD.created_by THEN
+                IF NOT EXISTS (
+                    SELECT 1 FROM users
+                    WHERE id = NEW.created_by AND is_active = TRUE
+                ) THEN
+                    RAISE EXCEPTION 'Quality objective creator must be an active user';
+                END IF;
             END IF;
-            IF NEW.approved_by IS NOT NULL AND NOT EXISTS (
-                SELECT 1 FROM users
-                WHERE id = NEW.approved_by AND is_active = TRUE
-            ) THEN
-                RAISE EXCEPTION 'Quality objective approver must be an active user';
+            IF NEW.approved_by IS NOT NULL
+                AND (TG_OP = 'INSERT' OR NEW.approved_by IS DISTINCT FROM OLD.approved_by) THEN
+                IF NOT EXISTS (
+                    SELECT 1 FROM users
+                    WHERE id = NEW.approved_by AND is_active = TRUE
+                ) THEN
+                    RAISE EXCEPTION 'Quality objective approver must be an active user';
+                END IF;
             END IF;
             RETURN NEW;
         END;
