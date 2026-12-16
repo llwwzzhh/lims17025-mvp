@@ -669,3 +669,27 @@ class CAPAActionModelLifecycleGuardTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "cannot be deleted"):
             _block_capa_action_delete(None, None, self._item())
+
+
+
+def test_capa_database_guard_enforces_lifecycle_evidence_and_extension_history():
+    from pathlib import Path
+
+    migration = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0232_capa_lifecycle_database_guard.py"
+    source = migration.read_text(encoding="utf-8")
+    for required in (
+        "trg_capa_action_lifecycle_guard",
+        "trg_capa_evidence_link_guard",
+        "trg_nonconformity_event_append_only",
+        "trg_capa_extension_lifecycle_guard",
+        "trg_capa_action_timeline_event_required",
+        "trg_capa_evidence_timeline_event_required",
+        "trg_capa_extension_timeline_event_required",
+        "DEFERRABLE INITIALLY DEFERRED",
+        "CAPA due date change requires its approved extension record",
+        "CAPA verification requires its immutable verification event",
+        "CAPA evidence link requires its immutable nonconformity timeline event",
+        "uq_capa_due_date_extension_one_pending",
+        "Duplicate pending CAPA due-date extension requests must be reconciled",
+    ):
+        assert required in source
