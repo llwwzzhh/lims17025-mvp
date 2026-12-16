@@ -106,7 +106,14 @@ async def record_measurement(objective_id: int, payload: QualityObjectiveMeasure
     snapshot = {"objective_code": objective.objective_code, "metric_name": objective.metric_name, "unit": objective.unit, "target_operator": objective.target_operator, "target_value": objective.target_value, "target_met": met}
     item = QualityObjectiveMeasurement(objective_id=objective.id, recorded_by=actor.id, snapshot=snapshot, **payload.model_dump())
     db.add(item)
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(
+            409,
+            "A measurement for this objective and period already exists; corrections require a separate controlled process",
+        ) from exc
     await write_audit(db, actor_user_id=actor.id, action="quality.objective.measurement.create", entity_type="quality_objective_measurement", entity_id=str(item.id), details=_quality_objective_measurement_audit_details(objective=objective, item=item, target_met=met))
     await db.commit()
     await db.refresh(item)
