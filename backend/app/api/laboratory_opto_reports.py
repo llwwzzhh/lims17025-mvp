@@ -987,11 +987,16 @@ def _report_pdf_import_provenance_rows(content: dict[str, Any]) -> list[list[str
                 and not row.get("source_filename")
                 and not row.get("source_file_sha256")):
             continue
+        template = row.get("source_template") or {}
+        template_label = (template.get("name") or "手工列映射") + (
+            (" v" + str(template.get("version"))) if template.get("version") else ""
+        )
         rows.append([
             str(row.get("record_id") or "—"),
             str(row.get("import_batch_id") or "—"),
             str(row.get("source_filename") or "—"),
             str(row.get("source_file_sha256") or "—"),
+            template_label,
         ])
     return rows
 
@@ -1090,14 +1095,14 @@ def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
             Paragraph("测试系统原始文件追溯明细（完整 SHA-256）", heading_style),
         ])
         provenance_rows = [[Paragraph(escape(value), body_style) for value in [
-            "测试记录 ID", "导入批次", "原始文件名", "原始文件 SHA-256",
+            "测试记录 ID", "导入批次", "原始文件名", "原始文件 SHA-256", "映射模板版本",
         ]]]
         provenance_rows.extend([
             [Paragraph(escape(value), body_style) for value in row]
             for row in provenance_data_rows
         ])
         provenance_table = Table(
-            provenance_rows, repeatRows=1, colWidths=[28*mm, 28*mm, 65*mm, 150*mm],
+            provenance_rows, repeatRows=1, colWidths=[22*mm, 22*mm, 48*mm, 115*mm, 54*mm],
         )
         provenance_table.setStyle(TableStyle([
             ("FONTNAME", (0,0), (-1,-1), "STSong-Light"),
@@ -1178,18 +1183,6 @@ def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
             ("VALIGN", (0,0), (-1,-1), "MIDDLE"),
         ]))
         content_flow.append(history_table)
-    source_files = {}
-    for observation in content.get("observations", []):
-        if observation.get("import_batch_id"):
-            source_files[observation["import_batch_id"]] = observation
-    if source_files:
-        content_flow.extend([Spacer(1, 4*mm), Paragraph("测试系统导出文件来源追溯", heading_style)])
-        source_rows = [[Paragraph(escape(value), body_style) for value in ["导入批次", "原始文件名", "SHA-256", "映射模板版本"]]]
-        for batch_id, observation in sorted(source_files.items()):
-            source_rows.append([Paragraph(escape(str(value or "—")), body_style) for value in [batch_id, observation.get("source_filename"), observation.get("source_file_sha256"), ((observation.get("source_template") or {}).get("name") or "手工列映射") + ((" v" + str((observation.get("source_template") or {}).get("version"))) if (observation.get("source_template") or {}).get("version") else "")]])
-        source_table = Table(source_rows, repeatRows=1, colWidths=[20*mm, 55*mm, 85*mm, 55*mm])
-        source_table.setStyle(TableStyle([("FONTNAME", (0,0), (-1,-1), "STSong-Light"), ("BACKGROUND", (0,0), (-1,0), colors.lightgrey), ("GRID", (0,0), (-1,-1), 0.35, colors.grey), ("VALIGN", (0,0), (-1,-1), "MIDDLE")]))
-        content_flow.extend([source_table])
     quality_checklist = content.get("quality_checklist") or {}
     quality_checks = quality_checklist.get("checks") or []
     if quality_checks:
