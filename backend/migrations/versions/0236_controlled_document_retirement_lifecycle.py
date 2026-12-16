@@ -169,6 +169,16 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("""
+        DO $
+        BEGIN
+            IF EXISTS (SELECT 1 FROM document_retirement_requests)
+               OR EXISTS (SELECT 1 FROM controlled_documents WHERE status = 'obsolete') THEN
+                RAISE EXCEPTION 'Cannot downgrade controlled-document retirement while retirement evidence or obsolete documents exist; preserve the regulated audit trail';
+            END IF;
+        END;
+        $
+    """)
     op.execute("DROP TRIGGER IF EXISTS trg_apply_document_retirement_approval ON document_retirement_requests")
     op.execute("DROP FUNCTION IF EXISTS apply_document_retirement_approval()")
     op.execute("DROP TRIGGER IF EXISTS trg_document_retirement_request_guard ON document_retirement_requests")
