@@ -21,6 +21,18 @@ from app.models.semiconductor import ICProduct
 
 router = APIRouter(prefix="/api/laboratory/optocoupler-tests", tags=["independent laboratory optocoupler testing"])
 
+async def _load_complete_opto_test_rows(db: AsyncSession, query, batch_size: int = 500):
+    """Read all matching optocoupler test records in bounded batches."""
+    rows = []
+    offset = 0
+    while True:
+        batch = list((await db.scalars(query.limit(batch_size).offset(offset))).all())
+        rows.extend(batch)
+        if len(batch) < batch_size:
+            return rows
+        offset += len(batch)
+
+
 
 def _validate_task_not_supervisor_held(is_held: bool) -> None:
     if is_held:
@@ -659,7 +671,7 @@ async def list_laboratory_optocoupler_tests(
     db: Annotated[AsyncSession, Depends(get_db)],
     sample_id: int | None = None,
 ):
-    query = select(LaboratoryOptocouplerTestRecord).order_by(LaboratoryOptocouplerTestRecord.measured_at.desc(), LaboratoryOptocouplerTestRecord.id.desc()).limit(2000)
+    query = select(LaboratoryOptocouplerTestRecord).order_by(LaboratoryOptocouplerTestRecord.measured_at.desc(), LaboratoryOptocouplerTestRecord.id.desc())
     if sample_id is not None:
         query = query.where(LaboratoryOptocouplerTestRecord.sample_id == sample_id)
-    return list((await db.scalars(query)).all())
+    return await _load_complete_opto_test_rows(db, query)
