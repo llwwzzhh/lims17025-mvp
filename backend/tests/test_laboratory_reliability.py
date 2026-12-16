@@ -1355,6 +1355,28 @@ class ReliabilityImportPreviewIntegrityTests(unittest.TestCase):
             _validate_reliability_import_preview_integrity(batch, [0.0, 24.0])
         self.assertEqual(context.exception.status_code, 409)
 
+    def test_parser_errors_cannot_be_removed_from_persisted_preview(self):
+        import hashlib
+        from app.api.laboratory_reliability import _read_export_file
+
+        raw = b"unit_identifier,observation_time_hours,result\\nU001,not-a-number,PASS\\n"
+        headers, rows = _read_export_file("reliability.csv", raw)
+        parsed = _parse_reliability_rows(headers, rows, {})
+        self.assertTrue(parsed[0]["errors"])
+        batch = SimpleNamespace(
+            raw_file_data=raw, file_size=len(raw), sha256=hashlib.sha256(raw).hexdigest(),
+            original_filename="reliability.csv", source_headers=headers,
+            column_mapping={}, parsed_rows=parsed, row_count=1,
+            valid_count=1, invalid_count=0,
+        )
+
+        # Simulate tampering that clears a parser error and adjusts the counters
+        # so the old validator would have treated this row as valid.
+        batch.parsed_rows[0]["errors"] = []
+        with self.assertRaises(HTTPException) as context:
+            _validate_reliability_import_preview_integrity(batch, [0.0, 24.0])
+        self.assertEqual(context.exception.status_code, 409)
+
     def test_tampered_batch_counters_are_rejected(self):
         batch = self._batch()
         batch.valid_count = 0
