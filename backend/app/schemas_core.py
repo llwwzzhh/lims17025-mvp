@@ -505,6 +505,43 @@ class DocumentVersionView(ORMModel):
     created_at: datetime
 
 
+class DocumentRetirementRequestCreate(BaseModel):
+    reason: str = Field(min_length=10, max_length=4000)
+    replacement_document_id: int | None = Field(default=None, gt=0)
+
+    @field_validator("replacement_document_id", mode="before")
+    @classmethod
+    def reject_boolean_replacement_id(cls, value):
+        return _reject_boolean_integer(value) if value is not None else value
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def trim_retirement_reason(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
+class DocumentRetirementDecision(BaseModel):
+    decision_notes: str = Field(min_length=10, max_length=4000)
+
+    @field_validator("decision_notes", mode="before")
+    @classmethod
+    def trim_retirement_decision_notes(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
+class DocumentRetirementRequestView(ORMModel):
+    id: int
+    document_id: int
+    reason: str
+    replacement_document_id: int | None
+    requested_by: int
+    requested_at: datetime
+    status: str
+    decided_by: int | None
+    decided_at: datetime | None
+    decision_notes: str | None
+
+
 class EquipmentCreate(BaseModel):
     equipment_code: str = Field(min_length=1, max_length=60)
     name: str = Field(min_length=1, max_length=200)
