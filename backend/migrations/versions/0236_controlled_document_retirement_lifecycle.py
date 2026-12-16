@@ -158,6 +158,46 @@ def upgrade() -> None:
         FOR EACH ROW EXECUTE FUNCTION guard_document_retirement_request()
     """)
     op.execute("""
+        CREATE FUNCTION guard_new_test_task_active_method()
+        RETURNS trigger LANGUAGE plpgsql AS $retirement$
+        DECLARE
+            template_method_document_id INTEGER;
+            template_method_version TEXT;
+            template_is_active BOOLEAN;
+            method_status TEXT;
+            method_current_version TEXT;
+        BEGIN
+            SELECT method_document_id, method_version, is_active
+            INTO template_method_document_id, template_method_version, template_is_active
+            FROM test_templates
+            WHERE id = NEW.template_id
+            FOR UPDATE;
+            IF NOT FOUND OR template_is_active IS DISTINCT FROM TRUE
+               OR template_method_document_id IS NULL THEN
+                RAISE EXCEPTION 'New test tasks require an active template linked to a controlled method';
+            END IF;
+            SELECT status, current_version
+            INTO method_status, method_current_version
+            FROM controlled_documents
+            WHERE id = template_method_document_id
+            FOR UPDATE;
+            IF method_status IS DISTINCT FROM 'active'
+               OR template_method_version IS NULL
+               OR template_method_version IS DISTINCT FROM method_current_version
+               OR (NEW.method_version IS NOT NULL AND NEW.method_version IS DISTINCT FROM template_method_version) THEN
+                RAISE EXCEPTION 'New test tasks must pin the current approved revision of an active controlled method';
+            END IF;
+            NEW.method_version := template_method_version;
+            RETURN NEW;
+        END;
+        $retirement$;
+    """)
+    op.execute("""
+        CREATE TRIGGER trg_test_task_active_controlled_method
+        BEFORE INSERT ON test_tasks
+        FOR EACH ROW EXECUTE FUNCTION guard_new_test_task_active_method()
+    """)
+    op.execute("""
         CREATE FUNCTION apply_document_retirement_approval()
         RETURNS trigger LANGUAGE plpgsql AS $retirement$
         DECLARE
@@ -252,6 +292,8 @@ def downgrade() -> None:
         END;
         $downgrade$
     """)
+    op.execute("DROP TRIGGER IF EXISTS trg_test_task_active_controlled_method ON test_tasks")
+    op.execute("DROP FUNCTION IF EXISTS guard_new_test_task_active_method()")
     op.execute("DROP TRIGGER IF EXISTS trg_apply_document_retirement_approval ON document_retirement_requests")
     op.execute("DROP FUNCTION IF EXISTS apply_document_retirement_approval()")
     op.execute("DROP TRIGGER IF EXISTS trg_document_retirement_request_guard ON document_retirement_requests")
