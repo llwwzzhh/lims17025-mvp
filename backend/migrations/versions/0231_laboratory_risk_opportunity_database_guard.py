@@ -204,6 +204,21 @@ def upgrade() -> None:
         FOR EACH ROW EXECUTE FUNCTION guard_laboratory_risk_opportunity_event()
     """)
     op.execute("""
+        DO $
+        BEGIN
+            IF EXISTS (
+                SELECT 1
+                  FROM laboratory_risk_opportunity_events
+                 WHERE event_type = 'created'
+                 GROUP BY risk_opportunity_id
+                HAVING count(*) > 1
+            ) THEN
+                RAISE EXCEPTION 'Duplicate historical risk/opportunity creation events must be reconciled before adding the unique guard';
+            END IF;
+        END;
+        $
+    """)
+    op.execute("""
         CREATE UNIQUE INDEX uq_laboratory_risk_opportunity_created_event
         ON laboratory_risk_opportunity_events (risk_opportunity_id)
         WHERE event_type = 'created'
@@ -217,7 +232,19 @@ def upgrade() -> None:
         LANGUAGE plpgsql
         AS $$
         BEGIN
-            IF NEW.owner_id IS DISTINCT FROM OLD.owner_id THEN
+            IF TG_OP = 'INSERT' THEN
+                IF NOT EXISTS (
+                    SELECT 1 FROM laboratory_risk_opportunity_events e
+                     WHERE e.risk_opportunity_id = NEW.id
+                       AND e.event_type = 'created'
+                       AND e.actor_id = NEW.created_by
+                       AND e.details->>'record_code' = NEW.record_code
+                       AND e.details->>'record_type' = NEW.record_type
+                       AND (e.details->>'initial_score')::numeric = (NEW.likelihood * NEW.impact)::numeric
+                ) THEN
+                    RAISE EXCEPTION 'Risk/opportunity creation requires its immutable creation event';
+                END IF;
+            ELSIF NEW.owner_id IS DISTINCT FROM OLD.owner_id THEN
                 IF NOT EXISTS (
                     SELECT 1 FROM laboratory_risk_opportunity_events e
                      WHERE e.risk_opportunity_id = NEW.id
@@ -248,7 +275,7 @@ def upgrade() -> None:
     """)
     op.execute("""
         CREATE CONSTRAINT TRIGGER trg_laboratory_risk_opportunity_event_required
-        AFTER UPDATE ON laboratory_risk_opportunities
+        AFTER INSERT OR UPDATE ON laboratory_risk_opportunities
         DEFERRABLE INITIALLY DEFERRED
         FOR EACH ROW EXECUTE FUNCTION require_laboratory_risk_opportunity_event()
     """)
