@@ -86,6 +86,8 @@ class QualityObjectiveView(BaseModel):
     period_start: datetime
     period_end: datetime
     status: str
+    approved_by: int | None
+    approved_at: datetime | None
     created_by: int
     created_at: datetime
 
