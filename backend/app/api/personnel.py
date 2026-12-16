@@ -16,6 +16,18 @@ from app.schemas_personnel import AuthorizationCreate, AuthorizationView, Compet
 
 router = APIRouter(prefix="/api/personnel-authorizations", tags=["personnel competence"])
 
+async def _load_complete_personnel_rows(db: AsyncSession, query, batch_size: int = 500):
+    """Read all matching personnel register rows in bounded batches."""
+    rows = []
+    offset = 0
+    while True:
+        batch = list((await db.scalars(query.limit(batch_size).offset(offset))).all())
+        rows.extend(batch)
+        if len(batch) < batch_size:
+            return rows
+        offset += len(batch)
+
+
 
 def _latest_competence_assessment_query(*, user_id: int, test_type: str, method_code: str):
     """Select the latest competence evidence while serializing authorization decisions."""
@@ -362,10 +374,10 @@ async def list_authorizations(
     db: Annotated[AsyncSession, Depends(get_db)],
     user_id: int | None = None,
 ):
-    query = select(PersonnelAuthorization).order_by(PersonnelAuthorization.created_at.desc()).limit(500)
+    query = select(PersonnelAuthorization).order_by(PersonnelAuthorization.created_at.desc(), PersonnelAuthorization.id.desc())
     if user_id is not None:
         query = query.where(PersonnelAuthorization.user_id == user_id)
-    return list((await db.scalars(query)).all())
+    return await _load_complete_personnel_rows(db, query)
 
 
 
@@ -489,7 +501,7 @@ async def list_competence_assessments(
 ):
     query = select(PersonnelCompetenceAssessment).order_by(
         PersonnelCompetenceAssessment.assessed_at.desc(), PersonnelCompetenceAssessment.id.desc()
-    ).limit(500)
+    )
     if user_id is not None:
         query = query.where(PersonnelCompetenceAssessment.user_id == user_id)
-    return list((await db.scalars(query)).all())
+    return await _load_complete_personnel_rows(db, query)
