@@ -2244,17 +2244,30 @@ async def test_complete_quality_register_loader_reads_all_rows_in_bounded_pages(
     pages = [first_page, second_page]
     calls = []
 
+    class FakeQuery:
+        def __init__(self):
+            self.page_size = None
+            self.page_offset = None
+
+        def limit(self, value):
+            self.page_size = value
+            return self
+
+        def offset(self, value):
+            self.page_offset = value
+            return self
+
     class FakeDB:
         async def scalars(self, statement):
-            calls.append(statement)
+            calls.append((statement.page_size, statement.page_offset))
             page = pages.pop(0)
             return SimpleNamespace(all=lambda: page)
 
     result = await _load_complete_management_review_rows(
-        FakeDB(), object(), batch_size=500
+        FakeDB(), FakeQuery(), batch_size=500
     )
 
     assert len(result) == 501
     assert result[:500] == first_page
     assert result[500:] == second_page
-    assert len(calls) == 2
+    assert calls == [(500, 0), (500, 500)]
