@@ -556,6 +556,31 @@ def _map_export_rows(headers: list[str], rows: list[list[Any]], mapping: dict[st
     return result
 
 
+def _validate_import_equipment_readiness(
+    *, status: str | None, calibration_due_at: datetime | None,
+    maintenance_due_at: datetime | None, now: datetime,
+) -> None:
+    """Require positively evidenced, unexpired calibration and maintenance readiness."""
+    current = now if now.tzinfo is not None and now.utcoffset() is not None else now.replace(tzinfo=timezone.utc)
+
+    def as_utc(value: datetime | None) -> datetime | None:
+        if value is None:
+            return None
+        if value.tzinfo is None or value.utcoffset() is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
+
+    calibration_due = as_utc(calibration_due_at)
+    maintenance_due = as_utc(maintenance_due_at)
+    if (
+        status != "available"
+        or calibration_due is None
+        or calibration_due <= current.astimezone(timezone.utc)
+        or (maintenance_due is not None and maintenance_due <= current.astimezone(timezone.utc))
+    ):
+        raise HTTPException(409, "导入检测设备必须可用、具有明确且未过期的校准有效期，并处于维护有效期内")
+
+
 def _validate_import_method_version(method: ControlledDocument | None, version_record: DocumentVersion | None, version: str) -> ControlledDocument:
     if method is None or method.status != "active" or method.current_version != version:
         raise HTTPException(409, "检测方法必须为有效受控文件且版本完全匹配")
@@ -599,14 +624,12 @@ async def _validate_batch_context(
         )
     equipment = await db.scalar(_locked_import_equipment_query(batch.equipment_id))
     now = datetime.now(timezone.utc)
-    due = equipment.calibration_due_at if equipment else None
-    maintenance = equipment.maintenance_due_at if equipment else None
-    if due is not None and due.tzinfo is None:
-        due = due.replace(tzinfo=timezone.utc)
-    if maintenance is not None and maintenance.tzinfo is None:
-        maintenance = maintenance.replace(tzinfo=timezone.utc)
-    if equipment is None or equipment.status != "available" or due is None or due < now or (maintenance and maintenance < now):
-        raise HTTPException(409, "检测设备必须可用、校准有效且在维护周期内")
+    _validate_import_equipment_readiness(
+        status=equipment.status if equipment else None,
+        calibration_due_at=equipment.calibration_due_at if equipment else None,
+        maintenance_due_at=equipment.maintenance_due_at if equipment else None,
+        now=now,
+    )
     spec = await db.scalar(_locked_import_specification_query(product.id, batch.specification_revision))
     if spec is None or spec.status != "approved":
         raise HTTPException(409, "必须选择已批准的产品规格版本")
