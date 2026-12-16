@@ -18,6 +18,18 @@ from app.models.semiconductor import ICProduct
 
 router = APIRouter(prefix="/api/laboratory", tags=["independent laboratory technical scope"])
 
+
+async def _load_complete_register_rows(db: AsyncSession, query, batch_size: int = 500):
+    """Read the complete register in bounded database batches."""
+    rows = []
+    offset = 0
+    while True:
+        batch = list((await db.scalars(query.limit(batch_size).offset(offset))).all())
+        rows.extend(batch)
+        if len(batch) < batch_size:
+            return rows
+        offset += len(batch)
+
 def _locked_technical_scope_revisions_query(scope_code: str):
     return select(LaboratoryTechnicalScope).where(LaboratoryTechnicalScope.scope_code == scope_code).order_by(LaboratoryTechnicalScope.id).with_for_update()
 
@@ -192,14 +204,14 @@ async def create_technical_scope(payload: TechnicalScopeCreate, actor: Annotated
 
 @router.get("/technical-scopes", response_model=list[TechnicalScopeView])
 async def list_technical_scopes(_: Annotated[User, Depends(require_permission("laboratory.scope.read"))], db: Annotated[AsyncSession, Depends(get_db)], status_filter: str | None = None, product_family: str | None = None):
-    query = select(LaboratoryTechnicalScope).order_by(LaboratoryTechnicalScope.scope_code, LaboratoryTechnicalScope.revision.desc()).limit(1000)
+    query = select(LaboratoryTechnicalScope).order_by(LaboratoryTechnicalScope.scope_code, LaboratoryTechnicalScope.revision.desc(), LaboratoryTechnicalScope.id.desc())
     if status_filter:
         if status_filter not in {"draft", "active", "superseded"}:
             raise HTTPException(422, "Invalid technical scope status")
         query = query.where(LaboratoryTechnicalScope.status == status_filter)
     if product_family:
         query = query.where(LaboratoryTechnicalScope.product_family == product_family.strip())
-    return list((await db.scalars(query)).all())
+    return await _load_complete_register_rows(db, query)
 
 @router.post("/technical-scopes/{scope_id}/approve", response_model=TechnicalScopeView)
 async def approve_technical_scope(scope_id: int, actor: Annotated[User, Depends(require_permission("laboratory.scope.approve"))], db: Annotated[AsyncSession, Depends(get_db)]):
