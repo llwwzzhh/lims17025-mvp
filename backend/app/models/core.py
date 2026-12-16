@@ -195,7 +195,7 @@ class DocumentRetirementRequest(Base):
             unique=True,
             postgresql_where=text("status = 'pending'"),
         ),
-        Index("ix_document_retirement_requests_document", "document_id", "requested_at"),
+        Index("ix_document_retirement_requests_document", "document_id", text("requested_at DESC")),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
