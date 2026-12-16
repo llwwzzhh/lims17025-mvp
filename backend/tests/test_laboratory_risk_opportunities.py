@@ -523,6 +523,9 @@ def test_risk_opportunity_database_guard_requires_append_only_events_and_deferre
         "Risk/opportunity event history is append-only",
         "Risk/opportunity owner reassignment requires its immutable event",
         "Risk/opportunity review requires its immutable event",
+        "Risk/opportunity creation requires its immutable creation event",
+        "AFTER INSERT OR UPDATE ON laboratory_risk_opportunities",
+        "Duplicate historical risk/opportunity creation events must be reconciled",
         "uq_laboratory_risk_opportunity_created_event",
     ):
         assert required in source
