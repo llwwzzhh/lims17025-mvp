@@ -10,6 +10,7 @@ from app.api.laboratory_opto_imports import (
     _normalize_header,
     _map_export_rows,
     _locked_import_batch_query,
+    _committed_import_file_query,
     _lock_import_batch_after_sample,
     _locked_import_sample_query,
     _locked_import_equipment_query,
@@ -189,6 +190,26 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
             {"parameter_code": "", "errors": []},
         ]
         self.assertEqual(_required_import_authorization_types(rows), ["electrical"])
+
+    def test_duplicate_import_guard_is_scoped_to_sample_digest_and_committed_status(self):
+        from sqlalchemy.dialects import postgresql
+
+        preview_query = _committed_import_file_query(17, "a" * 64)
+        commit_query = _committed_import_file_query(17, "a" * 64, exclude_batch_id=99)
+        preview_sql = str(preview_query.compile(dialect=postgresql.dialect())).upper()
+        commit_compiled = commit_query.compile(dialect=postgresql.dialect())
+        commit_sql = str(commit_compiled).upper()
+
+        for sql in (preview_sql, commit_sql):
+            self.assertIn("LABORATORY_OPTOCOUPLER_IMPORT_BATCHES.SAMPLE_ID", sql)
+            self.assertIn("LABORATORY_OPTOCOUPLER_IMPORT_BATCHES.SHA256", sql)
+            self.assertIn("LABORATORY_OPTOCOUPLER_IMPORT_BATCHES.STATUS", sql)
+            self.assertIn("COMMITTED", str(sql))
+        self.assertNotIn("ID !=", preview_sql)
+        self.assertIn("LABORATORY_OPTOCOUPLER_IMPORT_BATCHES.ID !=", commit_sql)
+        self.assertIn(17, commit_compiled.params.values())
+        self.assertIn("a" * 64, commit_compiled.params.values())
+        self.assertIn(99, commit_compiled.params.values())
 
     def test_import_batch_confirmation_uses_row_lock(self):
         from sqlalchemy.dialects import postgresql
