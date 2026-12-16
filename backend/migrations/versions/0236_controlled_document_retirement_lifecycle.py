@@ -10,7 +10,7 @@ depends_on = None
 
 def upgrade() -> None:
     op.execute("""
-        CREATE TABLE document_retirement_requests (
+        CREATE TABLE IF NOT EXISTS document_retirement_requests (
             id SERIAL PRIMARY KEY,
             document_id INTEGER NOT NULL REFERENCES controlled_documents(id) ON DELETE RESTRICT,
             reason TEXT NOT NULL,
@@ -36,13 +36,59 @@ def upgrade() -> None:
         )
     """)
     op.execute("""
-        CREATE INDEX ix_document_retirement_requests_document
+        CREATE INDEX IF NOT EXISTS ix_document_retirement_requests_document
         ON document_retirement_requests(document_id, requested_at DESC)
     """)
     op.execute("""
-        CREATE UNIQUE INDEX uq_document_retirement_one_pending
+        CREATE UNIQUE INDEX IF NOT EXISTS uq_document_retirement_one_pending
         ON document_retirement_requests(document_id)
         WHERE status = 'pending'
+    """)
+    op.execute("""
+        DO $constraints$
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1 FROM pg_constraint
+                WHERE conname = 'ck_document_retirement_request_status'
+                  AND conrelid = 'document_retirement_requests'::regclass
+            ) THEN
+                ALTER TABLE document_retirement_requests
+                ADD CONSTRAINT ck_document_retirement_request_status
+                CHECK (status IN ('pending', 'approved', 'rejected'));
+            END IF;
+            IF NOT EXISTS (
+                SELECT 1 FROM pg_constraint
+                WHERE conname = 'ck_document_retirement_request_reason'
+                  AND conrelid = 'document_retirement_requests'::regclass
+            ) THEN
+                ALTER TABLE document_retirement_requests
+                ADD CONSTRAINT ck_document_retirement_request_reason
+                CHECK (length(btrim(reason)) >= 10);
+            END IF;
+            IF NOT EXISTS (
+                SELECT 1 FROM pg_constraint
+                WHERE conname = 'ck_document_retirement_not_self_replacement'
+                  AND conrelid = 'document_retirement_requests'::regclass
+            ) THEN
+                ALTER TABLE document_retirement_requests
+                ADD CONSTRAINT ck_document_retirement_not_self_replacement
+                CHECK (replacement_document_id IS NULL OR replacement_document_id <> document_id);
+            END IF;
+            IF NOT EXISTS (
+                SELECT 1 FROM pg_constraint
+                WHERE conname = 'ck_document_retirement_decision_pair'
+                  AND conrelid = 'document_retirement_requests'::regclass
+            ) THEN
+                ALTER TABLE document_retirement_requests
+                ADD CONSTRAINT ck_document_retirement_decision_pair
+                CHECK (
+                    (status = 'pending' AND decided_by IS NULL AND decided_at IS NULL)
+                    OR
+                    (status IN ('approved', 'rejected') AND decided_by IS NOT NULL AND decided_at IS NOT NULL)
+                );
+            END IF;
+        END;
+        $constraints$
     """)
     op.execute("""
         CREATE FUNCTION guard_document_retirement_request()
