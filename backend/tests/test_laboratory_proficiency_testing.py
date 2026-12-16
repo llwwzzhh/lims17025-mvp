@@ -852,3 +852,47 @@ def test_ptilc_rejects_boolean_values_for_submissions_and_evaluations():
             provider_expanded_uncertainty=1.6,
             common_coverage_factor=False
         )
+
+
+from app.api.laboratory_proficiency_testing import PTILCItemCreate, PTILCSampleCreate
+
+
+def test_ptilc_multiple_measurand_items_support_numeric_and_qualitative_modes():
+    numeric = PTILCItemCreate(item_code="VF", measurand="Forward voltage",
+        method_reference="WI-ELEC-001 Rev.3", result_type="numeric", result_unit="V",
+        evaluation_criteria={"z_score_bands":{"satisfactory":2,"warning":3}})
+    assert numeric.result_type == "numeric"
+    assert numeric.result_unit == "V"
+    qualitative = PTILCItemCreate(item_code="VIS", measurand="Visual appearance",
+        method_reference="WI-PKG-003 Rev.1", result_type="qualitative", result_unit=None,
+        evaluation_criteria={"qualitative_categories":["pass","fail"],"expected_category":"pass"})
+    assert qualitative.result_type == "qualitative"
+    assert qualitative.result_unit is None
+
+
+def test_ptilc_qualitative_item_requires_provider_defined_categories_and_reference():
+    with pytest.raises(ValidationError):
+        PTILCItemCreate(item_code="VIS", measurand="Visual appearance",
+            method_reference="WI-PKG-003 Rev.1", result_type="qualitative",
+            evaluation_criteria={"qualitative_categories":["pass","fail"]})
+    with pytest.raises(ValidationError):
+        PTILCItemCreate(item_code="VIS", measurand="Visual appearance",
+            method_reference="WI-PKG-003 Rev.1", result_type="qualitative",
+            evaluation_criteria={"qualitative_categories":["pass","fail"],"expected_category":"unknown"})
+    with pytest.raises(ValidationError):
+        PTILCItemCreate(item_code="VIS", measurand="Visual appearance",
+            method_reference="WI-PKG-003 Rev.1", result_type="qualitative", result_unit="V",
+            evaluation_criteria={"qualitative_categories":["pass","fail"],"expected_category":"pass"})
+
+
+def test_ptilc_sample_registration_requires_traceable_identity_and_timezone():
+    sample = PTILCSampleCreate(sample_code="SAMPLE-001", product_family="Optocoupler",
+        sample_description="Provider supplied reference sample for forward voltage comparison.")
+    assert sample.sample_code == "SAMPLE-001"
+    with pytest.raises(ValidationError):
+        PTILCSampleCreate(sample_code=" ", product_family="Optocoupler",
+            sample_description="Provider supplied reference sample for forward voltage comparison.")
+    with pytest.raises(ValidationError):
+        PTILCSampleCreate(sample_code="SAMPLE-002", product_family="Optocoupler",
+            sample_description="Provider supplied reference sample for forward voltage comparison.",
+            received_at=datetime(2026, 12, 16))
