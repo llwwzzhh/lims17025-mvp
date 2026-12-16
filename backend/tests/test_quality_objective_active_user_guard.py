@@ -14,6 +14,9 @@ def test_quality_objective_active_user_migration_guards_owner_creator_and_approv
     assert "NEW.owner_id AND is_active = TRUE" in migration
     assert "NEW.created_by AND is_active = TRUE" in migration
     assert "NEW.approved_by AND is_active = TRUE" in migration
+    assert "TG_OP = 'INSERT' OR NEW.owner_id IS DISTINCT FROM OLD.owner_id" in migration
+    assert "TG_OP = 'INSERT' OR NEW.created_by IS DISTINCT FROM OLD.created_by" in migration
+    assert "NEW.approved_by IS DISTINCT FROM OLD.approved_by" in migration
     assert "BEFORE INSERT OR UPDATE ON quality_objectives" in migration
     assert "Quality objective owner must be an active user" in migration
     assert "Quality objective creator must be an active user" in migration
