@@ -91,9 +91,27 @@ def _protect_completed_internal_audit(mapper, connection, target) -> None:
     changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
     if not changed:
         return
-    old_status = state.attrs.status.history.deleted
-    new_status = state.attrs.status.history.added
-    if old_status == ["completed"] and new_status == ["approved"]:
+
+    status_history = state.attrs.status.history
+    old_status = status_history.deleted[0] if status_history.deleted else target.status
+    new_status = status_history.added[0] if status_history.added else target.status
+
+    if old_status == "planned" and new_status == "completed":
+        allowed = {"status", "findings", "conclusion", "completed_at"}
+        if (
+            changed.issubset(allowed)
+            and {"status", "conclusion", "completed_at"}.issubset(changed)
+            and isinstance(target.findings, list)
+            and isinstance(target.conclusion, str)
+            and bool(target.conclusion.strip())
+            and _aware_timestamp(target.completed_at)
+            and target.approved_by is None
+            and target.approved_at is None
+        ):
+            return
+        raise ValueError("Internal audit completion requires findings, a conclusion and timezone-aware completion provenance without approval")
+
+    if old_status == "completed" and new_status == "approved":
         allowed = {"status", "approved_by", "approved_at"}
         if (
             changed.issubset(allowed)
@@ -102,9 +120,11 @@ def _protect_completed_internal_audit(mapper, connection, target) -> None:
             and target.approved_by != target.lead_auditor_id
             and target.approved_by != target.created_by
             and _aware_timestamp(target.approved_at)
+            and target.completed_at is not None
         ):
             return
-    raise ValueError("Completed internal audit findings and evidence are immutable; approval requires a distinct positive reviewer and timezone-aware provenance")
+        raise ValueError("Internal audit approval requires a distinct positive reviewer and timezone-aware provenance")
+    raise ValueError("Internal audit plan and completed findings are immutable outside planned-to-completed and completed-to-approved transitions")
 
 
 def _validate_management_review_insert(mapper, connection, target) -> None:
