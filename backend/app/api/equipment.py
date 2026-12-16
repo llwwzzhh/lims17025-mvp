@@ -900,8 +900,8 @@ def _validate_equipment_return_to_service(
     valid_until = _as_utc(calibration_valid_until)
     if calibration_result != "pass" or valid_until is None or valid_until <= _as_utc(now):
         raise HTTPException(409, "A current passing calibration record is required")
-    if check_result is not None and check_result != "pass":
-        raise HTTPException(409, "The latest intermediate check must pass before return to service")
+    if check_result != "pass":
+        raise HTTPException(409, "A latest passing intermediate check is required before return to service")
     if actor_id in {calibration_recorder_id, check_performer_id, maintenance_performer_id}:
         raise HTTPException(403, "Return-to-service approval must be independent of calibration, check and maintenance performers")
 
