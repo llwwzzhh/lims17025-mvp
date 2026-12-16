@@ -327,3 +327,17 @@ def test_quality_objective_measurement_period_has_database_unique_constraint():
     assert '"uq_quality_objective_measurement_period"' in migration
     assert "except IntegrityError as exc:" in api
     assert "A measurement for this objective and period already exists" in api
+
+
+def test_quality_objective_period_conflict_detection_is_constraint_specific():
+    from types import SimpleNamespace
+    from sqlalchemy.exc import IntegrityError
+    from app.api.quality_objectives import _is_measurement_period_unique_violation
+
+    def error(constraint_name):
+        original = SimpleNamespace(diag=SimpleNamespace(constraint_name=constraint_name))
+        return IntegrityError("insert", {}, original)
+
+    assert _is_measurement_period_unique_violation(error("uq_quality_objective_measurement_period"))
+    assert not _is_measurement_period_unique_violation(error("fk_quality_objective_measurement_user"))
+    assert not _is_measurement_period_unique_violation(IntegrityError("insert", {}, Exception("unknown")))
