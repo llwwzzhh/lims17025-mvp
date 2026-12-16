@@ -177,3 +177,63 @@ def _validate_ptilc_evidence_file_insert(mapper, connection, target):
 event.listen(ProficiencyTestingEvidenceFile, "before_insert", _validate_ptilc_evidence_file_insert)
 event.listen(ProficiencyTestingEvidenceFile, "before_update", _immutable)
 event.listen(ProficiencyTestingEvidenceFile, "before_delete", _immutable)
+
+
+class ProficiencyTestingItem(Base):
+    """A separately traceable measurand/method within a PT/ILC round."""
+    __tablename__ = "proficiency_testing_items"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    program_id: Mapped[int] = mapped_column(ForeignKey("proficiency_testing_programs.id", ondelete="RESTRICT"), index=True)
+    item_code: Mapped[str] = mapped_column(String(80))
+    measurand: Mapped[str] = mapped_column(String(240))
+    method_reference: Mapped[str] = mapped_column(String(240))
+    result_type: Mapped[str] = mapped_column(String(16), default="numeric")
+    result_unit: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    evaluation_criteria: Mapped[dict] = mapped_column(JSON)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+class ProficiencyTestingSample(Base):
+    """A separately traceable PT/ILC sample supplied for a round."""
+    __tablename__ = "proficiency_testing_samples"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    program_id: Mapped[int] = mapped_column(ForeignKey("proficiency_testing_programs.id", ondelete="RESTRICT"), index=True)
+    sample_code: Mapped[str] = mapped_column(String(100))
+    product_family: Mapped[str] = mapped_column(String(160))
+    sample_description: Mapped[str] = mapped_column(Text)
+    received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+def _validate_ptilc_child_insert(mapper, connection, target):
+    if type(target.program_id) is not int or target.program_id <= 0:
+        raise ValueError("PT/ILC child record requires a valid program")
+    if type(target.created_by) is not int or target.created_by <= 0:
+        raise ValueError("PT/ILC child record requires a valid creator")
+    if isinstance(target, ProficiencyTestingItem):
+        if target.result_type not in {"numeric", "qualitative"}:
+            raise ValueError("PT/ILC result type must be numeric or qualitative")
+        if not isinstance(target.item_code, str) or not target.item_code.strip():
+            raise ValueError("PT/ILC item code is required")
+        if not isinstance(target.measurand, str) or len(target.measurand.strip()) < 2:
+            raise ValueError("PT/ILC item measurand is required")
+        if not isinstance(target.method_reference, str) or len(target.method_reference.strip()) < 2:
+            raise ValueError("PT/ILC item method reference is required")
+        if not isinstance(target.evaluation_criteria, dict) or not target.evaluation_criteria:
+            raise ValueError("PT/ILC item requires provider-defined evaluation criteria")
+        if target.result_type == "numeric" and (not isinstance(target.result_unit, str) or not target.result_unit.strip()):
+            raise ValueError("Numeric PT/ILC item requires a result unit")
+        if target.result_type == "qualitative" and target.result_unit is not None:
+            raise ValueError("Qualitative PT/ILC item must not define a numeric unit")
+    else:
+        if not isinstance(target.sample_code, str) or not target.sample_code.strip():
+            raise ValueError("PT/ILC sample code is required")
+        if not isinstance(target.product_family, str) or not target.product_family.strip():
+            raise ValueError("PT/ILC sample product family is required")
+        if not isinstance(target.sample_description, str) or len(target.sample_description.strip()) < 5:
+            raise ValueError("PT/ILC sample description is required")
+
+for cls in (ProficiencyTestingItem, ProficiencyTestingSample):
+    event.listen(cls, "before_insert", _validate_ptilc_child_insert)
+    event.listen(cls, "before_update", _immutable)
+    event.listen(cls, "before_delete", _immutable)
