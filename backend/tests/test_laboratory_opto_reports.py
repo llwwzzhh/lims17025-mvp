@@ -8,6 +8,35 @@ from app.api.laboratory_opto_reports import (_retest_report_time_label, check_re
 
 
 class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
+    def test_report_pdf_import_provenance_rows_keep_full_source_identity(self):
+        from app.api.laboratory_opto_reports import _report_pdf_import_provenance_rows
+
+        digest = "a" * 64
+        rows = _report_pdf_import_provenance_rows({
+            "observations": [
+                {
+                    "record_id": 31, "import_batch_id": 7,
+                    "source_filename": "CTR-2026-001.xlsx",
+                    "source_file_sha256": digest,
+                },
+                {
+                    "record_id": 32, "import_batch_id": None,
+                    "source_filename": None, "source_file_sha256": None,
+                },
+                {
+                    "record_id": 33, "import_batch_id": 8,
+                    "source_filename": "FA export.csv",
+                    "source_file_sha256": "b" * 64,
+                },
+            ]
+        })
+        self.assertEqual(rows, [
+            ["31", "7", "CTR-2026-001.xlsx", digest],
+            ["33", "8", "FA export.csv", "b" * 64],
+        ])
+        self.assertEqual(len(rows[0][3]), 64)
+
+
     def test_report_restriction_record_ids_exclude_boolean_values(self):
         from app.api.laboratory_opto_reports import _report_observation_record_ids
 
