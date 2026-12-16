@@ -369,6 +369,15 @@ def _validate_task_method_document_for_creation(
     return _validate_task_method_revision(task_version, template_version, current_version)
 
 
+def _validate_document_retirement_has_no_open_tasks(*, open_task_exists: bool) -> None:
+    """Keep planned and running work from being stranded by retiring its method."""
+    if open_task_exists:
+        raise HTTPException(
+            409,
+            "A controlled method cannot be retired while planned or in-progress tasks still reference it; complete or cancel those tasks first",
+        )
+
+
 def _method_validation_requirement(template: TestTemplate) -> str | None:
     """Return the required product family for templates that mandate method validation."""
     parameters = template.parameters or {}
@@ -2067,10 +2076,21 @@ async def _decide_document_retirement_request(
         raise HTTPException(403, "The retirement requester cannot approve or reject their own request")
     if document.status != "active":
         raise HTTPException(409, "Only an active controlled document can receive a retirement decision")
-    if decision == "approved" and item.replacement_document_id is not None:
-        replacement = documents_by_id.get(item.replacement_document_id)
-        if replacement is None or replacement.status != "active":
-            raise HTTPException(409, "Replacement controlled document must remain active at approval")
+    if decision == "approved":
+        open_task_id = await db.scalar(
+            select(TestTask.id)
+            .join(TestTemplate, TestTemplate.id == TestTask.template_id)
+            .where(
+                TestTemplate.method_document_id == document.id,
+                TestTask.status.in_({"planned", "in_progress"}),
+            )
+            .limit(1)
+        )
+        _validate_document_retirement_has_no_open_tasks(open_task_exists=open_task_id is not None)
+        if item.replacement_document_id is not None:
+            replacement = documents_by_id.get(item.replacement_document_id)
+            if replacement is None or replacement.status != "active":
+                raise HTTPException(409, "Replacement controlled document must remain active at approval")
     item.status = decision
     item.decided_by = actor.id
     item.decided_at = datetime.now(timezone.utc)
@@ -2707,7 +2727,11 @@ async def complete_task(
         raise HTTPException(409, "The controlled task template no longer exists")
     if template.method_document_id is None or not item.method_version:
         raise HTTPException(409, "The task must retain its controlled method document and pinned revision")
-    method_document = await db.get(ControlledDocument, template.method_document_id)
+    method_document = await db.scalar(
+        select(ControlledDocument)
+        .where(ControlledDocument.id == template.method_document_id)
+        .with_for_update()
+    )
     if method_document is None or method_document.status != "active":
         raise HTTPException(409, "The task's controlled method is no longer active")
     assessment = None
