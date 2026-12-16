@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 from app.api.equipment import (
     _equipment_due_query,
+    _equipment_due_page_query,
     _equipment_check_audit_details,
     _maintenance_audit_details,
 )
@@ -84,3 +85,16 @@ def test_equipment_maintenance_audit_snapshot_captures_performer_and_schedule_st
     assert details["performed_by"] == 9
     assert details["equipment_status_after_maintenance"] == "available"
     assert details["equipment_maintenance_due_at_after_maintenance"] == "2027-02-01T00:00:00+00:00"
+
+
+
+def test_equipment_due_page_query_has_stable_order_and_matching_count():
+    cutoff = datetime(2026, 12, 31, tzinfo=timezone.utc)
+    page, count = _equipment_due_page_query(cutoff, limit=100, offset=200)
+    page_sql = str(page.compile(dialect=postgresql.dialect())).lower()
+    count_sql = str(count.compile(dialect=postgresql.dialect())).lower()
+    assert "order by equipment.equipment_code asc, equipment.id asc" in page_sql
+    assert "limit 100 offset 200" in page_sql
+    assert "count(equipment.id)" in count_sql
+    assert "equipment.calibration_due_at <=" in count_sql
+    assert "equipment.maintenance_due_at <=" in count_sql
