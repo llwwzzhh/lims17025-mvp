@@ -125,3 +125,15 @@ class QualityObjectiveNonconformityLinkCreate(BaseModel):
         if len(value.strip()) < 20:
             raise ValueError("A substantive KPI-to-NC linkage rationale is required")
         return value.strip()
+
+
+class QualityObjectiveLifecycleAction(BaseModel):
+    rationale: str = Field(min_length=20, max_length=4000)
+
+    @field_validator("rationale")
+    @classmethod
+    def validate_rationale(cls, value):
+        normalized = value.strip()
+        if len(normalized) < 20:
+            raise ValueError("A substantive lifecycle rationale is required")
+        return normalized
