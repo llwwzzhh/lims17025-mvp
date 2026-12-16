@@ -269,3 +269,67 @@ def test_nc_without_owner_can_be_closed_by_independent_reviewer():
         outcome="passed",
         evidence_reference="EV-NC-2026-0042",
     )
+
+def test_structured_failure_analysis_gate_requires_acceptance_of_latest_submission():
+    from datetime import datetime, timezone, timedelta
+    from types import SimpleNamespace
+    from app.api.quality import _validate_failure_analysis_acceptance_gate
+
+    first = SimpleNamespace(
+        id=101, event_type="structured_failure_analysis_submitted",
+        created_at=datetime(2026, 12, 1, tzinfo=timezone.utc), details={},
+    )
+    first_review = SimpleNamespace(
+        id=102, event_type="structured_failure_analysis_reviewed",
+        created_at=first.created_at + timedelta(minutes=1),
+        details={"source_event_id": 101, "decision": "accepted"},
+    )
+    latest = SimpleNamespace(
+        id=103, event_type="structured_failure_analysis_submitted",
+        created_at=datetime(2026, 12, 2, tzinfo=timezone.utc), details={},
+    )
+
+    # An accepted older analysis must not authorize progression after a newer
+    # analysis has been submitted and remains pending review.
+    with pytest.raises(HTTPException) as pending:
+        _validate_failure_analysis_acceptance_gate([first, first_review, latest])
+    assert pending.value.status_code == 409
+
+    latest_review = SimpleNamespace(
+        id=104, event_type="structured_failure_analysis_reviewed",
+        created_at=latest.created_at + timedelta(minutes=1),
+        details={"source_event_id": 103, "decision": "accepted"},
+    )
+    _validate_failure_analysis_acceptance_gate([first, first_review, latest, latest_review])
+
+
+def test_structured_failure_analysis_gate_rejects_review_of_wrong_submission_or_decision():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from app.api.quality import _validate_failure_analysis_acceptance_gate
+
+    submission = SimpleNamespace(
+        id=201, event_type="structured_failure_analysis_submitted",
+        created_at=datetime(2026, 12, 3, tzinfo=timezone.utc), details={},
+    )
+    for details in (
+        {"source_event_id": 200, "decision": "accepted"},
+        {"source_event_id": 201, "decision": "rejected"},
+        {"source_event_id": 201, "decision": "needs_more_evidence"},
+    ):
+        review = SimpleNamespace(
+            id=202, event_type="structured_failure_analysis_reviewed",
+            created_at=datetime(2026, 12, 3, 0, 1, tzinfo=timezone.utc),
+            details=details,
+        )
+        with pytest.raises(HTTPException) as rejected:
+            _validate_failure_analysis_acceptance_gate([submission, review])
+        assert rejected.value.status_code == 409
+
+
+def test_structured_failure_analysis_gate_preserves_legacy_narrative_only_cases():
+    from app.api.quality import _validate_failure_analysis_acceptance_gate
+
+    # Existing non-structured NC records remain compatible.
+    _validate_failure_analysis_acceptance_gate([])
+
