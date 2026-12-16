@@ -724,6 +724,10 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
         approved = SimpleNamespace(
             status="approved", report_code="OPTO-LAB-001", version=1,
             specification_revision="A",
+            technical_reviewed_by=11,
+            technical_reviewed_at=datetime(2026, 12, 15, 9, tzinfo=timezone.utc),
+            approved_by=12,
+            approved_at=datetime(2026, 12, 15, 10, tzinfo=timezone.utc),
             content={
                 "customer": {"name": "测试客户"},
                 "contract": {"code": "CT-001"},
