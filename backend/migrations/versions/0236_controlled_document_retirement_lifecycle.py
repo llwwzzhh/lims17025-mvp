@@ -1,0 +1,185 @@
+"""Add independently approved controlled-document retirement lifecycle."""
+
+from alembic import op
+
+revision = "0236_controlled_document_retirement_lifecycle"
+down_revision = "0235_quality_objective_active_user_guard"
+branch_labels = None
+depends_on = None
+
+
+def upgrade() -> None:
+    op.execute("""
+        CREATE TABLE document_retirement_requests (
+            id BIGSERIAL PRIMARY KEY,
+            document_id BIGINT NOT NULL REFERENCES controlled_documents(id) ON DELETE RESTRICT,
+            reason TEXT NOT NULL,
+            replacement_document_id BIGINT NULL REFERENCES controlled_documents(id) ON DELETE RESTRICT,
+            requested_by BIGINT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+            requested_at TIMESTAMPTZ NOT NULL,
+            status VARCHAR(20) NOT NULL DEFAULT 'pending',
+            decided_by BIGINT NULL REFERENCES users(id) ON DELETE RESTRICT,
+            decided_at TIMESTAMPTZ NULL,
+            decision_notes TEXT NULL,
+            CONSTRAINT ck_document_retirement_request_status
+                CHECK (status IN ('pending', 'approved', 'rejected')),
+            CONSTRAINT ck_document_retirement_request_reason
+                CHECK (length(btrim(reason)) >= 10),
+            CONSTRAINT ck_document_retirement_not_self_replacement
+                CHECK (replacement_document_id IS NULL OR replacement_document_id <> document_id),
+            CONSTRAINT ck_document_retirement_decision_pair
+                CHECK (
+                    (status = 'pending' AND decided_by IS NULL AND decided_at IS NULL)
+                    OR
+                    (status IN ('approved', 'rejected') AND decided_by IS NOT NULL AND decided_at IS NOT NULL)
+                )
+        )
+    """)
+    op.execute("""
+        CREATE INDEX ix_document_retirement_requests_document
+        ON document_retirement_requests(document_id, requested_at DESC)
+    """)
+    op.execute("""
+        CREATE FUNCTION guard_document_retirement_request()
+        RETURNS trigger LANGUAGE plpgsql AS $$
+        DECLARE doc_status TEXT;
+        DECLARE replacement_status TEXT;
+        BEGIN
+            IF TG_OP = 'DELETE' THEN
+                RAISE EXCEPTION 'Document retirement requests are immutable and cannot be deleted';
+            END IF;
+            IF TG_OP = 'INSERT' THEN
+                IF NEW.status <> 'pending' OR NEW.decided_by IS NOT NULL
+                   OR NEW.decided_at IS NOT NULL OR NEW.decision_notes IS NOT NULL THEN
+                    RAISE EXCEPTION 'New document retirement requests must start pending without decision provenance';
+                END IF;
+                IF NEW.requested_at > CURRENT_TIMESTAMP OR length(btrim(NEW.reason)) < 10 THEN
+                    RAISE EXCEPTION 'Document retirement request requires a valid reason and non-future timestamp';
+                END IF;
+                SELECT status INTO doc_status FROM controlled_documents WHERE id = NEW.document_id;
+                IF doc_status IS DISTINCT FROM 'active' THEN
+                    RAISE EXCEPTION 'Only active controlled documents can be submitted for retirement';
+                END IF;
+                IF NEW.replacement_document_id IS NOT NULL THEN
+                    SELECT status INTO replacement_status FROM controlled_documents
+                    WHERE id = NEW.replacement_document_id;
+                    IF replacement_status IS DISTINCT FROM 'active' THEN
+                        RAISE EXCEPTION 'Replacement controlled document must be active';
+                    END IF;
+                END IF;
+                RETURN NEW;
+            END IF;
+            IF (to_jsonb(NEW) - ARRAY['status', 'decided_by', 'decided_at', 'decision_notes'])
+               IS DISTINCT FROM
+               (to_jsonb(OLD) - ARRAY['status', 'decided_by', 'decided_at', 'decision_notes']) THEN
+                RAISE EXCEPTION 'Document retirement request identity and rationale are immutable';
+            END IF;
+            IF OLD.status <> 'pending' OR NEW.status NOT IN ('approved', 'rejected')
+               OR NEW.decided_by IS NULL OR NEW.decided_by = OLD.requested_by
+               OR NEW.decided_at IS NULL OR NEW.decided_at < OLD.requested_at
+               OR NEW.decided_at > CURRENT_TIMESTAMP
+               OR length(btrim(COALESCE(NEW.decision_notes, ''))) < 10 THEN
+                RAISE EXCEPTION 'Retirement decision requires a distinct approver, valid timestamp and substantive notes';
+            END IF;
+            IF NEW.status = 'approved' THEN
+                IF NEW.replacement_document_id IS NOT NULL THEN
+                    SELECT status INTO replacement_status FROM controlled_documents
+                    WHERE id = NEW.replacement_document_id;
+                    IF replacement_status IS DISTINCT FROM 'active' THEN
+                        RAISE EXCEPTION 'Replacement controlled document must remain active at retirement approval';
+                    END IF;
+                END IF;
+                UPDATE controlled_documents
+                SET status = 'obsolete'
+                WHERE id = NEW.document_id AND status = 'active';
+                IF NOT FOUND THEN
+                    RAISE EXCEPTION 'Only an active controlled document can be retired';
+                END IF;
+            END IF;
+            RETURN NEW;
+        END;
+        $$;
+    """)
+    op.execute("""
+        CREATE TRIGGER trg_document_retirement_request_guard
+        BEFORE INSERT OR UPDATE OR DELETE ON document_retirement_requests
+        FOR EACH ROW EXECUTE FUNCTION guard_document_retirement_request()
+    """)
+    op.execute("""
+        CREATE OR REPLACE FUNCTION guard_controlled_document_update()
+        RETURNS trigger LANGUAGE plpgsql AS $$
+        DECLARE version_changed boolean;
+        BEGIN
+            IF (to_jsonb(NEW) - ARRAY['status', 'current_version'])
+               IS DISTINCT FROM
+               (to_jsonb(OLD) - ARRAY['status', 'current_version']) THEN
+                RAISE EXCEPTION 'Controlled document identity and creation provenance are immutable';
+            END IF;
+            version_changed := NEW.current_version IS DISTINCT FROM OLD.current_version;
+            IF NEW.status NOT IN ('draft', 'active', 'obsolete') THEN
+                RAISE EXCEPTION 'Invalid controlled document status';
+            END IF;
+            IF NEW.status IS DISTINCT FROM OLD.status THEN
+                IF OLD.status = 'draft' AND NEW.status = 'active' THEN
+                    NULL;
+                ELSIF OLD.status = 'active' AND NEW.status = 'draft' AND version_changed THEN
+                    NULL;
+                ELSIF OLD.status = 'active' AND NEW.status = 'obsolete'
+                    AND EXISTS (
+                        SELECT 1 FROM document_retirement_requests
+                        WHERE document_id = OLD.id AND status = 'approved'
+                    ) THEN
+                    NULL;
+                ELSE
+                    RAISE EXCEPTION 'Invalid controlled document lifecycle transition';
+                END IF;
+            END IF;
+            IF OLD.status = 'obsolete' AND NEW.status <> 'obsolete' THEN
+                RAISE EXCEPTION 'Obsolete controlled documents cannot be reactivated';
+            END IF;
+            IF version_changed AND (NEW.status <> 'draft' OR btrim(NEW.current_version) = ''
+                                    OR NEW.current_version = OLD.current_version) THEN
+                RAISE EXCEPTION 'A new controlled document version must return the document to draft';
+            END IF;
+            RETURN NEW;
+        END;
+        $$;
+    """)
+
+
+def downgrade() -> None:
+    op.execute("DROP TRIGGER IF EXISTS trg_document_retirement_request_guard ON document_retirement_requests")
+    op.execute("DROP FUNCTION IF EXISTS guard_document_retirement_request()")
+    op.execute("DROP INDEX IF EXISTS ix_document_retirement_requests_document")
+    op.execute("DROP TABLE IF EXISTS document_retirement_requests")
+    op.execute("""
+        CREATE OR REPLACE FUNCTION guard_controlled_document_update()
+        RETURNS trigger LANGUAGE plpgsql AS $$
+        DECLARE version_changed boolean;
+        BEGIN
+            IF (to_jsonb(NEW) - ARRAY['status', 'current_version'])
+               IS DISTINCT FROM
+               (to_jsonb(OLD) - ARRAY['status', 'current_version']) THEN
+                RAISE EXCEPTION 'Controlled document identity and creation provenance are immutable';
+            END IF;
+            version_changed := NEW.current_version IS DISTINCT FROM OLD.current_version;
+            IF NEW.status NOT IN ('draft', 'active') THEN
+                RAISE EXCEPTION 'Controlled document status must remain draft or active';
+            END IF;
+            IF NEW.status IS DISTINCT FROM OLD.status THEN
+                IF OLD.status = 'draft' AND NEW.status = 'active' THEN
+                    NULL;
+                ELSIF OLD.status = 'active' AND NEW.status = 'draft' AND version_changed THEN
+                    NULL;
+                ELSE
+                    RAISE EXCEPTION 'Invalid controlled document lifecycle transition';
+                END IF;
+            END IF;
+            IF version_changed AND (NEW.status <> 'draft' OR btrim(NEW.current_version) = ''
+                                    OR NEW.current_version = OLD.current_version) THEN
+                RAISE EXCEPTION 'A new controlled document version must return the document to draft';
+            END IF;
+            RETURN NEW;
+        END;
+        $$;
+    """)
