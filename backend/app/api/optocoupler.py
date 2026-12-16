@@ -436,12 +436,12 @@ async def complete_optocoupler_manual_testing(
 
 @router.get("/test-records")
 async def list_optocoupler_tests(_: Annotated[User, Depends(require_permission("ic.read"))], db: Annotated[AsyncSession, Depends(get_db)], lot_id: int | None = None, product_id: int | None = None):
-    query = select(ICOptocouplerTestRecord).order_by(ICOptocouplerTestRecord.id.desc()).limit(2000)
+    query = select(ICOptocouplerTestRecord).order_by(ICOptocouplerTestRecord.id.desc())
     if lot_id is not None:
         query = query.where(ICOptocouplerTestRecord.lot_id == lot_id)
     if product_id is not None:
         query = query.where(ICOptocouplerTestRecord.product_id == product_id)
-    return list((await db.scalars(query)).all())
+    return await _load_complete_optocoupler_rows(db, query)
 
 
 @router.post("/test-records/{original_record_id}/retests", status_code=201)
@@ -637,12 +637,12 @@ async def export_optocoupler_tests(
     query = select(ICOptocouplerTestRecord).order_by(
         ICOptocouplerTestRecord.measured_at.asc(),
         ICOptocouplerTestRecord.id.asc(),
-    ).limit(10000)
+    )
     if lot_id is not None:
         query = query.where(ICOptocouplerTestRecord.lot_id == lot_id)
     if product_id is not None:
         query = query.where(ICOptocouplerTestRecord.product_id == product_id)
-    records = list((await db.scalars(query)).all())
+    records = await _load_complete_optocoupler_rows(db, query)
     output = io.StringIO(newline="")
     writer = csv.writer(output)
     writer.writerow([
@@ -968,9 +968,8 @@ async def list_optocoupler_reports(
     _: Annotated[User, Depends(require_permission("reports.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    items = list((await db.scalars(
-        select(ICOptocouplerReport).order_by(ICOptocouplerReport.created_at.desc(), ICOptocouplerReport.id.desc()).limit(500)
-    )).all())
+    items = await _load_complete_optocoupler_rows(db,
+        select(ICOptocouplerReport).order_by(ICOptocouplerReport.created_at.desc(), ICOptocouplerReport.id.desc()))
     return [_report_view(item) for item in items]
 
 
