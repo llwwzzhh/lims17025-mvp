@@ -457,6 +457,8 @@ def _validate_fa_raw_data_evidence_integrity(record: RawDataRecord) -> None:
     source_digest = record.source_sha256
     if (filename is None) != (source_digest is None):
         raise HTTPException(409, "FA raw-data source filename and original-file digest must be retained together")
+    if filename is not None and (not isinstance(filename, str) or not filename.strip()):
+        raise HTTPException(409, "FA raw-data source filename cannot be blank")
     if source_digest is not None and (
         not isinstance(source_digest, str)
         or len(source_digest) != 64
