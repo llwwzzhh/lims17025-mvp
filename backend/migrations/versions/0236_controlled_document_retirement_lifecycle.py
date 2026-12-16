@@ -107,7 +107,7 @@ def upgrade() -> None:
     """)
     op.execute("""
         CREATE FUNCTION apply_document_retirement_approval()
-        RETURNS trigger LANGUAGE plpgsql AS $
+        RETURNS trigger LANGUAGE plpgsql AS $retirement$
         BEGIN
             IF NEW.status = 'approved' THEN
                 UPDATE controlled_documents
@@ -119,7 +119,7 @@ def upgrade() -> None:
             END IF;
             RETURN NEW;
         END;
-        $;
+        $retirement$;
     """)
     op.execute("""
         CREATE TRIGGER trg_apply_document_retirement_approval
@@ -170,14 +170,14 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.execute("""
-        DO $
+        DO $downgrade$
         BEGIN
             IF EXISTS (SELECT 1 FROM document_retirement_requests)
                OR EXISTS (SELECT 1 FROM controlled_documents WHERE status = 'obsolete') THEN
                 RAISE EXCEPTION 'Cannot downgrade controlled-document retirement while retirement evidence or obsolete documents exist; preserve the regulated audit trail';
             END IF;
         END;
-        $
+        $downgrade$
     """)
     op.execute("DROP TRIGGER IF EXISTS trg_apply_document_retirement_approval ON document_retirement_requests")
     op.execute("DROP FUNCTION IF EXISTS apply_document_retirement_approval()")
