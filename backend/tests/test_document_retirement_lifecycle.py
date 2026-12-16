@@ -188,3 +188,22 @@ def test_retirement_is_blocked_until_all_referencing_tasks_are_closed():
     with pytest.raises(HTTPException) as exc:
         _validate_document_retirement_has_no_open_tasks(open_task_exists=True)
     assert exc.value.status_code == 409
+
+
+
+def test_obsolete_controlled_documents_cannot_receive_versions_or_be_reactivated():
+    from fastapi import HTTPException
+    from app.api.core import _validate_controlled_document_version_change_allowed
+
+    for status in ("draft", "active"):
+        assert _validate_controlled_document_version_change_allowed(status) is None
+    with pytest.raises(HTTPException) as exc:
+        _validate_controlled_document_version_change_allowed("obsolete")
+    assert exc.value.status_code == 409
+    assert "cannot receive new versions or be reactivated" in exc.value.detail
+
+
+def test_document_version_change_endpoints_apply_obsolete_terminal_guard():
+    from app.api import core
+    source = open(core.__file__, encoding="utf-8").read()
+    assert source.count("_validate_controlled_document_version_change_allowed(document.status)") == 2
