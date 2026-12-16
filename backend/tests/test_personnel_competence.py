@@ -680,7 +680,7 @@ def test_personnel_due_worklist_queries_support_stable_pagination_and_complete_c
     authorization_query = _authorization_expiry_query(now=now, cutoff=now + timedelta(days=30))
     competence_query = _competence_review_due_query(at=now + timedelta(days=30))
     for query in (authorization_query, competence_query):
-        page_sql = str(query.limit(100).offset(200).compile(dialect=postgresql.dialect())).lower()
+        page_sql = str(query.limit(100).offset(200).compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})).lower()
         count_sql = str(
             select(func.count()).select_from(query.order_by(None).limit(None).subquery())
             .compile(dialect=postgresql.dialect())
