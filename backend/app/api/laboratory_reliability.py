@@ -54,6 +54,18 @@ IMPORT_FIELDS = {"unit_identifier", "observation_time_hours", "result", "measure
 MAX_ROWS = 5000
 
 
+async def _load_complete_reliability_rows(db: AsyncSession, query, batch_size: int = 500):
+    """Read every matching reliability register row without one oversized query."""
+    rows = []
+    offset = 0
+    while True:
+        batch = list((await db.scalars(query.limit(batch_size).offset(offset))).all())
+        rows.extend(batch)
+        if len(batch) < batch_size:
+            return rows
+        offset += len(batch)
+
+
 def _reliability_attachment_content_disposition(filename: str) -> str:
     """Keep attachment headers ASCII-safe while preserving the original UTF-8 filename."""
     safe_name = PurePosixPath((filename or "").replace("\\", "/")).name
@@ -1023,10 +1035,10 @@ async def list_laboratory_reliability_studies(
     db: Annotated[AsyncSession, Depends(get_db)],
     sample_id: int | None = None,
 ):
-    query = select(LaboratoryReliabilityStudy).order_by(LaboratoryReliabilityStudy.created_at.desc(), LaboratoryReliabilityStudy.id.desc()).limit(500)
+    query = select(LaboratoryReliabilityStudy).order_by(LaboratoryReliabilityStudy.created_at.desc(), LaboratoryReliabilityStudy.id.desc())
     if sample_id is not None:
         query = query.where(LaboratoryReliabilityStudy.sample_id == sample_id)
-    return [_study_view(row) for row in (await db.scalars(query)).all()]
+    return [_study_view(row) for row in await _load_complete_reliability_rows(db, query)]
 
 
 @router.get("/studies/{study_id}")
@@ -2653,10 +2665,10 @@ async def list_reliability_reports(
     db: Annotated[AsyncSession, Depends(get_db)],
     study_id: int | None = None,
 ):
-    query = select(LaboratoryReliabilityReport).order_by(LaboratoryReliabilityReport.created_at.desc()).limit(500)
+    query = select(LaboratoryReliabilityReport).order_by(LaboratoryReliabilityReport.created_at.desc(), LaboratoryReliabilityReport.id.desc())
     if study_id is not None:
         query = query.where(LaboratoryReliabilityReport.study_id == study_id)
-    return [_reliability_report_view(x) for x in (await db.scalars(query)).all()]
+    return [_reliability_report_view(x) for x in await _load_complete_reliability_rows(db, query)]
 
 
 @router.post("/reports/{report_id}/submit-technical-review")
