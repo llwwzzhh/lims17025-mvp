@@ -20,6 +20,18 @@ from app.models.quality import Nonconformity, CAPAAction
 router = APIRouter(prefix="/api/laboratory", tags=["external provider control"])
 
 
+async def _load_complete_provider_rows(db: AsyncSession, query, batch_size: int = 500):
+    """Load all matching provider/evaluation records in bounded database batches."""
+    rows = []
+    offset = 0
+    while True:
+        batch = list((await db.scalars(query.limit(batch_size).offset(offset))).all())
+        rows.extend(batch)
+        if len(batch) < batch_size:
+            return rows
+        offset += len(batch)
+
+
 def _locked_provider_query(provider_id: int):
     return select(LaboratoryExternalProvider).where(
         LaboratoryExternalProvider.id == provider_id
@@ -179,14 +191,14 @@ async def list_external_providers(
     status_filter: str | None = None,
     service_category: str | None = None,
 ):
-    query = select(LaboratoryExternalProvider).order_by(LaboratoryExternalProvider.provider_name).limit(1000)
+    query = select(LaboratoryExternalProvider).order_by(LaboratoryExternalProvider.provider_name, LaboratoryExternalProvider.id)
     if status_filter:
         if status_filter not in {"pending", "approved", "suspended"}:
             raise HTTPException(422, "Invalid provider status")
         query = query.where(LaboratoryExternalProvider.status == status_filter)
     if service_category:
         query = query.where(LaboratoryExternalProvider.service_category == service_category.strip())
-    return list((await db.scalars(query)).all())
+    return await _load_complete_provider_rows(db, query)
 
 
 @router.post("/external-providers/{provider_id}/evaluations", response_model=ExternalProviderEvaluationView, status_code=201)
@@ -229,7 +241,7 @@ async def list_external_provider_evaluations(
         raise HTTPException(404, "External provider not found")
     query = select(LaboratoryExternalProviderEvaluation).where(
         LaboratoryExternalProviderEvaluation.provider_id == provider_id
-    ).order_by(LaboratoryExternalProviderEvaluation.evaluation_date.desc(), LaboratoryExternalProviderEvaluation.id.desc()).limit(500)
+    ).order_by(LaboratoryExternalProviderEvaluation.evaluation_date.desc(), LaboratoryExternalProviderEvaluation.id.desc())
     return list((await db.scalars(query)).all())
 
 
@@ -317,8 +329,7 @@ async def list_external_provider_evaluation_alerts(
     providers = list((await db.scalars(
         select(LaboratoryExternalProvider)
         .where(LaboratoryExternalProvider.status != "pending")
-        .order_by(LaboratoryExternalProvider.provider_name)
-        .limit(1000)
+        .order_by(LaboratoryExternalProvider.provider_name, LaboratoryExternalProvider.id)
     )).all())
     if not providers:
         return []
@@ -389,7 +400,7 @@ async def list_external_provider_quality_performance(
 ):
     """Derived supplier-quality indicators; scores are advisory and never auto-suspend providers."""
     providers = list((await db.scalars(
-        select(LaboratoryExternalProvider).order_by(LaboratoryExternalProvider.provider_name).limit(1000)
+        select(LaboratoryExternalProvider).order_by(LaboratoryExternalProvider.provider_name, LaboratoryExternalProvider.id)
     )).all())
     if not providers:
         return {"formula": "100 minus capped penalties: rejected report 10 (max 40), overdue delivery 5 (max 30), linked NC 4 (max 20), overdue CAPA 5 (max 20), failed CAPA verification 15 (max 30)", "items": []}
@@ -508,7 +519,7 @@ async def list_external_provider_recurrence_analysis(
     """Identify repeated supplier NC patterns from linked tasks; never auto-suspend suppliers."""
     cutoff, window_end = _provider_recurrence_window(days=days)
     providers = list((await db.scalars(
-        select(LaboratoryExternalProvider).order_by(LaboratoryExternalProvider.provider_name).limit(1000)
+        select(LaboratoryExternalProvider).order_by(LaboratoryExternalProvider.provider_name, LaboratoryExternalProvider.id)
     )).all())
     if not providers:
         return _provider_recurrence_response(days=days, window_start=cutoff, window_end=window_end, items=[])
