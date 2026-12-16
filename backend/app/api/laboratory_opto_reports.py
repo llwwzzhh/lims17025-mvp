@@ -379,6 +379,18 @@ def _assess_equipment_calibration_at_measurement(*, calibrations: list[dict[str,
         return {"status": "warning", "reason": "latest_calibration_not_pass", **evidence}
     if valid_until < measured_time:
         return {"status": "warning", "reason": "calibration_expired_at_measurement", **evidence}
+    archive = latest.get("certificate_archive")
+    if (
+        not isinstance(archive, dict)
+        or isinstance(archive.get("file_id"), bool)
+        or not isinstance(archive.get("file_id"), int)
+        or archive.get("file_id") <= 0
+        or not isinstance(archive.get("file_name"), str)
+        or not archive.get("file_name").strip()
+        or not isinstance(archive.get("sha256"), str)
+        or not re.fullmatch(r"[0-9a-f]{64}", archive.get("sha256"))
+    ):
+        return {"status": "warning", "reason": "calibration_certificate_archive_missing_or_invalid", **evidence}
     return {"status": "pass", "reason": "valid_pass_calibration_at_measurement", **evidence}
 
 
