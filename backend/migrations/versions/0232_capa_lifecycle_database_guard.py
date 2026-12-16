@@ -10,20 +10,6 @@ depends_on = None
 
 def upgrade() -> None:
     op.execute("""
-        DO $
-        BEGIN
-            IF EXISTS (
-                SELECT 1 FROM capa_due_date_extensions
-                 WHERE status = 'pending'
-                 GROUP BY action_id
-                HAVING count(*) > 1
-            ) THEN
-                RAISE EXCEPTION 'Duplicate pending CAPA due-date extension requests must be reconciled before adding the unique guard';
-            END IF;
-        END;
-        $
-    """)
-    op.execute("""
         CREATE UNIQUE INDEX uq_capa_due_date_extension_one_pending
         ON capa_due_date_extensions (action_id)
         WHERE status = 'pending'
