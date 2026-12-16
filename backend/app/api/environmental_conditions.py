@@ -79,7 +79,7 @@ def _environmental_impact_review_history_query(nonconformity_id: int):
  return select(NonconformityEvent).where(
   NonconformityEvent.nonconformity_id == nonconformity_id,
   NonconformityEvent.event_type == "environmental_impact_assessment_reviewed",
- ).order_by(NonconformityEvent.created_at, NonconformityEvent.id)
+ ).order_by(NonconformityEvent.created_at, NonconformityEvent.id).limit(500)
 
 def _validate_environmental_impact_review(*, outcome: str, reviewed_task_ids: list[int], reviewed_usage_record_ids: list[int], candidate_task_ids: set[int], candidate_usage_record_ids: set[int], nonconformity_created_by: int, reviewer_id: int) -> None:
  if reviewer_id == nonconformity_created_by:
