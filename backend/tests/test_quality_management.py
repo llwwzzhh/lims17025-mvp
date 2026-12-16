@@ -2103,3 +2103,46 @@ def test_internal_audit_completion_rejects_plan_rewrite_and_missing_provenance()
     missing_timestamp.conclusion = "Audit complete with documented findings."
     with pytest.raises(ValueError, match="completion requires findings"):
         _protect_completed_internal_audit(None, None, missing_timestamp)
+
+@pytest.mark.asyncio
+async def test_internal_audit_register_pagination_returns_stable_metadata_and_status_filter():
+    from types import SimpleNamespace
+    from app.api.quality_management import list_internal_audits_paged
+
+    rows = [
+        SimpleNamespace(id=12, audit_code="IA-2026-012"),
+        SimpleNamespace(id=11, audit_code="IA-2026-011"),
+    ]
+
+    class FakeDB:
+        async def scalar(self, statement):
+            return 5
+
+        async def scalars(self, statement):
+            return SimpleNamespace(all=lambda: rows)
+
+    result = await list_internal_audits_paged(
+        None, FakeDB(), status_filter="approved", limit=2, offset=2
+    )
+    assert result == {
+        "items": rows,
+        "total": 5,
+        "limit": 2,
+        "offset": 2,
+        "has_more": True,
+    }
+
+
+@pytest.mark.asyncio
+async def test_internal_audit_register_pagination_rejects_unknown_status():
+    from fastapi import HTTPException
+    from app.api.quality_management import list_internal_audits_paged
+
+    class FakeDB:
+        async def scalar(self, statement):
+            raise AssertionError("Invalid status must be rejected before querying")
+
+    with pytest.raises(HTTPException) as exc:
+        await list_internal_audits_paged(None, FakeDB(), status_filter="archived")
+    assert exc.value.status_code == 422
+
