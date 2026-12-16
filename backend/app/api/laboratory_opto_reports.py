@@ -2010,10 +2010,10 @@ async def create_report(
     if product is None:
         raise HTTPException(409, "The product referenced by test records no longer exists")
     specification = await db.scalar(
-        _locked_report_snapshot_source_query(
-            ICOptocouplerSpecification,
-            {"product_id": product.id, "specification_revision": next(iter(revisions))},
-        )
+        select(ICOptocouplerSpecification).where(
+            ICOptocouplerSpecification.product_id == product.id,
+            ICOptocouplerSpecification.specification_revision == next(iter(revisions)),
+        ).with_for_update()
     )
     specification_snapshot = _build_report_specification_snapshot(specification)
     if specification.product_id != product.id or specification.specification_revision != next(iter(revisions)):
