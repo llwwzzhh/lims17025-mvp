@@ -434,6 +434,35 @@ def _build_report_specification_snapshot(specification) -> dict[str, Any]:
     }
 
 
+
+def _report_pdf_approval_rows(report: LaboratoryOptocouplerReport) -> list[list[str]]:
+    """Expose the immutable report and specification approval provenance in the issued PDF."""
+    rows: list[list[str]] = []
+    for label, actor_id, approved_at in (
+        ("技术审核人", report.technical_reviewed_by, report.technical_reviewed_at),
+        ("报告批准人", report.approved_by, report.approved_at),
+    ):
+        if (isinstance(actor_id, bool) or not isinstance(actor_id, int) or actor_id <= 0
+                or approved_at is None or approved_at.tzinfo is None
+                or approved_at.utcoffset() is None):
+            raise HTTPException(409, label + "或批准时间缺失，无法生成正式报告 PDF")
+        rows.append([label, str(actor_id), "时间", approved_at.isoformat()])
+    specification = (report.content or {}).get("specification") or {}
+    if specification:
+        spec_approver = specification.get("approved_by")
+        spec_approved_at = specification.get("approved_at")
+        try:
+            parsed_time = datetime.fromisoformat(str(spec_approved_at).replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            parsed_time = None
+        if (isinstance(spec_approver, bool) or not isinstance(spec_approver, int)
+                or spec_approver <= 0 or parsed_time is None
+                or parsed_time.tzinfo is None or parsed_time.utcoffset() is None
+                or specification.get("status_at_report_creation") != "approved"):
+            raise HTTPException(409, "产品规格审批证据不完整，无法生成正式报告 PDF")
+        rows.append(["规格批准人", str(spec_approver), "规格批准时间", parsed_time.isoformat()])
+    return rows
+
 def _build_report_quality_checklist(*, sample: dict[str, Any], specification_revision: str, observations: list[dict[str, Any]], technical_scope_assessment: dict[str, Any] | None) -> dict[str, Any]:
     """Build an evidence-based checklist; warnings never rewrite measurement verdicts."""
     checks: list[dict[str, Any]] = []
@@ -978,6 +1007,7 @@ def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
         ["产品目录", f"{product.get('code', '')} / {product.get('name', '')}", "规格版本", report.specification_revision],
         ["检测记录", str(content.get("observation_count", 0)), "PASS / FAIL", f"{content.get('pass_count', 0)} / {content.get('fail_count', 0)}"],
     ]
+    summary.extend(_report_pdf_approval_rows(report))
     table_data = [[Paragraph(escape(str(cell)), body_style) for cell in row] for row in summary]
     info_table = Table(table_data, colWidths=[25*mm, 95*mm, 25*mm, 95*mm])
     info_table.setStyle(TableStyle([
