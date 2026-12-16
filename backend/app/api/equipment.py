@@ -115,6 +115,7 @@ def _equipment_due_query(cutoff: datetime):
             Equipment.maintenance_due_at <= cutoff,
         ))
         .order_by(Equipment.equipment_code.asc(), Equipment.id.asc())
+        .limit(500)
     )
 
 
