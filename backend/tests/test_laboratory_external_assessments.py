@@ -135,3 +135,35 @@ async def test_external_assessment_register_pagination_reports_last_page():
     assert result["items"] == rows
     assert result["has_more"] is False
     assert result["total"] == 5
+
+
+@pytest.mark.asyncio
+async def test_legacy_external_assessment_register_loads_all_bounded_pages():
+    from app.api.laboratory_external_assessments import _load_complete_external_assessment_rows
+
+    first = [SimpleNamespace(id=index) for index in range(500)]
+    second = [SimpleNamespace(id=500)]
+    pages = [first, second]
+    calls = []
+
+    class FakeQuery:
+        def limit(self, value):
+            self.page_size = value
+            return self
+
+        def offset(self, value):
+            self.page_offset = value
+            return self
+
+    class FakeDB:
+        async def scalars(self, statement):
+            calls.append((statement.page_size, statement.page_offset))
+            return SimpleNamespace(all=lambda: pages.pop(0))
+
+    rows = await _load_complete_external_assessment_rows(
+        FakeDB(), FakeQuery(), batch_size=500
+    )
+    assert len(rows) == 501
+    assert rows[:500] == first
+    assert rows[500:] == second
+    assert calls == [(500, 0), (500, 500)]
