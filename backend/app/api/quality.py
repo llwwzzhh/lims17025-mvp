@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi.responses import FileResponse
 
@@ -35,6 +35,25 @@ from app.schemas_quality import (
 )
 
 router = APIRouter(prefix="/api", tags=["records and quality"])
+
+
+async def _load_complete_quality_rows(db: AsyncSession, query, batch_size: int = 500):
+    """Load a complete legacy register in bounded batches instead of silently truncating it."""
+    rows = []
+    offset = 0
+    while True:
+        batch = list((await db.scalars(query.limit(batch_size).offset(offset))).all())
+        rows.extend(batch)
+        if len(batch) < batch_size:
+            return rows
+        offset += len(batch)
+
+
+async def _load_quality_page(db: AsyncSession, query, *, limit: int, offset: int):
+    total = int(await db.scalar(select(func.count()).select_from(query.order_by(None).subquery())) or 0)
+    items = list((await db.scalars(query.limit(limit).offset(offset))).all())
+    return {"items": items, "total": total, "limit": limit, "offset": offset,
+            "has_more": offset + len(items) < total}
 
 
 def _validate_external_submission_task_provider(*, task_id: int, assigned_provider_id: int, submission_task_id: int, submission_provider_id: int) -> None:
@@ -740,10 +759,10 @@ async def audit_raw_data_integrity(
 
 @router.get("/raw-data", response_model=list[RawDataView])
 async def list_raw_data(_: Annotated[User, Depends(require_permission("data.read"))], db: Annotated[AsyncSession, Depends(get_db)], task_id: int | None = None):
-    query = select(RawDataRecord).order_by(RawDataRecord.recorded_at.desc()).limit(500)
+    query = select(RawDataRecord).order_by(RawDataRecord.recorded_at.desc(), RawDataRecord.id.desc())
     if task_id is not None:
         query = query.where(RawDataRecord.task_id == task_id)
-    return list((await db.scalars(query)).all())
+    return await _load_complete_quality_rows(db, query)
 
 
 @router.post("/raw-data/{record_id}/corrections", response_model=DataCorrectionView, status_code=201)
@@ -1082,7 +1101,7 @@ async def create_report(payload: ReportCreate, actor: Annotated[User, Depends(re
 
 @router.get("/reports", response_model=list[ReportView])
 async def list_reports(_: Annotated[User, Depends(require_permission("reports.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    return list((await db.scalars(select(Report).order_by(Report.created_at.desc()).limit(500))).all())
+    return await _load_complete_quality_rows(db, select(Report).order_by(Report.created_at.desc(), Report.id.desc()))
 
 
 @router.post("/reports/{report_id}/approve", response_model=ReportView)
@@ -1452,7 +1471,7 @@ async def list_overdue_nonconformities(_: Annotated[User, Depends(require_permis
 
 @router.get("/nonconformities", response_model=list[NonconformityView])
 async def list_nonconformities(_: Annotated[User, Depends(require_permission("nonconformities.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    return list((await db.scalars(select(Nonconformity).order_by(Nonconformity.created_at.desc()).limit(500))).all())
+    return await _load_complete_quality_rows(db, select(Nonconformity).order_by(Nonconformity.created_at.desc(), Nonconformity.id.desc()))
 
 
 @router.patch("/nonconformities/{nc_id}", response_model=NonconformityView)
@@ -2045,7 +2064,7 @@ async def create_validation(payload: ValidationCreate, actor: Annotated[User, De
 
 @router.get("/system-validations", response_model=list[ValidationView])
 async def list_validations(_: Annotated[User, Depends(require_permission("system_validation.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    return list((await db.scalars(select(SystemValidationRecord).order_by(SystemValidationRecord.performed_at.desc(), SystemValidationRecord.id.desc()).limit(500))).all())
+    return await _load_complete_quality_rows(db, select(SystemValidationRecord).order_by(SystemValidationRecord.performed_at.desc(), SystemValidationRecord.id.desc()))
 
 
 @router.post("/system-validations/{record_id}/approve", response_model=ValidationView)
@@ -2449,7 +2468,7 @@ async def list_my_capa_reminders(
     query = select(CAPAReminder).where(CAPAReminder.recipient_id == actor.id)
     if unread_only:
         query = query.where(CAPAReminder.read_at.is_(None))
-    return list((await db.scalars(query.order_by(CAPAReminder.created_at.desc(), CAPAReminder.id.desc()).limit(200))).all())
+    return await _load_complete_quality_rows(db, query.order_by(CAPAReminder.created_at.desc(), CAPAReminder.id.desc()))
 
 
 @router.post("/capa-reminders/{reminder_id}/read", response_model=CAPAReminderView)
