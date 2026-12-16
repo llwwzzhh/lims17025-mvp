@@ -89,12 +89,6 @@ def upgrade() -> None:
                         RAISE EXCEPTION 'Replacement controlled document must remain active at retirement approval';
                     END IF;
                 END IF;
-                UPDATE controlled_documents
-                SET status = 'obsolete'
-                WHERE id = NEW.document_id AND status = 'active';
-                IF NOT FOUND THEN
-                    RAISE EXCEPTION 'Only an active controlled document can be retired';
-                END IF;
             END IF;
             RETURN NEW;
         END;
@@ -104,6 +98,27 @@ def upgrade() -> None:
         CREATE TRIGGER trg_document_retirement_request_guard
         BEFORE INSERT OR UPDATE OR DELETE ON document_retirement_requests
         FOR EACH ROW EXECUTE FUNCTION guard_document_retirement_request()
+    """)
+    op.execute("""
+        CREATE FUNCTION apply_document_retirement_approval()
+        RETURNS trigger LANGUAGE plpgsql AS $
+        BEGIN
+            IF NEW.status = 'approved' THEN
+                UPDATE controlled_documents
+                SET status = 'obsolete'
+                WHERE id = NEW.document_id AND status = 'active';
+                IF NOT FOUND THEN
+                    RAISE EXCEPTION 'Only an active controlled document can be retired';
+                END IF;
+            END IF;
+            RETURN NEW;
+        END;
+        $;
+    """)
+    op.execute("""
+        CREATE TRIGGER trg_apply_document_retirement_approval
+        AFTER UPDATE OF status ON document_retirement_requests
+        FOR EACH ROW EXECUTE FUNCTION apply_document_retirement_approval()
     """)
     op.execute("""
         CREATE OR REPLACE FUNCTION guard_controlled_document_update()
@@ -148,6 +163,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("DROP TRIGGER IF EXISTS trg_apply_document_retirement_approval ON document_retirement_requests")
+    op.execute("DROP FUNCTION IF EXISTS apply_document_retirement_approval()")
     op.execute("DROP TRIGGER IF EXISTS trg_document_retirement_request_guard ON document_retirement_requests")
     op.execute("DROP FUNCTION IF EXISTS guard_document_retirement_request()")
     op.execute("DROP INDEX IF EXISTS ix_document_retirement_requests_document")
