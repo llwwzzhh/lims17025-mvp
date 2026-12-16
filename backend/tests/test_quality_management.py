@@ -166,6 +166,8 @@ def test_completed_internal_audit_can_only_transition_to_approved_with_reviewer(
     audit = InternalAudit()
     from sqlalchemy.orm.attributes import set_committed_value
     set_committed_value(audit, "status", "completed")
+    audit.completed_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+    set_committed_value(audit, "completed_at", audit.completed_at)
     audit.status = "approved"
     audit.approved_by = 22
     audit.approved_at = datetime.now(timezone.utc)
