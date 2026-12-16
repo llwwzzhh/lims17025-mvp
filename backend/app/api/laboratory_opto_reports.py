@@ -993,7 +993,7 @@ def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
     )
     styles = getSampleStyleSheet()
     title_style = ParagraphStyle("CJKTitle", parent=styles["Title"], fontName="STSong-Light", fontSize=17, leading=22, alignment=TA_CENTER)
-    body_style = ParagraphStyle("CJKBody", parent=styles["BodyText"], fontName="STSong-Light", fontSize=8, leading=11)
+    body_style = ParagraphStyle("CJKBody", parent=styles["BodyText"], fontName="STSong-Light", fontSize=8, leading=11, splitLongWords=1)
     heading_style = ParagraphStyle("CJKHeading", parent=styles["Heading2"], fontName="STSong-Light", fontSize=10, leading=14)
     content = report.content or {}
     customer = content.get("customer") or {}
@@ -1066,6 +1066,41 @@ def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
         ("TOPPADDING", (0,0), (-1,-1), 4), ("BOTTOMPADDING", (0,0), (-1,-1), 4),
     ]))
     content_flow.extend([result_table])
+    imported_observations = [
+        row for row in content.get("observations", [])
+        if row.get("import_batch_id") is not None
+        or row.get("source_filename")
+        or row.get("source_file_sha256")
+    ]
+    if imported_observations:
+        content_flow.extend([
+            Spacer(1, 4*mm),
+            Paragraph("测试系统原始文件追溯明细（完整 SHA-256）", heading_style),
+        ])
+        provenance_rows = [[Paragraph(escape(value), body_style) for value in [
+            "测试记录 ID", "导入批次", "原始文件名", "原始文件 SHA-256",
+        ]]]
+        for row in imported_observations:
+            provenance_rows.append([
+                Paragraph(escape(str(row.get("record_id") or "—")), body_style),
+                Paragraph(escape(str(row.get("import_batch_id") or "—")), body_style),
+                Paragraph(escape(str(row.get("source_filename") or "—")), body_style),
+                Paragraph(escape(str(row.get("source_file_sha256") or "—")), body_style),
+            ])
+        provenance_table = Table(
+            provenance_rows, repeatRows=1, colWidths=[28*mm, 28*mm, 65*mm, 150*mm],
+        )
+        provenance_table.setStyle(TableStyle([
+            ("FONTNAME", (0,0), (-1,-1), "STSong-Light"),
+            ("BACKGROUND", (0,0), (-1,0), colors.whitesmoke),
+            ("GRID", (0,0), (-1,-1), 0.35, colors.grey),
+            ("VALIGN", (0,0), (-1,-1), "MIDDLE"),
+            ("LEFTPADDING", (0,0), (-1,-1), 4),
+            ("RIGHTPADDING", (0,0), (-1,-1), 4),
+            ("TOPPADDING", (0,0), (-1,-1), 4),
+            ("BOTTOMPADDING", (0,0), (-1,-1), 4),
+        ]))
+        content_flow.append(provenance_table)
     calibration_warnings = [
         row for row in content.get("observations", [])
         if (row.get("equipment_calibration") or {}).get("status") != "pass"
