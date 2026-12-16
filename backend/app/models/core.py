@@ -188,6 +188,15 @@ class ControlledDocument(Base):
 class DocumentRetirementRequest(Base):
     """Append-only request and independent decision evidence for document retirement."""
     __tablename__ = "document_retirement_requests"
+    __table_args__ = (
+        Index(
+            "uq_document_retirement_one_pending",
+            "document_id",
+            unique=True,
+            postgresql_where=text("status = 'pending'"),
+        ),
+        Index("ix_document_retirement_requests_document", "document_id", "requested_at"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     document_id: Mapped[int] = mapped_column(ForeignKey("controlled_documents.id", ondelete="RESTRICT"), index=True)
