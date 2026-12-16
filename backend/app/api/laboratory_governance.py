@@ -17,6 +17,18 @@ from app.models.laboratory_governance import LaboratoryImpartialityRisk
 router = APIRouter(prefix="/api/laboratory", tags=["independent laboratory governance"])
 
 
+async def _load_complete_register_rows(db: AsyncSession, query, batch_size: int = 500):
+    """Read the complete register in bounded database batches."""
+    rows = []
+    offset = 0
+    while True:
+        batch = list((await db.scalars(query.limit(batch_size).offset(offset))).all())
+        rows.extend(batch)
+        if len(batch) < batch_size:
+            return rows
+        offset += len(batch)
+
+
 def _locked_impartiality_risk_query(risk_id: int):
     return select(LaboratoryImpartialityRisk).where(LaboratoryImpartialityRisk.id == risk_id).with_for_update()
 
@@ -140,12 +152,12 @@ async def list_impartiality_risks(
     db: Annotated[AsyncSession, Depends(get_db)],
     status_filter: str | None = None,
 ):
-    query = select(LaboratoryImpartialityRisk).order_by(LaboratoryImpartialityRisk.created_at.desc()).limit(500)
+    query = select(LaboratoryImpartialityRisk).order_by(LaboratoryImpartialityRisk.created_at.desc(), LaboratoryImpartialityRisk.id.desc())
     if status_filter:
         if status_filter not in {"identified", "action_required", "controlled", "accepted"}:
             raise HTTPException(422, "Invalid risk status filter")
         query = query.where(LaboratoryImpartialityRisk.status == status_filter)
-    return list((await db.scalars(query)).all())
+    return await _load_complete_register_rows(db, query)
 
 
 @router.post("/impartiality-risks/{risk_id}/review", response_model=ImpartialityRiskView)
