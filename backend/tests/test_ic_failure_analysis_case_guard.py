@@ -17,6 +17,31 @@ from app.models.semiconductor_quality import (
 
 
 class ICFailureAnalysisCaseGuardTests(unittest.TestCase):
+    def test_fa_raw_data_evidence_requires_matching_values_and_source_file_digests(self):
+        from app.api.semiconductor_quality import _validate_fa_raw_data_evidence_integrity
+        from app.models.quality import _canonical_raw_data_digest
+
+        values = {"leakage_current_uA": 0.42, "unit": "uA"}
+        valid = SimpleNamespace(
+            values=values,
+            values_sha256=_canonical_raw_data_digest(values),
+            source_filename="instrument-export.csv",
+            source_sha256="a" * 64,
+        )
+        _validate_fa_raw_data_evidence_integrity(valid)
+
+        invalid_cases = (
+            SimpleNamespace(values=values, values_sha256=None, source_filename=None, source_sha256=None),
+            SimpleNamespace(values=values, values_sha256="0" * 64, source_filename=None, source_sha256=None),
+            SimpleNamespace(values=values, values_sha256=_canonical_raw_data_digest(values), source_filename="export.csv", source_sha256=None),
+            SimpleNamespace(values=values, values_sha256=_canonical_raw_data_digest(values), source_filename="export.csv", source_sha256="bad"),
+            SimpleNamespace(values={"value": float("nan")}, values_sha256="a" * 64, source_filename=None, source_sha256=None),
+        )
+        for record in invalid_cases:
+            with self.subTest(record=record):
+                with self.assertRaises(Exception):
+                    _validate_fa_raw_data_evidence_integrity(record)
+
     def test_fa_attachment_integrity_requires_exact_storage_key_size_and_digest(self):
         from app.api.semiconductor_quality import _failure_case_attachment_is_intact
 
