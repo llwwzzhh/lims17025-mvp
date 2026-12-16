@@ -979,6 +979,23 @@ async def _locked_report_or_404(db: AsyncSession, report_id: int) -> LaboratoryO
 
 
 
+def _report_pdf_import_provenance_rows(content: dict[str, Any]) -> list[list[str]]:
+    """Return complete import-file provenance rows for the issued PDF."""
+    rows: list[list[str]] = []
+    for row in content.get("observations", []):
+        if (row.get("import_batch_id") is None
+                and not row.get("source_filename")
+                and not row.get("source_file_sha256")):
+            continue
+        rows.append([
+            str(row.get("record_id") or "—"),
+            str(row.get("import_batch_id") or "—"),
+            str(row.get("source_filename") or "—"),
+            str(row.get("source_file_sha256") or "—"),
+        ])
+    return rows
+
+
 def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
     """Render an approved, immutable report snapshot as a Chinese-capable PDF."""
     if report.status not in {"approved", "superseded"}:
@@ -1066,13 +1083,8 @@ def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
         ("TOPPADDING", (0,0), (-1,-1), 4), ("BOTTOMPADDING", (0,0), (-1,-1), 4),
     ]))
     content_flow.extend([result_table])
-    imported_observations = [
-        row for row in content.get("observations", [])
-        if row.get("import_batch_id") is not None
-        or row.get("source_filename")
-        or row.get("source_file_sha256")
-    ]
-    if imported_observations:
+    provenance_data_rows = _report_pdf_import_provenance_rows(content)
+    if provenance_data_rows:
         content_flow.extend([
             Spacer(1, 4*mm),
             Paragraph("测试系统原始文件追溯明细（完整 SHA-256）", heading_style),
@@ -1080,13 +1092,10 @@ def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
         provenance_rows = [[Paragraph(escape(value), body_style) for value in [
             "测试记录 ID", "导入批次", "原始文件名", "原始文件 SHA-256",
         ]]]
-        for row in imported_observations:
-            provenance_rows.append([
-                Paragraph(escape(str(row.get("record_id") or "—")), body_style),
-                Paragraph(escape(str(row.get("import_batch_id") or "—")), body_style),
-                Paragraph(escape(str(row.get("source_filename") or "—")), body_style),
-                Paragraph(escape(str(row.get("source_file_sha256") or "—")), body_style),
-            ])
+        provenance_rows.extend([
+            [Paragraph(escape(value), body_style) for value in row]
+            for row in provenance_data_rows
+        ])
         provenance_table = Table(
             provenance_rows, repeatRows=1, colWidths=[28*mm, 28*mm, 65*mm, 150*mm],
         )
