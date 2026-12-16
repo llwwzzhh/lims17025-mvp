@@ -199,16 +199,33 @@ async def create_external_assessment(
     return item
 
 
+async def _load_complete_external_assessment_rows(
+    db: AsyncSession, query, *, batch_size: int = 500
+) -> list:
+    if type(batch_size) is not int or not 1 <= batch_size <= 500:
+        raise ValueError("External assessment page size must be between 1 and 500")
+    rows = []
+    offset = 0
+    while True:
+        page = list((await db.scalars(
+            query.limit(batch_size).offset(offset)
+        )).all())
+        rows.extend(page)
+        if len(page) < batch_size:
+            return rows
+        offset += len(page)
+
+
 @router.get("", response_model=list[ExternalAssessmentView])
 async def list_external_assessments(
     _: Annotated[User, Depends(require_permission("laboratory.external_assessments.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    return list((await db.scalars(
-        select(LaboratoryExternalAssessment)
-        .order_by(LaboratoryExternalAssessment.assessment_date.desc(), LaboratoryExternalAssessment.id.desc())
-        .limit(1000)
-    )).all())
+    query = select(LaboratoryExternalAssessment).order_by(
+        LaboratoryExternalAssessment.assessment_date.desc(),
+        LaboratoryExternalAssessment.id.desc(),
+    )
+    return await _load_complete_external_assessment_rows(db, query)
 
 
 @router.get("/paged")
