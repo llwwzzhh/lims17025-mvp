@@ -25,28 +25,16 @@ export default function ControlledDocumentsWorkspace({
   const load=useCallback(async()=>{
     const rows=await api<ControlledDocument[]>('/api/documents',token);
     setDocuments(rows);
-    const histories=await Promise.all(rows.map(async doc=>{
-      const items=await api<RetirementRequest[]>(`/api/documents/${doc.id}/retirement-requests`,token);
-      return items;
-    }));
+    const histories=await Promise.all(rows.map(doc=>
+      api<RetirementRequest[]>(`/api/documents/${doc.id}/retirement-requests`,token)
+    ));
     setRequests(histories.flat().sort((a,b)=>b.requested_at.localeCompare(a.requested_at)));
-    if(!documentId){
-      const first=rows.find(x=>x.status==='active');
-      if(first)setDocumentId(String(first.id));
-    }
-  },[token,documentId]);
+    setDocumentId(current=>current||String(rows.find(x=>x.status==='active')?.id??''));
+  },[token]);
 
   useEffect(()=>{
-    let live=true;
-    Promise.all([api<ControlledDocument[]>('/api/documents',token)]).then(async([rows])=>{
-      if(!live)return;
-      setDocuments(rows);
-      const histories=await Promise.all(rows.map(doc=>api<RetirementRequest[]>(`/api/documents/${doc.id}/retirement-requests`,token)));
-      if(live)setRequests(histories.flat().sort((a,b)=>b.requested_at.localeCompare(a.requested_at)));
-      if(live&&!documentId){const first=rows.find(x=>x.status==='active');if(first)setDocumentId(String(first.id));}
-    }).catch(e=>{if(live)setError(e instanceof Error?e.message:'受控文件记录加载失败')});
-    return()=>{live=false};
-  },[token,documentId]);
+    load().catch(e=>setError(e instanceof Error?e.message:'受控文件记录加载失败'));
+  },[load]);
 
   async function run(action:()=>Promise<unknown>,message:string){
     setBusy(true);setError('');
