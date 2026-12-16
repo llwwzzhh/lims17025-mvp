@@ -154,7 +154,8 @@ def upgrade() -> None:
                    IS DISTINCT FROM
                    (to_jsonb(NEW) - ARRAY['status', 'verification_outcome', 'verification_evidence',
                         'verification_notes', 'verified_by', 'verified_at'])
-                   OR NEW.verification_outcome IS DISTINCT FROM CASE WHEN NEW.status = 'verified' THEN 'effective' ELSE 'ineffective' END
+                   OR (NEW.status = 'verified' AND NEW.verification_outcome <> 'effective')
+                   OR (NEW.status = 'ineffective' AND NEW.verification_outcome <> 'ineffective')
                    OR NEW.verified_by IS NULL OR NEW.verified_by <= 0
                    OR NEW.verified_by IN (NEW.proposed_by, NEW.owner_id, NEW.implemented_by)
                    OR NEW.verified_at IS NULL OR NEW.verified_at > now()
