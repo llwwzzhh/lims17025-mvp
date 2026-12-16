@@ -21,6 +21,18 @@ from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptoco
 router = APIRouter(prefix="/api/laboratory", tags=["independent laboratory complaints"])
 
 
+async def _load_complete_complaint_rows(db: AsyncSession, query, batch_size: int = 500):
+    """Load the full complaint register in bounded, stable batches."""
+    rows = []
+    offset = 0
+    while True:
+        batch = list((await db.scalars(query.limit(batch_size).offset(offset))).all())
+        rows.extend(batch)
+        if len(batch) < batch_size:
+            return rows
+        offset += len(batch)
+
+
 def _clean_required(value: str) -> str:
     value = value.strip()
     if not value:
@@ -808,12 +820,12 @@ async def list_complaints(
     db: Annotated[AsyncSession, Depends(get_db)],
     status_filter: str | None = None,
 ):
-    query = select(LaboratoryComplaint).order_by(LaboratoryComplaint.received_at.desc(), LaboratoryComplaint.id.desc()).limit(500)
+    query = select(LaboratoryComplaint).order_by(LaboratoryComplaint.received_at.desc(), LaboratoryComplaint.id.desc())
     if status_filter:
         if status_filter not in {"received", "investigating", "response_review", "response_approved", "response_sent", "closed"}:
             raise HTTPException(422, "Invalid complaint status")
         query = query.where(LaboratoryComplaint.status == status_filter)
-    return list((await db.scalars(query)).all())
+    return await _load_complete_complaint_rows(db, query)
 
 
 @router.post("/complaints/{complaint_id}/assign", response_model=ComplaintView)
