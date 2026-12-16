@@ -12,28 +12,59 @@ type EquipmentDue = {
   maintenance_overdue: boolean;
 };
 
+type EquipmentDuePage = {
+  items: EquipmentDue[];
+  total: number;
+  limit: number;
+  offset: number;
+  has_more: boolean;
+};
+
+const PAGE_SIZE = 100;
+
 export default function EquipmentDueWorkspace({ token }: { token: string }) {
   const [rows, setRows] = useState<EquipmentDue[]>([]);
+  const [total, setTotal] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
 
-  async function load() {
-    setLoading(true);
+  async function loadPage(offset: number, append: boolean) {
+    if (append && loadingMore) return;
+    if (append) setLoadingMore(true);
+    else setLoading(true);
     setError('');
     try {
-      setRows(await api<EquipmentDue[]>('/api/equipment/due?within_days=30', token));
+      const page = await api<EquipmentDuePage>(
+        `/api/equipment/due/paged?within_days=30&limit=${PAGE_SIZE}&offset=${offset}`,
+        token,
+      );
+      setRows(current => append ? [...current, ...page.items] : page.items);
+      setTotal(page.total);
+      setHasMore(page.has_more);
     } catch (e) {
       setError(e instanceof Error ? e.message : '设备到期清单加载失败');
     } finally {
-      setLoading(false);
+      if (append) setLoadingMore(false);
+      else setLoading(false);
     }
   }
 
   useEffect(() => {
     let active = true;
-    api<EquipmentDue[]>('/api/equipment/due?within_days=30', token)
-      .then(value => { if (active) setRows(value); })
-      .catch(e => { if (active) setError(e instanceof Error ? e.message : '设备到期清单加载失败'); })
+    setLoading(true);
+    setError('');
+    api<EquipmentDuePage>(`/api/equipment/due/paged?within_days=30&limit=${PAGE_SIZE}&offset=0`, token)
+      .then(page => {
+        if (!active) return;
+        setRows(page.items);
+        setTotal(page.total);
+        setHasMore(page.has_more);
+      })
+      .catch(e => {
+        if (active) setError(e instanceof Error ? e.message : '设备到期清单加载失败');
+      })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [token]);
@@ -41,8 +72,8 @@ export default function EquipmentDueWorkspace({ token }: { token: string }) {
   return <div className="dashboard-grid">
     <article className="panel wide">
       <div className="panel-head">
-        <div><h2>设备校准与维护到期预警</h2><p>显示已逾期及未来 30 天内到期的设备；校准和维护分别标记，不以设备状态代替有效期判断。</p></div>
-        <button className="secondary" disabled={loading} onClick={() => void load()}>刷新</button>
+        <div><h2>设备校准与维护到期预警</h2><p>显示已逾期及未来 30 天内到期的设备；校准和维护分别标记，不以设备状态代替有效期判断。已加载 {rows.length} / {total} 台。</p></div>
+        <button className="secondary" disabled={loading || loadingMore} onClick={() => void loadPage(0, false)}>刷新</button>
       </div>
       {error && <p className="error-banner" role="status">{error}</p>}
       <table>
@@ -56,6 +87,7 @@ export default function EquipmentDueWorkspace({ token }: { token: string }) {
           </tr>) : <tr><td colSpan={6}>{loading ? '正在加载设备到期清单…' : '未来 30 天内没有到期或逾期设备'}</td></tr>}
         </tbody>
       </table>
+      {hasMore && <button className="secondary" disabled={loading || loadingMore} onClick={() => void loadPage(rows.length, true)}>{loadingMore ? '正在加载…' : '加载更多设备'}</button>}
     </article>
   </div>;
 }
