@@ -1701,6 +1701,33 @@ def _validate_report_correction_snapshot_links(*, report, corrections: list[Any]
             raise HTTPException(409, f"Corrected verdict for source record #{observation.get('record_id')} no longer matches its approved correction")
 
 
+def _validate_report_personnel_qualification_links(
+    *, observations: list[Any], records: list[Any], audit_logs: list[Any],
+) -> None:
+    """Match frozen personnel evidence by record identity, never by query/list order."""
+    record_map = {record.id: record for record in records}
+    if len(record_map) != len(records):
+        raise HTTPException(409, "The live report source records contain duplicate identifiers")
+    audit_by_record = {}
+    for entry in audit_logs:
+        key = str(entry.entity_id)
+        if key in audit_by_record:
+            raise HTTPException(409, "A test record has duplicate immutable personnel audit evidence")
+        audit_by_record[key] = entry
+    for observation in observations:
+        record_id = observation.get("record_id") if isinstance(observation, dict) else None
+        if isinstance(record_id, bool) or not isinstance(record_id, int):
+            raise HTTPException(409, "The report personnel evidence has an invalid source record identifier")
+        record = record_map.get(record_id)
+        if record is None:
+            raise HTTPException(409, f"Report personnel evidence references missing test record #{record_id}")
+        frozen = observation.get("personnel_qualification_snapshot")
+        audit = audit_by_record.get(str(record_id))
+        audited = (audit.details or {}).get("personnel_qualification_snapshot") if audit else None
+        if not isinstance(frozen, dict) or frozen != audited or frozen.get("user_id") != record.recorded_by:
+            raise HTTPException(409, f"Report personnel qualification evidence does not match immutable test record #{record_id}")
+
+
 async def _validate_report_live_source_provenance(db: AsyncSession, report) -> None:
     """Load live source links and verify them before a report enters a controlled decision."""
     observations = (report.content or {}).get("observations")
@@ -1721,22 +1748,16 @@ async def _validate_report_live_source_provenance(db: AsyncSession, report) -> N
         .order_by(LaboratoryOptocouplerImportBatch.id)
     )).all()) if batch_ids else []
     _validate_report_live_source_links(report=report, records=records, batches=batches)
-    audit_by_record = {
-        int(entry.entity_id): entry
-        for entry in await db.scalars(
-            select(AuditLog).where(
-                AuditLog.entity_type == "laboratory_optocoupler_test_record",
-                AuditLog.entity_id.in_([str(value) for value in record_ids]),
-                AuditLog.action == "laboratory.optocoupler_test.record",
-            )
+    audit_logs = list(await db.scalars(
+        select(AuditLog).where(
+            AuditLog.entity_type == "laboratory_optocoupler_test_record",
+            AuditLog.entity_id.in_([str(value) for value in record_ids]),
+            AuditLog.action == "laboratory.optocoupler_test.record",
         )
-    }
-    for observation, record in zip(observations, records, strict=True):
-        frozen = observation.get("personnel_qualification_snapshot")
-        audit = audit_by_record.get(record.id)
-        audited = (audit.details or {}).get("personnel_qualification_snapshot") if audit else None
-        if not isinstance(frozen, dict) or frozen != audited or frozen.get("user_id") != record.recorded_by:
-            raise HTTPException(409, f"Report personnel qualification evidence does not match immutable test record #{record.id}")
+    ))
+    _validate_report_personnel_qualification_links(
+        observations=observations, records=records, audit_logs=audit_logs,
+    )
     retest_links = list((await db.scalars(
         select(LaboratoryOptocouplerRetest)
         .where(
