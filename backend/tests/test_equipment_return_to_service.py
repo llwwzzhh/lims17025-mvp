@@ -297,6 +297,13 @@ class EquipmentReturnToServiceTests(unittest.TestCase):
             _validate_equipment_return_to_service(**args)
         self.assertEqual(ctx.exception.status_code, 409)
 
+    def test_return_to_service_requires_a_recorded_passing_intermediate_check(self):
+        args = {**self.valid, "check_result": None}
+        with self.assertRaises(HTTPException) as ctx:
+            _validate_equipment_return_to_service(**args)
+        self.assertEqual(ctx.exception.status_code, 409)
+        self.assertIn("passing intermediate check", ctx.exception.detail)
+
     def test_calibration_or_check_performer_cannot_approve_return(self):
         args = {**self.valid, "actor_id": 11}
         with self.assertRaises(HTTPException) as ctx:
