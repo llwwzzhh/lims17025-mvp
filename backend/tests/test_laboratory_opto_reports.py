@@ -2099,8 +2099,8 @@ class EquipmentCalibrationAtMeasurementTests(unittest.TestCase):
     def test_uses_latest_passing_calibration_valid_at_measurement_time(self):
         result = self.assess(
             calibrations=[
-                {"id": 1, "certificate_number": "CAL-OLD", "calibrated_at": "2026-01-01T00:00:00+00:00", "valid_until": "2026-06-01T00:00:00+00:00", "result": "pass", "certificate_archive": {"file_id": 21, "file_name": "CAL-OLD.pdf", "sha256": "a" * 64}},
-                {"id": 2, "certificate_number": "CAL-NEW", "calibrated_at": "2026-06-02T00:00:00+00:00", "valid_until": "2027-06-02T00:00:00+00:00", "result": "pass", "certificate_archive": {"file_id": 22, "file_name": "CAL-NEW.pdf", "sha256": "b" * 64}},
+                {"id": 1, "certificate_number": "CAL-OLD", "calibrated_at": "2026-01-01T00:00:00+00:00", "valid_until": "2026-06-01T00:00:00+00:00", "result": "pass", "certificate_archive": {"file_id": 21, "file_name": "CAL-OLD.pdf", "sha256": "a" * 64, "integrity_verified": True}},
+                {"id": 2, "certificate_number": "CAL-NEW", "calibrated_at": "2026-06-02T00:00:00+00:00", "valid_until": "2027-06-02T00:00:00+00:00", "result": "pass", "certificate_archive": {"file_id": 22, "file_name": "CAL-NEW.pdf", "sha256": "b" * 64, "integrity_verified": True}},
             ],
             measured_at="2026-12-01T12:00:00+00:00",
         )
@@ -2117,6 +2117,7 @@ class EquipmentCalibrationAtMeasurementTests(unittest.TestCase):
                     "file_id": 33, "file_name": "CAL-ARCHIVE-12.pdf",
                     "content_type": "application/pdf", "size_bytes": 4096,
                     "sha256": "b" * 64, "uploaded_at": "2026-11-02T00:00:00+00:00",
+                    "integrity_verified": True,
                 },
             }],
             measured_at="2026-12-01T00:00:00+00:00",
@@ -2124,6 +2125,22 @@ class EquipmentCalibrationAtMeasurementTests(unittest.TestCase):
         self.assertEqual(result["status"], "pass")
         self.assertEqual(result["certificate_archive"]["file_id"], 33)
         self.assertEqual(result["certificate_archive"]["sha256"], "b" * 64)
+
+    def test_archive_metadata_without_verified_pdf_bytes_never_counts_as_calibration_pass(self):
+        result = self.assess(
+            calibrations=[{
+                "id": 14, "certificate_number": "CAL-UNVERIFIED",
+                "calibrated_at": "2026-11-01T00:00:00+00:00",
+                "valid_until": "2027-11-01T00:00:00+00:00", "result": "pass",
+                "certificate_archive": {
+                    "file_id": 34, "file_name": "CAL-UNVERIFIED.pdf",
+                    "sha256": "d" * 64, "integrity_verified": False,
+                },
+            }],
+            measured_at="2026-12-01T00:00:00+00:00",
+        )
+        self.assertEqual(result["status"], "warning")
+        self.assertEqual(result["reason"], "calibration_certificate_archive_missing_or_invalid")
 
     def test_missing_or_malformed_certificate_archive_never_counts_as_calibration_pass(self):
         base = {
