@@ -98,14 +98,20 @@ jobs:
           }
           trap cleanup EXIT
           docker compose up -d db attachments-init api
-          for attempt in {1..60}; do
-            if [[ -n "$(docker compose ps --status running -q api 2>/dev/null || true)" ]]; then
-              break
+          API_CID=""
+          MIGRATION_REVISION=""
+          for attempt in {1..90}; do
+            API_CID="$(docker compose ps --status running -q api 2>/dev/null || true)"
+            if [[ -n "$API_CID" ]]; then
+              MIGRATION_REVISION="$(docker compose exec -T db sh -ec 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT version_num FROM alembic_version" 2>/dev/null' 2>/dev/null || true)"
+              if [[ -n "$MIGRATION_REVISION" ]]; then
+                break
+              fi
             fi
             sleep 2
           done
-          API_CID="$(docker compose ps --status running -q api)"
           [[ -n "$API_CID" ]]
+          [[ -n "$MIGRATION_REVISION" ]] || { echo "API did not finish database migrations before backup exercise." >&2; docker compose logs api; exit 1; }
           docker compose exec -T api sh -ec 'mkdir -p /app/var/lims-attachments/ci-backup-check && printf "backup-check" > /app/var/lims-attachments/ci-backup-check/probe.txt'
           bash scripts/backup-lims.sh
           MANIFEST="$(find backups -maxdepth 1 -type f -name 'lims-backup-*.manifest' -print -quit)"
