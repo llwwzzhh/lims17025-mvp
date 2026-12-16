@@ -15,6 +15,18 @@ from app.models.measurement_uncertainty import MeasurementUncertaintyAssessment
 from app.schemas_measurement_uncertainty import UncertaintyCreate,UncertaintyReview,UncertaintyView
 router=APIRouter(prefix="/api/measurement-uncertainty",tags=["measurement uncertainty"])
 
+async def _load_complete_register_rows(db: AsyncSession, query, batch_size: int = 500):
+    """Read the complete register in bounded database batches."""
+    rows = []
+    offset = 0
+    while True:
+        batch = list((await db.scalars(query.limit(batch_size).offset(offset))).all())
+        rows.extend(batch)
+        if len(batch) < batch_size:
+            return rows
+        offset += len(batch)
+
+
 
 def _locked_method_document_query(document_id: int):
     return select(ControlledDocument).where(
@@ -76,7 +88,7 @@ async def create_assessment(payload:UncertaintyCreate,actor:Annotated[User,Depen
  await db.commit();await db.refresh(item);return item
 @router.get("",response_model=list[UncertaintyView])
 async def list_assessments(_:Annotated[User,Depends(require_permission("laboratory.uncertainty.read"))],db:Annotated[AsyncSession,Depends(get_db)]):
- return list((await db.scalars(select(MeasurementUncertaintyAssessment).order_by(MeasurementUncertaintyAssessment.created_at.desc()).limit(500))).all())
+ return await _load_complete_register_rows(db, select(MeasurementUncertaintyAssessment).order_by(MeasurementUncertaintyAssessment.created_at.desc(), MeasurementUncertaintyAssessment.id.desc()))
 @router.post("/{assessment_id}/review",response_model=UncertaintyView)
 async def review_assessment(assessment_id:int,payload:UncertaintyReview,actor:Annotated[User,Depends(require_permission("laboratory.uncertainty.review"))],db:Annotated[AsyncSession,Depends(get_db)]):
  item=await db.get(MeasurementUncertaintyAssessment,assessment_id,with_for_update=True)
