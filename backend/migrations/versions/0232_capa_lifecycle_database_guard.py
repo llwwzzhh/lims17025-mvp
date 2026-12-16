@@ -10,6 +10,25 @@ depends_on = None
 
 def upgrade() -> None:
     op.execute("""
+        DO $
+        BEGIN
+            IF EXISTS (
+                SELECT 1 FROM capa_due_date_extensions
+                 WHERE status = 'pending'
+                 GROUP BY action_id
+                HAVING count(*) > 1
+            ) THEN
+                RAISE EXCEPTION 'Duplicate pending CAPA due-date extension requests must be reconciled before adding the unique guard';
+            END IF;
+        END;
+        $
+    """)
+    op.execute("""
+        CREATE UNIQUE INDEX uq_capa_due_date_extension_one_pending
+        ON capa_due_date_extensions (action_id)
+        WHERE status = 'pending'
+    """)
+    op.execute("""
         CREATE OR REPLACE FUNCTION guard_capa_action_lifecycle()
         RETURNS trigger LANGUAGE plpgsql AS $$
         DECLARE nc_status text;
@@ -475,6 +494,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("DROP INDEX IF EXISTS uq_capa_due_date_extension_one_pending")
     op.execute("DROP TRIGGER IF EXISTS trg_capa_extension_timeline_event_required ON capa_due_date_extensions")
     op.execute("DROP FUNCTION IF EXISTS require_capa_extension_timeline_event()")
     op.execute("DROP TRIGGER IF EXISTS trg_capa_evidence_timeline_event_required ON capa_evidence_links")
