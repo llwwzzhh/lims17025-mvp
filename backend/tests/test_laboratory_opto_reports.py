@@ -2774,6 +2774,21 @@ class ReportLiveSourceProvenanceTests(unittest.TestCase):
                     report=self._report(observation), records=[record], batches=[batch],
                 )
             self.assertEqual(invalid_basis.exception.status_code, 409)
+            record.measurement_time_basis = "source_export"
+            observation["measurement_time_basis"] = "source_export"
+            observation["source_file_sha256"] = "b" * 64
+            with self.assertRaises(HTTPException) as changed_digest:
+                _validate_report_live_source_links(
+                    report=self._report(observation), records=[record], batches=[batch],
+                )
+            self.assertEqual(changed_digest.exception.status_code, 409)
+            observation["source_file_sha256"] = "a" * 64
+            observation["source_filename"] = "different-export.csv"
+            with self.assertRaises(HTTPException) as changed_filename:
+                _validate_report_live_source_links(
+                    report=self._report(observation), records=[record], batches=[batch],
+                )
+            self.assertEqual(changed_filename.exception.status_code, 409)
 
     def test_corrected_measurement_uses_retained_correction_evidence(self):
         observation = self._observation(
