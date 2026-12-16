@@ -299,3 +299,30 @@ def test_kpi_nonconformity_link_model_validates_ids_rationale_and_timestamp():
     )
     with pytest.raises(ValueError, match="non-future"):
         _validate_quality_objective_nc_link_insert(None, None, invalid_time)
+
+
+def test_quality_objective_measurement_period_has_database_unique_constraint():
+    from pathlib import Path
+    from app.models.quality_objectives import QualityObjectiveMeasurement
+
+    constraints = {
+        constraint.name: tuple(column.name for column in constraint.columns)
+        for constraint in QualityObjectiveMeasurement.__table__.constraints
+        if constraint.name
+    }
+    assert constraints["uq_quality_objective_measurement_period"] == (
+        "objective_id", "period_label",
+    )
+
+    root = Path(__file__).resolve().parents[1]
+    migration = (
+        root / "migrations" / "versions"
+        / "0233_quality_objective_measurement_period_unique.py"
+    ).read_text(encoding="utf-8")
+    api = (root / "app" / "api" / "quality_objectives.py").read_text(encoding="utf-8")
+    assert "GROUP BY objective_id, period_label" in migration
+    assert "HAVING count(*) > 1" in migration
+    assert "Reconcile them through a controlled quality-record review first" in migration
+    assert 'name="uq_quality_objective_measurement_period"' in migration
+    assert "except IntegrityError as exc:" in api
+    assert "A measurement for this objective and period already exists" in api
