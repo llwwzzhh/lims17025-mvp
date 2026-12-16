@@ -1425,6 +1425,11 @@ async def commit_laboratory_reliability_import(
         batch.parsed_rows, study.planned_observation_hours, existing_keys
     )
     now = datetime.now(timezone.utc)
+    # Mark the batch committed inside this transaction before inserting observations.
+    # The database insert guard only accepts source rows from committed batches;
+    # any later failure rolls this state transition and all inserted rows back together.
+    batch.status, batch.committed_by, batch.committed_at = "committed", actor.id, now
+    await db.flush()
     imported_observations = []
     for row in batch.parsed_rows:
         observed_at = datetime.fromisoformat(row["observed_at"]) if row.get("observed_at") else now
@@ -1440,7 +1445,6 @@ async def commit_laboratory_reliability_import(
         imported_observations.append(observation)
         if observation.result == "fail":
             await _record_failure_nonconformity(db, study, observation, actor)
-    batch.status, batch.committed_by, batch.committed_at = "committed", actor.id, now
     await write_audit(
         db, actor_user_id=actor.id, action="laboratory.reliability.import.commit",
         entity_type="laboratory_reliability_import_batch", entity_id=str(batch.id),
