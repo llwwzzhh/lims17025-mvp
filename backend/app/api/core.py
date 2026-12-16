@@ -1884,6 +1884,13 @@ async def list_documents(_: Annotated[User, Depends(require_permission("document
     return list((await db.scalars(select(ControlledDocument).order_by(ControlledDocument.id.desc()))).all())
 
 
+
+
+def _validate_controlled_document_version_change_allowed(document_status: str) -> None:
+    """Keep obsolete controlled documents terminal at the API boundary as well as in the database."""
+    if document_status == "obsolete":
+        raise HTTPException(409, "Obsolete controlled documents cannot receive new versions or be reactivated")
+
 def _validate_document_version_archive_for_approval(has_archive: bool) -> None:
     if not has_archive:
         raise HTTPException(409, "A controlled document PDF must be archived before the version can be approved")
@@ -1904,6 +1911,7 @@ async def add_document_version(document_id: int, payload: DocumentVersionCreate,
     document = await db.scalar(select(ControlledDocument).where(ControlledDocument.id == document_id).with_for_update())
     if document is None:
         raise HTTPException(404, "Document not found")
+    _validate_controlled_document_version_change_allowed(document.status)
     pending_retirement = await db.scalar(
         select(DocumentRetirementRequest.id).where(
             DocumentRetirementRequest.document_id == document.id,
@@ -1936,6 +1944,7 @@ async def approve_document_version(document_id: int, version_id: int, actor: Ann
     document = await db.scalar(select(ControlledDocument).where(ControlledDocument.id == document_id).with_for_update())
     if document is None:
         raise HTTPException(404, "Document version not found")
+    _validate_controlled_document_version_change_allowed(document.status)
     item = await db.scalar(select(DocumentVersion).where(
         DocumentVersion.id == version_id,
         DocumentVersion.document_id == document_id,
