@@ -166,6 +166,7 @@ def upgrade() -> None:
             template_is_active BOOLEAN;
             method_status TEXT;
             method_current_version TEXT;
+            method_version_status TEXT;
         BEGIN
             SELECT method_document_id, method_version, is_active
             INTO template_method_document_id, template_method_version, template_is_active
@@ -181,9 +182,16 @@ def upgrade() -> None:
             FROM controlled_documents
             WHERE id = template_method_document_id
             FOR UPDATE;
-            IF method_status IS DISTINCT FROM 'active'
+            SELECT status INTO method_version_status
+            FROM document_versions
+            WHERE document_id = template_method_document_id
+              AND version = template_method_version
+            FOR UPDATE;
+            IF NEW.status <> 'planned'
+               OR method_status IS DISTINCT FROM 'active'
                OR template_method_version IS NULL
                OR template_method_version IS DISTINCT FROM method_current_version
+               OR method_version_status IS DISTINCT FROM 'approved'
                OR (NEW.method_version IS NOT NULL AND NEW.method_version IS DISTINCT FROM template_method_version) THEN
                 RAISE EXCEPTION 'New test tasks must pin the current approved revision of an active controlled method';
             END IF;
