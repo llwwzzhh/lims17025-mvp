@@ -507,3 +507,22 @@ def test_overdue_aging_bucket_boundaries_are_non_overlapping():
     assert [bucket(due) for due in due_dates] == [
         "1_to_7_days", "1_to_7_days", "8_to_30_days", "8_to_30_days", "over_30_days"
     ]
+
+
+
+def test_risk_opportunity_database_guard_requires_append_only_events_and_deferred_traceability():
+    from pathlib import Path
+
+    migration = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0231_laboratory_risk_opportunity_database_guard.py"
+    source = migration.read_text(encoding="utf-8")
+    for required in (
+        "trg_laboratory_risk_opportunity_guard",
+        "trg_laboratory_risk_opportunity_event_guard",
+        "trg_laboratory_risk_opportunity_event_required",
+        "DEFERRABLE INITIALLY DEFERRED",
+        "Risk/opportunity event history is append-only",
+        "Risk/opportunity owner reassignment requires its immutable event",
+        "Risk/opportunity review requires its immutable event",
+        "uq_laboratory_risk_opportunity_created_event",
+    ):
+        assert required in source
