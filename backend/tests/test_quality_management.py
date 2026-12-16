@@ -2146,3 +2146,45 @@ async def test_internal_audit_register_pagination_rejects_unknown_status():
         await list_internal_audits_paged(None, FakeDB(), status_filter="archived")
     assert exc.value.status_code == 422
 
+@pytest.mark.asyncio
+async def test_management_review_register_pagination_returns_stable_metadata():
+    from types import SimpleNamespace
+    from app.api.quality_management import list_management_reviews_paged
+
+    rows = [
+        SimpleNamespace(id=22, review_code="MR-2026-022"),
+        SimpleNamespace(id=21, review_code="MR-2026-021"),
+    ]
+
+    class FakeDB:
+        async def scalar(self, statement):
+            return 4
+
+        async def scalars(self, statement):
+            return SimpleNamespace(all=lambda: rows)
+
+    result = await list_management_reviews_paged(
+        None, FakeDB(), status_filter="draft", limit=2, offset=0
+    )
+    assert result == {
+        "items": rows,
+        "total": 4,
+        "limit": 2,
+        "offset": 0,
+        "has_more": True,
+    }
+
+
+@pytest.mark.asyncio
+async def test_management_review_register_pagination_rejects_unknown_status():
+    from fastapi import HTTPException
+    from app.api.quality_management import list_management_reviews_paged
+
+    class FakeDB:
+        async def scalar(self, statement):
+            raise AssertionError("Invalid status must be rejected before querying")
+
+    with pytest.raises(HTTPException) as exc:
+        await list_management_reviews_paged(None, FakeDB(), status_filter="closed")
+    assert exc.value.status_code == 422
+
