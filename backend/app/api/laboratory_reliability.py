@@ -1930,6 +1930,10 @@ def _validate_reliability_report_snapshot(report: LaboratoryReliabilityReport) -
             raise HTTPException(409, "报告快照观察时间点无效")
         if row.get("result") not in {"pass", "fail"}:
             raise HTTPException(409, "报告快照观察判定无效")
+        if row.get("measurement_time_basis") not in {
+            "source_export", "import_time_fallback", "manual_entry", "recorded_at_import",
+        }:
+            raise HTTPException(409, "报告快照测量时间依据缺失或无效")
         if not isinstance(row.get("measurements"), dict):
             raise HTTPException(409, "报告快照测量数据结构无效")
         try:
