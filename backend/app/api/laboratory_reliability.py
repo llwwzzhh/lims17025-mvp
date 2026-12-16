@@ -786,6 +786,11 @@ def _validate_reliability_import_preview_integrity(batch: LaboratoryReliabilityI
         stored_source_fields = {key: value for key, value in stored.items() if key != "errors"}
         if stored_source_fields != expected_source_fields:
             raise HTTPException(409, "可靠性导入解析数据已偏离原始文件，请重新预览")
+        # Contextual preview errors (duplicate timepoints, sample limits and
+        # elapsed-time checks) are revalidated at commit. Parser errors, however,
+        # must never be removable from the persisted preview by editing its JSON.
+        if not set(expected["errors"]).issubset(stored["errors"]):
+            raise HTTPException(409, "可靠性导入预览遗漏了原始文件解析错误，请重新预览")
 
 
 def _reliability_import_commit_audit_details(
