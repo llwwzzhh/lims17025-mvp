@@ -145,3 +145,16 @@ def test_retirement_api_routes_are_registered_with_separate_permissions():
     assert "/api/documents/{document_id}/retirement-requests/{request_id}/reject" in paths
     assert DocumentRetirementRequestCreate(reason="Method superseded").reason == "Method superseded"
     assert DocumentRetirementDecision(decision_notes="Approved withdrawal").decision_notes == "Approved withdrawal"
+
+
+
+def test_pending_retirement_blocks_new_document_revision():
+    root = Path(__file__).resolve().parents[1]
+    api = (root / "app" / "api" / "core.py").read_text(encoding="utf-8")
+    migration = (
+        root / "migrations" / "versions"
+        / "0236_controlled_document_retirement_lifecycle.py"
+    ).read_text(encoding="utf-8")
+    assert "A new version cannot be created while a document retirement request is pending" in api
+    assert "WHERE document_id = OLD.id AND status = 'pending'" in migration
+    assert "FOR UPDATE" in migration
