@@ -2646,6 +2646,41 @@ async def list_management_reviews(_: Annotated[User, Depends(require_permission(
     return list((await db.scalars(select(ManagementReview).order_by(ManagementReview.review_date.desc()).limit(500))).all())
 
 
+@router.get("/management-reviews/paged")
+async def list_management_reviews_paged(
+    _: Annotated[User, Depends(require_permission("laboratory.management_review.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    status_filter: str | None = None,
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+):
+    """Return a stable, count-aware page of the complete management-review register."""
+    allowed_statuses = {"draft", "approved"}
+    if status_filter is not None and status_filter not in allowed_statuses:
+        raise HTTPException(422, "管理评审状态筛选值无效")
+    filters = []
+    if status_filter is not None:
+        filters.append(ManagementReview.status == status_filter)
+    total = await db.scalar(
+        select(func.count(ManagementReview.id)).where(*filters)
+    )
+    query = (
+        select(ManagementReview)
+        .where(*filters)
+        .order_by(ManagementReview.review_date.desc(), ManagementReview.id.desc())
+        .offset(offset)
+        .limit(limit)
+    )
+    items = list((await db.scalars(query)).all())
+    return {
+        "items": items,
+        "total": total or 0,
+        "limit": limit,
+        "offset": offset,
+        "has_more": offset + len(items) < (total or 0),
+    }
+
+
 
 
 @router.get("/management-reviews/{review_id}/evidence-integrity")
