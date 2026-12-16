@@ -490,7 +490,11 @@ def _failure_case_attachment_is_intact(item: Any, storage_root: Path | None = No
     try:
         if path.stat().st_size != size_bytes:
             return False
-        actual = hashlib.sha256(path.read_bytes()).hexdigest()
+        hasher = hashlib.sha256()
+        with path.open("rb") as source:
+            for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                hasher.update(chunk)
+        actual = hasher.hexdigest()
     except OSError:
         return False
     return actual == digest
