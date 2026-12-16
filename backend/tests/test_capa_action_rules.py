@@ -688,6 +688,8 @@ def test_capa_database_guard_enforces_lifecycle_evidence_and_extension_history()
         "DEFERRABLE INITIALLY DEFERRED",
         "CAPA due date change requires its approved extension record",
         "CAPA verification requires its immutable verification event",
+        "l.link_type = 'effectiveness'",
+        "e.evidence_type = 'effectiveness'",
         "CAPA evidence link requires its immutable nonconformity timeline event",
         "uq_capa_due_date_extension_one_pending",
         "Duplicate pending CAPA due-date extension requests must be reconciled",
