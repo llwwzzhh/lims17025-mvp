@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, column, event, func, inspect, text
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, column, event, func, inspect, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -189,6 +189,17 @@ class DocumentRetirementRequest(Base):
     """Append-only request and independent decision evidence for document retirement."""
     __tablename__ = "document_retirement_requests"
     __table_args__ = (
+        CheckConstraint("status IN ('pending', 'approved', 'rejected')", name="ck_document_retirement_request_status"),
+        CheckConstraint("length(btrim(reason)) >= 10", name="ck_document_retirement_request_reason"),
+        CheckConstraint(
+            "replacement_document_id IS NULL OR replacement_document_id <> document_id",
+            name="ck_document_retirement_not_self_replacement",
+        ),
+        CheckConstraint(
+            "(status = 'pending' AND decided_by IS NULL AND decided_at IS NULL) OR "
+            "(status IN ('approved', 'rejected') AND decided_by IS NOT NULL AND decided_at IS NOT NULL)",
+            name="ck_document_retirement_decision_pair",
+        ),
         Index(
             "uq_document_retirement_one_pending",
             "document_id",
@@ -204,7 +215,7 @@ class DocumentRetirementRequest(Base):
     replacement_document_id: Mapped[int | None] = mapped_column(ForeignKey("controlled_documents.id", ondelete="RESTRICT"))
     requested_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(20), default="pending", server_default=text("'pending'"), nullable=False, index=True)
     decided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     decision_notes: Mapped[str | None] = mapped_column(Text)
