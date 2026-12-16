@@ -1279,6 +1279,17 @@ class FailureCaseEvidenceCreate(BaseModel):
 
 
 @router.post("/failure-cases/{case_id}/evidence", status_code=201)
+def _validate_failure_case_evidence_not_duplicated(existing: list[Any], source_key: str, source_id: int) -> None:
+    """Prevent duplicate links from inflating the evidence count required for FA closure."""
+    if source_key not in {
+        "document_version_id", "raw_data_record_id", "reliability_observation_id",
+        "electrical_measurement_id", "package_inspection_id",
+    }:
+        raise ValueError("Unsupported FA evidence source type")
+    if any(getattr(item, source_key, None) == source_id for item in existing):
+        raise HTTPException(409, "This source record is already linked to the FA case")
+
+
 async def link_failure_case_evidence(case_id: int, payload: FailureCaseEvidenceCreate, actor: Annotated[User, Depends(require_permission("ic.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
     case = await db.scalar(_locked_failure_case_query(case_id))
     if case is None:
@@ -1296,6 +1307,12 @@ async def link_failure_case_evidence(case_id: int, payload: FailureCaseEvidenceC
     if len(selected) != 1:
         raise HTTPException(422, "Exactly one controlled source record must be linked")
     key, value = selected[0]
+    existing_evidence = list((await db.scalars(
+        select(ICFailureAnalysisEvidence).where(
+            ICFailureAnalysisEvidence.case_id == case.id
+        ).order_by(ICFailureAnalysisEvidence.id)
+    )).all())
+    _validate_failure_case_evidence_not_duplicated(existing_evidence, key, value)
     source_models = {
         "document_version_id": DocumentVersion,
         "raw_data_record_id": RawDataRecord,
