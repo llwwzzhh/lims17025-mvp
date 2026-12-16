@@ -43,6 +43,18 @@ from app.api.laboratory_scope import _technical_scope_covers_observation
 
 router = APIRouter(prefix="/api/laboratory/optocoupler-tests/reports", tags=["independent laboratory optocoupler reports"])
 
+async def _load_complete_opto_register_rows(db: AsyncSession, query, batch_size: int = 500):
+    """Read every matching optocoupler register row in bounded batches."""
+    rows = []
+    offset = 0
+    while True:
+        batch = list((await db.scalars(query.limit(batch_size).offset(offset))).all())
+        rows.extend(batch)
+        if len(batch) < batch_size:
+            return rows
+        offset += len(batch)
+
+
 
 def _locked_dispute_nonconformity_query(nonconformity_id: int):
     return select(Nonconformity).where(
@@ -2386,10 +2398,10 @@ async def list_reports(
 ):
     query = select(LaboratoryOptocouplerReport).order_by(
         LaboratoryOptocouplerReport.created_at.desc(), LaboratoryOptocouplerReport.id.desc()
-    ).limit(1000)
+    )
     if sample_id is not None:
         query = query.where(LaboratoryOptocouplerReport.sample_id == sample_id)
-    return list((await db.scalars(query)).all())
+    return await _load_complete_opto_register_rows(db, query)
 
 
 def _report_lineage_integrity(reports: list[Any]) -> dict[str, Any]:
