@@ -774,3 +774,32 @@ def test_supervisor_intervention_reason_is_required_and_trimmed():
     assert TaskExecutionIntervention(reason="  Review personnel authorization  ").reason == "Review personnel authorization"
     with pytest.raises(ValidationError):
         TaskExecutionIntervention(reason="  short  ")
+
+
+
+def test_new_task_creation_requires_an_active_controlled_method_and_current_revision():
+    from app.api.core import _validate_task_method_document_for_creation
+
+    assert _validate_task_method_document_for_creation(
+        document_status="active",
+        task_version=None,
+        template_version="REV-04",
+        current_version="REV-04",
+    ) == "REV-04"
+    for status in ("obsolete", "draft", "withdrawn"):
+        with pytest.raises(HTTPException) as exc:
+            _validate_task_method_document_for_creation(
+                document_status=status,
+                task_version=None,
+                template_version="REV-04",
+                current_version="REV-04",
+            )
+        assert exc.value.status_code == 409
+    with pytest.raises(HTTPException) as exc:
+        _validate_task_method_document_for_creation(
+            document_status="active",
+            task_version="REV-03",
+            template_version="REV-04",
+            current_version="REV-04",
+        )
+    assert exc.value.status_code == 409
