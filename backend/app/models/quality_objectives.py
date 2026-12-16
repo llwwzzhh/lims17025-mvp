@@ -25,7 +25,9 @@ class QualityObjective(Base):
     owner_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     period_start: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     period_end: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    status: Mapped[str] = mapped_column(String(30), default="active", index=True)
+    status: Mapped[str] = mapped_column(String(30), default="draft", index=True)
+    approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -172,9 +174,11 @@ def _objective_aware(value):
 
 def _validate_quality_objective_insert(mapper, connection, target):
     if target.status is None:
-        target.status = "active"
-    if target.status != "active":
-        raise ValueError("New quality objectives must start active")
+        target.status = "draft"
+    if target.status != "draft":
+        raise ValueError("New quality objectives must start in draft status")
+    if target.approved_by is not None or target.approved_at is not None:
+        raise ValueError("Draft quality objectives cannot carry approval provenance")
     if not _objective_valid_id(target.owner_id) or not _objective_valid_id(target.created_by):
         raise ValueError("Quality objective owner and creator must be positive integer identifiers")
     if isinstance(target.target_value, bool) or not isinstance(target.target_value, (int, float)) or not isfinite(target.target_value):
@@ -196,11 +200,27 @@ def _validate_quality_objective_insert(mapper, connection, target):
         raise ValueError("Quality objective creation timestamp must be timezone-aware")
 
 
+def _guard_quality_objective_update(mapper, connection, target):
+    from sqlalchemy import inspect
+    state = inspect(target)
+    changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
+    approval_fields = {"status", "approved_by", "approved_at"}
+    if changed != approval_fields:
+        raise ValueError("Quality objective definitions are immutable; create a new controlled objective revision")
+    history = state.attrs.status.history
+    if target.status != "active" or history.deleted != ["draft"]:
+        raise ValueError("Quality objective approval must be a one-time draft-to-active transition")
+    if not _objective_valid_id(target.approved_by) or target.approved_by == target.created_by:
+        raise ValueError("Quality objective approval requires an independent positive user identifier")
+    if not _objective_aware(target.approved_at) or target.approved_at > utcnow():
+        raise ValueError("Quality objective approval timestamp must be timezone-aware and non-future")
+
+
 def _block_quality_objective_mutation(mapper, connection, target):
     raise ValueError("Quality objective definitions are immutable; create a new controlled objective revision")
 
 
 event.listen(QualityObjective, "before_insert", _validate_quality_objective_insert)
-event.listen(QualityObjective, "before_update", _block_quality_objective_mutation)
+event.listen(QualityObjective, "before_update", _guard_quality_objective_update)
 event.listen(QualityObjective, "before_delete", _block_quality_objective_mutation)
 
