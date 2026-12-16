@@ -782,6 +782,25 @@ class CustomerOptocouplerReportWorkflowTests(unittest.TestCase):
         self.assertTrue(pdf.startswith(b"%PDF"))
         self.assertGreater(len(pdf), 1000)
 
+        # Exercise result/provenance tables across multiple PDF pages.
+        first_observation = approved.content["observations"][0]
+        approved.content["observations"] = [
+            {
+                **first_observation,
+                "record_id": index,
+                "unit_identifier": f"U{index:03d}",
+                "source_file_row": index + 1,
+                "source_filename": f"CTR-export-{index:03d}-with-a-long-source-file-name.xlsx",
+                "equipment_calibration": {"status": "pass"},
+            }
+            for index in range(1, 61)
+        ]
+        approved.content["observation_count"] = 60
+        approved.content["snapshot_sha256"] = _report_content_digest(approved.content)
+        multi_page_pdf = build_report_pdf(approved)
+        self.assertTrue(multi_page_pdf.startswith(b"%PDF"))
+        self.assertGreater(len(multi_page_pdf), len(pdf))
+
     def test_legacy_snapshot_verification_requires_independent_approved_report_review(self):
         args = dict(
             status="approved", snapshot_sha256=None, created_by=10,
