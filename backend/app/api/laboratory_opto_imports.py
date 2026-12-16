@@ -886,7 +886,8 @@ async def preview_test_system_export(
     effective_mapping = _validate_preview_column_mapping({**DEFAULT_MAPPING, **mapping})
     headers, source_rows = _read_export_file(filename, data)
     # Fail fast for missing foreign-key targets; a preview batch must always be traceable to real master data.
-    if await db.get(Sample, sample_id) is None or await db.get(ICProduct, product_id) is None:
+    locked_sample = await db.scalar(_locked_import_sample_query(sample_id))
+    if locked_sample is None or await db.get(ICProduct, product_id) is None:
         raise HTTPException(404, "客户样品或实验室产品目录不存在")
     if await db.get(Equipment, equipment_id) is None or await db.get(ControlledDocument, method_document_id) is None:
         raise HTTPException(404, "检测设备或受控检测方法不存在")
