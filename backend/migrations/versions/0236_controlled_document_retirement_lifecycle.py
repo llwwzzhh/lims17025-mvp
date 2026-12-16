@@ -47,8 +47,9 @@ def upgrade() -> None:
     op.execute("""
         CREATE FUNCTION guard_document_retirement_request()
         RETURNS trigger LANGUAGE plpgsql AS $$
-        DECLARE doc_status TEXT;
-        DECLARE replacement_status TEXT;
+        DECLARE
+            doc_status TEXT;
+            replacement_status TEXT;
         BEGIN
             IF TG_OP = 'DELETE' THEN
                 RAISE EXCEPTION 'Document retirement requests are immutable and cannot be deleted';
