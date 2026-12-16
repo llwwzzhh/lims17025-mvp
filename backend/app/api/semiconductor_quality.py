@@ -24,7 +24,7 @@ from app.models.core import ControlledDocument, DocumentVersion, Equipment, Samp
 from app.models.identity import User
 from app.models.semiconductor import ICProduct, ICLot, ICTestRun
 from app.models.optocoupler import ICOptocouplerSpecification
-from app.models.quality import Nonconformity, RawDataRecord
+from app.models.quality import Nonconformity, RawDataRecord, _canonical_raw_data_digest
 from app.models.semiconductor_quality import ICFailureAnalysisEvidence, ICFailureAnalysisEvent, ICFailureAnalysisAttachment, ICPackageInspectionProfile
 from app.models.semiconductor_quality import ICReliabilityStudy, ICReliabilityObservation, ICReliabilityReport, ICElectricalMeasurement, ICPackageInspection, ICFailureAnalysisCase, ICPackageInspectionReport
 
@@ -440,6 +440,29 @@ def _apply_reliability_failure_hold(*, lot: ICLot, nonconformity: Nonconformity,
     lot.held_at = held_at
     lot.status = "hold"
     return True
+
+
+def _validate_fa_raw_data_evidence_integrity(record: RawDataRecord) -> None:
+    """Require a sealed, internally consistent raw-data snapshot before FA linkage."""
+    values = getattr(record, "values", None)
+    if not isinstance(values, dict):
+        raise HTTPException(409, "FA raw-data evidence must contain a structured values object")
+    try:
+        calculated = _canonical_raw_data_digest(values)
+    except (TypeError, ValueError):
+        raise HTTPException(409, "FA raw-data evidence contains values that cannot be canonically verified")
+    if not record.values_sha256 or calculated != record.values_sha256:
+        raise HTTPException(409, "FA raw-data evidence failed its immutable values SHA-256 check")
+    filename = record.source_filename
+    source_digest = record.source_sha256
+    if (filename is None) != (source_digest is None):
+        raise HTTPException(409, "FA raw-data source filename and original-file digest must be retained together")
+    if source_digest is not None and (
+        not isinstance(source_digest, str)
+        or len(source_digest) != 64
+        or any(character not in "0123456789abcdef" for character in source_digest)
+    ):
+        raise HTTPException(409, "FA raw-data original-file SHA-256 is malformed")
 
 
 def _failure_case_attachment_is_intact(item: Any, storage_root: Path | None = None) -> bool:
@@ -1281,6 +1304,7 @@ async def link_failure_case_evidence(case_id: int, payload: FailureCaseEvidenceC
         if source.status != "approved":
             raise HTTPException(409, "Only an approved controlled document version can be linked as evidence")
     elif key == "raw_data_record_id":
+        _validate_fa_raw_data_evidence_integrity(source)
         sample = await db.get(Sample, source.sample_id)
         product = await db.get(ICProduct, case.product_id)
         if sample is None or product is None or sample.model != product.product_name:
