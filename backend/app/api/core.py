@@ -15,7 +15,7 @@ from app.core.audit import write_audit
 from app.core.security import current_user, require_permission
 from app.db import get_db
 from app.core.config import settings
-from app.models.core import Contract, ControlledDocument, Customer, DocumentVersion, Equipment, Sample, SampleEvent, SampleReceiptInspection, SampleCustodyTransfer, SampleAliquot, SampleRetentionPlan, SampleDisposition, TestTask, TestTemplate, EquipmentUsageRecord, EquipmentCalibration, EquipmentCalibrationCertificateFile, EquipmentCalibrationImpactAssessment, DocumentVersionFile
+from app.models.core import Contract, ControlledDocument, Customer, DocumentVersion, DocumentRetirementRequest, Equipment, Sample, SampleEvent, SampleReceiptInspection, SampleCustodyTransfer, SampleAliquot, SampleRetentionPlan, SampleDisposition, TestTask, TestTemplate, EquipmentUsageRecord, EquipmentCalibration, EquipmentCalibrationCertificateFile, EquipmentCalibrationImpactAssessment, DocumentVersionFile
 from app.models.laboratory_reliability import LaboratoryReliabilityStudy
 from app.models.method_change_impact import MethodChangeImpactAssessment
 from app.models.method_validation import MethodValidation
@@ -27,7 +27,7 @@ from app.models.laboratory_external_providers import LaboratoryExternalProvider,
 from app.api.personnel import require_current_authorization
 from app.schemas_core import (
     ContractCreate, ContractReview, ContractView, CustomerCreate, CustomerView,
-    DocumentCreate, DocumentVersionCreate, DocumentVersionView, DocumentView,
+    DocumentCreate, DocumentVersionCreate, DocumentVersionView, DocumentView, DocumentRetirementRequestCreate, DocumentRetirementDecision, DocumentRetirementRequestView,
     EquipmentCreate, EquipmentStatusUpdate, EquipmentView, SampleCreate,
     SampleEventCreate, SampleEventView, SampleReceiptInspectionCreate, SampleReceiptInspectionView, SampleCustodyTransferCreate, SampleCustodyTransferDecision, SampleCustodyTransferView, SampleCustodianView, SampleAliquotCreate, SampleAliquotView, SamplePreparationMethodView, SampleRetentionPlanCreate, SampleRetentionPlanView, SampleRetentionReleaseRequest, SampleRetentionReleaseApproval, SampleRetentionReleaseRejection, SampleDispositionCreate, SampleDispositionComplete, SampleDispositionReject, SampleDispositionView, SampleView, TaskCreate, TaskReassign, TaskExecutionIntervention, TaskComplete, TaskCancel, TaskView,
     TemplateCreate, TemplateView,
@@ -1937,6 +1937,167 @@ async def document_versions(document_id: int, _: Annotated[User, Depends(require
     if await db.get(ControlledDocument, document_id) is None:
         raise HTTPException(404, "Document not found")
     return list((await db.scalars(select(DocumentVersion).where(DocumentVersion.document_id == document_id).order_by(DocumentVersion.id.desc()))).all())
+
+
+
+@router.post(
+    "/documents/{document_id}/retirement-requests",
+    response_model=DocumentRetirementRequestView,
+    status_code=201,
+)
+async def create_document_retirement_request(
+    document_id: int,
+    payload: DocumentRetirementRequestCreate,
+    actor: Annotated[User, Depends(require_permission("documents.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    document = await db.scalar(
+        select(ControlledDocument).where(ControlledDocument.id == document_id).with_for_update()
+    )
+    if document is None:
+        raise HTTPException(404, "Controlled document not found")
+    if document.status != "active":
+        raise HTTPException(409, "Only an active controlled document can be submitted for retirement")
+    pending = await db.scalar(
+        select(DocumentRetirementRequest.id).where(
+            DocumentRetirementRequest.document_id == document_id,
+            DocumentRetirementRequest.status == "pending",
+        ).limit(1)
+    )
+    if pending is not None:
+        raise HTTPException(409, "A retirement request is already pending for this controlled document")
+    replacement = None
+    if payload.replacement_document_id is not None:
+        if payload.replacement_document_id == document_id:
+            raise HTTPException(422, "A controlled document cannot replace itself")
+        replacement = await db.scalar(
+            select(ControlledDocument).where(
+                ControlledDocument.id == payload.replacement_document_id
+            )
+        )
+        if replacement is None or replacement.status != "active":
+            raise HTTPException(409, "Replacement controlled document must exist and be active")
+    item = DocumentRetirementRequest(
+        document_id=document_id,
+        reason=payload.reason,
+        replacement_document_id=payload.replacement_document_id,
+        requested_by=actor.id,
+        requested_at=datetime.now(timezone.utc),
+        status="pending",
+    )
+    db.add(item)
+    await db.flush()
+    await write_audit(
+        db, actor_user_id=actor.id, action="document.retirement.request",
+        entity_type="document_retirement_request", entity_id=str(item.id),
+        details={
+            "document_id": document.id, "document_code": document.document_code,
+            "reason": item.reason, "replacement_document_id": item.replacement_document_id,
+        },
+    )
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.get(
+    "/documents/{document_id}/retirement-requests",
+    response_model=list[DocumentRetirementRequestView],
+)
+async def list_document_retirement_requests(
+    document_id: int,
+    _: Annotated[User, Depends(require_permission("documents.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    if await db.get(ControlledDocument, document_id) is None:
+        raise HTTPException(404, "Controlled document not found")
+    return list((await db.scalars(
+        select(DocumentRetirementRequest)
+        .where(DocumentRetirementRequest.document_id == document_id)
+        .order_by(DocumentRetirementRequest.requested_at.desc())
+    )).all())
+
+
+async def _decide_document_retirement_request(
+    *, document_id: int, request_id: int, actor: User,
+    payload: DocumentRetirementDecision, db: AsyncSession, decision: str,
+):
+    document = await db.scalar(
+        select(ControlledDocument).where(ControlledDocument.id == document_id).with_for_update()
+    )
+    if document is None:
+        raise HTTPException(404, "Controlled document not found")
+    item = await db.scalar(
+        select(DocumentRetirementRequest).where(
+            DocumentRetirementRequest.id == request_id,
+            DocumentRetirementRequest.document_id == document_id,
+        ).with_for_update()
+    )
+    if item is None:
+        raise HTTPException(404, "Document retirement request not found")
+    if item.status != "pending":
+        raise HTTPException(409, "Only a pending retirement request can be decided")
+    if item.requested_by == actor.id:
+        raise HTTPException(403, "The retirement requester cannot approve or reject their own request")
+    if document.status != "active":
+        raise HTTPException(409, "Only an active controlled document can receive a retirement decision")
+    if decision == "approved" and item.replacement_document_id is not None:
+        replacement = await db.get(ControlledDocument, item.replacement_document_id)
+        if replacement is None or replacement.status != "active":
+            raise HTTPException(409, "Replacement controlled document must remain active at approval")
+    item.status = decision
+    item.decided_by = actor.id
+    item.decided_at = datetime.now(timezone.utc)
+    item.decision_notes = payload.decision_notes
+    await db.flush()
+    await write_audit(
+        db, actor_user_id=actor.id,
+        action=f"document.retirement.{decision}",
+        entity_type="document_retirement_request", entity_id=str(item.id),
+        details={
+            "document_id": document.id, "document_code": document.document_code,
+            "requested_by": item.requested_by, "decided_by": actor.id,
+            "replacement_document_id": item.replacement_document_id,
+            "decision_notes": item.decision_notes,
+        },
+    )
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.post(
+    "/documents/{document_id}/retirement-requests/{request_id}/approve",
+    response_model=DocumentRetirementRequestView,
+)
+async def approve_document_retirement_request(
+    document_id: int,
+    request_id: int,
+    payload: DocumentRetirementDecision,
+    actor: Annotated[User, Depends(require_permission("documents.approve"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    return await _decide_document_retirement_request(
+        document_id=document_id, request_id=request_id, actor=actor,
+        payload=payload, db=db, decision="approved",
+    )
+
+
+@router.post(
+    "/documents/{document_id}/retirement-requests/{request_id}/reject",
+    response_model=DocumentRetirementRequestView,
+)
+async def reject_document_retirement_request(
+    document_id: int,
+    request_id: int,
+    payload: DocumentRetirementDecision,
+    actor: Annotated[User, Depends(require_permission("documents.approve"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    return await _decide_document_retirement_request(
+        document_id=document_id, request_id=request_id, actor=actor,
+        payload=payload, db=db, decision="rejected",
+    )
 
 
 @router.post("/equipment", response_model=EquipmentView, status_code=201)
