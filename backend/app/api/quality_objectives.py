@@ -15,6 +15,18 @@ from app.schemas_quality_objectives import QualityObjectiveCreate, QualityObject
 
 router = APIRouter(prefix="/api/quality-objectives", tags=["quality objectives and KPIs"])
 
+async def _load_complete_objective_rows(db: AsyncSession, query, batch_size: int = 500):
+    """Read complete objective registers and measurement histories in batches."""
+    rows = []
+    offset = 0
+    while True:
+        batch = list((await db.scalars(query.limit(batch_size).offset(offset))).all())
+        rows.extend(batch)
+        if len(batch) < batch_size:
+            return rows
+        offset += len(batch)
+
+
 
 def _locked_quality_objective_query(objective_id: int):
     return select(QualityObjective).where(QualityObjective.id == objective_id).with_for_update()
@@ -193,7 +205,7 @@ async def close_objective(
 
 @router.get("", response_model=list[QualityObjectiveView])
 async def list_objectives(_: Annotated[User, Depends(require_permission("laboratory.quality_objectives.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    return list((await db.scalars(select(QualityObjective).order_by(QualityObjective.period_start.desc()).limit(500))).all())
+    return await _load_complete_objective_rows(db, select(QualityObjective).order_by(QualityObjective.period_start.desc(), QualityObjective.id.desc()))
 
 
 @router.post("/{objective_id}/measurements", response_model=QualityObjectiveMeasurementView, status_code=201)
@@ -234,7 +246,7 @@ async def record_measurement(objective_id: int, payload: QualityObjectiveMeasure
 async def list_measurements(objective_id: int, _: Annotated[User, Depends(require_permission("laboratory.quality_objectives.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
     if await db.get(QualityObjective, objective_id) is None:
         raise HTTPException(404, "Quality objective not found")
-    return list((await db.scalars(select(QualityObjectiveMeasurement).where(QualityObjectiveMeasurement.objective_id == objective_id).order_by(QualityObjectiveMeasurement.measured_at.desc()).limit(1000))).all())
+    return await _load_complete_objective_rows(db, select(QualityObjectiveMeasurement).where(QualityObjectiveMeasurement.objective_id == objective_id).order_by(QualityObjectiveMeasurement.measured_at.desc(), QualityObjectiveMeasurement.id.desc()))
 
 
 
