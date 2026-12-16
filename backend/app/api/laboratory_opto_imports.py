@@ -817,11 +817,12 @@ async def list_import_templates(
     _: Annotated[User, Depends(require_permission("laboratory.opto_import_templates.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    items = await db.scalars(select(LaboratoryOptocouplerImportTemplate).order_by(
+    items = await _load_complete_opto_import_rows(db, select(LaboratoryOptocouplerImportTemplate).order_by(
         LaboratoryOptocouplerImportTemplate.template_code,
         LaboratoryOptocouplerImportTemplate.version.desc(),
-    ).limit(500))
-    return [_template_view(item) for item in items.all()]
+        LaboratoryOptocouplerImportTemplate.id.desc(),
+    ))
+    return [_template_view(item) for item in items]
 
 
 @router.post("/templates", status_code=201)
