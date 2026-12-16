@@ -196,19 +196,23 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
 
         preview_query = _committed_import_file_query(17, "a" * 64)
         commit_query = _committed_import_file_query(17, "a" * 64, exclude_batch_id=99)
-        preview_sql = str(preview_query.compile(dialect=postgresql.dialect())).upper()
+        preview_compiled = preview_query.compile(dialect=postgresql.dialect())
         commit_compiled = commit_query.compile(dialect=postgresql.dialect())
+        preview_sql = str(preview_compiled).upper()
         commit_sql = str(commit_compiled).upper()
 
         for sql in (preview_sql, commit_sql):
             self.assertIn("LABORATORY_OPTOCOUPLER_IMPORT_BATCHES.SAMPLE_ID", sql)
             self.assertIn("LABORATORY_OPTOCOUPLER_IMPORT_BATCHES.SHA256", sql)
             self.assertIn("LABORATORY_OPTOCOUPLER_IMPORT_BATCHES.STATUS", sql)
-            self.assertIn("COMMITTED", str(sql))
         self.assertNotIn("ID !=", preview_sql)
         self.assertIn("LABORATORY_OPTOCOUPLER_IMPORT_BATCHES.ID !=", commit_sql)
+        self.assertIn(17, preview_compiled.params.values())
+        self.assertIn("a" * 64, preview_compiled.params.values())
+        self.assertIn("committed", preview_compiled.params.values())
         self.assertIn(17, commit_compiled.params.values())
         self.assertIn("a" * 64, commit_compiled.params.values())
+        self.assertIn("committed", commit_compiled.params.values())
         self.assertIn(99, commit_compiled.params.values())
 
     def test_import_batch_confirmation_uses_row_lock(self):
