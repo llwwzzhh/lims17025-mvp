@@ -2048,7 +2048,10 @@ async def create_internal_audit(payload: AuditCreate, actor: Annotated[User, Dep
 
 @router.get("/internal-audits", response_model=list[AuditView])
 async def list_internal_audits(_: Annotated[User, Depends(require_permission("laboratory.audit.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    return list((await db.scalars(select(InternalAudit).order_by(InternalAudit.planned_start.desc()).limit(500))).all())
+    query = select(InternalAudit).order_by(
+        InternalAudit.planned_start.desc(), InternalAudit.id.desc()
+    )
+    return await _load_complete_management_review_rows(db, query)
 
 
 @router.get("/internal-audits/paged")
@@ -2643,7 +2646,10 @@ async def management_review_risk_input_snapshot(
 
 @router.get("/management-reviews", response_model=list[ManagementReviewView])
 async def list_management_reviews(_: Annotated[User, Depends(require_permission("laboratory.management_review.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    return list((await db.scalars(select(ManagementReview).order_by(ManagementReview.review_date.desc()).limit(500))).all())
+    query = select(ManagementReview).order_by(
+        ManagementReview.review_date.desc(), ManagementReview.id.desc()
+    )
+    return await _load_complete_management_review_rows(db, query)
 
 
 @router.get("/management-reviews/paged")
