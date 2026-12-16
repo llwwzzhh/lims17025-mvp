@@ -1042,7 +1042,7 @@ async def commit_import_batch(
     _verify_import_batch_integrity(batch)
     if batch.invalid_count or batch.valid_count != batch.row_count:
         raise HTTPException(409, "批次存在校验失败行，必须先修正源文件并重新预览")
-    sample, _, _, _, spec = await _validate_batch_context(db, batch, actor)
+    sample, _, _, _, spec = await _validate_batch_context(db, batch, actor, sample=locked_sample)
     now = datetime.now(timezone.utc)
     prior_committed_file = await db.scalar(select(LaboratoryOptocouplerImportBatch.id).where(
         LaboratoryOptocouplerImportBatch.sample_id == batch.sample_id,
