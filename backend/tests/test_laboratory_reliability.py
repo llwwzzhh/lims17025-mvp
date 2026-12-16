@@ -813,6 +813,38 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
             _validate_reliability_report_snapshot(report)
         self.assertEqual(invalid_hash.exception.status_code, 409)
 
+    def test_reliability_report_snapshot_rejects_missing_or_unknown_measurement_time_basis(self):
+        import hashlib
+        import json
+
+        content = {
+            "study": {"id": 7}, "pass_count": 1, "fail_count": 0,
+            "observations": [{
+                "id": 11, "unit_identifier": "U001",
+                "observation_time_hours": 168, "result": "pass",
+                "measurements": {"CTR": 82.5},
+                "measurement_time_basis": "source_export",
+                "import_batch_id": 4, "source_file_row": 2,
+                "source_filename": "reliability.csv",
+                "source_file_sha256": "a" * 64,
+            }],
+            "events": [{"id": 21, "event_type": "started"}],
+        }
+
+        def report_for():
+            digest = hashlib.sha256(json.dumps(
+                content, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+            ).encode("utf-8")).hexdigest()
+            return SimpleNamespace(study_id=7, content=content, snapshot_sha256=digest)
+
+        self.assertEqual(_validate_reliability_report_snapshot(report_for()).startswith(""), True)
+        for invalid_basis in (None, "", "future_timestamp_guess", "source_export "):
+            content["observations"][0]["measurement_time_basis"] = invalid_basis
+            with self.subTest(measurement_time_basis=invalid_basis):
+                with self.assertRaises(HTTPException) as ctx:
+                    _validate_reliability_report_snapshot(report_for())
+                self.assertEqual(ctx.exception.status_code, 409)
+
     def test_reliability_report_snapshot_rejects_duplicate_or_mixed_import_provenance(self):
         import hashlib
         import json
