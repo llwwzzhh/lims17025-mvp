@@ -1,7 +1,7 @@
 """Required-reading assignment and user acknowledgement workflow."""
 from datetime import datetime,timezone
 from typing import Annotated
-from fastapi import APIRouter,Depends,HTTPException
+from fastapi import APIRouter,Depends,HTTPException,Query
 from sqlalchemy import func,select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
