@@ -477,6 +477,71 @@ async def list_external_task_delivery_alerts(
     return alerts
 
 
+@router.get("/external-task-delivery-alerts/paged")
+async def list_external_task_delivery_alerts_paged(
+    _: Annotated[User, Depends(require_permission("tasks.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    days_ahead: int = 7,
+    alert_filter: str | None = None,
+    limit: int = 100,
+    offset: int = 0,
+):
+    """Return a complete, deterministically ordered page of external delivery alerts."""
+    if days_ahead < 0 or days_ahead > 90:
+        raise HTTPException(422, "days_ahead must be between 0 and 90")
+    allowed = {"missing_deadline", "overdue", "due_soon"}
+    if alert_filter is not None and alert_filter not in allowed:
+        raise HTTPException(422, "Invalid delivery alert filter")
+    if limit < 1 or limit > 500 or offset < 0:
+        raise HTTPException(422, "limit must be 1-500 and offset must be non-negative")
+
+    task_query = (
+        select(TestTask)
+        .where(
+            TestTask.external_provider_id.is_not(None),
+            TestTask.status.in_(["planned", "in_progress"]),
+        )
+        .order_by(TestTask.id.desc())
+    )
+    tasks = await _load_complete_external_result_rows(db, task_query)
+    now = datetime.now(timezone.utc)
+    alerts = []
+    for task in tasks:
+        alert = classify_external_task_deadline(
+            due_at=task.external_due_at, now=now, days_ahead=days_ahead
+        )
+        if alert is None or (alert_filter and alert != alert_filter):
+            continue
+        due_at = task.external_due_at
+        alerts.append({
+            "task_id": task.id,
+            "task_code": task.task_code,
+            "provider_id": task.external_provider_id,
+            "task_status": task.status,
+            "due_at": due_at.isoformat() if due_at else None,
+            "alert": alert,
+            "hours_overdue": round(
+                (now - (due_at if due_at.tzinfo else due_at.replace(tzinfo=timezone.utc))).total_seconds() / 3600,
+                2,
+            ) if alert == "overdue" else None,
+        })
+    priority = {"overdue": 0, "missing_deadline": 1, "due_soon": 2}
+    alerts.sort(key=lambda item: (
+        priority[item["alert"]],
+        item["due_at"] or "",
+        item["task_id"],
+    ))
+    total = len(alerts)
+    items = alerts[offset:offset + limit]
+    return {
+        "items": items,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "has_more": offset + len(items) < total,
+    }
+
+
 class ExternalResultNonconformityLinkCreate(BaseModel):
     nonconformity_id: int
     rationale: str = Field(min_length=5, max_length=2000)
