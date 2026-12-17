@@ -57,3 +57,11 @@ class LaboratoryOptocouplerReportRecallTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_report_notice_follow_up_events_support_paging_and_legacy_route():
+    from app.api.laboratory_opto_reports import router
+
+    paths = {route.path for route in router.routes}
+    assert "/api/laboratory/optocoupler-tests/reports/notices/{notice_id}/follow-up-events" in paths
+    assert "/api/laboratory/optocoupler-tests/reports/notices/{notice_id}/follow-up-events/paged" in paths
