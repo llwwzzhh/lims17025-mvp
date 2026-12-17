@@ -2,7 +2,7 @@
 from datetime import datetime,timezone
 from typing import Annotated
 from fastapi import APIRouter,Depends,HTTPException
-from sqlalchemy import select
+from sqlalchemy import func,select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
@@ -75,11 +75,16 @@ def _environmental_impact_candidates_query(*, location: str, measured_at: dateti
 
 
 
-def _environmental_impact_review_history_query(nonconformity_id: int):
+def _environmental_impact_review_history_base_query(nonconformity_id: int):
  return select(NonconformityEvent).where(
   NonconformityEvent.nonconformity_id == nonconformity_id,
   NonconformityEvent.event_type == "environmental_impact_assessment_reviewed",
- ).order_by(NonconformityEvent.created_at, NonconformityEvent.id).limit(500)
+ ).order_by(NonconformityEvent.created_at, NonconformityEvent.id)
+
+
+def _environmental_impact_review_history_query(nonconformity_id: int):
+ """Keep the legacy response bounded; the paged endpoint exposes full history."""
+ return _environmental_impact_review_history_base_query(nonconformity_id).limit(500)
 
 def _validate_environmental_impact_review(*, outcome: str, reviewed_task_ids: list[int], reviewed_usage_record_ids: list[int], candidate_task_ids: set[int], candidate_usage_record_ids: set[int], nonconformity_created_by: int, reviewer_id: int) -> None:
  if reviewer_id == nonconformity_created_by:
@@ -286,6 +291,42 @@ async def list_environmental_reading_impact_assessments(reading_id: int, _: Anno
    **dict(event.details or {}),
   } for event in events],
  }
+
+@router.get("/readings/{reading_id}/impact-assessments/paged")
+async def list_environmental_reading_impact_assessments_paged(
+ reading_id: int,
+ _: Annotated[User, Depends(require_permission("laboratory.environment.read"))],
+ db: Annotated[AsyncSession, Depends(get_db)],
+ limit: int = 100,
+ offset: int = 0,
+):
+ if limit < 1 or limit > 500 or offset < 0:
+  raise HTTPException(422, "limit must be 1-500 and offset must be non-negative")
+ reading = await db.get(EnvironmentalConditionReading, reading_id)
+ if reading is None:
+  raise HTTPException(404, "Environmental reading not found")
+ if reading.nonconformity_id is None:
+  return {"reading_id": reading.id, "nonconformity_id": None, "reviews": [], "total": 0, "limit": limit, "offset": offset, "has_more": False}
+ base = _environmental_impact_review_history_base_query(reading.nonconformity_id)
+ total = await db.scalar(select(func.count()).select_from(base.order_by(None).subquery()))
+ events = (await db.scalars(base.limit(limit).offset(offset))).all()
+ reviews = [{
+  "event_id": event.id,
+  "event_type": event.event_type,
+  "actor_id": event.actor_id,
+  "created_at": as_utc(event.created_at).isoformat(),
+  **dict(event.details or {}),
+ } for event in events]
+ return {
+  "reading_id": reading.id,
+  "nonconformity_id": reading.nonconformity_id,
+  "reviews": reviews,
+  "total": int(total or 0),
+  "limit": limit,
+  "offset": offset,
+  "has_more": offset + len(reviews) < int(total or 0),
+ }
+
 
 @router.get("/readings",response_model=list[EnvironmentalReadingView])
 async def list_readings(_:Annotated[User,Depends(require_permission("laboratory.environment.read"))],db:Annotated[AsyncSession,Depends(get_db)],limit_id:int|None=None,excursions_only:bool=False):
