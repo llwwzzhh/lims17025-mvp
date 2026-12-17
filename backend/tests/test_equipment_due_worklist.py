@@ -104,6 +104,6 @@ def test_equipment_lifecycle_history_paged_routes_preserve_legacy_routes():
     from app.api.equipment import router
 
     paths = {route.path for route in router.routes}
-    for suffix in ("usage", "calibrations", "checks", "maintenance"):
+    for suffix in ("usage", "calibrations", "checks", "maintenance", "calibration-impact-assessments"):
         assert f"/api/equipment/{{equipment_id}}/{suffix}" in paths
         assert f"/api/equipment/{{equipment_id}}/{suffix}/paged" in paths
