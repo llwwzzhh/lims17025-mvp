@@ -2140,6 +2140,9 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
   const [importFile,setImportFile]=useState<File|null>(null);
   const [importBatch,setImportBatch]=useState<LabOptoImportBatch|null>(null);
   const [importHistory,setImportHistory]=useState<LabOptoImportBatch[]>([]);
+  const [importHistoryTotal,setImportHistoryTotal]=useState(0);
+  const [importHistoryHasMore,setImportHistoryHasMore]=useState(false);
+  const [importHistoryLoadingMore,setImportHistoryLoadingMore]=useState(false);
   const [importTemplates,setImportTemplates]=useState<LabOptoImportTemplate[]>([]);
   const [selectedImportTemplateId,setSelectedImportTemplateId]=useState('');
   const [selectedRetestRecordId,setSelectedRetestRecordId]=useState('');
@@ -2213,7 +2216,20 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
     }catch(e){setError(e instanceof Error?e.message:'保存光耦检测结果失败');}
     finally{setBusy(false);}
   }
-  async function loadImportHistory(id:string){setImportHistory(id?await api<LabOptoImportBatch[]>('/api/laboratory/optocoupler-tests/imports?sample_id='+id,token):[]);}
+  async function loadImportHistory(id:string){
+    if(!id){setImportHistory([]);setImportHistoryTotal(0);setImportHistoryHasMore(false);return;}
+    const page=await api<{items:LabOptoImportBatch[];total:number;has_more:boolean}>('/api/laboratory/optocoupler-tests/imports/paged?sample_id='+id+'&limit=100&offset=0',token);
+    setImportHistory(page.items);setImportHistoryTotal(page.total);setImportHistoryHasMore(page.has_more);
+  }
+  async function loadMoreImportHistory(){
+    if(!sampleId||!importHistoryHasMore||importHistoryLoadingMore)return;
+    setImportHistoryLoadingMore(true);
+    try{
+      const page=await api<{items:LabOptoImportBatch[];total:number;has_more:boolean}>('/api/laboratory/optocoupler-tests/imports/paged?sample_id='+sampleId+'&limit=100&offset='+importHistory.length,token);
+      setImportHistory(current=>[...current,...page.items]);setImportHistoryTotal(page.total);setImportHistoryHasMore(page.has_more);
+    }catch(e){setError(e instanceof Error?e.message:'加载历史导入批次失败');}
+    finally{setImportHistoryLoadingMore(false);}
+  }
   async function saveImportTemplate(){
     setBusy(true);setError('');
     try{
@@ -2312,7 +2328,7 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
         </div>
         {importBatch.invalid_count>0&&<p className="muted">存在校验异常，系统禁止提交。请修正源文件或列映射后重新预览。</p>}
       </div>}
-      {importHistory.length>0&&<div className="stack"><h3>历史导入批次</h3>{importHistory.map(batch=><div className="form-actions" key={batch.id}><div className="stack"><span><b>#{batch.id}</b> · {batch.original_filename} · {batch.valid_count}/{batch.row_count} 行 · {batch.retest_of_record_id?'复测→记录 #'+batch.retest_of_record_id+' · ':''}{batch.template_snapshot?.name?batch.template_snapshot.name+' v'+batch.template_snapshot.version:'手工列映射'} · {batch.status==='committed'?'已导入':'待确认'}</span><small className="muted">SHA-256：{batch.sha256}</small></div><button className="secondary" type="button" disabled={busy} onClick={()=>void downloadImportSourceById(batch.id,batch.original_filename)}>下载原始文件</button></div>)}</div>}
+      {importHistory.length>0&&<div className="stack"><h3>历史导入批次 · 已加载 {importHistory.length} / {importHistoryTotal} 条</h3>{importHistory.map(batch=><div className="form-actions" key={batch.id}><div className="stack"><span><b>#{batch.id}</b> · {batch.original_filename} · {batch.valid_count}/{batch.row_count} 行 · {batch.retest_of_record_id?'复测→记录 #'+batch.retest_of_record_id+' · ':''}{batch.template_snapshot?.name?batch.template_snapshot.name+' v'+batch.template_snapshot.version:'手工列映射'} · {batch.status==='committed'?'已导入':'待确认'}</span><small className="muted">SHA-256：{batch.sha256}</small></div><button className="secondary" type="button" disabled={busy} onClick={()=>void downloadImportSourceById(batch.id,batch.original_filename)}>下载原始文件</button></div>)}{importHistoryHasMore&&<button type="button" className="secondary" disabled={importHistoryLoadingMore} onClick={()=>void loadMoreImportHistory()}>{importHistoryLoadingMore?'正在加载…':'加载更多导入批次'}</button>}</div>}
     </article>
     <article className="panel">
       <div className="panel-head"><div><h2>客户样品检测记录</h2><p>原始记录只追加，不覆盖</p></div><button className="secondary" onClick={()=>void loadRecords(sampleId)}>刷新</button></div>
