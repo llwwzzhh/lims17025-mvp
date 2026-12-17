@@ -20,6 +20,7 @@ export default function CalibrationImpactWorkspace({token,equipment,canManage,ca
   const [actions,setActions]=useState<ReportAction[]>([]);
   const [retests,setRetests]=useState<RetestWork[]>([]);
   const [restrictions,setRestrictions]=useState<Restriction[]>([]); const [selectedRestrictionId,setSelectedRestrictionId]=useState(''); const [restrictionNotices,setRestrictionNotices]=useState<RestrictionNotice[]>([]);
+  const [restrictionTotal,setRestrictionTotal]=useState(0); const [restrictionHasMore,setRestrictionHasMore]=useState(false); const [restrictionLoadingMore,setRestrictionLoadingMore]=useState(false);
   const [busy,setBusy]=useState(false); const [error,setError]=useState('');
   const [restrictionFilter,setRestrictionFilter]=useState('pending');
   async function loadCalibrations(id=equipmentId) { if(!id){setCalibrations([]);setCalibrationId('');return;} const rows=await api<Calibration[]>(`/api/equipment/${id}/calibrations`,token);setCalibrations(rows);if(!rows.some(x=>String(x.id)===calibrationId))setCalibrationId(rows.find(x=>x.result!=='pass')?String(rows.find(x=>x.result!=='pass')!.id):''); }
@@ -38,9 +39,18 @@ export default function CalibrationImpactWorkspace({token,equipment,canManage,ca
     setActions(a.actions);setRetests(r);
   }
   async function loadRestrictions(status=restrictionFilter) {
-    const rows=await api<Restriction[]>(`/api/equipment/calibration-report-restrictions?status=${status}`,token);
-    setRestrictions(rows);
-    if(!rows.some(x=>String(x.id)===selectedRestrictionId))setSelectedRestrictionId(rows[0]?String(rows[0].id):'');
+    const page=await api<{items:Restriction[];total:number;has_more:boolean}>('/api/equipment/calibration-report-restrictions/paged?status='+status+'&limit=100&offset=0',token);
+    setRestrictions(page.items);setRestrictionTotal(page.total);setRestrictionHasMore(page.has_more);
+    if(!page.items.some(x=>String(x.id)===selectedRestrictionId))setSelectedRestrictionId(page.items[0]?String(page.items[0].id):'');
+  }
+  async function loadMoreRestrictions() {
+    if(!restrictionHasMore||restrictionLoadingMore)return;
+    setRestrictionLoadingMore(true);setError('');
+    try {
+      const page=await api<{items:Restriction[];total:number;has_more:boolean}>('/api/equipment/calibration-report-restrictions/paged?status='+restrictionFilter+'&limit=100&offset='+restrictions.length,token);
+      setRestrictions(current=>[...current,...page.items]);setRestrictionTotal(page.total);setRestrictionHasMore(page.has_more);
+    } catch(e) { setError(e instanceof Error?e.message:'加载报告限制记录失败'); }
+    finally { setRestrictionLoadingMore(false); }
   }
   async function loadRestrictionNotices(id=selectedRestrictionId) {
     if(!id){setRestrictionNotices([]);return;}
@@ -171,7 +181,9 @@ export default function CalibrationImpactWorkspace({token,equipment,canManage,ca
       <div className="table-wrap"><table><thead><tr><th>工作项</th><th>原始记录</th><th>执行人</th><th>状态</th><th>操作</th></tr></thead><tbody>{retests.map(w=><tr key={w.id}><td>#{w.id}</td><td>#{w.original_test_record_id}</td><td>用户 #{w.assigned_to}</td><td>{label(w.status)}</td><td>{w.status==='assigned'&&canExecute&&<button className="secondary" onClick={()=>attachRetest(w)}>关联导入批次</button>}{w.status==='result_imported'&&canApprove&&<button className="secondary" onClick={()=>reviewRetest(w)}>独立审核</button>}</td></tr>)}</tbody></table>{!retests.length&&<div className="empty-state">暂无复测工作项</div>}</div>
     </section>
     <section className="panel opto-form"><div className="panel-head"><div><h2>报告使用限制</h2><p>提案、独立批准、客户通知、客户确认与解除均保留记录</p></div><select value={restrictionFilter} onChange={e=>setRestrictionFilter(e.target.value)}><option value="pending">待批准</option><option value="active">生效中</option><option value="released">已解除</option></select></div>
+      <p className="muted">已加载 {restrictions.length} / {restrictionTotal} 条</p>
       <div className="table-wrap"><table><thead><tr><th>报告 ID</th><th>限制范围</th><th>状态</th><th>原因</th><th>操作</th></tr></thead><tbody>{restrictions.map(r=><tr key={r.id}><td>#{r.report_id}</td><td>{r.restriction_scope}</td><td>{label(r.status)}</td><td>{r.reason}</td><td><button className="secondary" onClick={()=>setSelectedRestrictionId(String(r.id))}>查看通知</button>{r.status==='pending'&&canApprove&&<button className="secondary" disabled={busy} onClick={()=>approveRestriction(r)}>独立批准</button>}{r.status==='active'&&canManage&&<button className="secondary" disabled={busy} onClick={()=>recordRestrictionNotice(r)}>登记客户通知</button>}{r.status==='active'&&canApprove&&<button className="secondary" onClick={()=>releaseRestriction(r)}>解除限制</button>}</td></tr>)}</tbody></table>{!restrictions.length&&<div className="empty-state">当前筛选条件下没有限制记录</div>}</div>
+      {restrictionHasMore&&<button type="button" className="secondary" disabled={restrictionLoadingMore} onClick={()=>void loadMoreRestrictions()}>{restrictionLoadingMore?'正在加载…':'加载更多限制记录'}</button>}
     </section>
     {selectedRestrictionId&&<section className="panel opto-form"><div className="panel-head"><div><h2>客户通知与确认记录</h2><p>限制记录 #{selectedRestrictionId} · 按原始交付逐份留痕</p></div></div><div className="table-wrap"><table><thead><tr><th>通知</th><th>客户</th><th>渠道</th><th>送达时间</th><th>送达凭据</th><th>客户确认</th><th>操作</th></tr></thead><tbody>{restrictionNotices.map(n=><tr key={n.id}><td>#{n.id} / 原始交付 #{n.original_delivery_id}</td><td>{n.recipient_name}<br/>{n.recipient_email||'无邮箱'}</td><td>{label(n.channel)}</td><td>{new Date(n.sent_at).toLocaleString()}</td><td>{n.evidence_reference}</td><td>{n.acknowledged_at? n.acknowledged_by_name+' · '+new Date(n.acknowledged_at).toLocaleString()+' · '+n.acknowledgement_reference:'待客户确认'}</td><td>{!n.acknowledged_at&&canApprove&&<button className="secondary" disabled={busy} onClick={()=>acknowledgeRestrictionNotice(n)}>登记客户确认</button>}</td></tr>)}</tbody></table>{!restrictionNotices.length&&<div className="empty-state">尚无客户通知记录；请先登记实际送达凭据</div>}</div></section>}
     {error&&<div className="error-banner" role="status">{error}<button onClick={()=>setError('')}>关闭</button></div>}
