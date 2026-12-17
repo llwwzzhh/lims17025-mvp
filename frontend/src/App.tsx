@@ -1971,7 +1971,7 @@ function LaboratoryComplaintWorkspace({token,customers,samples,userId,canManage,
   const [code,setCode]=useState('');const [customerId,setCustomerId]=useState('');const [sampleId,setSampleId]=useState('');
   const [reportId,setReportId]=useState('');const [laboratoryReportId,setLaboratoryReportId]=useState('');const [source,setSource]=useState('customer');const [subject,setSubject]=useState('');
   const [description,setDescription]=useState('');const [receivedAt,setReceivedAt]=useState(now);
-  const [selectedId,setSelectedId]=useState('');const [assignee,setAssignee]=useState('');const [assignmentNotes,setAssignmentNotes]=useState('');const [events,setEvents]=useState<LaboratoryComplaintEvent[]>([]);
+  const [selectedId,setSelectedId]=useState('');const [assignee,setAssignee]=useState('');const [assignmentNotes,setAssignmentNotes]=useState('');const [events,setEvents]=useState<LaboratoryComplaintEvent[]>([]);const [eventTotal,setEventTotal]=useState(0);const [eventHasMore,setEventHasMore]=useState(false);const [loadingMoreEvents,setLoadingMoreEvents]=useState(false);
   const [investigation,setInvestigation]=useState({investigation_summary:'',root_cause:'',corrective_action:'',proposed_response:''});
   const [reviewNotes,setReviewNotes]=useState('');const [delivery,setDelivery]=useState('email');const [evidence,setEvidence]=useState('');
   const [dispatchNotes,setDispatchNotes]=useState('');const [closureNotes,setClosureNotes]=useState('');const [reopenReason,setReopenReason]=useState('');
@@ -1979,7 +1979,8 @@ function LaboratoryComplaintWorkspace({token,customers,samples,userId,canManage,
   const selected=items.find(x=>String(x.id)===selectedId);
   async function load(){const page=await api<{items:LaboratoryComplaint[];total:number;has_more:boolean}>('/api/laboratory/complaints/paged?limit=100&offset=0',token);setItems(page.items);setTotal(page.total);setHasMore(page.has_more);}
   async function loadMore(){if(loadingMore||!hasMore)return;setLoadingMore(true);setError('');try{const page=await api<{items:LaboratoryComplaint[];total:number;has_more:boolean}>('/api/laboratory/complaints/paged?limit=100&offset='+items.length,token);setItems(current=>[...current,...page.items]);setTotal(page.total);setHasMore(page.has_more);}catch(e){setError(e instanceof Error?e.message:'加载更多投诉记录失败');}finally{setLoadingMore(false);}}
-  useEffect(()=>{if(!selectedId){setEvents([]);return;}api<LaboratoryComplaintEvent[]>('/api/laboratory/complaints/'+selectedId+'/events',token).then(setEvents).catch(e=>setError(e instanceof Error?e.message:'加载投诉处理轨迹失败'));},[selectedId,token,items]);
+  useEffect(()=>{if(!selectedId){setEvents([]);setEventTotal(0);setEventHasMore(false);return;}let active=true;api<{items:LaboratoryComplaintEvent[];total:number;has_more:boolean}>('/api/laboratory/complaints/'+selectedId+'/events/paged?limit=100&offset=0',token).then(page=>{if(active){setEvents(page.items);setEventTotal(page.total);setEventHasMore(page.has_more);}}).catch(e=>{if(active)setError(e instanceof Error?e.message:'加载投诉处理轨迹失败')});return()=>{active=false};},[selectedId,token]);
+  async function loadMoreEvents(){if(loadingMoreEvents||!eventHasMore||!selectedId)return;setLoadingMoreEvents(true);setError('');try{const page=await api<{items:LaboratoryComplaintEvent[];total:number;has_more:boolean}>('/api/laboratory/complaints/'+selectedId+'/events/paged?limit=100&offset='+events.length,token);setEvents(current=>[...current,...page.items]);setEventTotal(page.total);setEventHasMore(page.has_more);}catch(e){setError(e instanceof Error?e.message:'加载更多投诉处理轨迹失败');}finally{setLoadingMoreEvents(false);}}
   useEffect(()=>{void load().catch(e=>setError(e instanceof Error?e.message:'加载投诉台账失败'));},[token]);
   async function create(event:React.FormEvent){event.preventDefault();setBusy(true);setError('');try{
     await api<LaboratoryComplaint>('/api/laboratory/complaints',token,{method:'POST',body:JSON.stringify({
@@ -2013,7 +2014,7 @@ function LaboratoryComplaintWorkspace({token,customers,samples,userId,canManage,
       <label className="wide">选择处理记录<select value={selectedId} onChange={e=>setSelectedId(e.target.value)}><option value="">请选择投诉</option>{items.map(x=><option key={x.id} value={x.id}>{x.complaint_code} · {x.subject} · {label(x.status)}</option>)}</select></label>
       {selected&&<>
         <p className="muted">登记人用户 ID：{selected.created_by}；当前状态：{label(selected.status)}</p>
-        <div className="wide"><h3>投诉处理轨迹</h3><DataTable columns={['时间','操作','状态变化','操作人','记录']} rows={events.map(x=>[new Date(x.occurred_at).toLocaleString(),label(x.action),(x.from_status||'—')+' → '+label(x.to_status),String(x.actor_user_id),x.notes])} empty="暂无处理轨迹"/></div>
+        <div className="wide"><h3>投诉处理轨迹（已加载 {events.length} / {eventTotal} 条）</h3><DataTable columns={['时间','操作','状态变化','操作人','记录']} rows={events.map(x=>[new Date(x.occurred_at).toLocaleString(),label(x.action),(x.from_status||'—')+' → '+label(x.to_status),String(x.actor_user_id),x.notes])} empty="暂无处理轨迹"/>{eventHasMore&&<button className="secondary" onClick={()=>void loadMoreEvents()} disabled={loadingMoreEvents}>{loadingMoreEvents?"加载中…":"加载更多处理轨迹"}</button>}</div>
         {selected.status==='received'&&canManage&&<div className="form-grid">
           <label>指定调查人用户 ID<input type="number" min="1" value={assignee} onChange={e=>setAssignee(e.target.value)}/></label>
           <label className="wide">分派说明<textarea rows={2} value={assignmentNotes} onChange={e=>setAssignmentNotes(e.target.value)} placeholder="说明调查范围、时限和保密要求"/></label>
