@@ -102,6 +102,9 @@ function App() {
   const [modal, setModal] = useState<Section | null>(null);
   const [selectedNcId, setSelectedNcId] = useState('');
   const [ncEvents, setNcEvents] = useState<NonconformityEventRow[]>([]);
+  const [ncEventsTotal, setNcEventsTotal] = useState(0);
+  const [ncEventsHasMore, setNcEventsHasMore] = useState(false);
+  const [ncEventsLoadingMore, setNcEventsLoadingMore] = useState(false);
   const [ncEvidence, setNcEvidence] = useState<NonconformityEvidenceRow[]>([]);
   const [ncEvidenceFile, setNcEvidenceFile] = useState<File | null>(null);
   const [ncEvidenceType, setNcEvidenceType] = useState('investigation');
@@ -123,6 +126,22 @@ function App() {
   const [capaForm, setCapaForm] = useState({ immediate_action: '', root_cause: '', corrective_action: '', effectiveness_check: '', status: 'investigating' });
 
 
+  async function loadNcEvents() {
+    if (!selectedNcId) { setNcEvents([]); setNcEventsTotal(0); setNcEventsHasMore(false); return; }
+    const page = await api<{items: NonconformityEventRow[]; total: number; has_more: boolean}>(`/api/nonconformities/${selectedNcId}/events/paged?limit=100&offset=0`, token);
+    setNcEvents(page.items); setNcEventsTotal(page.total); setNcEventsHasMore(page.has_more);
+  }
+
+  async function loadMoreNcEvents() {
+    if (!selectedNcId || !ncEventsHasMore || ncEventsLoadingMore) return;
+    setNcEventsLoadingMore(true);
+    try {
+      const page = await api<{items: NonconformityEventRow[]; total: number; has_more: boolean}>(`/api/nonconformities/${selectedNcId}/events/paged?limit=100&offset=${ncEvents.length}`, token);
+      setNcEvents(current => [...current, ...page.items]); setNcEventsTotal(page.total); setNcEventsHasMore(page.has_more);
+    } catch (e) { setError(e instanceof Error ? e.message : '加载不符合项时间线失败'); }
+    finally { setNcEventsLoadingMore(false); }
+  }
+
   async function saveCapa() {
     if (!selectedNcId) { setError('请先选择一条不符合项'); return; }
     setBusy(true); setError('');
@@ -132,22 +151,22 @@ function App() {
       });
       const updated = await api<Nonconformity[]>('/api/nonconformities', token);
       setNcs(updated);
-      if (selectedNcId) setNcEvents(await api<NonconformityEventRow[]>(`/api/nonconformities/${selectedNcId}/events`, token));
+      if (selectedNcId) await loadNcEvents();
       setError('质量异常处置记录已保存，已追加到不符合项时间线。');
     } catch (e) { setError(e instanceof Error ? e.message : '保存质量处置失败'); }
     finally { setBusy(false); }
   }
 
   useEffect(() => {
-    if (!token || !selectedNcId) { setNcEvents([]); setNcEvidence([]); setCapaActionsForNc([]); setSelectedCapaActionId(''); return; }
+    if (!token || !selectedNcId) { setNcEvents([]); setNcEventsTotal(0); setNcEventsHasMore(false); setNcEvidence([]); setCapaActionsForNc([]); setSelectedCapaActionId(''); return; }
     let cancelled = false;
     Promise.all([
-      api<NonconformityEventRow[]>(`/api/nonconformities/${selectedNcId}/events`, token),
+      loadNcEvents(),
       api<NonconformityEvidenceRow[]>(`/api/nonconformities/${selectedNcId}/evidence`, token),
       api<CAPAActionRow[]>(`/api/nonconformities/${selectedNcId}/capa-actions`, token),
     ]).then(([events, evidence, actions]) => {
       if (cancelled) return;
-      setNcEvents(events); setNcEvidence(evidence); setCapaActionsForNc(actions);
+      setNcEvidence(evidence); setCapaActionsForNc(actions);
       setSelectedCapaActionId(actions[0] ? String(actions[0].id) : '');
     }).catch(() => { if (!cancelled) { setNcEvents([]); setNcEvidence([]); setCapaActionsForNc([]); setSelectedCapaActionId(''); } });
     return () => { cancelled = true; };
@@ -202,7 +221,7 @@ function App() {
     try {
       await api('/api/capa-actions/'+actionId+'/escalation-review', token, {method:'POST', body:JSON.stringify({risk_level:riskLevel.trim(),assessment:assessment.trim(),action_plan:actionPlan.trim()})});
       setCapaEscalations(await api<CAPAEscalationRow[]>('/api/capa-actions/escalation-queue',token));
-      if (selectedNcId) setNcEvents(await api<NonconformityEventRow[]>('/api/nonconformities/'+selectedNcId+'/events',token));
+      if (selectedNcId) await loadNcEvents();
       setError('质量负责人升级评审已追加到不符合项时间线。');
     } catch(e) { setError(e instanceof Error ? e.message : '升级评审提交失败'); }
     finally { setBusy(false); }
@@ -253,7 +272,7 @@ function App() {
       await api<CAPADueExtensionRow>(`/api/capa-due-date-extensions/${id}/review`,token,{method:'POST',body:JSON.stringify({decision,notes})});
       const [overdue,pending] = await Promise.all([api<CAPAActionRow[]>('/api/capa-actions/overdue',token),api<CAPADueExtensionRow[]>('/api/capa-due-date-extensions/pending',token)]);
       setOverdueCapa(overdue); setPendingCapaExtensions(pending);
-      if(selectedNcId) setNcEvents(await api<NonconformityEventRow[]>(`/api/nonconformities/${selectedNcId}/events`,token));
+      if(selectedNcId) await loadNcEvents();
     } catch(e) { setError(e instanceof Error ? e.message : '延期审核失败'); }
     finally { setBusy(false); }
   }
@@ -393,8 +412,9 @@ function App() {
               <div className="wide"><button className="primary" disabled={!can('nonconformities.manage') || busy || ncs.find(x=>String(x.id)===selectedNcId)?.status==='closed'} onClick={saveCapa}>保存质量处置</button>{!can('nonconformities.manage') && <p className="muted">当前账号没有质量异常管理权限。</p>}</div></>}
             </div>
           </article>
-          <article className="panel"><div className="panel-head"><div><h2>不符合项调查与 CAPA 时间线</h2><p>{selectedNcId ? `异常 #${selectedNcId} · ${ncEvents.length} 条追加记录` : '选择一条不符合项查看调查、措施和验证历史'}</p></div></div>
+          <article className="panel"><div className="panel-head"><div><h2>不符合项调查与 CAPA 时间线</h2><p>{selectedNcId ? `异常 #${selectedNcId} · 已加载 ${ncEvents.length} / ${ncEventsTotal} 条追加记录` : '选择一条不符合项查看调查、措施和验证历史'}</p></div></div>
             <DataTable columns={['时间','事件','操作人 ID','记录详情']} rows={ncEvents.map(x=>[new Date(x.created_at).toLocaleString(),({created:'创建异常',updated:'更新处置',reopened:'重新开启',effectiveness_verified:'有效性验证',capa_action_proposed:'提出 CAPA',capa_action_reviewed:'CAPA 审核',capa_action_implemented:'CAPA 实施',capa_action_verified:'CAPA 验证',evidence_uploaded:'上传调查证据'} as Record<string,string>)[x.event_type] ?? x.event_type,String(x.actor_id),JSON.stringify(x.details)])} empty="该不符合项暂无时间线记录" />
+            {ncEventsHasMore && <button type="button" className="secondary" disabled={ncEventsLoadingMore} onClick={() => void loadMoreNcEvents()}>{ncEventsLoadingMore ? '正在加载…' : '加载更多时间线记录'}</button>}
             <p className="muted">时间线为追加式记录；原调查、处置及验证历史不会因后续修改而覆盖。</p>
           </article>
           <article className="panel wide"><div className="panel-head"><div><h2>CAPA 逾期跟踪与期限变更审批</h2><p>只统计已批准或已实施且超过当前批准期限的措施；延期必须有理由、证据并经独立人员批准</p></div></div>
