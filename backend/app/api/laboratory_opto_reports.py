@@ -14,7 +14,7 @@ from xml.sax.saxutils import escape
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, field_validator, model_validator
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from reportlab.lib import colors
@@ -4676,6 +4676,32 @@ def _notice_follow_up_event_audit_details(notice: LaboratoryOptocouplerReportNot
         "evidence_reference": event.evidence_reference,
         "notes": event.notes,
     }
+
+
+@router.get("/notices/{notice_id}/follow-up-events/paged")
+async def list_report_notice_follow_up_events_paged(
+    notice_id: int,
+    _: Annotated[User, Depends(require_permission("reports.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    limit: int = 100,
+    offset: int = 0,
+):
+    if not 1 <= limit <= 500 or offset < 0:
+        raise HTTPException(422, "limit must be between 1 and 500 and offset must be non-negative")
+    notice = await db.get(LaboratoryOptocouplerReportNotice, notice_id)
+    if notice is None:
+        raise HTTPException(404, "Customer report notice not found")
+    filtered = select(LaboratoryOptocouplerReportNoticeFollowUpEvent).where(
+        LaboratoryOptocouplerReportNoticeFollowUpEvent.notice_id == notice.id
+    )
+    total = int(await db.scalar(select(func.count()).select_from(filtered.subquery())) or 0)
+    items = list((await db.scalars(
+        filtered.order_by(
+            LaboratoryOptocouplerReportNoticeFollowUpEvent.recorded_at.asc(),
+            LaboratoryOptocouplerReportNoticeFollowUpEvent.id.asc(),
+        ).offset(offset).limit(limit)
+    )).all())
+    return {"items": items, "total": total, "limit": limit, "offset": offset, "has_more": offset + len(items) < total}
 
 
 @router.post("/notices/{notice_id}/follow-up-events", status_code=201)
