@@ -842,7 +842,7 @@ async def list_complaints_paged(
     offset: int = Query(default=0, ge=0),
 ):
     filtered = _complaint_register_query(status_filter)
-    total = int(await db.scalar(select(func.count(LaboratoryComplaint.id)).select_from(filtered.subquery())) or 0)
+    total = int(await db.scalar(select(func.count()).select_from(filtered.subquery())) or 0)
     query = filtered.order_by(LaboratoryComplaint.received_at.desc(), LaboratoryComplaint.id.desc()).offset(offset).limit(limit)
     items = list((await db.scalars(query)).all())
     return {"items": items, "total": total, "limit": limit, "offset": offset, "has_more": offset + len(items) < total}
