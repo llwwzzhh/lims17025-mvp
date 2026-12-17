@@ -14,8 +14,8 @@ const actionByDisposition: Record<string,string> = { no_impact:'no_action', rete
 
 export default function CalibrationImpactWorkspace({token,equipment,canManage,canApprove,canExecute}:Props) {
   const [equipmentId,setEquipmentId]=useState('');
-  const [calibrations,setCalibrations]=useState<Calibration[]>([]); const [calibrationId,setCalibrationId]=useState('');
-  const [assessments,setAssessments]=useState<Assessment[]>([]);
+  const [calibrations,setCalibrations]=useState<Calibration[]>([]); const [calibrationId,setCalibrationId]=useState(''); const [calibrationHasMore,setCalibrationHasMore]=useState(false); const [calibrationLoadingMore,setCalibrationLoadingMore]=useState(false);
+  const [assessments,setAssessments]=useState<Assessment[]>([]); const [assessmentHasMore,setAssessmentHasMore]=useState(false); const [assessmentLoadingMore,setAssessmentLoadingMore]=useState(false);
   const [assessmentId,setAssessmentId]=useState('');
   const [actions,setActions]=useState<ReportAction[]>([]);
   const [retests,setRetests]=useState<RetestWork[]>([]);
@@ -23,12 +23,29 @@ export default function CalibrationImpactWorkspace({token,equipment,canManage,ca
   const [restrictionTotal,setRestrictionTotal]=useState(0); const [restrictionHasMore,setRestrictionHasMore]=useState(false); const [restrictionLoadingMore,setRestrictionLoadingMore]=useState(false);
   const [busy,setBusy]=useState(false); const [error,setError]=useState('');
   const [restrictionFilter,setRestrictionFilter]=useState('pending');
-  async function loadCalibrations(id=equipmentId) { if(!id){setCalibrations([]);setCalibrationId('');return;} const rows=await api<Calibration[]>(`/api/equipment/${id}/calibrations`,token);setCalibrations(rows);if(!rows.some(x=>String(x.id)===calibrationId))setCalibrationId(rows.find(x=>x.result!=='pass')?String(rows.find(x=>x.result!=='pass')!.id):''); }
+  async function loadCalibrations(id=equipmentId) {
+    if(!id){setCalibrations([]);setCalibrationId('');setCalibrationHasMore(false);return;}
+    const page=await api<{items:Calibration[];total:number;has_more:boolean}>(`/api/equipment/${id}/calibrations/paged?limit=100&offset=0`,token);
+    setCalibrations(page.items);setCalibrationHasMore(page.has_more);
+    if(!page.items.some(x=>String(x.id)===calibrationId))setCalibrationId(page.items.find(x=>x.result!=='pass')?String(page.items.find(x=>x.result!=='pass')!.id):'');
+  }
+  async function loadMoreCalibrations(){
+    if(!equipmentId||!calibrationHasMore||calibrationLoadingMore)return;
+    setCalibrationLoadingMore(true);
+    try{const page=await api<{items:Calibration[];total:number;has_more:boolean}>(`/api/equipment/${equipmentId}/calibrations/paged?limit=100&offset=${calibrations.length}`,token);setCalibrations(current=>[...current,...page.items]);setCalibrationHasMore(page.has_more);}
+    catch(e){setError(e instanceof Error?e.message:'加载更多校准记录失败');}finally{setCalibrationLoadingMore(false);}
+  }
   async function loadAssessments(id=equipmentId) {
-    if(!id){setAssessments([]);return;}
-    const rows=await api<Assessment[]>(`/api/equipment/${id}/calibration-impact-assessments`,token);
-    setAssessments(rows);
-    if(!rows.some(x=>String(x.id)===assessmentId)) setAssessmentId(rows[0]?String(rows[0].id):'');
+    if(!id){setAssessments([]);setAssessmentHasMore(false);return;}
+    const page=await api<{items:Assessment[];total:number;has_more:boolean}>(`/api/equipment/${id}/calibration-impact-assessments/paged?limit=100&offset=0`,token);
+    setAssessments(page.items);setAssessmentHasMore(page.has_more);
+    if(!page.items.some(x=>String(x.id)===assessmentId))setAssessmentId(page.items[0]?String(page.items[0].id):'');
+  }
+  async function loadMoreAssessments(){
+    if(!equipmentId||!assessmentHasMore||assessmentLoadingMore)return;
+    setAssessmentLoadingMore(true);
+    try{const page=await api<{items:Assessment[];total:number;has_more:boolean}>(`/api/equipment/${equipmentId}/calibration-impact-assessments/paged?limit=100&offset=${assessments.length}`,token);setAssessments(current=>[...current,...page.items]);setAssessmentHasMore(page.has_more);}
+    catch(e){setError(e instanceof Error?e.message:'加载更多影响评估失败');}finally{setAssessmentLoadingMore(false);}
   }
   async function loadDetails(id=assessmentId) {
     if(!id){setActions([]);setRetests([]);return;}
@@ -166,9 +183,9 @@ export default function CalibrationImpactWorkspace({token,equipment,canManage,ca
     <section className="panel opto-form">
       <div className="panel-head"><div><h2>设备校准影响评估</h2><p>追溯校准异常时间窗内的测试记录、客户报告与后续处置</p></div></div>
       <label>选择设备<select value={equipmentId} onChange={e=>setEquipmentId(e.target.value)}><option value="">请选择设备</option>{equipment.map(x=><option key={x.id} value={x.id}>{x.equipment_code} · {x.name}</option>)}</select></label>
-      <label>异常校准记录<select value={calibrationId} onChange={e=>setCalibrationId(e.target.value)}><option value="">请选择 fail / limited 校准</option>{calibrations.filter(x=>x.result!=='pass').map(x=><option key={x.id} value={x.id}>证书 {x.certificate_number} · {label(x.result)} · {new Date(x.calibrated_at).toLocaleDateString()}</option>)}</select></label>
+      <label>异常校准记录<select value={calibrationId} onChange={e=>setCalibrationId(e.target.value)}><option value="">请选择 fail / limited 校准</option>{calibrations.filter(x=>x.result!=='pass').map(x=><option key={x.id} value={x.id}>证书 {x.certificate_number} · {label(x.result)} · {new Date(x.calibrated_at).toLocaleDateString()}</option>)}</select></label>{calibrationHasMore&&<button type="button" className="secondary" disabled={calibrationLoadingMore} onClick={()=>void loadMoreCalibrations()}>{calibrationLoadingMore?'正在加载…':'加载更多校准记录'}</button>}
       {canManage&&calibrationId&&<button className="secondary" disabled={busy} onClick={createAssessment}>＋ 建立影响评估</button>}
-      <label>影响评估<select value={assessmentId} onChange={e=>setAssessmentId(e.target.value)}><option value="">请选择评估</option>{assessments.map(x=><option key={x.id} value={x.id}>评估 #{x.id} · {label(x.status)} · 校准 #{x.calibration_id}</option>)}</select></label>
+      <label>影响评估<select value={assessmentId} onChange={e=>setAssessmentId(e.target.value)}><option value="">请选择评估</option>{assessments.map(x=><option key={x.id} value={x.id}>评估 #{x.id} · {label(x.status)} · 校准 #{x.calibration_id}</option>)}</select></label>{assessmentHasMore&&<button type="button" className="secondary" disabled={assessmentLoadingMore} onClick={()=>void loadMoreAssessments()}>{assessmentLoadingMore?'正在加载…':'加载更多影响评估'}</button>}
       {selected&&<div className="stats-grid opto-stats"><article className="stat-card"><p>候选测试记录</p><strong>{selected.candidate_test_record_ids.length}</strong></article><article className="stat-card"><p>可靠性试验</p><strong>{selected.candidate_reliability_study_ids?.length??0}</strong></article><article className="stat-card"><p>受影响报告</p><strong>{selected.affected_report_ids.length}</strong></article><article className="stat-card"><p>可靠性报告</p><strong>{selected.affected_reliability_report_ids?.length??0}</strong></article><article className="stat-card"><p>评估状态</p><strong>{label(selected.status)}</strong></article><article className="stat-card"><p>处置结论</p><strong>{selected.disposition?label(selected.disposition):'待评审'}</strong></article></div>}
       {selected&&<p className="muted">评估依据：{selected.assessment_rationale}；证据：{selected.evidence_reference}；受影响光耦报告候选 ID：{selected.affected_report_ids.join(', ')||'无'}；受影响可靠性报告 ID：{(selected.affected_reliability_report_ids??[]).join(', ')||'无'}；纳入的可靠性试验 ID：{(selected.candidate_reliability_study_ids??[]).join(', ')||'无'}</p>}
       {selected&&canManage&&selected.status==='pending'&&<button className="primary" disabled={busy} onClick={()=>reviewAssessment(selected)}>独立评审评估</button>}
