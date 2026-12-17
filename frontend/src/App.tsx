@@ -323,7 +323,7 @@ function App() {
       });
       setCapaEvidenceId(''); setCapaEvidenceNote('');
       setLinkedCapaEvidence(await api<CAPAEvidenceLinkRow[]>(`/api/capa-actions/${selectedCapaActionId}/evidence`, token));
-      if (selectedNcId) setNcEvents(await api<NonconformityEventRow[]>(`/api/nonconformities/${selectedNcId}/events`, token));
+      if (selectedNcId) await loadNcEvents();
       setError('证据已关联到 CAPA；原始附件未复制或修改，关联记录保留审计轨迹。');
     } catch (e) { setError(e instanceof Error ? e.message : '关联 CAPA 证据失败'); }
     finally { setBusy(false); }
