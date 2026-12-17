@@ -2122,6 +2122,9 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
   const [deliveries,setDeliveries]=useState<Record<number,LabOptoDelivery[]>>({});
   const [notices,setNotices]=useState<Record<number,LabOptoNotice[]>>({});
   const [followUpEvents,setFollowUpEvents]=useState<Record<number,LabOptoFollowUpEvent[]>>({});
+  const [followUpTotals,setFollowUpTotals]=useState<Record<number,number>>({});
+  const [followUpHasMore,setFollowUpHasMore]=useState<Record<number,boolean>>({});
+  const [followUpLoading,setFollowUpLoading]=useState<Record<number,boolean>>({});
   const [reportTraceability,setReportTraceability]=useState<Record<number,LabOptoTraceability>>({});
   const [corrections,setCorrections]=useState<LabOptoCorrection[]>([]);
   const [complaints,setComplaints]=useState<LaboratoryComplaint[]>([]);
@@ -2156,7 +2159,19 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
   const selectedLimit=spec?.acceptance_limits?.[parameter];
   const selectedMethod=methods.find(x=>String(x.id)===methodId);
   async function loadRecords(id:string){setRecords(id?await api<LaboratoryOptocouplerTestRecord[]>('/api/laboratory/optocoupler-tests?sample_id='+id,token):[]);}
-  async function loadReports(id:string){if(!canReadReport){setReports([]);setDeliveries({});setNotices({});setFollowUpEvents({});setReportTraceability({});setCorrections([]);return;}const items=id?await api<LabOptoReport[]>('/api/laboratory/optocoupler-tests/reports?sample_id='+id,token):[];setReports(items);const history:Record<number,LabOptoDelivery[]>={};const noticeHistory:Record<number,LabOptoNotice[]>={};const followUpHistory:Record<number,LabOptoFollowUpEvent[]>={};const traceabilityHistory:Record<number,LabOptoTraceability>={};const correctionRows:LabOptoCorrection[]=[];await Promise.all(items.map(async item=>{try{history[item.id]=await api<LabOptoDelivery[]>('/api/laboratory/optocoupler-tests/reports/'+item.id+'/deliveries',token);}catch{history[item.id]=[];}try{noticeHistory[item.id]=await api<LabOptoNotice[]>('/api/laboratory/optocoupler-tests/reports/'+item.id+'/notices',token);}catch{noticeHistory[item.id]=[];}await Promise.all((noticeHistory[item.id]??[]).map(async notice=>{try{followUpHistory[notice.id]=await api<LabOptoFollowUpEvent[]>('/api/laboratory/optocoupler-tests/reports/notices/'+notice.id+'/follow-up-events',token);}catch{followUpHistory[notice.id]=[];}}));try{traceabilityHistory[item.id]=await api<LabOptoTraceability>('/api/laboratory/optocoupler-tests/reports/'+item.id+'/quality-traceability',token);}catch{}try{correctionRows.push(...await api<LabOptoCorrection[]>('/api/laboratory/optocoupler-tests/corrections?report_id='+item.id,token));}catch{}}));setDeliveries(history);setNotices(noticeHistory);setFollowUpEvents(followUpHistory);setReportTraceability(traceabilityHistory);setCorrections(correctionRows);}
+  async function loadMoreNoticeFollowUpEvents(noticeId:number) {
+    if (!followUpHasMore[noticeId] || followUpLoading[noticeId]) return;
+    setFollowUpLoading(current=>({...current,[noticeId]:true}));
+    try {
+      const offset=(followUpEvents[noticeId]??[]).length;
+      const page=await api<{items:LabOptoFollowUpEvent[];total:number;has_more:boolean}>(`/api/laboratory/optocoupler-tests/reports/notices/${noticeId}/follow-up-events/paged?limit=100&offset=${offset}`,token);
+      setFollowUpEvents(current=>({...current,[noticeId]:[...(current[noticeId]??[]),...page.items]}));
+      setFollowUpTotals(current=>({...current,[noticeId]:page.total}));
+      setFollowUpHasMore(current=>({...current,[noticeId]:page.has_more}));
+    } catch(e) { setError(e instanceof Error?e.message:'加载客户通知跟进历史失败'); }
+    finally { setFollowUpLoading(current=>({...current,[noticeId]:false})); }
+  }
+  async function loadReports(id:string){if(!canReadReport){setReports([]);setDeliveries({});setNotices({});setFollowUpEvents({});setFollowUpTotals({});setFollowUpHasMore({});setFollowUpLoading({});setReportTraceability({});setCorrections([]);return;}const items=id?await api<LabOptoReport[]>('/api/laboratory/optocoupler-tests/reports?sample_id='+id,token):[];setReports(items);const history:Record<number,LabOptoDelivery[]>={};const noticeHistory:Record<number,LabOptoNotice[]>={};const followUpHistory:Record<number,LabOptoFollowUpEvent[]>={};const followUpTotalHistory:Record<number,number>={};const followUpMoreHistory:Record<number,boolean>={};const traceabilityHistory:Record<number,LabOptoTraceability>={};const correctionRows:LabOptoCorrection[]=[];await Promise.all(items.map(async item=>{try{history[item.id]=await api<LabOptoDelivery[]>('/api/laboratory/optocoupler-tests/reports/'+item.id+'/deliveries',token);}catch{history[item.id]=[];}try{noticeHistory[item.id]=await api<LabOptoNotice[]>('/api/laboratory/optocoupler-tests/reports/'+item.id+'/notices',token);}catch{noticeHistory[item.id]=[];}await Promise.all((noticeHistory[item.id]??[]).map(async notice=>{try{const page=await api<{items:LabOptoFollowUpEvent[];total:number;has_more:boolean}>('/api/laboratory/optocoupler-tests/reports/notices/'+notice.id+'/follow-up-events/paged?limit=100&offset=0',token);followUpHistory[notice.id]=page.items;followUpTotalHistory[notice.id]=page.total;followUpMoreHistory[notice.id]=page.has_more;}catch{followUpHistory[notice.id]=[];}}));try{traceabilityHistory[item.id]=await api<LabOptoTraceability>('/api/laboratory/optocoupler-tests/reports/'+item.id+'/quality-traceability',token);}catch{}try{correctionRows.push(...await api<LabOptoCorrection[]>('/api/laboratory/optocoupler-tests/corrections?report_id='+item.id,token));}catch{}}));setDeliveries(history);setNotices(noticeHistory);setFollowUpEvents(followUpHistory);setFollowUpTotals(followUpTotalHistory);setFollowUpHasMore(followUpMoreHistory);setReportTraceability(traceabilityHistory);setCorrections(correctionRows);}
   async function downloadReportPdf(id:number,code:string,version:number){setBusy(true);setError('');try{const response=await fetch((import.meta.env.VITE_API_BASE??'')+'/api/laboratory/optocoupler-tests/reports/'+id+'/pdf',{headers:{Authorization:'Bearer '+token}});if(!response.ok){const body=await response.json().catch(()=>({}));throw new Error(body.detail??'下载报告 PDF 失败');}const blob=await response.blob();const url=URL.createObjectURL(blob);const anchor=document.createElement('a');anchor.href=url;anchor.download=code+'-v'+version+'.pdf';document.body.appendChild(anchor);anchor.click();anchor.remove();URL.revokeObjectURL(url);}catch(e){setError(e instanceof Error?e.message:'下载报告 PDF 失败');}finally{setBusy(false);}}
   async function loadSpec(id:string){
     setSpec(null);setParameter('CTR');
@@ -2480,6 +2495,7 @@ function LaboratoryOptocouplerTestWorkspace({token,canExecute,userId,canReadRepo
                 finally{setBusy(false);}
               }}>客户提出异议</button></>}
               {notice&&events.length>0&&<span className="muted">跟进事件：{events.map(x=>x.event_type).join(' → ')}；最近记录：{new Date(latest?.recorded_at??'').toLocaleString()}</span>}
+              {notice&&followUpHasMore[notice.id]&&<button type="button" className="secondary" disabled={!!followUpLoading[notice.id]} onClick={()=>void loadMoreNoticeFollowUpEvents(notice.id)}>{followUpLoading[notice.id]?'正在加载…':`加载更多跟进事件（${events.length}/${followUpTotals[notice.id]??0}）`}</button>}
             </div>;
           })}
         </div>;
