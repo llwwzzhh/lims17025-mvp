@@ -772,3 +772,11 @@ class LaboratoryOptocouplerImportEquipmentReadinessTests(unittest.TestCase):
             status="available", calibration_due_at=datetime(2026, 12, 17, 10, 0),
             maintenance_due_at=datetime(2026, 12, 18, 10, 0), now=now,
         )
+
+
+def test_import_batch_history_supports_paging_and_legacy_route():
+    from app.api.laboratory_opto_imports import router
+
+    paths = {route.path for route in router.routes}
+    assert "/api/laboratory/optocoupler-tests/imports" in paths
+    assert "/api/laboratory/optocoupler-tests/imports/paged" in paths
