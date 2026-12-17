@@ -9,6 +9,7 @@ from app.api.laboratory_external_providers import (
     ExternalProviderCreate,
     ExternalProviderEvaluationCreate,
     _provider_evaluation_alert,
+    _build_external_provider_evaluation_alerts,
     calculate_provider_quality_score,
     _classify_provider_recurrence,
     _provider_recurrence_window,
@@ -408,3 +409,18 @@ def test_external_provider_suspension_cannot_rewrite_approval_provenance():
     provider.approved_by = 99
     with pytest.raises(ValueError, match="cannot alter approval"):
         _guard_external_provider_update(None, None, provider)
+
+
+
+def test_external_provider_alert_builder_rejects_invalid_filters_before_database_access():
+    import asyncio
+    with pytest.raises(HTTPException) as invalid_days:
+        asyncio.run(_build_external_provider_evaluation_alerts(
+            None, days_ahead=366, alert_filter=None
+        ))
+    assert invalid_days.value.status_code == 422
+    with pytest.raises(HTTPException) as invalid_filter:
+        asyncio.run(_build_external_provider_evaluation_alerts(
+            None, days_ahead=30, alert_filter="unknown"
+        ))
+    assert invalid_filter.value.status_code == 422
