@@ -2836,6 +2836,35 @@ async def list_calibration_report_restrictions(
     return (await db.scalars(query)).all()
 
 
+@router.get("/calibration-report-restrictions/paged")
+async def list_calibration_report_restrictions_paged(
+    _: Annotated[User, Depends(require_permission("equipment.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    report_id: int | None = None,
+    status: str | None = None,
+    limit: int = 100,
+    offset: int = 0,
+):
+    if not 1 <= limit <= 500 or offset < 0:
+        raise HTTPException(422, "limit must be between 1 and 500 and offset must be non-negative")
+    if status is not None and status not in {"pending", "active", "released"}:
+        raise HTTPException(422, "Restriction status must be pending, active, or released")
+    filtered = select(EquipmentCalibrationReportRestriction)
+    if report_id is not None:
+        filtered = filtered.where(EquipmentCalibrationReportRestriction.report_id == report_id)
+    if status is not None:
+        filtered = filtered.where(EquipmentCalibrationReportRestriction.status == status)
+    total = int(await db.scalar(select(func.count()).select_from(filtered.subquery())) or 0)
+    items = list((await db.scalars(
+        filtered.order_by(
+            EquipmentCalibrationReportRestriction.created_at.desc(),
+            EquipmentCalibrationReportRestriction.id.desc(),
+        ).offset(offset).limit(limit)
+    )).all())
+    return {"items": items, "total": total, "limit": limit, "offset": offset,
+            "has_more": offset + len(items) < total}
+
+
 @router.get("/calibration-retest-work-items/{work_item_id}")
 async def get_calibration_retest_work_item(
     work_item_id: int,
