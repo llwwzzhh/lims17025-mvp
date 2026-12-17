@@ -3,9 +3,9 @@ from datetime import datetime, timezone
 import json
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -814,18 +814,38 @@ async def create_complaint(
     return item
 
 
+def _complaint_register_query(status_filter: str | None = None):
+    query = select(LaboratoryComplaint)
+    if status_filter:
+        if status_filter not in {"received", "investigating", "response_review", "response_approved", "response_sent", "closed"}:
+            raise HTTPException(422, "Invalid complaint status")
+        query = query.where(LaboratoryComplaint.status == status_filter)
+    return query
+
+
 @router.get("/complaints", response_model=list[ComplaintView])
 async def list_complaints(
     _: Annotated[User, Depends(require_permission("laboratory.complaints.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
     status_filter: str | None = None,
 ):
-    query = select(LaboratoryComplaint).order_by(LaboratoryComplaint.received_at.desc(), LaboratoryComplaint.id.desc())
-    if status_filter:
-        if status_filter not in {"received", "investigating", "response_review", "response_approved", "response_sent", "closed"}:
-            raise HTTPException(422, "Invalid complaint status")
-        query = query.where(LaboratoryComplaint.status == status_filter)
+    query = _complaint_register_query(status_filter).order_by(LaboratoryComplaint.received_at.desc(), LaboratoryComplaint.id.desc())
     return await _load_complete_complaint_rows(db, query)
+
+
+@router.get("/complaints/paged")
+async def list_complaints_paged(
+    _: Annotated[User, Depends(require_permission("laboratory.complaints.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    status_filter: str | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+):
+    filtered = _complaint_register_query(status_filter)
+    total = int(await db.scalar(select(func.count(LaboratoryComplaint.id)).select_from(filtered.subquery())) or 0)
+    query = filtered.order_by(LaboratoryComplaint.received_at.desc(), LaboratoryComplaint.id.desc()).offset(offset).limit(limit)
+    items = list((await db.scalars(query)).all())
+    return {"items": items, "total": total, "limit": limit, "offset": offset, "has_more": offset + len(items) < total}
 
 
 @router.post("/complaints/{complaint_id}/assign", response_model=ComplaintView)
