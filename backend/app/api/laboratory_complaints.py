@@ -1177,6 +1177,27 @@ async def list_complaint_nonconformities(
     ).order_by(LaboratoryComplaintNonconformity.linked_at, LaboratoryComplaintNonconformity.id))).all())
 
 
+@router.get("/complaints/{complaint_id}/events/paged")
+async def list_complaint_events_paged(
+    complaint_id: int,
+    _: Annotated[User, Depends(require_permission("laboratory.complaints.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+):
+    if await db.get(LaboratoryComplaint, complaint_id) is None:
+        raise HTTPException(404, "Complaint not found")
+    filtered = select(LaboratoryComplaintEvent).where(
+        LaboratoryComplaintEvent.complaint_id == complaint_id
+    )
+    total = int(await db.scalar(select(func.count()).select_from(filtered.subquery())) or 0)
+    query = filtered.order_by(
+        LaboratoryComplaintEvent.occurred_at, LaboratoryComplaintEvent.id
+    ).offset(offset).limit(limit)
+    items = list((await db.scalars(query)).all())
+    return {"items": items, "total": total, "limit": limit, "offset": offset, "has_more": offset + len(items) < total}
+
+
 @router.get("/complaints/{complaint_id}/events", response_model=list[ComplaintEventView])
 async def list_complaint_events(
     complaint_id: int,
