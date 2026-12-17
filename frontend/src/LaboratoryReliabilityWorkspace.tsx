@@ -58,10 +58,6 @@ export default function LaboratoryReliabilityWorkspace({token,canManage,canManag
   async function loadStudies(){
     const page=await api<Page<Study>>('/api/laboratory/reliability/studies/paged?limit=100&offset=0',token);
     setStudies(page.items);setStudyTotal(page.total);setStudyHasMore(page.has_more);
-    if(selectedStudyId){
-      const current=page.items.find(x=>String(x.id)===selectedStudyId);
-      if(!current)setSelectedStudyId('');
-    }
   }
   async function loadMoreStudies(){if(loadingMoreStudies||!studyHasMore)return;setLoadingMoreStudies(true);setError('');try{const page=await api<Page<Study>>('/api/laboratory/reliability/studies/paged?limit=100&offset='+studies.length,token);setStudies(current=>[...current,...page.items]);setStudyTotal(page.total);setStudyHasMore(page.has_more)}catch(e){setError(e instanceof Error?e.message:'可靠性试验任务加载失败')}finally{setLoadingMoreStudies(false)}}
   async function loadReports(id:string){if(!id||!canReadReports){setReports([]);setDeliveries({});setCorrections({});setNotices({});return;}const rows=await api<ReliabilityReport[]>('/api/laboratory/reliability/reports?study_id='+id,token);setReports(rows);const pairs=await Promise.all(rows.map(async report=>[report.id,await api<ReliabilityDelivery[]>('/api/laboratory/reliability/reports/'+report.id+'/deliveries',token)] as const));setDeliveries(Object.fromEntries(pairs));const correctionPairs=await Promise.all(rows.map(async report=>[report.id,await api<ReliabilityCorrection[]>('/api/laboratory/reliability/reports/'+report.id+'/corrections',token)] as const));setCorrections(Object.fromEntries(correctionPairs));const noticePairs=await Promise.all(rows.map(async report=>[report.id,await api<ReliabilityNotice[]>('/api/laboratory/reliability/reports/'+report.id+'/notices',token)] as const));setNotices(Object.fromEntries(noticePairs));}
