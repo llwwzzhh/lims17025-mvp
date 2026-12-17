@@ -7,7 +7,7 @@ from sqlalchemy.dialects import postgresql
 
 from app.api.external_test_results import is_external_report_number_conflict, validate_current_provider_evaluation, validate_external_result_file_for_review, validate_external_result_hash, validate_external_result_review, classify_external_task_deadline, validate_external_result_nonconformity_task, validate_external_report_upload, validate_external_result_nc_creation, verify_external_report_file_integrity, normalize_external_report_filename
 from app.api.quality import _validate_external_report_ready, _validate_external_submission_task_provider, _build_external_provider_evaluation_snapshot
-from app.api.external_test_results import _locked_external_result_task_query, _locked_external_result_submission_query, is_nonconformity_code_conflict, verify_external_result_submission_file, _validate_external_result_calibration_impact_scope
+from app.api.external_test_results import _locked_external_result_task_query, _locked_external_result_submission_query, is_nonconformity_code_conflict, verify_external_result_submission_file, _validate_external_result_calibration_impact_scope, _external_delivery_alert_tasks_query
 
 
 def test_external_result_task_is_blocked_by_pending_calibration_impact():
@@ -630,3 +630,15 @@ def test_external_result_review_orm_insert_requires_archived_original_file():
     )
     with pytest.raises(ValueError, match="archived report file"):
         _validate_external_review_insert(None, Connection(), item)
+
+
+
+def test_external_delivery_alert_query_has_no_silent_history_cap_and_stable_order():
+    sql = str(_external_delivery_alert_tasks_query().compile(
+        dialect=postgresql.dialect()
+    )).upper()
+    assert "EXTERNAL_PROVIDER_ID IS NOT NULL" in sql
+    assert "PLANNED" in sql and "IN_PROGRESS" in sql
+    assert "ORDER BY TEST_TASKS.ID DESC" in sql
+    assert "LIMIT" not in sql
+    assert "OFFSET" not in sql
