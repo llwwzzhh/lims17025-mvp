@@ -2490,7 +2490,7 @@ def _report_lineage_integrity(reports: list[Any]) -> dict[str, Any]:
     }
 
 
-@router.get("/reports/{report_id}/lineage-integrity")
+@router.get("/{report_id}/lineage-integrity")
 async def get_report_lineage_integrity(
     report_id: int,
     _: Annotated[User, Depends(require_permission("reports.read"))],
