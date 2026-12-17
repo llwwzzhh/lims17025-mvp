@@ -1,7 +1,8 @@
 import {useEffect,useState} from 'react';
 import {api} from './api';
 type Limit={id:number;limit_code:string;location:string;parameter:string;unit:string;minimum_value:number|null;maximum_value:number|null;effective_from:string;effective_until:string|null;method_reference:string;status:string;created_by:number;reviewed_by:number|null};
-type Reading={id:number;limit_id:number;measured_value:number;measured_at:string;instrument_reference:string;notes:string|null;within_limits:boolean;nonconformity_id:number|null;recorded_by:number;recorded_at:string};\ntype Page<T>={items:T[];total:number;has_more:boolean};
+type Reading={id:number;limit_id:number;measured_value:number;measured_at:string;instrument_reference:string;notes:string|null;within_limits:boolean;nonconformity_id:number|null;recorded_by:number;recorded_at:string};
+type Page<T>={items:T[];total:number;has_more:boolean};
 export default function EnvironmentalConditionsWorkspace({token,canManage,canReview}:{token:string;canManage:boolean;canReview:boolean}){
  const [limits,setLimits]=useState<Limit[]>([]),[readings,setReadings]=useState<Reading[]>([]),[readingTotal,setReadingTotal]=useState(0),[readingHasMore,setReadingHasMore]=useState(false),[loadingMore,setLoadingMore]=useState(false),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [limit,setLimit]=useState({limit_code:'ENV-TEMP-001',location:'环境试验室',parameter:'temperature',unit:'°C',minimum_value:'20',maximum_value:'26',effective_from:new Date().toISOString().slice(0,16),method_reference:'实验室环境控制程序及设备制造商要求'});
