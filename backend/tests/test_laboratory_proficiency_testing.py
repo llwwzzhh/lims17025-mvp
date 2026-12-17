@@ -896,3 +896,18 @@ def test_ptilc_sample_registration_requires_traceable_identity_and_timezone():
         PTILCSampleCreate(sample_code="SAMPLE-002", product_family="Optocoupler",
             sample_description="Provider supplied reference sample for forward voltage comparison.",
             received_at=datetime(2026, 12, 16))
+
+
+def test_pt_ilc_program_register_exposes_bounded_pagination():
+    from app.api.laboratory_proficiency_testing import router
+
+    route = next(
+        route for route in router.routes
+        if getattr(route, "path", None) == "/api/laboratory/proficiency-testing/paged"
+        and "GET" in getattr(route, "methods", set())
+    )
+    params = {parameter.name: parameter for parameter in route.dependant.query_params}
+    assert {"limit", "offset"} <= set(params)
+    assert params["limit"].field_info.ge == 1
+    assert params["limit"].field_info.le == 500
+    assert params["offset"].field_info.ge == 0
