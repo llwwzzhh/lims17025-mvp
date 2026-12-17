@@ -1040,6 +1040,31 @@ async def list_import_batches(
     return [_batch_view(batch) | {"rows": []} for batch in batches]
 
 
+@router.get("/paged")
+async def list_import_batches_paged(
+    _: Annotated[User, Depends(require_permission("laboratory.opto_tests.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    sample_id: int | None = None,
+    limit: int = 100,
+    offset: int = 0,
+):
+    if not 1 <= limit <= 500 or offset < 0:
+        raise HTTPException(422, "limit must be between 1 and 500 and offset must be non-negative")
+    filtered = select(LaboratoryOptocouplerImportBatch)
+    if sample_id is not None:
+        filtered = filtered.where(LaboratoryOptocouplerImportBatch.sample_id == sample_id)
+    total = int(await db.scalar(select(func.count()).select_from(filtered.subquery())) or 0)
+    items = list((await db.scalars(
+        filtered.order_by(
+            LaboratoryOptocouplerImportBatch.imported_at.desc(),
+            LaboratoryOptocouplerImportBatch.id.desc(),
+        ).offset(offset).limit(limit)
+    )).all())
+    return {"items": [_batch_view(batch) | {"rows": []} for batch in items],
+            "total": total, "limit": limit, "offset": offset,
+            "has_more": offset + len(items) < total}
+
+
 @router.get("/{batch_id}")
 async def get_import_batch(
     batch_id: int,
