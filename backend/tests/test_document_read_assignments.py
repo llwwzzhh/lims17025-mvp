@@ -213,3 +213,17 @@ def test_overdue_document_reading_query_filters_only_unacknowledged_past_due_ass
  assert "document_read_assignments.due_at <=" in compiled
  assert "order by document_read_assignments.due_at asc" in compiled
  assert "limit" in compiled
+
+
+def test_overdue_document_reading_paged_query_has_no_fixed_row_cap_and_stable_order():
+ from datetime import datetime, timezone
+ from sqlalchemy.dialects import postgresql
+ from app.api.document_read_assignments import _overdue_document_read_assignments_base_query
+
+ statement = _overdue_document_read_assignments_base_query(at=datetime(2026, 12, 12, 12, tzinfo=timezone.utc))
+ compiled = str(statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})).lower()
+ assert "document_read_assignments.status = 'assigned'" in compiled
+ assert "document_read_assignments.due_at is not null" in compiled
+ assert "document_read_assignments.due_at <=" in compiled
+ assert "order by document_read_assignments.due_at asc, document_read_assignments.id asc" in compiled
+ assert " limit " not in compiled
