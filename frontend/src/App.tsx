@@ -1555,6 +1555,9 @@ function SampleReceiptWorkspace({ token, canManage, samples, userId, onReviewed 
   const [completionEvidence, setCompletionEvidence] = useState('');
   const [dispositionRejectReason, setDispositionRejectReason] = useState('');
   const [retentionDue, setRetentionDue] = useState<SampleRetentionPlan[]>([]);
+  const [retentionDueTotal, setRetentionDueTotal] = useState(0);
+  const [retentionDueHasMore, setRetentionDueHasMore] = useState(false);
+  const [retentionDueLoadingMore, setRetentionDueLoadingMore] = useState(false);
   const [retentionUntil, setRetentionUntil] = useState('');
   const [retentionAliquotId, setRetentionAliquotId] = useState('');
   const [retentionLocation, setRetentionLocation] = useState('');
@@ -1585,7 +1588,7 @@ function SampleReceiptWorkspace({ token, canManage, samples, userId, onReviewed 
   useEffect(() => {
     if (canManage) api<SampleCustodian[]>('/api/sample-custodians',token).then(setCustodians).catch(()=>setCustodians([]));
     api<SamplePreparationMethod[]>('/api/sample-preparation-methods',token).then(setPrepMethods).catch(()=>setPrepMethods([]));
-    api<SampleRetentionPlan[]>('/api/sample-retention-due?within_days=30',token).then(setRetentionDue).catch(()=>setRetentionDue([]));
+    api<{items:SampleRetentionPlan[];total:number;has_more:boolean}>('/api/sample-retention-due/paged?within_days=30&limit=100&offset=0',token).then(page=>{setRetentionDue(page.items);setRetentionDueTotal(page.total);setRetentionDueHasMore(page.has_more);}).catch(()=>{setRetentionDue([]);setRetentionDueTotal(0);setRetentionDueHasMore(false);});
   }, [token, canManage]);
   useEffect(() => {
     if (!sampleId) { setTransfers([]); setAliquots([]); setRetentionPlans([]); setDispositions([]); return; }
@@ -1917,6 +1920,7 @@ function SampleReceiptWorkspace({ token, canManage, samples, userId, onReviewed 
       </div>)}
       <h3>未来 30 天到期 / 已逾期计划</h3>
       <DataTable columns={['样品 ID','计划修订','留存截止','存放位置','责任人','状态']} rows={retentionDue.map(x=>[String(x.sample_id),'R'+x.revision,new Date(x.retention_until).toLocaleString(),x.storage_location,String(x.responsible_user_id),new Date(x.retention_until).getTime()<Date.now()?'已逾期':'即将到期'])} empty="暂无即将到期或逾期的有效留存计划"/>
+      <div className="form-actions"><span className="muted">已加载 {retentionDue.length} / {retentionDueTotal} 条到期计划</span>{retentionDueHasMore&&<button className="secondary" type="button" disabled={retentionDueLoadingMore} onClick={async()=>{setRetentionDueLoadingMore(true);try{const page=await api<{items:SampleRetentionPlan[];total:number;has_more:boolean}>('/api/sample-retention-due/paged?within_days=30&limit=100&offset='+retentionDue.length,token);setRetentionDue(current=>[...current,...page.items]);setRetentionDueTotal(page.total);setRetentionDueHasMore(page.has_more);}catch(e){setError(e instanceof Error?e.message:'加载更多到期留样计划失败');}finally{setRetentionDueLoadingMore(false);}}}>{retentionDueLoadingMore?'加载中…':'加载更多到期计划'}</button>}</div>
       {!selected && <p className="muted">请选择样品以制定或查看其留存计划。</p>}
     </article>
 
