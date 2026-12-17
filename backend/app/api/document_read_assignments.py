@@ -67,6 +67,25 @@ async def list_assignments(_:Annotated[User,Depends(require_permission("document
   if status_filter not in {"assigned","acknowledged"}:raise HTTPException(422,"Invalid status filter")
   q=q.where(DocumentReadAssignment.status==status_filter)
  return await _load_complete_document_read_rows(db,q)
+@router.get("/mine/paged")
+async def my_assignments_paged(
+ actor:Annotated[User,Depends(require_permission("documents.read"))],
+ db:Annotated[AsyncSession,Depends(get_db)],
+ limit:int=Query(100,ge=1,le=500),
+ offset:int=Query(0,ge=0),
+):
+ """Return the current user's required-reading assignments as a stable page."""
+ filters=(DocumentReadAssignment.user_id==actor.id,)
+ total=await db.scalar(select(func.count(DocumentReadAssignment.id)).where(*filters))
+ rows=list((await db.scalars(
+  select(DocumentReadAssignment).where(*filters).order_by(
+   DocumentReadAssignment.created_at.desc(),DocumentReadAssignment.id.desc()
+  ).offset(offset).limit(limit)
+ )).all())
+ return {"items":rows,"total":total or 0,"limit":limit,"offset":offset,
+         "has_more":offset+len(rows)<(total or 0)}
+
+
 @router.get("/paged")
 async def list_assignments_paged(
  _:Annotated[User,Depends(require_permission("documents.manage"))],
@@ -155,5 +174,5 @@ async def assignment_events(assignment_id:int,actor:Annotated[User,Depends(requi
  item=await db.get(DocumentReadAssignment,assignment_id)
  if item is None:raise HTTPException(404,"Reading assignment not found")
  if item.user_id!=actor.id and not any("documents.manage" in (r.permissions or []) or "*" in (r.permissions or []) for r in actor.roles):raise HTTPException(403,"Not permitted to view another user's reading history")
- events=await db.scalars(select(DocumentReadAssignmentEvent).where(DocumentReadAssignmentEvent.assignment_id==assignment_id).order_by(DocumentReadAssignmentEvent.created_at))
+ events=await db.scalars(select(DocumentReadAssignmentEvent).where(DocumentReadAssignmentEvent.assignment_id==assignment_id).order_by(DocumentReadAssignmentEvent.created_at,DocumentReadAssignmentEvent.id))
  return [{"id":e.id,"event_type":e.event_type,"details":e.details,"actor_id":e.actor_id,"created_at":e.created_at} for e in events]
