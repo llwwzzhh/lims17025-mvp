@@ -106,6 +106,9 @@ function App() {
   const [ncEventsHasMore, setNcEventsHasMore] = useState(false);
   const [ncEventsLoadingMore, setNcEventsLoadingMore] = useState(false);
   const [ncEvidence, setNcEvidence] = useState<NonconformityEvidenceRow[]>([]);
+  const [ncEvidenceTotal, setNcEvidenceTotal] = useState(0);
+  const [ncEvidenceHasMore, setNcEvidenceHasMore] = useState(false);
+  const [ncEvidenceLoadingMore, setNcEvidenceLoadingMore] = useState(false);
   const [ncEvidenceFile, setNcEvidenceFile] = useState<File | null>(null);
   const [ncEvidenceType, setNcEvidenceType] = useState('investigation');
   const [ncEvidenceDescription, setNcEvidenceDescription] = useState('');
@@ -142,6 +145,22 @@ function App() {
     finally { setNcEventsLoadingMore(false); }
   }
 
+  async function loadNcEvidence() {
+    if (!selectedNcId) { setNcEvidence([]); setNcEvidenceTotal(0); setNcEvidenceHasMore(false); return; }
+    const page = await api<{items: NonconformityEvidenceRow[]; total: number; has_more: boolean}>(`/api/nonconformities/${selectedNcId}/evidence/paged?limit=100&offset=0`, token);
+    setNcEvidence(page.items); setNcEvidenceTotal(page.total); setNcEvidenceHasMore(page.has_more);
+  }
+
+  async function loadMoreNcEvidence() {
+    if (!selectedNcId || !ncEvidenceHasMore || ncEvidenceLoadingMore) return;
+    setNcEvidenceLoadingMore(true);
+    try {
+      const page = await api<{items: NonconformityEvidenceRow[]; total: number; has_more: boolean}>(`/api/nonconformities/${selectedNcId}/evidence/paged?limit=100&offset=${ncEvidence.length}`, token);
+      setNcEvidence(current => [...current, ...page.items]); setNcEvidenceTotal(page.total); setNcEvidenceHasMore(page.has_more);
+    } catch (e) { setError(e instanceof Error ? e.message : '加载不符合项证据失败'); }
+    finally { setNcEvidenceLoadingMore(false); }
+  }
+
   async function saveCapa() {
     if (!selectedNcId) { setError('请先选择一条不符合项'); return; }
     setBusy(true); setError('');
@@ -158,11 +177,11 @@ function App() {
   }
 
   useEffect(() => {
-    if (!token || !selectedNcId) { setNcEvents([]); setNcEventsTotal(0); setNcEventsHasMore(false); setNcEvidence([]); setCapaActionsForNc([]); setSelectedCapaActionId(''); return; }
+    if (!token || !selectedNcId) { setNcEvents([]); setNcEventsTotal(0); setNcEventsHasMore(false); setNcEvidence([]); setNcEvidenceTotal(0); setNcEvidenceHasMore(false); setCapaActionsForNc([]); setSelectedCapaActionId(''); return; }
     let cancelled = false;
     Promise.all([
       loadNcEvents(),
-      api<NonconformityEvidenceRow[]>(`/api/nonconformities/${selectedNcId}/evidence`, token),
+      loadNcEvidence(),
       api<CAPAActionRow[]>(`/api/nonconformities/${selectedNcId}/capa-actions`, token),
     ]).then(([, evidence, actions]) => {
       if (cancelled) return;
@@ -289,7 +308,7 @@ function App() {
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(body.detail ?? '证据上传失败');
       setNcEvidenceFile(null); setNcEvidenceDescription('');
-      setNcEvidence(await api<NonconformityEvidenceRow[]>(`/api/nonconformities/${selectedNcId}/evidence`, token));
+      await loadNcEvidence();
       await loadNcEvents();
     } catch (e) { setError(e instanceof Error ? e.message : '证据上传失败'); }
     finally { setBusy(false); }
@@ -438,7 +457,7 @@ function App() {
             <h3>待独立审核的延期申请</h3>
             <DataTable columns={['申请编号','CAPA','原期限','申请期限','申请人','原因/证据','操作']} rows={pendingCapaExtensions.map(x=>[x.id,x.action_id,new Date(x.previous_due_at).toLocaleString(),new Date(x.requested_due_at).toLocaleString(),x.requested_by,`${x.reason} / ${x.evidence_reference}`,<span><button className="secondary" disabled={busy || !can('nonconformities.manage')} onClick={()=>void reviewCapaExtension(x.id,'approved')}>批准</button> <button className="secondary" disabled={busy || !can('nonconformities.manage')} onClick={()=>void reviewCapaExtension(x.id,'rejected')}>拒绝</button></span>])} empty="暂无待审核延期申请"/>
           </article>
-          <article className="panel wide"><div className="panel-head"><div><h2>不符合项调查证据</h2><p>{selectedNcId ? `异常 #${selectedNcId} · ${ncEvidence.length} 份原始证据` : '选择不符合项后上传调查材料'}</p></div></div>
+          <article className="panel wide"><div className="panel-head"><div><h2>不符合项调查证据</h2><p>{selectedNcId ? `异常 #${selectedNcId} · ${ncEvidence.length} / ${ncEvidenceTotal} 份原始证据` : '选择不符合项后上传调查材料'}</p></div></div>
             {selectedNcId && <><div className="form-grid">
               <label>证据类型<select value={ncEvidenceType} onChange={e=>setNcEvidenceType(e.target.value)}><option value="investigation">调查证据</option><option value="containment">遏制措施</option><option value="root_cause">根因分析</option><option value="corrective_action">纠正措施</option><option value="effectiveness">有效性验证</option><option value="other">其他</option></select></label>
               <label>选择文件<input type="file" accept=".pdf,.png,.jpg,.jpeg,.xls,.xlsx,.csv,.txt" onChange={e=>setNcEvidenceFile(e.target.files?.[0] ?? null)} /></label>
