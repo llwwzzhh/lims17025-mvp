@@ -2404,6 +2404,34 @@ async def list_reports(
     return await _load_complete_opto_register_rows(db, query)
 
 
+@router.get("/paged")
+async def list_reports_paged(
+    _: Annotated[User, Depends(require_permission("reports.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    sample_id: int | None = None,
+    limit: int = 100,
+    offset: int = 0,
+):
+    """Return a stable report-register page without loading the complete history."""
+    if limit < 1 or limit > 500 or offset < 0:
+        raise HTTPException(422, "limit must be between 1 and 500 and offset must be non-negative")
+    filters = []
+    if sample_id is not None:
+        if sample_id <= 0:
+            raise HTTPException(422, "sample_id must be positive")
+        filters.append(LaboratoryOptocouplerReport.sample_id == sample_id)
+    page_query = select(LaboratoryOptocouplerReport).where(*filters).order_by(
+        LaboratoryOptocouplerReport.created_at.desc(), LaboratoryOptocouplerReport.id.desc()
+    ).limit(limit).offset(offset)
+    count_query = select(func.count()).select_from(LaboratoryOptocouplerReport).where(*filters)
+    items = list((await db.scalars(page_query)).all())
+    total = int(await db.scalar(count_query) or 0)
+    return {
+        "items": items, "total": total, "limit": limit, "offset": offset,
+        "has_more": offset + len(items) < total,
+    }
+
+
 def _report_lineage_integrity(reports: list[Any]) -> dict[str, Any]:
     """Validate the predecessor graph for a report-code series without mutating it."""
     by_id = {row.id: row for row in reports}
