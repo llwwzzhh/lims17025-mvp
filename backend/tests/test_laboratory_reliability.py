@@ -2532,3 +2532,15 @@ def test_reliability_report_export_revalidates_predecessor_snapshot_and_status()
     with pytest.raises(HTTPException) as exc:
         asyncio.run(_validate_reliability_report_predecessor_snapshot(FakeDB(), revised))
     assert exc.value.status_code == 409
+
+
+def test_reliability_study_register_has_sample_filtered_paged_route():
+    from app.api.laboratory_reliability import router
+
+    route = next(
+        route for route in router.routes
+        if getattr(route, "path", None) == "/api/laboratory/reliability/studies/paged"
+        and "GET" in getattr(route, "methods", set())
+    )
+    params = {parameter.name for parameter in route.dependant.query_params}
+    assert {"sample_id", "limit", "offset"} <= params
