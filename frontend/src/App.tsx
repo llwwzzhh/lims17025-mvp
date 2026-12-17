@@ -12,6 +12,7 @@ import DocumentReadingWorkspace from './DocumentReadingWorkspace';
 import ControlledDocumentsWorkspace from './ControlledDocumentsWorkspace';
 import CalibrationImpactWorkspace from './CalibrationImpactWorkspace';
 import EquipmentDueWorkspace from './EquipmentDueWorkspace';
+import EquipmentHistoryWorkspace from './EquipmentHistoryWorkspace';
 import UsersWorkspace from './UsersWorkspace';
 import AuditLogWorkspace from './AuditLogWorkspace';
 import ElectricalMeasurementWorkspace from './ElectricalMeasurementWorkspace';
@@ -365,7 +366,7 @@ function App() {
         {section === 'documentReading' && <DocumentReadingWorkspace token={token} canManage={can('documents.manage')} />}
         {section === 'controlledDocuments' && <ControlledDocumentsWorkspace token={token} canManage={can('documents.manage')} canApprove={can('documents.approve')} />}
         {section === 'calibrationImpact' && <CalibrationImpactWorkspace token={token} equipment={equipment} canManage={can('equipment.manage')} canApprove={can('reports.approve')} canExecute={can('laboratory.opto_tests.execute')} />}
-        {section === 'equipment' && <><DataTable columns={['设备编号', '设备名称', '状态', '校准到期']} rows={equipment.map(x => [x.equipment_code, x.name, label(x.status), x.calibration_due_at ? new Date(x.calibration_due_at).toLocaleDateString() : '未设置'])} empty="暂无设备" /><EquipmentDueWorkspace token={token} /></>}
+        {section === 'equipment' && <><DataTable columns={['设备编号', '设备名称', '状态', '校准到期']} rows={equipment.map(x => [x.equipment_code, x.name, label(x.status), x.calibration_due_at ? new Date(x.calibration_due_at).toLocaleDateString() : '未设置'])} empty="暂无设备" /><EquipmentDueWorkspace token={token} /><EquipmentHistoryWorkspace token={token} equipment={equipment} /></>}
         {section === 'reports' && <DataTable columns={['报告编号', '任务 ID', '版本', '状态', '创建时间']} rows={reports.map(x => [x.report_code, String(x.task_id), `v${x.version}`, label(x.status), new Date(x.created_at).toLocaleDateString()])} empty="暂无报告" />}
         {section === 'impartiality' && <ImpartialityWorkspace token={token} canManage={can('laboratory.impartiality.manage')} canReview={can('laboratory.impartiality.review')} />}
         {section === 'confidentiality' && <ConfidentialityWorkspace token={token} canManage={can('laboratory.confidentiality.manage')} canReview={can('laboratory.confidentiality.review')} />}
