@@ -324,3 +324,21 @@ def test_environmental_impact_review_rejects_non_positive_traceability_ids(field
  with pytest.raises(ValidationError, match="positive"):
   EnvironmentalImpactAssessmentReview(**payload)
 
+
+
+def test_environmental_impact_review_history_base_query_is_complete_and_stably_ordered():
+ from sqlalchemy.dialects import postgresql
+ from app.api.environmental_conditions import (
+  _environmental_impact_review_history_base_query,
+  _environmental_impact_review_history_query,
+ )
+ complete_sql=str(_environmental_impact_review_history_base_query(17).compile(
+  dialect=postgresql.dialect()
+ )).lower()
+ legacy_sql=str(_environmental_impact_review_history_query(17).compile(
+  dialect=postgresql.dialect()
+ )).lower()
+ assert "environmental_impact_assessment_reviewed" in complete_sql
+ assert "order by nonconformity_events.created_at, nonconformity_events.id" in complete_sql
+ assert "limit" not in complete_sql
+ assert "limit" in legacy_sql
