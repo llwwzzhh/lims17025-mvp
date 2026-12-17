@@ -11,7 +11,7 @@ from pathlib import PurePosixPath
 from urllib.parse import quote
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import func, select
@@ -1027,6 +1027,25 @@ async def list_reliability_sample_allocations(
         "unaliquoted_available_quantity": max(0, sample.quantity - allocated - unaliquoted_reserved),
         "aliquots": results,
     }
+
+
+@router.get("/studies/paged")
+async def list_laboratory_reliability_studies_paged(
+    _: Annotated[User, Depends(require_permission("laboratory.reliability.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    sample_id: int | None = None,
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+):
+    filters = []
+    if sample_id is not None:
+        filters.append(LaboratoryReliabilityStudy.sample_id == sample_id)
+    total = await db.scalar(select(func.count(LaboratoryReliabilityStudy.id)).where(*filters))
+    rows = list((await db.scalars(select(LaboratoryReliabilityStudy).where(*filters).order_by(
+        LaboratoryReliabilityStudy.created_at.desc(), LaboratoryReliabilityStudy.id.desc()
+    ).offset(offset).limit(limit))).all())
+    return {"items": [_study_view(row) for row in rows], "total": total or 0,
+            "limit": limit, "offset": offset, "has_more": offset + len(rows) < (total or 0)}
 
 
 @router.get("/studies")
