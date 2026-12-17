@@ -1,8 +1,8 @@
 """Measurement uncertainty assessment and independent approval."""
 from datetime import datetime,timezone
 from typing import Annotated
-from fastapi import APIRouter,Depends,HTTPException
-from sqlalchemy import select
+from fastapi import APIRouter,Depends,HTTPException,Query
+from sqlalchemy import func,select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
@@ -89,6 +89,19 @@ async def create_assessment(payload:UncertaintyCreate,actor:Annotated[User,Depen
 @router.get("",response_model=list[UncertaintyView])
 async def list_assessments(_:Annotated[User,Depends(require_permission("laboratory.uncertainty.read"))],db:Annotated[AsyncSession,Depends(get_db)]):
  return await _load_complete_register_rows(db, select(MeasurementUncertaintyAssessment).order_by(MeasurementUncertaintyAssessment.created_at.desc(), MeasurementUncertaintyAssessment.id.desc()))
+@router.get("/paged")
+async def list_assessments_paged(
+    _:Annotated[User,Depends(require_permission("laboratory.uncertainty.read"))],
+    db:Annotated[AsyncSession,Depends(get_db)],
+    limit:int=Query(100,ge=1,le=500),
+    offset:int=Query(0,ge=0),
+):
+    total=await db.scalar(select(func.count(MeasurementUncertaintyAssessment.id)))
+    items=list((await db.scalars(select(MeasurementUncertaintyAssessment).order_by(
+        MeasurementUncertaintyAssessment.created_at.desc(),MeasurementUncertaintyAssessment.id.desc()
+    ).offset(offset).limit(limit))).all())
+    return {"items":items,"total":total or 0,"limit":limit,"offset":offset,
+            "has_more":offset+len(items)<(total or 0)}
 @router.post("/{assessment_id}/review",response_model=UncertaintyView)
 async def review_assessment(assessment_id:int,payload:UncertaintyReview,actor:Annotated[User,Depends(require_permission("laboratory.uncertainty.review"))],db:Annotated[AsyncSession,Depends(get_db)]):
  item=await db.get(MeasurementUncertaintyAssessment,assessment_id,with_for_update=True)
