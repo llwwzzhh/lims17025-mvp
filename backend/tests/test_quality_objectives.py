@@ -411,3 +411,14 @@ def test_quality_objective_period_conflict_detection_is_constraint_specific():
     assert _is_measurement_period_unique_violation(error("uq_quality_objective_measurement_period"))
     assert not _is_measurement_period_unique_violation(error("fk_quality_objective_measurement_user"))
     assert not _is_measurement_period_unique_violation(IntegrityError("insert", {}, Exception("unknown")))
+
+
+def test_quality_objective_register_and_measurement_history_have_paged_routes():
+    from app.api.quality_objectives import router
+
+    paths = {
+        route.path for route in router.routes
+        if "GET" in getattr(route, "methods", set())
+    }
+    assert "/api/quality-objectives/paged" in paths
+    assert "/api/quality-objectives/{objective_id}/measurements/paged" in paths
