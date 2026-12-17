@@ -183,9 +183,9 @@ function App() {
       loadNcEvents(),
       loadNcEvidence(),
       api<CAPAActionRow[]>(`/api/nonconformities/${selectedNcId}/capa-actions`, token),
-    ]).then(([, evidence, actions]) => {
+     ]).then(([, , actions]) => {
       if (cancelled) return;
-      setNcEvidence(evidence); setCapaActionsForNc(actions);
+      setCapaActionsForNc(actions);
       setSelectedCapaActionId(actions[0] ? String(actions[0].id) : '');
     }).catch(() => { if (!cancelled) { setNcEvents([]); setNcEvidence([]); setCapaActionsForNc([]); setSelectedCapaActionId(''); } });
     return () => { cancelled = true; };
