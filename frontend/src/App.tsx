@@ -1964,6 +1964,7 @@ function LaboratoryTechnicalScopeWorkspace({token,canManage,canApprove}:{token:s
 function LaboratoryComplaintWorkspace({token,customers,samples,userId,canManage,canInvestigate,canReview,canClose,canReopen}:{token:string;customers:Customer[];samples:Sample[];userId:number;canManage:boolean;canInvestigate:boolean;canReview:boolean;canClose:boolean;canReopen:boolean}){
   const now=new Date().toISOString().slice(0,16);
   const [items,setItems]=useState<LaboratoryComplaint[]>([]);
+  const [total,setTotal]=useState(0);const [hasMore,setHasMore]=useState(false);const [loadingMore,setLoadingMore]=useState(false);
   const [code,setCode]=useState('');const [customerId,setCustomerId]=useState('');const [sampleId,setSampleId]=useState('');
   const [reportId,setReportId]=useState('');const [laboratoryReportId,setLaboratoryReportId]=useState('');const [source,setSource]=useState('customer');const [subject,setSubject]=useState('');
   const [description,setDescription]=useState('');const [receivedAt,setReceivedAt]=useState(now);
@@ -1973,7 +1974,8 @@ function LaboratoryComplaintWorkspace({token,customers,samples,userId,canManage,
   const [dispatchNotes,setDispatchNotes]=useState('');const [closureNotes,setClosureNotes]=useState('');const [reopenReason,setReopenReason]=useState('');
   const [busy,setBusy]=useState(false);const [error,setError]=useState('');
   const selected=items.find(x=>String(x.id)===selectedId);
-  async function load(){setItems(await api<LaboratoryComplaint[]>('/api/laboratory/complaints',token));}
+  async function load(){const page=await api<{items:LaboratoryComplaint[];total:number;has_more:boolean}>('/api/laboratory/complaints/paged?limit=100&offset=0',token);setItems(page.items);setTotal(page.total);setHasMore(page.has_more);}
+  async function loadMore(){if(loadingMore||!hasMore)return;setLoadingMore(true);setError('');try{const page=await api<{items:LaboratoryComplaint[];total:number;has_more:boolean}>('/api/laboratory/complaints/paged?limit=100&offset='+items.length,token);setItems(current=>[...current,...page.items]);setTotal(page.total);setHasMore(page.has_more);}catch(e){setError(e instanceof Error?e.message:'加载更多投诉记录失败');}finally{setLoadingMore(false);}}
   useEffect(()=>{if(!selectedId){setEvents([]);return;}api<LaboratoryComplaintEvent[]>('/api/laboratory/complaints/'+selectedId+'/events',token).then(setEvents).catch(e=>setError(e instanceof Error?e.message:'加载投诉处理轨迹失败'));},[selectedId,token,items]);
   useEffect(()=>{void load().catch(e=>setError(e instanceof Error?e.message:'加载投诉台账失败'));},[token]);
   async function create(event:React.FormEvent){event.preventDefault();setBusy(true);setError('');try{
@@ -2003,8 +2005,8 @@ function LaboratoryComplaintWorkspace({token,customers,samples,userId,canManage,
         <button className="primary" type="submit" disabled={!canManage||busy||!customerId}>{busy?'保存中…':'登记投诉'}</button>
       </form>{!canManage&&<p className="muted">当前账号没有投诉登记权限。</p>}
     </article>
-    <article className="panel"><div className="panel-head"><div><h2>投诉 / 申诉台账</h2><p>当前 {items.length} 条记录</p></div><button className="secondary" onClick={()=>void load()}>刷新</button></div>
-      <DataTable columns={['编号','客户 ID','主题','关联样品','关联报告','状态','调查人']} rows={items.map(x=>[x.complaint_code,String(x.customer_id),x.subject,x.sample_id?String(x.sample_id):'—',x.laboratory_report_id?('光耦报告 #'+x.laboratory_report_id):x.report_id?('通用报告 #'+x.report_id):'—',label(x.status),x.assigned_to?String(x.assigned_to):'待分派'])} empty="暂无投诉记录"/>
+    <article className="panel"><div className="panel-head"><div><h2>投诉 / 申诉台账</h2><p>已加载 {items.length} / {total} 条记录</p></div><button className="secondary" onClick={()=>void load()}>刷新</button></div>
+      <DataTable columns={['编号','客户 ID','主题','关联样品','关联报告','状态','调查人']} rows={items.map(x=>[x.complaint_code,String(x.customer_id),x.subject,x.sample_id?String(x.sample_id):'—',x.laboratory_report_id?('光耦报告 #'+x.laboratory_report_id):x.report_id?('通用报告 #'+x.report_id):'—',label(x.status),x.assigned_to?String(x.assigned_to):'待分派'])} empty="暂无投诉记录"/>{hasMore&&<button className="secondary" onClick={()=>void loadMore()} disabled={loadingMore}>{loadingMore?"加载中…":"加载更多投诉记录"}</button>}
       <label className="wide">选择处理记录<select value={selectedId} onChange={e=>setSelectedId(e.target.value)}><option value="">请选择投诉</option>{items.map(x=><option key={x.id} value={x.id}>{x.complaint_code} · {x.subject} · {label(x.status)}</option>)}</select></label>
       {selected&&<>
         <p className="muted">登记人用户 ID：{selected.created_by}；当前状态：{label(selected.status)}</p>
