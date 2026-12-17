@@ -465,6 +465,7 @@ function App() {
               <div className="wide"><button className="primary" disabled={!can('nonconformities.manage') || busy || !ncEvidenceFile || ncs.find(x=>String(x.id)===selectedNcId)?.status==='closed'} onClick={()=>void uploadNcEvidence()}>上传并登记证据</button><p className="muted">支持 PDF、PNG/JPEG、Excel、CSV、TXT；服务端计算 SHA-256，原件只读保存。文件大小受服务器配置限制。</p></div>
             </div>
             <DataTable columns={['文件','类型','大小','SHA-256','上传人','上传时间','操作']} rows={ncEvidence.map(x=>[x.original_filename,x.evidence_type,Math.ceil(x.size_bytes/1024)+' KB',x.sha256,x.uploaded_by,new Date(x.uploaded_at).toLocaleString(),<button className="secondary" disabled={busy} onClick={()=>void downloadNcEvidence(x)}>校验并下载</button>])} empty="尚未上传调查证据" />
+            {ncEvidenceHasMore && <button type="button" className="secondary" disabled={ncEvidenceLoadingMore} onClick={() => void loadMoreNcEvidence()}>{ncEvidenceLoadingMore ? "正在加载…" : "加载更多调查证据"}</button>}
             <div className="wide panel">
               <h3>将调查原件关联到 CAPA 措施</h3>
               <p className="muted">先在上方上传不符合项证据，再选择同一不符合项下已批准或已实施的 CAPA。系统只建立关联，不复制、不覆盖原始文件。</p>
