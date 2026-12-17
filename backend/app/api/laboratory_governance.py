@@ -2,9 +2,9 @@
 from datetime import datetime, timezone
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -146,18 +146,38 @@ async def create_impartiality_risk(
     return item
 
 
+def _impartiality_risk_register_query(status_filter: str | None = None):
+    query = select(LaboratoryImpartialityRisk)
+    if status_filter:
+        if status_filter not in {"identified", "action_required", "controlled", "accepted"}:
+            raise HTTPException(422, "Invalid risk status filter")
+        query = query.where(LaboratoryImpartialityRisk.status == status_filter)
+    return query
+
+
 @router.get("/impartiality-risks", response_model=list[ImpartialityRiskView])
 async def list_impartiality_risks(
     _: Annotated[User, Depends(require_permission("laboratory.impartiality.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
     status_filter: str | None = None,
 ):
-    query = select(LaboratoryImpartialityRisk).order_by(LaboratoryImpartialityRisk.created_at.desc(), LaboratoryImpartialityRisk.id.desc())
-    if status_filter:
-        if status_filter not in {"identified", "action_required", "controlled", "accepted"}:
-            raise HTTPException(422, "Invalid risk status filter")
-        query = query.where(LaboratoryImpartialityRisk.status == status_filter)
+    query = _impartiality_risk_register_query(status_filter).order_by(LaboratoryImpartialityRisk.created_at.desc(), LaboratoryImpartialityRisk.id.desc())
     return await _load_complete_register_rows(db, query)
+
+
+@router.get("/impartiality-risks/paged")
+async def list_impartiality_risks_paged(
+    _: Annotated[User, Depends(require_permission("laboratory.impartiality.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    status_filter: str | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+):
+    filtered = _impartiality_risk_register_query(status_filter)
+    total = int(await db.scalar(select(func.count()).select_from(filtered.subquery())) or 0)
+    query = filtered.order_by(LaboratoryImpartialityRisk.created_at.desc(), LaboratoryImpartialityRisk.id.desc()).offset(offset).limit(limit)
+    items = list((await db.scalars(query)).all())
+    return {"items": items, "total": total, "limit": limit, "offset": offset, "has_more": offset + len(items) < total}
 
 
 @router.post("/impartiality-risks/{risk_id}/review", response_model=ImpartialityRiskView)
