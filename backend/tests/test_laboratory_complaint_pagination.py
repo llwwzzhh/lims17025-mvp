@@ -23,3 +23,9 @@ def test_complaint_paged_route_keeps_legacy_route():
     paths = {route.path for route in router.routes}
     assert "/api/laboratory/complaints" in paths
     assert "/api/laboratory/complaints/paged" in paths
+
+
+def test_complaint_event_history_has_paged_and_legacy_routes():
+    paths = {route.path for route in router.routes}
+    assert "/api/laboratory/complaints/{complaint_id}/events" in paths
+    assert "/api/laboratory/complaints/{complaint_id}/events/paged" in paths
