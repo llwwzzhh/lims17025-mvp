@@ -59,7 +59,7 @@ export default function LaboratoryReliabilityWorkspace({token,canManage,canManag
     const page=await api<Page<Study>>('/api/laboratory/reliability/studies/paged?limit=100&offset=0',token);
     setStudies(page.items);setStudyTotal(page.total);setStudyHasMore(page.has_more);
     if(selectedStudyId){
-      const current=rows.find(x=>String(x.id)===selectedStudyId);
+      const current=page.items.find(x=>String(x.id)===selectedStudyId);
       if(!current)setSelectedStudyId('');
     }
   }
