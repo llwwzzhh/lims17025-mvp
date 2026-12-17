@@ -2490,6 +2490,41 @@ def _report_lineage_integrity(reports: list[Any]) -> dict[str, Any]:
     }
 
 
+@router.get("/reports/{report_id}/lineage-integrity")
+async def get_report_lineage_integrity(
+    report_id: int,
+    _: Annotated[User, Depends(require_permission("reports.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    report = await db.get(LaboratoryOptocouplerReport, report_id)
+    if report is None:
+        raise HTTPException(404, "Report not found")
+    series = list((await db.scalars(
+        select(LaboratoryOptocouplerReport)
+        .where(LaboratoryOptocouplerReport.report_code == report.report_code)
+        .order_by(LaboratoryOptocouplerReport.version, LaboratoryOptocouplerReport.id)
+    )).all())
+    lineage_rows = {item.id: item for item in series}
+    pending_ids = {
+        item.supersedes_report_id for item in series
+        if item.supersedes_report_id is not None
+    }
+    while pending_ids - lineage_rows.keys():
+        batch_ids = pending_ids - lineage_rows.keys()
+        parents = list((await db.scalars(
+            select(LaboratoryOptocouplerReport)
+            .where(LaboratoryOptocouplerReport.id.in_(batch_ids))
+            .order_by(LaboratoryOptocouplerReport.id)
+        )).all())
+        for parent in parents:
+            lineage_rows[parent.id] = parent
+        pending_ids = {
+            parent.supersedes_report_id for parent in parents
+            if parent.supersedes_report_id is not None
+        }
+    return _report_lineage_integrity(list(lineage_rows.values()))
+
+
 def _delivery_lineage_integrity(
     deliveries: list[Any], reports: list[Any] | None = None,
 ) -> list[dict[str, Any]]:
