@@ -4,7 +4,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import write_audit
@@ -145,6 +145,39 @@ async def list_confidentiality_records(
             raise HTTPException(422, "Invalid confidentiality record status")
         query = query.where(LaboratoryConfidentialityRecord.status == status_filter)
     return await _load_complete_confidentiality_rows(db, query)
+
+
+@router.get("/confidentiality-records/paged")
+async def list_confidentiality_records_paged(
+    _: Annotated[User, Depends(require_permission("laboratory.confidentiality.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    status_filter: str | None = None,
+    limit: int = 100,
+    offset: int = 0,
+):
+    if limit < 1 or limit > 500 or offset < 0:
+        raise HTTPException(422, "limit must be 1-500 and offset must be non-negative")
+    query = select(LaboratoryConfidentialityRecord)
+    if status_filter:
+        if status_filter not in {"draft", "approved", "rejected", "expired"}:
+            raise HTTPException(422, "Invalid confidentiality record status")
+        query = query.where(LaboratoryConfidentialityRecord.status == status_filter)
+    total = await db.scalar(
+        select(func.count()).select_from(query.order_by(None).subquery())
+    )
+    items = (await db.scalars(
+        query.order_by(
+            LaboratoryConfidentialityRecord.created_at.desc(),
+            LaboratoryConfidentialityRecord.id.desc(),
+        ).limit(limit).offset(offset)
+    )).all()
+    return {
+        "items": items,
+        "total": int(total or 0),
+        "limit": limit,
+        "offset": offset,
+        "has_more": offset + len(items) < int(total or 0),
+    }
 
 
 @router.post("/confidentiality-records/{record_id}/review", response_model=ConfidentialityRecordView)
