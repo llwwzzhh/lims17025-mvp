@@ -2536,10 +2536,10 @@ function FailureAnalysisWorkspace({token,nonconformities,canManage,initialNcId,u
     if(!ncId){setEvents([]);setEvidence([]);return;}
     const [ev,files,actions]=await Promise.all([
       api<{items: FailureAnalysisEvent[]}>('/api/nonconformities/'+ncId+'/events/paged?limit=100&offset=0',token),
-      api<FailureEvidenceOption[]>('/api/nonconformities/'+ncId+'/evidence',token),
+      api<{items: FailureEvidenceOption[]}>('/api/nonconformities/'+ncId+'/evidence/paged?limit=100&offset=0',token),
       api<CAPAActionRow[]>('/api/nonconformities/'+ncId+'/capa-actions',token),
     ]);
-    setEvents(ev.items);setEvidence(files);setCapaActions(actions);
+    setEvents(ev.items);setEvidence(files.items);setCapaActions(actions);
     if(!selectedCapaId&&actions.length)setSelectedCapaId(String(actions.find(x=>['proposed','approved','implemented'].includes(x.status))?.id??''));
   }
   useEffect(()=>{if(initialNcId)setNcId(initialNcId)},[initialNcId]);
