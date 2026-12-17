@@ -70,3 +70,11 @@ def test_quality_register_final_page_has_no_more_rows():
     assert page["items"] == rows[200:]
     assert page["total"] == 201
     assert page["has_more"] is False
+
+
+def test_nonconformity_event_history_has_paged_and_legacy_routes():
+    from app.api.quality import router
+
+    paths = {route.path for route in router.routes}
+    assert "/api/nonconformities/{nc_id}/events" in paths
+    assert "/api/nonconformities/{nc_id}/events/paged" in paths
