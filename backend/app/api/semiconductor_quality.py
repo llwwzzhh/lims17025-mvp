@@ -1420,6 +1420,26 @@ async def list_failure_case_evidence(case_id: int, _: Annotated[User, Depends(re
     return list((await db.scalars(select(ICFailureAnalysisEvidence).where(ICFailureAnalysisEvidence.case_id == case_id).order_by(ICFailureAnalysisEvidence.linked_at, ICFailureAnalysisEvidence.id))).all())
 
 
+@router.get("/failure-cases/{case_id}/events/paged")
+async def list_failure_case_events_paged(
+    case_id: int,
+    _: Annotated[User, Depends(require_permission("ic.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    limit: int = 100,
+    offset: int = 0,
+):
+    if not 1 <= limit <= 500 or offset < 0:
+        raise HTTPException(422, "limit must be 1-500 and offset must be non-negative")
+    case = await db.get(ICFailureAnalysisCase, case_id)
+    if case is None:
+        raise HTTPException(404, "Failure case not found")
+    filtered = select(ICFailureAnalysisEvent).where(ICFailureAnalysisEvent.case_id == case_id)
+    total = int(await db.scalar(select(func.count()).select_from(filtered.subquery())) or 0)
+    query = filtered.order_by(ICFailureAnalysisEvent.id.asc()).offset(offset).limit(limit)
+    items = list((await db.scalars(query)).all())
+    return {"items": items, "total": total, "limit": limit, "offset": offset, "has_more": offset + len(items) < total}
+
+
 @router.get("/failure-cases/{case_id}/events")
 async def list_failure_case_events(case_id: int, _: Annotated[User, Depends(require_permission("ic.read"))], db: Annotated[AsyncSession, Depends(get_db)]):
     case = await db.get(ICFailureAnalysisCase, case_id)
