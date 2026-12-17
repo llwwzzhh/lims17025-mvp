@@ -1,7 +1,7 @@
 """Manual environmental condition monitoring with automatic NC on excursions."""
 from datetime import datetime,timezone
 from typing import Annotated
-from fastapi import APIRouter,Depends,HTTPException
+from fastapi import APIRouter,Depends,HTTPException,Query
 from sqlalchemy import func,select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -328,9 +328,30 @@ async def list_environmental_reading_impact_assessments_paged(
  }
 
 
-@router.get("/readings",response_model=list[EnvironmentalReadingView])
-async def list_readings(_:Annotated[User,Depends(require_permission("laboratory.environment.read"))],db:Annotated[AsyncSession,Depends(get_db)],limit_id:int|None=None,excursions_only:bool=False):
- q=select(EnvironmentalConditionReading).order_by(EnvironmentalConditionReading.measured_at.desc(), EnvironmentalConditionReading.id.desc())
+def _environmental_readings_query(limit_id: int | None = None, excursions_only: bool = False):
+ q=select(EnvironmentalConditionReading)
  if limit_id is not None:q=q.where(EnvironmentalConditionReading.limit_id==limit_id)
  if excursions_only:q=q.where(EnvironmentalConditionReading.within_limits.is_(False))
+ return q
+
+
+@router.get("/readings",response_model=list[EnvironmentalReadingView])
+async def list_readings(_:Annotated[User,Depends(require_permission("laboratory.environment.read"))],db:Annotated[AsyncSession,Depends(get_db)],limit_id:int|None=None,excursions_only:bool=False):
+ q=_environmental_readings_query(limit_id,excursions_only).order_by(EnvironmentalConditionReading.measured_at.desc(), EnvironmentalConditionReading.id.desc())
  return await _load_complete_environmental_rows(db, q)
+
+
+@router.get("/readings/paged")
+async def list_readings_paged(
+ _:Annotated[User,Depends(require_permission("laboratory.environment.read"))],
+ db:Annotated[AsyncSession,Depends(get_db)],
+ limit_id:int|None=None,
+ excursions_only:bool=False,
+ limit:int=Query(default=100,ge=1,le=500),
+ offset:int=Query(default=0,ge=0),
+):
+ filtered=_environmental_readings_query(limit_id,excursions_only)
+ total=int(await db.scalar(select(func.count()).select_from(filtered.subquery())) or 0)
+ query=filtered.order_by(EnvironmentalConditionReading.measured_at.desc(),EnvironmentalConditionReading.id.desc()).offset(offset).limit(limit)
+ items=list((await db.scalars(query)).all())
+ return {"items":items,"total":total,"limit":limit,"offset":offset,"has_more":offset+len(items)<total}
