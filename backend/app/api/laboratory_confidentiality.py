@@ -147,6 +147,15 @@ async def list_confidentiality_records(
     return await _load_complete_confidentiality_rows(db, query)
 
 
+def _confidentiality_records_base_query(status_filter: str | None = None):
+    query = select(LaboratoryConfidentialityRecord)
+    if status_filter:
+        if status_filter not in {"draft", "approved", "rejected", "expired"}:
+            raise HTTPException(422, "Invalid confidentiality record status")
+        query = query.where(LaboratoryConfidentialityRecord.status == status_filter)
+    return query
+
+
 @router.get("/confidentiality-records/paged")
 async def list_confidentiality_records_paged(
     _: Annotated[User, Depends(require_permission("laboratory.confidentiality.read"))],
@@ -157,11 +166,7 @@ async def list_confidentiality_records_paged(
 ):
     if limit < 1 or limit > 500 or offset < 0:
         raise HTTPException(422, "limit must be 1-500 and offset must be non-negative")
-    query = select(LaboratoryConfidentialityRecord)
-    if status_filter:
-        if status_filter not in {"draft", "approved", "rejected", "expired"}:
-            raise HTTPException(422, "Invalid confidentiality record status")
-        query = query.where(LaboratoryConfidentialityRecord.status == status_filter)
+    query = _confidentiality_records_base_query(status_filter)
     total = await db.scalar(
         select(func.count()).select_from(query.order_by(None).subquery())
     )
