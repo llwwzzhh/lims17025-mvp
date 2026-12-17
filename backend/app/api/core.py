@@ -1722,6 +1722,73 @@ async def sample_events(sample_id: int, _: Annotated[User, Depends(require_permi
     return list((await db.scalars(select(SampleEvent).where(SampleEvent.sample_id == sample_id).order_by(SampleEvent.occurred_at))).all())
 
 
+async def _sample_history_page(db: AsyncSession, sample_id: int, model, ordering: tuple, limit: int, offset: int):
+    if not 1 <= limit <= 500 or offset < 0:
+        raise HTTPException(422, "limit must be between 1 and 500 and offset must be non-negative")
+    if await db.get(Sample, sample_id) is None:
+        raise HTTPException(404, "Sample not found")
+    filtered = select(model).where(model.sample_id == sample_id)
+    total = int(await db.scalar(select(func.count()).select_from(filtered.subquery())) or 0)
+    query = filtered.order_by(*ordering).offset(offset).limit(limit)
+    items = list((await db.scalars(query)).all())
+    return {"items": items, "total": total, "limit": limit, "offset": offset, "has_more": offset + len(items) < total}
+
+
+@router.get("/samples/{sample_id}/events/paged")
+async def sample_events_paged(
+    sample_id: int,
+    _: Annotated[User, Depends(require_permission("samples.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    limit: int = 100,
+    offset: int = 0,
+):
+    return await _sample_history_page(db, sample_id, SampleEvent, (SampleEvent.occurred_at.asc(), SampleEvent.id.asc()), limit, offset)
+
+
+@router.get("/samples/{sample_id}/custody-transfers/paged")
+async def list_sample_custody_transfers_paged(
+    sample_id: int,
+    _: Annotated[User, Depends(require_permission("samples.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    limit: int = 100,
+    offset: int = 0,
+):
+    return await _sample_history_page(db, sample_id, SampleCustodyTransfer, (SampleCustodyTransfer.created_at.desc(), SampleCustodyTransfer.id.desc()), limit, offset)
+
+
+@router.get("/samples/{sample_id}/aliquots/paged")
+async def list_sample_aliquots_paged(
+    sample_id: int,
+    _: Annotated[User, Depends(require_permission("samples.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    limit: int = 100,
+    offset: int = 0,
+):
+    return await _sample_history_page(db, sample_id, SampleAliquot, (SampleAliquot.prepared_at.desc(), SampleAliquot.id.desc()), limit, offset)
+
+
+@router.get("/samples/{sample_id}/dispositions/paged")
+async def list_sample_dispositions_paged(
+    sample_id: int,
+    _: Annotated[User, Depends(require_permission("samples.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    limit: int = 100,
+    offset: int = 0,
+):
+    return await _sample_history_page(db, sample_id, SampleDisposition, (SampleDisposition.requested_at.desc(), SampleDisposition.id.desc()), limit, offset)
+
+
+@router.get("/samples/{sample_id}/retention-plans/paged")
+async def list_sample_retention_plans_paged(
+    sample_id: int,
+    _: Annotated[User, Depends(require_permission("samples.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    limit: int = 100,
+    offset: int = 0,
+):
+    return await _sample_history_page(db, sample_id, SampleRetentionPlan, (SampleRetentionPlan.aliquot_id.asc(), SampleRetentionPlan.revision.desc(), SampleRetentionPlan.id.desc()), limit, offset)
+
+
 @router.post("/documents", response_model=DocumentView, status_code=201)
 async def create_document(payload: DocumentCreate, actor: Annotated[User, Depends(require_permission("documents.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
     item = ControlledDocument(**payload.model_dump(), created_by=actor.id)
