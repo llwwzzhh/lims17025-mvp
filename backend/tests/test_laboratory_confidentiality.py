@@ -186,3 +186,15 @@ def test_confidentiality_approval_orm_requires_independent_actor_and_aware_times
     item.review_notes = "Reviewed"
     with pytest.raises(ValueError, match="reviewer independence"):
         _guard_confidentiality_record_update(None, None, item)
+
+
+def test_confidentiality_records_paged_query_filters_status_and_has_no_fixed_cap():
+    from sqlalchemy.dialects import postgresql
+    from app.api.laboratory_confidentiality import _confidentiality_records_base_query
+    sql = str(_confidentiality_records_base_query("approved").compile(
+        dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+    )).lower()
+    assert "laboratory_confidentiality_records.status = 'approved'" in sql
+    assert "order by" not in sql
+    assert "limit" not in sql
+    assert "offset" not in sql
