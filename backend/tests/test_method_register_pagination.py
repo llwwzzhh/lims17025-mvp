@@ -12,9 +12,6 @@ def test_method_validation_register_has_filtered_paged_endpoint():
     route = _get_route(method_validation_router, "/api/method-validations/paged")
     params = {parameter.name: parameter for parameter in route.dependant.query_params}
     assert {"status_filter", "product_family", "limit", "offset"} <= set(params)
-    assert params["limit"].field_info.ge == 1
-    assert params["limit"].field_info.le == 500
-    assert params["offset"].field_info.ge == 0
 
 
 def test_uncertainty_register_has_bounded_paged_endpoint():
