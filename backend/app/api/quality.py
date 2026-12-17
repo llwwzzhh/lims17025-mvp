@@ -2350,6 +2350,25 @@ async def list_nonconformity_evidence(
     )).all())
 
 
+@router.get("/nonconformities/{nc_id}/evidence/paged")
+async def list_nonconformity_evidence_paged(
+    nc_id: int,
+    _: Annotated[User, Depends(require_permission("nonconformities.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+):
+    if await db.get(Nonconformity, nc_id) is None:
+        raise HTTPException(404, "Nonconformity not found")
+    filtered = select(NonconformityEvidence).where(NonconformityEvidence.nonconformity_id == nc_id)
+    total = int(await db.scalar(select(func.count()).select_from(filtered.subquery())) or 0)
+    items = list((await db.scalars(
+        filtered.order_by(NonconformityEvidence.uploaded_at.asc(), NonconformityEvidence.id.asc())
+        .offset(offset).limit(limit)
+    )).all())
+    return {"items": items, "total": total, "limit": limit, "offset": offset, "has_more": offset + len(items) < total}
+
+
 @router.get("/nonconformities/{nc_id}/evidence/{evidence_id}/download")
 async def download_nonconformity_evidence(
     nc_id: int,
