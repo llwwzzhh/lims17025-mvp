@@ -9,6 +9,7 @@ type Provider = {
 };
 type ProviderRecurrence = { provider_id:number; provider_code:string; provider_name:string; provider_status:string; recurrence_pattern:string; occurrences:number; classification:string; first_seen:string|null; last_seen:string|null; management_action:string; };
 type ProviderPerformance = { provider_id:number; provider_code:string; provider_name:string; provider_status:string; outsourced_tasks:number; overdue_deliveries:number; rejected_reports:number; linked_nonconformities:number; overdue_capa_actions:number; failed_capa_verifications:number; score:number; risk_grade:string; recommendation:string; is_advisory:boolean; };
+type Page<T> = {items:T[];total:number;limit:number;offset:number;has_more:boolean};
 type ProviderEvaluationAlert = { provider_id:number; provider_code:string; provider_name:string; service_category:string; provider_status:string; alert:string; next_review_date:string|null; latest_evaluation_result:string|null; latest_evaluation_date:string|null; evaluated_by:number|null; days_until_review:number|null; };
 type Evaluation = {
   id:number; provider_id:number; result:string; evaluation_date:string; next_review_date:string|null;
@@ -20,6 +21,9 @@ export default function ExternalProvidersWorkspace({token,canManage,canApprove,c
   const [performance,setPerformance]=useState<ProviderPerformance[]>([]);
   const [recurrences,setRecurrences]=useState<ProviderRecurrence[]>([]);
   const [evaluationAlerts,setEvaluationAlerts]=useState<ProviderEvaluationAlert[]>([]);
+  const [evaluationAlertsTotal,setEvaluationAlertsTotal]=useState(0);
+  const [evaluationAlertsHasMore,setEvaluationAlertsHasMore]=useState(false);
+  const [evaluationAlertsLoadingMore,setEvaluationAlertsLoadingMore]=useState(false);
   const [selected,setSelected]=useState('');
   const [evaluations,setEvaluations]=useState<Evaluation[]>([]);
   const [error,setError]=useState('');
@@ -34,13 +38,14 @@ export default function ExternalProvidersWorkspace({token,canManage,canApprove,c
     setPerformance(scoreRows.items);
     const recurrenceRows=await api<{items:ProviderRecurrence[]}>('/api/laboratory/external-providers/recurrence-analysis',token);
     setRecurrences(recurrenceRows.items);
-    const alertRows=await api<ProviderEvaluationAlert[]>('/api/laboratory/external-providers/evaluation-alerts?days_ahead=30',token);
-    setEvaluationAlerts(alertRows);
+    const alertPage=await api<Page<ProviderEvaluationAlert>>('/api/laboratory/external-providers/evaluation-alerts/paged?days_ahead=30&limit=100&offset=0',token);
+    setEvaluationAlerts(alertPage.items);setEvaluationAlertsTotal(alertPage.total);setEvaluationAlertsHasMore(alertPage.has_more);
     if(selected && !rows.some(x=>String(x.id)===selected)) setSelected('');
     if(!selected && rows.length) setSelected(String(rows[0].id));
   }
-  useEffect(()=>{let live=true;Promise.all([api<Provider[]>('/api/laboratory/external-providers',token),api<{items:ProviderPerformance[]}>('/api/laboratory/external-providers/quality-performance',token),api<{items:ProviderRecurrence[]}>('/api/laboratory/external-providers/recurrence-analysis',token),api<ProviderEvaluationAlert[]>('/api/laboratory/external-providers/evaluation-alerts?days_ahead=30',token)]).then(([rows,scores,repeat,alerts])=>{if(live){setProviders(rows);setPerformance(scores.items);setRecurrences(repeat.items);setEvaluationAlerts(alerts);if(rows.length)setSelected(String(rows[0].id));}}).catch(e=>{if(live)setError(e instanceof Error?e.message:'外部服务商加载失败');});return()=>{live=false;};},[token]);
+  useEffect(()=>{let live=true;Promise.all([api<Provider[]>('/api/laboratory/external-providers',token),api<{items:ProviderPerformance[]}>('/api/laboratory/external-providers/quality-performance',token),api<{items:ProviderRecurrence[]}>('/api/laboratory/external-providers/recurrence-analysis',token),api<Page<ProviderEvaluationAlert>>('/api/laboratory/external-providers/evaluation-alerts/paged?days_ahead=30&limit=100&offset=0',token)]).then(([rows,scores,repeat,alerts])=>{if(live){setProviders(rows);setPerformance(scores.items);setRecurrences(repeat.items);setEvaluationAlerts(alerts.items);setEvaluationAlertsTotal(alerts.total);setEvaluationAlertsHasMore(alerts.has_more);if(rows.length)setSelected(String(rows[0].id));}}).catch(e=>{if(live)setError(e instanceof Error?e.message:'外部服务商加载失败');});return()=>{live=false;};},[token]);
   useEffect(()=>{if(!selected){setEvaluations([]);return;}let live=true;api<Evaluation[]>(`/api/laboratory/external-providers/${selected}/evaluations`,token).then(rows=>{if(live)setEvaluations(rows);}).catch(e=>{if(live)setError(e instanceof Error?e.message:'评价记录加载失败');});return()=>{live=false;};},[token,selected]);
+  async function loadMoreEvaluationAlerts(){if(evaluationAlertsLoadingMore||!evaluationAlertsHasMore)return;setEvaluationAlertsLoadingMore(true);setError('');try{const page=await api<Page<ProviderEvaluationAlert>>(`/api/laboratory/external-providers/evaluation-alerts/paged?days_ahead=30&limit=100&offset=${evaluationAlerts.length}`,token);setEvaluationAlerts(current=>[...current,...page.items]);setEvaluationAlertsTotal(page.total);setEvaluationAlertsHasMore(page.has_more);}catch(e){setError(e instanceof Error?e.message:'复评预警加载失败');}finally{setEvaluationAlertsLoadingMore(false);}}
   async function run(fn:()=>Promise<unknown>,message:string){setBusy(true);setError('');try{await fn();await load();if(selected)setEvaluations(await api<Evaluation[]>(`/api/laboratory/external-providers/${selected}/evaluations`,token));setError(message);}catch(e){setError(e instanceof Error?e.message:'操作失败');}finally{setBusy(false);}}
   const current=providers.find(x=>String(x.id)===selected);
   return <div className="dashboard-grid">
@@ -52,6 +57,7 @@ export default function ExternalProvidersWorkspace({token,canManage,canApprove,c
       <h3>供应商复评预警（未来 30 天）</h3>
       <p>显示已批准或已暂停供应商的逾期复评、即将到期复评及缺少复评日期记录。</p>
       <table><thead><tr>{['服务商','类别','当前状态','最近评价','评价结论','下次评价日期','剩余天数','预警'].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{evaluationAlerts.map(x=><tr key={x.provider_id}><td>{x.provider_name}（{x.provider_code}）</td><td>{x.service_category}</td><td>{x.provider_status==='approved'?'已批准':'已暂停'}</td><td>{x.latest_evaluation_date?new Date(x.latest_evaluation_date).toLocaleDateString():'—'}</td><td>{x.latest_evaluation_result??'—'}</td><td>{x.next_review_date??'—'}</td><td>{x.days_until_review??'—'}</td><td>{x.alert==='overdue'?'已逾期':x.alert==='due_soon'?'即将到期':'缺少复评日期'}</td></tr>)}</tbody></table>
+      <p>已加载 {evaluationAlerts.length} / {evaluationAlertsTotal} 条复评预警。</p>{evaluationAlertsHasMore&&<button className="secondary" disabled={evaluationAlertsLoadingMore} onClick={()=>void loadMoreEvaluationAlerts()}>{evaluationAlertsLoadingMore?'加载中…':'加载更多复评预警'}</button>}
       <h3>供应商不符合项重复发生分析（近 365 天）</h3>
       <p>按同一供应商关联任务中的不符合项标题归一化统计；重复发生提示根因调查，达到 4 次提示供应商质量评审，不自动暂停资格。</p>
       <table><thead><tr>{['服务商','重复问题模式','发生次数','分级','首次发生','最近发生','建议措施'].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{recurrences.map((x,i)=><tr key={x.provider_id+'-'+x.recurrence_pattern+'-'+i}><td>{x.provider_name}（{x.provider_code}）</td><td>{x.recurrence_pattern}</td><td>{x.occurrences}</td><td>{x.classification==='repeated'?'重复发生':'持续/再次发生'}</td><td>{x.first_seen?new Date(x.first_seen).toLocaleDateString():'—'}</td><td>{x.last_seen?new Date(x.last_seen).toLocaleDateString():'—'}</td><td>{x.management_action==='supplier_quality_review'?'供应商质量评审':'调查根本原因'}</td></tr>)}</tbody></table>
