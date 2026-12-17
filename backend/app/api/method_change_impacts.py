@@ -1,8 +1,8 @@
 """Change-control impact review for revisions of controlled laboratory test methods."""
 from datetime import datetime,timezone
 from typing import Annotated
-from fastapi import APIRouter,Depends,HTTPException
-from sqlalchemy import select
+from fastapi import APIRouter,Depends,HTTPException,Query
+from sqlalchemy import func,select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
@@ -110,6 +110,25 @@ async def list_change_impacts(_:Annotated[User,Depends(require_permission("labor
   if status_filter not in {"pending","approved","rejected"}:raise HTTPException(422,"Invalid status filter")
   q=q.where(MethodChangeImpactAssessment.status==status_filter)
  return await _load_complete_register_rows(db, q)
+@router.get("/paged")
+async def list_change_impacts_paged(
+    _:Annotated[User,Depends(require_permission("laboratory.methods.read"))],
+    db:Annotated[AsyncSession,Depends(get_db)],
+    status_filter:str|None=None,
+    limit:int=Query(100,ge=1,le=500),
+    offset:int=Query(0,ge=0),
+):
+    filters=[]
+    if status_filter:
+        if status_filter not in {"pending","approved","rejected"}:
+            raise HTTPException(422,"Invalid status filter")
+        filters.append(MethodChangeImpactAssessment.status==status_filter)
+    total=await db.scalar(select(func.count(MethodChangeImpactAssessment.id)).where(*filters))
+    items=list((await db.scalars(select(MethodChangeImpactAssessment).where(*filters).order_by(
+        MethodChangeImpactAssessment.created_at.desc(),MethodChangeImpactAssessment.id.desc()
+    ).offset(offset).limit(limit))).all())
+    return {"items":items,"total":total or 0,"limit":limit,"offset":offset,
+            "has_more":offset+len(items)<(total or 0)}
 @router.post("/{assessment_id}/review",response_model=MethodChangeImpactView)
 async def review_change_impact(assessment_id:int,payload:MethodChangeImpactReview,actor:Annotated[User,Depends(require_permission("laboratory.methods.review"))],db:Annotated[AsyncSession,Depends(get_db)]):
  candidate=await db.get(MethodChangeImpactAssessment,assessment_id)
