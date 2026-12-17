@@ -3,6 +3,7 @@ import { api } from './api';
 
 type Task = {id:number;task_code:string;external_provider_id?:number|null;external_due_at?:string|null;status:string};
 type DeadlineEvent = {id:number;task_id:number;previous_due_at:string|null;new_due_at:string;change_reason:string;changed_by:number;changed_at:string};
+type Page<T> = {items:T[];total:number;limit:number;offset:number;has_more:boolean};
 type DeadlineAlert = {task_id:number;task_code:string;provider_id:number;task_status:string;due_at:string|null;alert:string;hours_overdue:number|null};
 type Submission = {id:number;task_id:number;provider_id:number;report_number:string;report_date:string;archive_reference:string;file_name:string;file_sha256:string;result_summary:string;received_by:number;received_at:string};
 type Review = {id:number;submission_id:number;decision:string;review_notes:string;reviewed_by:number;reviewed_at:string};
@@ -27,6 +28,9 @@ export default function ExternalResultsWorkspace({token,tasks,canSubmit,canRevie
   const [deadlineReason,setDeadlineReason]=useState('');
   const [deadlineHistory,setDeadlineHistory]=useState<DeadlineEvent[]>([]);
   const [deadlineAlerts,setDeadlineAlerts]=useState<DeadlineAlert[]>([]);
+  const [deadlineAlertsTotal,setDeadlineAlertsTotal]=useState(0);
+  const [deadlineAlertsHasMore,setDeadlineAlertsHasMore]=useState(false);
+  const [deadlineAlertsLoadingMore,setDeadlineAlertsLoadingMore]=useState(false);
   async function load() {
     if(!taskId){setRows([]);setReviews({});setDeadlineHistory([]);}
     else {
@@ -39,15 +43,16 @@ export default function ExternalResultsWorkspace({token,tasks,canSubmit,canRevie
       const history=await api<DeadlineEvent[]>(`/api/laboratory/tasks/${taskId}/external-deadline-history`,token);
       setDeadlineHistory(history);
     }
-    const alerts=await api<DeadlineAlert[]>('/api/laboratory/external-task-delivery-alerts',token);
-    setDeadlineAlerts(alerts);
+    const page=await api<Page<DeadlineAlert>>('/api/laboratory/external-task-delivery-alerts/paged?limit=100&offset=0',token);
+    setDeadlineAlerts(page.items);setDeadlineAlertsTotal(page.total);setDeadlineAlertsHasMore(page.has_more);
   }
   useEffect(()=>{if(!taskId&&externalTasks.length)setTaskId(String(externalTasks[0].id));},[externalTasks.length]);
   useEffect(()=>{let live=true;if(taskId)api<Submission[]>(`/api/laboratory/tasks/${taskId}/external-results`,token).then(async items=>{if(!live)return;setRows(items);const [entries,fileEntries]=await Promise.all([Promise.all(items.map(async item=>[item.id,await api<Review[]>(`/api/laboratory/external-results/${item.id}/reviews`,token)] as const)),Promise.all(items.map(async item=>{try{return [item.id,await api<ExternalFile>(`/api/laboratory/external-results/${item.id}/file-metadata`,token)] as const;}catch{return [item.id,null] as const;}}))]);if(live){setReviews(Object.fromEntries(entries));setUploadedFiles(Object.fromEntries(fileEntries.filter((entry):entry is readonly [number,ExternalFile]=>entry[1]!==null)));}}).catch(e=>{if(live)setError(e instanceof Error?e.message:'委外报告加载失败');});else{setRows([]);setReviews({});setUploadedFiles({});}return()=>{live=false;};},[token,taskId]);
   useEffect(()=>{let live=true;if(rows.length){Promise.all(rows.map(async row=>{try{return [row.id,await api<QualityTrace>(`/api/laboratory/external-results/${row.id}/quality-traceability`,token)] as const;}catch{return [row.id,null] as const;}})).then(entries=>{if(live)setQualityTraces(Object.fromEntries(entries.filter((entry):entry is readonly [number,QualityTrace]=>entry[1]!==null)));});}else setQualityTraces({});return()=>{live=false;};},[token,rows]);
   async function createProviderNc(submissionId:number){setBusy(true);setError('');try{await api(`/api/laboratory/external-results/${submissionId}/nonconformity`,token,{method:'POST',body:JSON.stringify({...ncForm,due_at:ncForm.due_at?new Date(ncForm.due_at).toISOString():null,risk_assessment:ncForm.risk_assessment.trim()||null})});setNcSubmissionId(null);await load();setError('已创建供应商不符合项并关联委外报告，可在质量管理模块继续建立 CAPA。');}catch(e){setError(e instanceof Error?e.message:'创建供应商不符合项失败');}finally{setBusy(false);}}
   useEffect(()=>{let live=true;if(taskId)api<DeadlineEvent[]>(`/api/laboratory/tasks/${taskId}/external-deadline-history`,token).then(v=>{if(live)setDeadlineHistory(v);}).catch(()=>{if(live)setDeadlineHistory([]);});else setDeadlineHistory([]);return()=>{live=false;};},[token,taskId]);
-  useEffect(()=>{let live=true;api<DeadlineAlert[]>('/api/laboratory/external-task-delivery-alerts',token).then(v=>{if(live)setDeadlineAlerts(v);}).catch(()=>{if(live)setDeadlineAlerts([]);});return()=>{live=false;};},[token,tasks.length]);
+  useEffect(()=>{let live=true;api<Page<DeadlineAlert>>('/api/laboratory/external-task-delivery-alerts/paged?limit=100&offset=0',token).then(v=>{if(live){setDeadlineAlerts(v.items);setDeadlineAlertsTotal(v.total);setDeadlineAlertsHasMore(v.has_more);}}).catch(()=>{if(live)setDeadlineAlerts([]);});return()=>{live=false;};},[token,tasks.length]);
+  async function loadMoreDeadlineAlerts(){if(deadlineAlertsLoadingMore||!deadlineAlertsHasMore)return;setDeadlineAlertsLoadingMore(true);setError('');try{const page=await api<Page<DeadlineAlert>>(`/api/laboratory/external-task-delivery-alerts/paged?limit=100&offset=${deadlineAlerts.length}`,token);setDeadlineAlerts(current=>[...current,...page.items]);setDeadlineAlertsTotal(page.total);setDeadlineAlertsHasMore(page.has_more);}catch(e){setError(e instanceof Error?e.message:'委外交付预警加载失败');}finally{setDeadlineAlertsLoadingMore(false);}}
   async function run(action:()=>Promise<unknown>,message:string){setBusy(true);setError('');try{await action();await load();setError(message);}catch(e){setError(e instanceof Error?e.message:'操作失败');}finally{setBusy(false);}}
   async function submitDeadline(event:{preventDefault:()=>void}) {
     event.preventDefault();
@@ -71,6 +76,7 @@ export default function ExternalResultsWorkspace({token,tasks,canSubmit,canRevie
     </form>}
     {deadlineHistory.length>0&&<div className="table-wrap"><table><thead><tr><th>原期限</th><th>新期限</th><th>调整原因</th><th>记录时间</th></tr></thead><tbody>{deadlineHistory.map(x=><tr key={x.id}><td>{x.previous_due_at?new Date(x.previous_due_at).toLocaleString():'首次设置'}</td><td>{new Date(x.new_due_at).toLocaleString()}</td><td>{x.change_reason}</td><td>{new Date(x.changed_at).toLocaleString()}</td></tr>)}</tbody></table></div>}
     <h3>委外任务交付预警</h3>
+    <p>已加载 {deadlineAlerts.length} / {deadlineAlertsTotal} 条委外交付预警。</p>{deadlineAlertsHasMore&&<button className="secondary" disabled={deadlineAlertsLoadingMore} onClick={()=>void loadMoreDeadlineAlerts()}>{deadlineAlertsLoadingMore?'加载中…':'加载更多交付预警'}</button>}
     <div className="table-wrap"><table><thead><tr><th>任务</th><th>状态</th><th>截止时间</th><th>预警</th><th>逾期小时</th></tr></thead><tbody>{deadlineAlerts.map(x=><tr key={x.task_id}><td>{x.task_code}</td><td>{x.task_status}</td><td>{x.due_at?new Date(x.due_at).toLocaleString():'未设置'}</td><td>{x.alert==='overdue'?'已逾期':x.alert==='due_soon'?'即将到期':'未设置期限'}</td><td>{x.hours_overdue??'—'}</td></tr>)}</tbody></table></div>
     {canSubmit&&taskId&&<form className="form-grid" onSubmit={e=>{e.preventDefault();if(!reportFile){setError('请先选择外部报告原件');return;}void run(async()=>{const submission=await api<Submission>(`/api/laboratory/tasks/${taskId}/external-results`,token,{method:'POST',body:JSON.stringify(form)});const data=new FormData();data.append('file',reportFile);const stored=await api<ExternalFile>(`/api/laboratory/external-results/${submission.id}/file`,token,{method:'POST',body:data});setUploadedFiles(v=>({...v,[submission.id]:stored}));setReportFile(null);return submission;},'外部报告原件已上传，服务器 SHA-256 校验通过，等待独立审核。');}}>
       <label>外部报告编号<input required value={form.report_number} onChange={e=>setForm({...form,report_number:e.target.value})}/></label>
