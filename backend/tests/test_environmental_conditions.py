@@ -333,7 +333,7 @@ def test_environmental_impact_review_history_base_query_is_complete_and_stably_o
   _environmental_impact_review_history_query,
  )
  complete_sql=str(_environmental_impact_review_history_base_query(17).compile(
-  dialect=postgresql.dialect()
+  dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
  )).lower()
  legacy_sql=str(_environmental_impact_review_history_query(17).compile(
   dialect=postgresql.dialect()
