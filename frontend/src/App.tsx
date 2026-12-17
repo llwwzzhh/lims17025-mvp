@@ -1241,6 +1241,7 @@ type ImpartialityRiskRow = {
 
 function ImpartialityWorkspace({ token, canManage, canReview }: { token: string; canManage: boolean; canReview: boolean }) {
   const [items, setItems] = useState<ImpartialityRiskRow[]>([]);
+  const [total,setTotal]=useState(0);const [hasMore,setHasMore]=useState(false);const [loadingMore,setLoadingMore]=useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [form, setForm] = useState({
@@ -1251,10 +1252,11 @@ function ImpartialityWorkspace({ token, canManage, canReview }: { token: string;
   });
   const [review, setReview] = useState({ id: '', decision: 'controlled', residual_likelihood: '1', residual_impact: '1', review_notes: '' });
   async function load() {
-    try { setItems(await api<ImpartialityRiskRow[]>('/api/laboratory/impartiality-risks', token)); }
+    try { const page=await api<{items:ImpartialityRiskRow[];total:number;has_more:boolean}>('/api/laboratory/impartiality-risks/paged?limit=100&offset=0', token);setItems(page.items);setTotal(page.total);setHasMore(page.has_more); }
     catch (e) { setError(e instanceof Error ? e.message : '无法加载公正性风险'); }
   }
   useEffect(() => { void load(); }, [token]);
+  async function loadMore(){if(loadingMore||!hasMore)return;setLoadingMore(true);setError('');try{const page=await api<{items:ImpartialityRiskRow[];total:number;has_more:boolean}>('/api/laboratory/impartiality-risks/paged?limit=100&offset='+items.length,token);setItems(current=>[...current,...page.items]);setTotal(page.total);setHasMore(page.has_more);}catch(e){setError(e instanceof Error?e.message:'加载更多公正性风险失败');}finally{setLoadingMore(false);}}
   async function createRisk(event: React.FormEvent) {
     event.preventDefault(); setBusy(true); setError('');
     try {
@@ -1310,12 +1312,13 @@ function ImpartialityWorkspace({ token, canManage, canReview }: { token: string;
       {!canManage && <p className="muted">当前账号没有风险登记权限。</p>}
     </article>
     <article className="panel">
-      <div className="panel-head"><div><h2>公正性风险台账</h2><p>独立评审、控制措施和残余风险记录</p></div><button className="secondary" onClick={()=>void load()}>刷新</button></div>
+      <div className="panel-head"><div><h2>公正性风险台账</h2><p>已加载 {items.length} / {total} 条；独立评审、控制措施和残余风险记录</p></div><button className="secondary" onClick={()=>void load()}>刷新</button></div>
       <DataTable columns={['编号','类别','活动范围','固有分值','残余分值','状态','责任人','审核人']} rows={items.map(x=>[
         x.risk_code,x.category,x.activity_scope,`${x.inherent_likelihood}×${x.inherent_impact}=${x.inherent_likelihood*x.inherent_impact}`,
         x.residual_likelihood!==null && x.residual_impact!==null ? `${x.residual_likelihood}×${x.residual_impact}=${x.residual_likelihood*x.residual_impact}` : '待评审',
         label(x.status),x.owner_user_id?String(x.owner_user_id):'—',x.reviewed_by?String(x.reviewed_by):'—'
       ])} empty="暂无公正性风险记录"/>
+      {hasMore&&<button className="secondary" onClick={()=>void loadMore()} disabled={loadingMore}>{loadingMore?'加载中…':'加载更多公正性风险'}</button>}
       {items.map(x=><div className="form-actions" key={x.id}>
         <span><b>{x.risk_code}</b> · {x.risk_description}</span>
         {(x.status==='identified' || x.status==='action_required') && canReview && <button className="secondary" onClick={()=>setReview({id:String(x.id),decision:'controlled',residual_likelihood:String(x.residual_likelihood??x.inherent_likelihood),residual_impact:String(x.residual_impact??x.inherent_impact),review_notes:''})}>独立评审</button>}
