@@ -178,7 +178,7 @@ def test_authorization_expiry_query_lists_only_active_personnel_and_orders_by_ex
     assert "personnel_authorizations.valid_until <=" in compiled
     assert "personnel_authorizations.valid_from <=" in compiled
     assert "order by personnel_authorizations.valid_until asc" in compiled
-    assert "limit" in compiled
+    assert " limit " not in compiled
 
 
 def test_authorization_period_compares_naive_and_aware_datetimes_as_utc():
@@ -688,3 +688,19 @@ def test_personnel_due_worklist_queries_support_stable_pagination_and_complete_c
         assert "limit 100 offset 200" in page_sql
         assert "count(*)" in count_sql
         assert "limit" not in count_sql
+
+
+def test_personnel_paged_worklist_queries_have_no_hidden_row_caps():
+    from app.api.personnel import _authorization_expiry_query, _competence_review_due_query, router
+    from sqlalchemy.dialects import postgresql
+
+    now = datetime.now(timezone.utc)
+    for statement in (
+        _authorization_expiry_query(now=now, cutoff=now + timedelta(days=30)),
+        _competence_review_due_query(at=now + timedelta(days=30)),
+    ):
+        compiled = str(statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})).lower()
+        assert " limit " not in compiled
+    paths = {route.path for route in router.routes}
+    assert "/api/personnel-authorizations/expiring/paged" in paths
+    assert "/api/personnel-authorizations/competence-assessments/review-due/paged" in paths
