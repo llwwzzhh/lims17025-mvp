@@ -6,6 +6,7 @@ from sqlalchemy import select
 from app.api.semiconductor_quality import (
     _load_complete_ic_quality_rows,
     _load_ic_quality_page,
+    router,
 )
 from app.models.semiconductor_quality import ICFailureAnalysisCase
 
@@ -71,3 +72,9 @@ def test_semiconductor_register_last_page_has_no_more_rows():
     assert page["items"] == rows[200:]
     assert page["total"] == 201
     assert page["has_more"] is False
+
+
+def test_failure_case_event_history_has_paged_and_legacy_routes():
+    paths = {route.path for route in router.routes}
+    assert "/api/ic/quality/failure-cases/{case_id}/events" in paths
+    assert "/api/ic/quality/failure-cases/{case_id}/events/paged" in paths
