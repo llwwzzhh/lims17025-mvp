@@ -67,6 +67,30 @@ async def list_assignments(_:Annotated[User,Depends(require_permission("document
   if status_filter not in {"assigned","acknowledged"}:raise HTTPException(422,"Invalid status filter")
   q=q.where(DocumentReadAssignment.status==status_filter)
  return await _load_complete_document_read_rows(db,q)
+@router.get("/paged")
+async def list_assignments_paged(
+ _:Annotated[User,Depends(require_permission("documents.manage"))],
+ db:Annotated[AsyncSession,Depends(get_db)],
+ user_id:int|None=None,
+ status_filter:str|None=None,
+ limit:int=Query(100,ge=1,le=500),
+ offset:int=Query(0,ge=0),
+):
+ """Return a stable page of required-reading assignments with complete counts."""
+ filters=[]
+ if user_id is not None:filters.append(DocumentReadAssignment.user_id==user_id)
+ if status_filter:
+  if status_filter not in {"assigned","acknowledged"}:raise HTTPException(422,"Invalid status filter")
+  filters.append(DocumentReadAssignment.status==status_filter)
+ total=await db.scalar(select(func.count(DocumentReadAssignment.id)).where(*filters))
+ query=select(DocumentReadAssignment).where(*filters).order_by(
+  DocumentReadAssignment.created_at.desc(),DocumentReadAssignment.id.desc()
+ ).offset(offset).limit(limit)
+ items=list((await db.scalars(query)).all())
+ return {"items":items,"total":total or 0,"limit":limit,"offset":offset,
+         "has_more":offset+len(items)<(total or 0)}
+
+
 @router.post("/{assignment_id}/acknowledge",response_model=DocumentReadAssignmentView)
 async def acknowledge(assignment_id:int,payload:DocumentReadAcknowledge,actor:Annotated[User,Depends(require_permission("documents.read"))],db:Annotated[AsyncSession,Depends(get_db)]):
  item=await db.scalar(_locked_document_read_assignment_query(assignment_id))
