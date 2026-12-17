@@ -1,8 +1,8 @@
 """Quality objective and KPI tracking endpoints."""
 from datetime import datetime, timezone
 from typing import Annotated
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
@@ -208,6 +208,21 @@ async def list_objectives(_: Annotated[User, Depends(require_permission("laborat
     return await _load_complete_objective_rows(db, select(QualityObjective).order_by(QualityObjective.period_start.desc(), QualityObjective.id.desc()))
 
 
+@router.get("/paged")
+async def list_objectives_paged(
+    _: Annotated[User, Depends(require_permission("laboratory.quality_objectives.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+):
+    total = await db.scalar(select(func.count(QualityObjective.id)))
+    items = list((await db.scalars(select(QualityObjective).order_by(
+        QualityObjective.period_start.desc(), QualityObjective.id.desc()
+    ).offset(offset).limit(limit))).all())
+    return {"items": items, "total": total or 0, "limit": limit, "offset": offset,
+            "has_more": offset + len(items) < (total or 0)}
+
+
 @router.post("/{objective_id}/measurements", response_model=QualityObjectiveMeasurementView, status_code=201)
 async def record_measurement(objective_id: int, payload: QualityObjectiveMeasurementCreate, actor: Annotated[User, Depends(require_permission("laboratory.quality_objectives.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
     objective = await db.scalar(_locked_quality_objective_query(objective_id))
@@ -248,6 +263,25 @@ async def list_measurements(objective_id: int, _: Annotated[User, Depends(requir
         raise HTTPException(404, "Quality objective not found")
     return await _load_complete_objective_rows(db, select(QualityObjectiveMeasurement).where(QualityObjectiveMeasurement.objective_id == objective_id).order_by(QualityObjectiveMeasurement.measured_at.desc(), QualityObjectiveMeasurement.id.desc()))
 
+
+
+@router.get("/{objective_id}/measurements/paged")
+async def list_measurements_paged(
+    objective_id: int,
+    _: Annotated[User, Depends(require_permission("laboratory.quality_objectives.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+):
+    if await db.get(QualityObjective, objective_id) is None:
+        raise HTTPException(404, "Quality objective not found")
+    filters = (QualityObjectiveMeasurement.objective_id == objective_id,)
+    total = await db.scalar(select(func.count(QualityObjectiveMeasurement.id)).where(*filters))
+    items = list((await db.scalars(select(QualityObjectiveMeasurement).where(*filters).order_by(
+        QualityObjectiveMeasurement.measured_at.desc(), QualityObjectiveMeasurement.id.desc()
+    ).offset(offset).limit(limit))).all())
+    return {"items": items, "total": total or 0, "limit": limit, "offset": offset,
+            "has_more": offset + len(items) < (total or 0)}
 
 
 @router.post("/{objective_id}/measurements/{measurement_id}/nonconformity-links", status_code=201)
