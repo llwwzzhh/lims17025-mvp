@@ -1403,6 +1403,25 @@ async def list_nonconformity_events(nc_id: int, _: Annotated[User, Depends(requi
 
 
 
+@router.get("/nonconformities/{nc_id}/events/paged")
+async def list_nonconformity_events_paged(
+    nc_id: int,
+    _: Annotated[User, Depends(require_permission("nonconformities.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+):
+    if await db.get(Nonconformity, nc_id) is None:
+        raise HTTPException(404, "Nonconformity not found")
+    filtered = select(NonconformityEvent).where(NonconformityEvent.nonconformity_id == nc_id)
+    total = int(await db.scalar(select(func.count()).select_from(filtered.subquery())) or 0)
+    items = list((await db.scalars(
+        filtered.order_by(NonconformityEvent.created_at.asc(), NonconformityEvent.id.asc())
+        .offset(offset).limit(limit)
+    )).all())
+    return {"items": items, "total": total, "limit": limit, "offset": offset, "has_more": offset + len(items) < total}
+
+
 def _validate_failure_analysis_reviewer(*, actor_id: int, author_id: int, nc_creator_id: int, nc_owner_id: int | None) -> None:
     if actor_id in {author_id, nc_creator_id, nc_owner_id}:
         raise HTTPException(403, "Failure analysis review must be independent of the analysis author, NC creator, and NC owner")
