@@ -34,5 +34,5 @@ def test_audit_log_filtered_query_supports_time_window():
 
 def test_audit_log_paged_route_is_registered_without_replacing_legacy_route():
     paths = {route.path for route in router.routes}
-    assert "/audit-logs" in paths
-    assert "/audit-logs/paged" in paths
+    assert "/api/audit-logs" in paths
+    assert "/api/audit-logs/paged" in paths
