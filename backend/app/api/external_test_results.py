@@ -477,6 +477,18 @@ async def list_external_task_delivery_alerts(
     return alerts
 
 
+def _external_delivery_alert_tasks_query():
+    """Select every active outsourced task eligible for delivery alert classification."""
+    return (
+        select(TestTask)
+        .where(
+            TestTask.external_provider_id.is_not(None),
+            TestTask.status.in_(["planned", "in_progress"]),
+        )
+        .order_by(TestTask.id.desc())
+    )
+
+
 @router.get("/external-task-delivery-alerts/paged")
 async def list_external_task_delivery_alerts_paged(
     _: Annotated[User, Depends(require_permission("tasks.read"))],
@@ -495,15 +507,9 @@ async def list_external_task_delivery_alerts_paged(
     if limit < 1 or limit > 500 or offset < 0:
         raise HTTPException(422, "limit must be 1-500 and offset must be non-negative")
 
-    task_query = (
-        select(TestTask)
-        .where(
-            TestTask.external_provider_id.is_not(None),
-            TestTask.status.in_(["planned", "in_progress"]),
-        )
-        .order_by(TestTask.id.desc())
+    tasks = await _load_complete_external_result_rows(
+        db, _external_delivery_alert_tasks_query()
     )
-    tasks = await _load_complete_external_result_rows(db, task_query)
     now = datetime.now(timezone.utc)
     alerts = []
     for task in tasks:
