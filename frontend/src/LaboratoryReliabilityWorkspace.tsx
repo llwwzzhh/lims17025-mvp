@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from './api';
 
+type Page<T>={items:T[];total:number;limit:number;offset:number;has_more:boolean};
 type SampleOption = {id:number;sample_code:string;model:string;quantity:number;receipt_status:string;status:string};
 type ProductOption = {id:number;product_code:string;product_name:string;device_family:string};
 type AliquotOption = {id:number;aliquot_code:string;quantity:number;available_quantity:number;purpose:string;storage_location:string};
@@ -25,6 +26,9 @@ export default function LaboratoryReliabilityWorkspace({token,canManage,canManag
   const [equipment,setEquipment]=useState<EquipmentOption[]>([]);
   const [methods,setMethods]=useState<MethodOption[]>([]);
   const [studies,setStudies]=useState<Study[]>([]);
+  const [studyTotal,setStudyTotal]=useState(0);
+  const [studyHasMore,setStudyHasMore]=useState(false);
+  const [loadingMoreStudies,setLoadingMoreStudies]=useState(false);
   const [reports,setReports]=useState<ReliabilityReport[]>([]);
   const [deliveries,setDeliveries]=useState<Record<number,ReliabilityDelivery[]>>({});
   const [corrections,setCorrections]=useState<Record<number,ReliabilityCorrection[]>>({});
@@ -52,13 +56,14 @@ export default function LaboratoryReliabilityWorkspace({token,canManage,canManag
   const [error,setError]=useState('');
 
   async function loadStudies(){
-    const rows=await api<Study[]>('/api/laboratory/reliability/studies',token);
-    setStudies(rows);
+    const page=await api<Page<Study>>('/api/laboratory/reliability/studies/paged?limit=100&offset=0',token);
+    setStudies(page.items);setStudyTotal(page.total);setStudyHasMore(page.has_more);
     if(selectedStudyId){
       const current=rows.find(x=>String(x.id)===selectedStudyId);
       if(!current)setSelectedStudyId('');
     }
   }
+  async function loadMoreStudies(){if(loadingMoreStudies||!studyHasMore)return;setLoadingMoreStudies(true);setError('');try{const page=await api<Page<Study>>('/api/laboratory/reliability/studies/paged?limit=100&offset='+studies.length,token);setStudies(current=>[...current,...page.items]);setStudyTotal(page.total);setStudyHasMore(page.has_more)}catch(e){setError(e instanceof Error?e.message:'可靠性试验任务加载失败')}finally{setLoadingMoreStudies(false)}}
   async function loadReports(id:string){if(!id||!canReadReports){setReports([]);setDeliveries({});setCorrections({});setNotices({});return;}const rows=await api<ReliabilityReport[]>('/api/laboratory/reliability/reports?study_id='+id,token);setReports(rows);const pairs=await Promise.all(rows.map(async report=>[report.id,await api<ReliabilityDelivery[]>('/api/laboratory/reliability/reports/'+report.id+'/deliveries',token)] as const));setDeliveries(Object.fromEntries(pairs));const correctionPairs=await Promise.all(rows.map(async report=>[report.id,await api<ReliabilityCorrection[]>('/api/laboratory/reliability/reports/'+report.id+'/corrections',token)] as const));setCorrections(Object.fromEntries(correctionPairs));const noticePairs=await Promise.all(rows.map(async report=>[report.id,await api<ReliabilityNotice[]>('/api/laboratory/reliability/reports/'+report.id+'/notices',token)] as const));setNotices(Object.fromEntries(noticePairs));}
   async function loadDetail(id:string){
     if(!id){setDetail(null);return;}
@@ -70,10 +75,10 @@ export default function LaboratoryReliabilityWorkspace({token,canManage,canManag
       api<ProductOption[]>('/api/ic/products',token),
       api<EquipmentOption[]>('/api/equipment',token),
       api<MethodOption[]>('/api/documents',token),
-      api<Study[]>('/api/laboratory/reliability/studies',token),
+      api<Page<Study>>('/api/laboratory/reliability/studies/paged?limit=100&offset=0',token),
     ]).then(([s,p,e,m,r])=>{
       setSamples(s);setProducts(p.filter(x=>x.device_family.toLowerCase().includes('opto')));
-      setEquipment(e);setMethods(m.filter(x=>x.status==='active'));setStudies(r);
+      setEquipment(e);setMethods(m.filter(x=>x.status==='active'));setStudies(r.items);setStudyTotal(r.total);setStudyHasMore(r.has_more);
     }).catch(e=>setError(e instanceof Error?e.message:'加载可靠性试验资源失败'));
   },[token]);
   useEffect(()=>{
@@ -109,7 +114,7 @@ export default function LaboratoryReliabilityWorkspace({token,canManage,canManag
         equipment_id:Number(equipmentId),method_document_id:Number(methodId),
         method_version:methods.find(x=>String(x.id)===methodId)?.current_version,
       })});
-      setStudies(await api<Study[]>('/api/laboratory/reliability/studies',token));
+      await loadStudies();
       setSelectedStudyId(String(item.id));setStudyNumber('');
     }catch(e){setError(e instanceof Error?e.message:'创建可靠性试验失败');}
     finally{setBusy(false);}
@@ -203,7 +208,7 @@ export default function LaboratoryReliabilityWorkspace({token,canManage,canManag
     </article>
     <article className="panel wide">
       <div className="panel-head"><div><h2>可靠性试验任务</h2><p>查看计划、进度、异常和数据导入记录</p></div><button className="secondary" onClick={()=>void loadStudies().catch(e=>setError(e.message))}>刷新任务</button></div>
-      <div className="table-wrap"><table><thead><tr><th>编号</th><th>样品 ID</th><th>试验类型</th><th>标准</th><th>数量</th><th>观察点</th><th>状态</th><th>操作</th></tr></thead><tbody>{studies.map(x=><tr key={x.id}><td>{x.study_number}</td><td>{x.sample_id}{x.aliquot_id ? ` / 分样 #${x.aliquot_id}` : ' / 母样未分样'}</td><td>{x.test_type}</td><td>{x.test_standard}</td><td>{x.sample_quantity}</td><td>{x.planned_observation_hours.join(', ')}</td><td>{x.status}</td><td><button className="secondary" onClick={()=>setSelectedStudyId(String(x.id))}>详情</button></td></tr>)}</tbody></table></div>
+      <div className="table-wrap"><table><thead><tr><th>编号</th><th>样品 ID</th><th>试验类型</th><th>标准</th><th>数量</th><th>观察点</th><th>状态</th><th>操作</th></tr></thead><tbody>{studies.map(x=><tr key={x.id}><td>{x.study_number}</td><td>{x.sample_id}{x.aliquot_id ? ` / 分样 #${x.aliquot_id}` : ' / 母样未分样'}</td><td>{x.test_type}</td><td>{x.test_standard}</td><td>{x.sample_quantity}</td><td>{x.planned_observation_hours.join(', ')}</td><td>{x.status}</td><td><button className="secondary" onClick={()=>setSelectedStudyId(String(x.id))}>详情</button></td></tr>)}</tbody></table></div><p>已加载 {studies.length} / {studyTotal} 条可靠性试验任务。</p>{studyHasMore&&<button type="button" className="secondary" disabled={loadingMoreStudies} onClick={()=>void loadMoreStudies()}>{loadingMoreStudies?'加载中…':'加载更多任务'}</button>}
       {selected&&<div className="stack">
         <h3>试验详情：{selected.study_number}</h3>
         <p className="muted">客户样品 #{selected.sample_id} · 规格 {selected.specification_revision} · 设备 #{selected.equipment_id} · 方法 #{selected.method_document_id} v{selected.method_version}</p>
