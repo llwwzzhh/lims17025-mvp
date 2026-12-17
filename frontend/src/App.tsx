@@ -1763,7 +1763,7 @@ function SampleReceiptWorkspace({ token, canManage, samples, userId, onReviewed 
       });
       setRetentionUntil(''); setRetentionLocation(''); setRetentionConditions(''); setRetentionReason('');
       setRetentionPlans(await api<SampleRetentionPlan[]>('/api/samples/'+selected.id+'/retention-plans',token));
-      setRetentionDue(await api<SampleRetentionPlan[]>('/api/sample-retention-due?within_days=30',token));
+      await refreshRetentionDue();
       onReviewed();
     } catch(e) { setError(e instanceof Error ? e.message : '样品留存计划创建失败'); }
     finally { setBusy(false); }
@@ -1774,11 +1774,18 @@ function SampleReceiptWorkspace({ token, canManage, samples, userId, onReviewed 
     try {
       await api('/api/samples/'+selected.id+'/retention-plans/'+planId+'/approve',token,{method:'POST'});
       setRetentionPlans(await api<SampleRetentionPlan[]>('/api/samples/'+selected.id+'/retention-plans',token));
-      setRetentionDue(await api<SampleRetentionPlan[]>('/api/sample-retention-due?within_days=30',token));
+      await refreshRetentionDue();
       onReviewed();
     } catch(e) { setError(e instanceof Error ? e.message : '样品留存计划批准失败'); }
     finally { setBusy(false); }
   }
+  async function refreshRetentionDue() {
+    const page = await api<{items:SampleRetentionPlan[];total:number;has_more:boolean}>('/api/sample-retention-due/paged?within_days=30&limit=100&offset=0',token);
+    setRetentionDue(page.items);
+    setRetentionDueTotal(page.total);
+    setRetentionDueHasMore(page.has_more);
+  }
+
   async function requestRetentionRelease(planId: number) {
     if (!selected || !retentionReleaseReason.trim() || !retentionReleaseRequestEvidence.trim()) return;
     setBusy(true); setError('');
@@ -1788,7 +1795,7 @@ function SampleReceiptWorkspace({ token, canManage, samples, userId, onReviewed 
       });
       setRetentionReleaseReason(''); setRetentionReleaseRequestEvidence('');
       setRetentionPlans(await api<SampleRetentionPlan[]>('/api/samples/'+selected.id+'/retention-plans',token));
-      setRetentionDue(await api<SampleRetentionPlan[]>('/api/sample-retention-due?within_days=30',token));
+      await refreshRetentionDue();
       onReviewed();
     } catch(e) { setError(e instanceof Error ? e.message : '留样释放申请失败'); }
     finally { setBusy(false); }
@@ -1802,7 +1809,7 @@ function SampleReceiptWorkspace({ token, canManage, samples, userId, onReviewed 
       });
       setRetentionReleaseApprovalEvidence('');
       setRetentionPlans(await api<SampleRetentionPlan[]>('/api/samples/'+selected.id+'/retention-plans',token));
-      setRetentionDue(await api<SampleRetentionPlan[]>('/api/sample-retention-due?within_days=30',token));
+      await refreshRetentionDue();
       onReviewed();
     } catch(e) { setError(e instanceof Error ? e.message : '留样释放批准失败'); }
     finally { setBusy(false); }
@@ -1816,7 +1823,7 @@ function SampleReceiptWorkspace({ token, canManage, samples, userId, onReviewed 
       });
       setRetentionReleaseRejectionReason('');
       setRetentionPlans(await api<SampleRetentionPlan[]>('/api/samples/'+selected.id+'/retention-plans',token));
-      setRetentionDue(await api<SampleRetentionPlan[]>('/api/sample-retention-due?within_days=30',token));
+      await refreshRetentionDue();
       onReviewed();
     } catch(e) { setError(e instanceof Error ? e.message : '留样释放驳回失败'); }
     finally { setBusy(false); }
