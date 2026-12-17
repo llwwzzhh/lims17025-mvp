@@ -296,7 +296,7 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
     setBusy(true);setError('');
     try {
       await api(`/api/ic/quality/failure-cases/${selectedCase}/close`,token,{method:'POST'});
-      await loadAll();setEvents(await api<FailureEvent[]>(`/api/ic/quality/failure-cases/${selectedCase}/events`,token));setError('失效分析案件已关闭，原始调查记录已锁定。');
+      await loadAll();await refreshFailureEvents(Number(selectedCase));setError('失效分析案件已关闭，原始调查记录已锁定。');
     } catch(e) {setError(e instanceof Error?e.message:'关闭失效分析案件失败')}
     finally {setBusy(false)}
   }
@@ -310,9 +310,9 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
       })});
       const [links,history]=await Promise.all([
         api<FailureEvidence[]>(`/api/ic/quality/failure-cases/${selectedCase}/evidence`,token),
-        api<FailureEvent[]>(`/api/ic/quality/failure-cases/${selectedCase}/events`,token),
+        api<PagedRows<FailureEvent>>(`/api/ic/quality/failure-cases/${selectedCase}/events/paged?limit=100&offset=0`,token),
       ]);
-      setLinkedEvidence(links);setEvents(history);setEvidenceId('');setEvidenceDescription('');
+      setLinkedEvidence(links);setEvents(history.items);setEventTotal(history.total);setEventHasMore(history.has_more);setEvidenceId('');setEvidenceDescription('');
       setError('受控来源证据已关联至失效分析案件。');
     } catch(e) {setError(e instanceof Error?e.message:'关联来源证据失败')}
     finally {setBusy(false)}
@@ -326,7 +326,7 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
       await api(`/api/ic/quality/failure-cases/${selectedCase}/attachments`,token,{method:'POST',body});
       setAttachmentFile(null);
       const rows=await api<Attachment[]>(`/api/ic/quality/failure-cases/${selectedCase}/attachments`,token);
-      setAttachments(rows);setEvents(await api<FailureEvent[]>(`/api/ic/quality/failure-cases/${selectedCase}/events`,token));setError('失效分析证据附件已上传并完成 SHA-256 登记。');
+      setAttachments(rows);await refreshFailureEvents(Number(selectedCase));setError('失效分析证据附件已上传并完成 SHA-256 登记。');
     } catch(e) {setError(e instanceof Error?e.message:'上传失效分析附件失败')}
     finally {setBusy(false)}
   }
