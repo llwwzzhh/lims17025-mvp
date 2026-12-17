@@ -47,6 +47,9 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
   const [revisionReason,setRevisionReason]=useState('');
   const [attachments,setAttachments]=useState<Attachment[]>([]);
   const [events,setEvents]=useState<FailureEvent[]>([]);
+  const [eventTotal,setEventTotal]=useState(0);
+  const [eventHasMore,setEventHasMore]=useState(false);
+  const [loadingMoreEvents,setLoadingMoreEvents]=useState(false);
   const [linkedEvidence,setLinkedEvidence]=useState<FailureEvidence[]>([]);
   const [evidenceType,setEvidenceType]=useState('electrical_measurement_id');
   const [evidenceId,setEvidenceId]=useState('');
@@ -79,6 +82,21 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
     if(fa.status==='fulfilled'){setCases(fa.value.items);setCaseTotal(fa.value.total);setCaseHasMore(fa.value.has_more)}
     const failures=results.filter(x=>x.status==='rejected');
     if(failures.length===results.length)setError('无法加载半导体质量数据，请检查账户权限或服务连接。');
+  }
+
+  async function refreshFailureEvents(caseId:number,append=false) {
+    const offset=append?events.length:0;
+    const page=await api<PagedRows<FailureEvent>>(`/api/ic/quality/failure-cases/${caseId}/events/paged?limit=100&offset=${offset}`,token);
+    setEvents(current=>append?[...current,...page.items]:page.items);
+    setEventTotal(page.total);setEventHasMore(page.has_more);
+  }
+
+  async function loadMoreFailureEvents() {
+    if(loadingMoreEvents||!eventHasMore||!selectedCase)return;
+    setLoadingMoreEvents(true);setError('');
+    try{await refreshFailureEvents(Number(selectedCase),true)}
+    catch(e){setError(e instanceof Error?e.message:'加载更多失效分析事件失败')}
+    finally{setLoadingMoreEvents(false)}
   }
 
   async function loadMoreQualityRows(kind:'inspections'|'cases') {
@@ -116,13 +134,13 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
   },[token,selectedProductId]);
 
   useEffect(()=>{
-    if(!selectedCase){setAttachments([]);setEvents([]);setLinkedEvidence([]);return}
+    if(!selectedCase){setAttachments([]);setEvents([]);setEventTotal(0);setEventHasMore(false);setLinkedEvidence([]);return}
     let live=true;
     Promise.all([
       api<Attachment[]>(`/api/ic/quality/failure-cases/${selectedCase}/attachments`,token),
-      api<FailureEvent[]>(`/api/ic/quality/failure-cases/${selectedCase}/events`,token),
+      api<PagedRows<FailureEvent>>(`/api/ic/quality/failure-cases/${selectedCase}/events/paged?limit=100&offset=0`,token),
       api<FailureEvidence[]>(`/api/ic/quality/failure-cases/${selectedCase}/evidence`,token),
-    ]).then(([files,history,links])=>{if(live){setAttachments(files);setEvents(history);setLinkedEvidence(links)}})
+    ]).then(([files,history,links])=>{if(live){setAttachments(files);setEvents(history.items);setEventTotal(history.total);setEventHasMore(history.has_more);setLinkedEvidence(links)}})
       .catch(e=>{if(live)setError(e instanceof Error?e.message:'加载失效分析证据或时间线失败')});
     return()=>{live=false};
   },[token,selectedCase]);
@@ -268,7 +286,7 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
         root_cause:investigation.rootCause.trim(),corrective_action:investigation.correctiveAction.trim(),
         effectiveness_verification:investigation.effectivenessVerification.trim(),
       })});
-      await loadAll();setEvents(await api<FailureEvent[]>(`/api/ic/quality/failure-cases/${selectedCase}/events`,token));setError('失效分析调查与纠正措施已保存。');
+      await loadAll();await refreshFailureEvents(Number(selectedCase));setError('失效分析调查与纠正措施已保存。');
     } catch(e) {setError(e instanceof Error?e.message:'保存失效分析调查失败')}
     finally {setBusy(false)}
   }
@@ -422,10 +440,11 @@ export default function SemiconductorQualityWorkspace({token,canExecute,canManag
         {linkedEvidence.map(link=>{const entry=Object.entries(link).find(([key,value])=>key.endsWith('_id')&&value!==null&&value!==undefined);return <tr key={link.id}><td>{entry?.[0]??'来源'}</td><td>{entry?.[1]??'—'}</td><td>{link.description}</td><td>{new Date(link.linked_at).toLocaleString()}</td></tr>})}
         {!linkedEvidence.length&&<tr><td colSpan={4} className="muted">暂无关联来源证据</td></tr>}
       </tbody></table></div>
-      <h3>案件操作时间线</h3>
+      <h3>案件操作时间线（已加载 {events.length} / {eventTotal} 条）</h3>
       <div className="table-wrap"><table><thead><tr><th>时间</th><th>事件</th><th>操作人 ID</th><th>记录详情</th></tr></thead><tbody>
         {events.map(event=><tr key={event.id}><td>{new Date(event.created_at).toLocaleString()}</td><td>{event.event_type}</td><td>{event.actor_user_id}</td><td><code>{JSON.stringify(event.event_data)}</code></td></tr>)}
         {!events.length&&<tr><td colSpan={4} className="muted">暂无案件事件</td></tr>}
+        {eventHasMore&&<tr><td colSpan={4}><button type="button" className="secondary" onClick={()=>void loadMoreFailureEvents()} disabled={loadingMoreEvents}>{loadingMoreEvents?"加载中…":"加载更多案件事件"}</button></td></tr>}
       </tbody></table></div>
     </section>}
   </article>;
