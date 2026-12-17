@@ -635,7 +635,7 @@ def test_external_result_review_orm_insert_requires_archived_original_file():
 
 def test_external_delivery_alert_query_has_no_silent_history_cap_and_stable_order():
     sql = str(_external_delivery_alert_tasks_query().compile(
-        dialect=postgresql.dialect()
+        dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
     )).upper()
     assert "EXTERNAL_PROVIDER_ID IS NOT NULL" in sql
     assert "PLANNED" in sql and "IN_PROGRESS" in sql
