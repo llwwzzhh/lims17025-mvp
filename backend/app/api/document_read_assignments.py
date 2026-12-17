@@ -2,7 +2,7 @@
 from datetime import datetime,timezone
 from typing import Annotated
 from fastapi import APIRouter,Depends,HTTPException
-from sqlalchemy import select
+from sqlalchemy import func,select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
 from app.core.security import require_permission
@@ -77,7 +77,7 @@ async def acknowledge(assignment_id:int,payload:DocumentReadAcknowledge,actor:An
  db.add(DocumentReadAssignmentEvent(assignment_id=item.id,event_type="acknowledged",details={"acknowledgement_text":item.acknowledgement_text},actor_id=actor.id))
  await write_audit(db,actor_user_id=actor.id,action="documents.reading.acknowledge",entity_type="document_read_assignment",entity_id=str(item.id),details={"document_version_id":item.document_version_id})
  await db.commit();await db.refresh(item);return item
-def _overdue_document_read_assignments_query(*, at:datetime):
+def _overdue_document_read_assignments_base_query(*, at:datetime):
  return (
   select(DocumentReadAssignment)
   .where(
@@ -86,8 +86,34 @@ def _overdue_document_read_assignments_query(*, at:datetime):
    DocumentReadAssignment.due_at<=at,
   )
   .order_by(DocumentReadAssignment.due_at.asc(),DocumentReadAssignment.id.asc())
-  .limit(1000)
  )
+
+
+def _overdue_document_read_assignments_query(*, at:datetime):
+ """Keep the legacy endpoint bounded while the paged endpoint exposes all matches."""
+ return _overdue_document_read_assignments_base_query(at=at).limit(1000)
+
+
+@router.get("/overdue/paged")
+async def overdue_assignments_paged(
+ actor:Annotated[User,Depends(require_permission("documents.manage"))],
+ db:Annotated[AsyncSession,Depends(get_db)],
+ limit:int=Query(100,ge=1,le=500),
+ offset:int=Query(0,ge=0),
+):
+ """Return all overdue required readings with stable bounded pagination."""
+ now=datetime.now(timezone.utc)
+ filters=(
+  DocumentReadAssignment.status=="assigned",
+  DocumentReadAssignment.due_at.is_not(None),
+  DocumentReadAssignment.due_at<=now,
+ )
+ total=await db.scalar(select(func.count(DocumentReadAssignment.id)).where(*filters))
+ rows=list((await db.scalars(
+  _overdue_document_read_assignments_base_query(at=now).offset(offset).limit(limit)
+ )).all())
+ return {"items":rows,"total":total or 0,"limit":limit,"offset":offset,
+         "has_more":offset+len(rows)<(total or 0)}
 
 
 @router.get("/overdue",response_model=list[DocumentReadAssignmentView])
