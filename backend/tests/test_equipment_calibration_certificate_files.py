@@ -47,5 +47,28 @@ class EquipmentCalibrationCertificateFileTests(unittest.TestCase):
             _block_equipment_evidence_delete(None, None, item)
 
 
+    def test_archive_rejects_symlink_escape_outside_storage_root(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            root = base / "archive"
+            root.mkdir()
+            outside = base / "outside.pdf"
+            payload = b"%PDF-1.7\\nexternal certificate"
+            outside.write_bytes(payload)
+            link = root / "linked-certificate"
+            try:
+                link.symlink_to(outside)
+            except (OSError, NotImplementedError):
+                self.skipTest("Symlinks are not available on this platform")
+            item = SimpleNamespace(
+                storage_key="linked-certificate",
+                size_bytes=len(payload),
+                sha256=hashlib.sha256(payload).hexdigest(),
+            )
+            self.assertFalse(
+                _verify_calibration_certificate_file(item=item, storage_root=root)
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
