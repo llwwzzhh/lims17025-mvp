@@ -34,14 +34,14 @@ async def test_sample_retention_due_page_returns_count_and_stable_page_metadata(
             return ["plan-a", "plan-b"]
 
     class Database:
-        statement = None
+        statements = []
 
         async def scalar(self, statement):
-            self.statement = str(statement)
+            self.statements.append(statement)
             return 5
 
         async def scalars(self, statement):
-            self.statement = str(statement)
+            self.statements.append(statement)
             return Rows()
 
     db = Database()
@@ -53,5 +53,6 @@ async def test_sample_retention_due_page_returns_count_and_stable_page_metadata(
         "offset": 2,
         "has_more": True,
     }
-    assert "sample_retention_plans.status = 'active'" in db.statement
-    assert "retention_until" in db.statement
+    compiled = [str(statement.compile(compile_kwargs={"literal_binds": True})) for statement in db.statements]
+    assert all("sample_retention_plans.status = 'active'" in sql for sql in compiled)
+    assert all("retention_until" in sql for sql in compiled)
