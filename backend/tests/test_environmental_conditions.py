@@ -342,3 +342,16 @@ def test_environmental_impact_review_history_base_query_is_complete_and_stably_o
  assert "order by nonconformity_events.created_at, nonconformity_events.id" in complete_sql
  assert "limit" not in complete_sql
  assert "limit" in legacy_sql
+
+
+def test_environmental_readings_query_preserves_filters_and_paged_route():
+ from sqlalchemy.dialects import postgresql
+ from app.api.environmental_conditions import _environmental_readings_query, router
+
+ query = _environmental_readings_query(limit_id=17, excursions_only=True)
+ compiled = str(query.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})).lower()
+ assert "environmental_condition_readings.limit_id = 17" in compiled
+ assert "environmental_condition_readings.within_limits is false" in compiled
+ paths = {route.path for route in router.routes}
+ assert "/api/environmental-conditions/readings" in paths
+ assert "/api/environmental-conditions/readings/paged" in paths
