@@ -1900,6 +1900,20 @@ async def list_calibration_impact_assessments(
     )).all())
 
 
+@router.get("/{equipment_id}/calibration-impact-assessments/paged")
+async def list_calibration_impact_assessments_paged(
+    equipment_id: int,
+    _: Annotated[User, Depends(require_permission("equipment.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    limit: int = 100,
+    offset: int = 0,
+):
+    return await _equipment_history_page(
+        db, equipment_id, EquipmentCalibrationImpactAssessment,
+        EquipmentCalibrationImpactAssessment.created_at, limit, offset,
+    )
+
+
 @router.post("/calibration-impact-assessments/{assessment_id}/nonconformities", status_code=201)
 async def link_calibration_impact_nonconformity(
     assessment_id: int,
