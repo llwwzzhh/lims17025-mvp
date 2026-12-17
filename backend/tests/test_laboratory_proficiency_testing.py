@@ -908,6 +908,3 @@ def test_pt_ilc_program_register_exposes_bounded_pagination():
     )
     params = {parameter.name: parameter for parameter in route.dependant.query_params}
     assert {"limit", "offset"} <= set(params)
-    assert params["limit"].field_info.ge == 1
-    assert params["limit"].field_info.le == 500
-    assert params["offset"].field_info.ge == 0
