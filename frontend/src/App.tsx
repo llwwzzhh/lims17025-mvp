@@ -258,7 +258,7 @@ function App() {
       setCapaExtensionActionId(''); setCapaExtensionDueAt(''); setCapaExtensionReason(''); setCapaExtensionEvidence('');
       const [overdue,pending] = await Promise.all([api<CAPAActionRow[]>('/api/capa-actions/overdue',token),api<CAPADueExtensionRow[]>('/api/capa-due-date-extensions/pending',token)]);
       setOverdueCapa(overdue); setPendingCapaExtensions(pending);
-      if (selectedNcId) setNcEvents(await api<NonconformityEventRow[]>(`/api/nonconformities/${selectedNcId}/events`,token));
+      if (selectedNcId) await loadNcEvents();
       setError('延期申请已提交，原执行期限保持不变，等待独立审核。');
     } catch(e) { setError(e instanceof Error ? e.message : '延期申请失败'); }
     finally { setBusy(false); }
@@ -290,7 +290,7 @@ function App() {
       if (!response.ok) throw new Error(body.detail ?? '证据上传失败');
       setNcEvidenceFile(null); setNcEvidenceDescription('');
       setNcEvidence(await api<NonconformityEvidenceRow[]>(`/api/nonconformities/${selectedNcId}/evidence`, token));
-      setNcEvents(await api<NonconformityEventRow[]>(`/api/nonconformities/${selectedNcId}/events`, token));
+      await loadNcEvents();
     } catch (e) { setError(e instanceof Error ? e.message : '证据上传失败'); }
     finally { setBusy(false); }
   }
@@ -2515,11 +2515,11 @@ function FailureAnalysisWorkspace({token,nonconformities,canManage,initialNcId,u
   async function load(){
     if(!ncId){setEvents([]);setEvidence([]);return;}
     const [ev,files,actions]=await Promise.all([
-      api<FailureAnalysisEvent[]>('/api/nonconformities/'+ncId+'/events',token),
+      api<{items: FailureAnalysisEvent[]}>('/api/nonconformities/'+ncId+'/events/paged?limit=100&offset=0',token),
       api<FailureEvidenceOption[]>('/api/nonconformities/'+ncId+'/evidence',token),
       api<CAPAActionRow[]>('/api/nonconformities/'+ncId+'/capa-actions',token),
     ]);
-    setEvents(ev);setEvidence(files);setCapaActions(actions);
+    setEvents(ev.items);setEvidence(files);setCapaActions(actions);
     if(!selectedCapaId&&actions.length)setSelectedCapaId(String(actions.find(x=>['proposed','approved','implemented'].includes(x.status))?.id??''));
   }
   useEffect(()=>{if(initialNcId)setNcId(initialNcId)},[initialNcId]);
@@ -2527,7 +2527,7 @@ function FailureAnalysisWorkspace({token,nonconformities,canManage,initialNcId,u
     api<FailureAnalysisEvent[]>('/api/nonconformities/'+ncId+'/events',token),
     api<FailureEvidenceOption[]>('/api/nonconformities/'+ncId+'/evidence',token),
     api<CAPAActionRow[]>('/api/nonconformities/'+ncId+'/capa-actions',token),
-  ]).then(([ev,files,actions])=>{if(live){setEvents(ev);setEvidence(files);setCapaActions(actions);setSelectedCapaId(String(actions.find(x=>['proposed','approved','implemented'].includes(x.status))?.id??''))}}).catch(e=>{if(live)setError(e instanceof Error?e.message:'FA 记录加载失败')});return()=>{live=false}},[token,ncId]);
+  ]).then(([ev,files,actions])=>{if(live){setEvents(ev.items);setEvidence(files);setCapaActions(actions);setSelectedCapaId(String(actions.find(x=>['proposed','approved','implemented'].includes(x.status))?.id??''))}}).catch(e=>{if(live)setError(e instanceof Error?e.message:'FA 记录加载失败')});return()=>{live=false}},[token,ncId]);
   const submissions=events.filter(x=>x.event_type==='structured_failure_analysis_submitted');
   const reviews=events.filter(x=>x.event_type==='structured_failure_analysis_reviewed');
   async function submit(e:React.FormEvent){
