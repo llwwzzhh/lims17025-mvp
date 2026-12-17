@@ -5,10 +5,10 @@ import uuid
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
-from fastapi import APIRouter, Depends, HTTPException, File, Form, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, File, Form, UploadFile, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
@@ -468,6 +468,25 @@ async def list_ptilc_samples(program_id: int,
     return [{"id": x.id, "program_id": x.program_id, "sample_code": x.sample_code,
         "product_family": x.product_family, "sample_description": x.sample_description,
         "received_at": x.received_at, "created_by": x.created_by, "created_at": x.created_at} for x in rows]
+
+@router.get("/paged")
+async def list_programs_paged(
+    _: Annotated[User, Depends(require_permission("laboratory.pt_ilc.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+):
+    """Return a stable page of PT/ILC programs while preserving the full register count."""
+    total = await db.scalar(select(func.count(ProficiencyTestingProgram.id)))
+    items = list((await db.scalars(
+        select(ProficiencyTestingProgram).order_by(
+            ProficiencyTestingProgram.planned_at.desc(),
+            ProficiencyTestingProgram.id.desc(),
+        ).offset(offset).limit(limit)
+    )).all())
+    return {"items": items, "total": total or 0, "limit": limit, "offset": offset,
+            "has_more": offset + len(items) < (total or 0)}
+
 
 @router.get("", response_model=list[ProgramView])
 async def list_programs(_: Annotated[User, Depends(require_permission("laboratory.pt_ilc.read"))],
