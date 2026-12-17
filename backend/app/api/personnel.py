@@ -75,7 +75,6 @@ def _authorization_expiry_query(*, now: datetime, cutoff: datetime):
             PersonnelAuthorization.user_id.asc(),
             PersonnelAuthorization.id.asc(),
         )
-        .limit(500)
     )
 
 
@@ -112,7 +111,6 @@ def _competence_review_due_query(*, at: datetime):
             PersonnelCompetenceAssessment.user_id.asc(),
             PersonnelCompetenceAssessment.id.asc(),
         )
-        .limit(500)
     )
 
 
