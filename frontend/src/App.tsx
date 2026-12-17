@@ -2524,7 +2524,7 @@ function FailureAnalysisWorkspace({token,nonconformities,canManage,initialNcId,u
   }
   useEffect(()=>{if(initialNcId)setNcId(initialNcId)},[initialNcId]);
   useEffect(()=>{let live=true;if(!ncId){setEvents([]);setEvidence([]);setCapaActions([]);setSelectedCapaId('');return()=>{live=false}}Promise.all([
-    api<FailureAnalysisEvent[]>('/api/nonconformities/'+ncId+'/events',token),
+    api<{items: FailureAnalysisEvent[]}>('/api/nonconformities/'+ncId+'/events/paged?limit=100&offset=0',token),
     api<FailureEvidenceOption[]>('/api/nonconformities/'+ncId+'/evidence',token),
     api<CAPAActionRow[]>('/api/nonconformities/'+ncId+'/capa-actions',token),
   ]).then(([ev,files,actions])=>{if(live){setEvents(ev.items);setEvidence(files);setCapaActions(actions);setSelectedCapaId(String(actions.find(x=>['proposed','approved','implemented'].includes(x.status))?.id??''))}}).catch(e=>{if(live)setError(e instanceof Error?e.message:'FA 记录加载失败')});return()=>{live=false}},[token,ncId]);
