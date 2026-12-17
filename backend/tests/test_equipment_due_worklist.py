@@ -98,3 +98,12 @@ def test_equipment_due_page_query_has_stable_order_and_matching_count():
     assert "count(equipment.id)" in count_sql
     assert "equipment.calibration_due_at <=" in count_sql
     assert "equipment.maintenance_due_at <=" in count_sql
+
+
+def test_equipment_lifecycle_history_paged_routes_preserve_legacy_routes():
+    from app.api.equipment import router
+
+    paths = {route.path for route in router.routes}
+    for suffix in ("usage", "calibrations", "checks", "maintenance"):
+        assert f"/api/equipment/{{equipment_id}}/{suffix}" in paths
+        assert f"/api/equipment/{{equipment_id}}/{suffix}/paged" in paths
