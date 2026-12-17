@@ -2141,6 +2141,30 @@ async def approve_validation(record_id: int, actor: Annotated[User, Depends(requ
     return item
 
 
+def _audit_log_filtered_query(
+    entity_type: str | None = None,
+    entity_id: str | None = None,
+    action: str | None = None,
+    actor_user_id: int | None = None,
+    since: datetime | None = None,
+    until: datetime | None = None,
+):
+    query = select(AuditLog)
+    if entity_type:
+        query = query.where(AuditLog.entity_type == entity_type)
+    if entity_id:
+        query = query.where(AuditLog.entity_id == entity_id)
+    if action:
+        query = query.where(AuditLog.action == action)
+    if actor_user_id is not None:
+        query = query.where(AuditLog.actor_user_id == actor_user_id)
+    if since:
+        query = query.where(AuditLog.created_at >= since)
+    if until:
+        query = query.where(AuditLog.created_at <= until)
+    return query
+
+
 @router.get("/audit-logs", response_model=list[AuditView])
 async def list_audit_logs(
     _: Annotated[User, Depends(require_permission("audit.read"))],
@@ -2156,23 +2180,33 @@ async def list_audit_logs(
 ):
     if since and until and since > until:
         raise HTTPException(422, "Audit log start time must not be later than end time")
-    query = select(AuditLog)
-    if entity_type:
-        query = query.where(AuditLog.entity_type == entity_type)
-    if entity_id:
-        query = query.where(AuditLog.entity_id == entity_id)
-    if action:
-        query = query.where(AuditLog.action == action)
-    if actor_user_id is not None:
-        query = query.where(AuditLog.actor_user_id == actor_user_id)
-    if since:
-        query = query.where(AuditLog.created_at >= since)
-    if until:
-        query = query.where(AuditLog.created_at <= until)
+    query = _audit_log_filtered_query(entity_type, entity_id, action, actor_user_id, since, until)
     if before_id is not None:
         query = query.where(AuditLog.id < before_id)
     query = query.order_by(AuditLog.created_at.desc(), AuditLog.id.desc()).limit(limit)
     return list((await db.scalars(query)).all())
+
+
+@router.get("/audit-logs/paged")
+async def list_audit_logs_paged(
+    _: Annotated[User, Depends(require_permission("audit.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    entity_type: str | None = None,
+    entity_id: str | None = None,
+    action: str | None = None,
+    actor_user_id: int | None = Query(default=None, ge=1),
+    since: datetime | None = None,
+    until: datetime | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+):
+    if since and until and since > until:
+        raise HTTPException(422, "Audit log start time must not be later than end time")
+    filtered = _audit_log_filtered_query(entity_type, entity_id, action, actor_user_id, since, until)
+    total = int(await db.scalar(select(func.count()).select_from(filtered.subquery())) or 0)
+    query = filtered.order_by(AuditLog.created_at.desc(), AuditLog.id.desc()).offset(offset).limit(limit)
+    items = list((await db.scalars(query)).all())
+    return {"items": items, "total": total, "limit": limit, "offset": offset, "has_more": offset + len(items) < total}
 
 
 _ALLOWED_NC_EVIDENCE = {
