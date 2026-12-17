@@ -1205,6 +1205,34 @@ async def list_sample_retention_plans(
     )).all())
 
 
+@router.get("/sample-retention-due/paged")
+async def list_sample_retention_due_paged(
+    _: Annotated[User, Depends(require_permission("samples.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    within_days: int = 30,
+    limit: int = 100,
+    offset: int = 0,
+):
+    if within_days < 0 or within_days > 365:
+        raise HTTPException(422, "within_days must be between 0 and 365")
+    if not 1 <= limit <= 500 or offset < 0:
+        raise HTTPException(422, "limit must be between 1 and 500 and offset must be non-negative")
+    cutoff = datetime.now(timezone.utc) + timedelta(days=within_days)
+    filtered = select(SampleRetentionPlan).where(
+        SampleRetentionPlan.status == "active",
+        SampleRetentionPlan.retention_until <= cutoff,
+    )
+    total = int(await db.scalar(select(func.count()).select_from(filtered.subquery())) or 0)
+    items = list((await db.scalars(
+        filtered.order_by(SampleRetentionPlan.retention_until, SampleRetentionPlan.id)
+        .offset(offset).limit(limit)
+    )).all())
+    return {
+        "items": items, "total": total, "limit": limit, "offset": offset,
+        "has_more": offset + len(items) < total,
+    }
+
+
 @router.get("/sample-retention-due", response_model=list[SampleRetentionPlanView])
 async def list_sample_retention_due(
     _: Annotated[User, Depends(require_permission("samples.read"))],
