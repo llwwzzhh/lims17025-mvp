@@ -3395,3 +3395,46 @@ class ReportPdfApprovalProvenanceTests(unittest.TestCase):
                 with self.assertRaises(HTTPException) as error:
                     _report_pdf_approval_rows(report)
                 self.assertEqual(error.exception.status_code, 409)
+
+
+    def test_report_lineage_integrity_reports_broken_predecessor_graphs(self):
+        from app.api.laboratory_opto_reports import _report_lineage_integrity
+
+        def row(report_id, version, status, parent_id=None, code="R-001"):
+            return SimpleNamespace(
+                id=report_id, report_code=code, version=version, status=status,
+                supersedes_report_id=parent_id,
+                created_at=datetime(2026, 12, 17, tzinfo=timezone.utc),
+            )
+
+        consistent = _report_lineage_integrity([
+            row(1, 1, "superseded"),
+            row(2, 2, "issued", 1),
+        ])
+        self.assertEqual(consistent["integrity_status"], "consistent")
+        self.assertEqual(consistent["warnings"], [])
+        self.assertEqual(
+            [item["report_id"] for item in consistent["reports"]], [1, 2]
+        )
+
+        result = _report_lineage_integrity([
+            row(1, 1, "superseded"),
+            row(2, 2, "issued", 1),
+            row(3, 3, "issued", 1),
+            row(4, 2, "issued", 99),
+            row(5, 2, "issued", 1, code="R-OTHER"),
+            row(6, 2, "issued", 7, code="R-THIRD"),
+            row(7, 1, "issued", code="R-THIRD"),
+            row(8, 1, "superseded", 9, code="R-CYCLE"),
+            row(9, 2, "superseded", 8, code="R-CYCLE"),
+        ])
+        warning_codes = {item["code"] for item in result["warnings"]}
+        self.assertEqual(result["integrity_status"], "attention_required")
+        self.assertTrue({
+            "missing_predecessor",
+            "cross_series_predecessor",
+            "non_consecutive_version",
+            "predecessor_not_retired",
+            "branching_replacement_lineage",
+            "replacement_cycle",
+        }.issubset(warning_codes))
