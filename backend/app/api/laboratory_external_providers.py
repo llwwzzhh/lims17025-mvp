@@ -312,14 +312,9 @@ def _provider_evaluation_alert(*, status: str, next_review_date: date | None, to
     return None
 
 
-@router.get("/external-providers/evaluation-alerts")
-async def list_external_provider_evaluation_alerts(
-    _: Annotated[User, Depends(require_permission("laboratory.providers.read"))],
-    db: Annotated[AsyncSession, Depends(get_db)],
-    days_ahead: int = 30,
-    alert_filter: str | None = None,
+async def _build_external_provider_evaluation_alerts(
+    db: AsyncSession, *, days_ahead: int, alert_filter: str | None
 ):
-    """Return providers requiring evaluation attention; this endpoint does not send notifications."""
     if days_ahead < 0 or days_ahead > 365:
         raise HTTPException(422, "days_ahead must be between 0 and 365")
     allowed = {"no_review_date", "overdue", "due_soon"}
@@ -372,8 +367,51 @@ async def list_external_provider_evaluation_alerts(
             "days_until_review": (latest.next_review_date - today).days if latest and latest.next_review_date else None,
         })
     priority = {"overdue": 0, "no_review_date": 1, "due_soon": 2}
-    alerts.sort(key=lambda item: (priority[item["alert"]], item["next_review_date"] or ""))
+    alerts.sort(key=lambda item: (
+        priority[item["alert"]],
+        item["next_review_date"] or "",
+        item["provider_name"].casefold(),
+        item["provider_id"],
+    ))
     return alerts
+
+
+@router.get("/external-providers/evaluation-alerts")
+async def list_external_provider_evaluation_alerts(
+    _: Annotated[User, Depends(require_permission("laboratory.providers.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    days_ahead: int = 30,
+    alert_filter: str | None = None,
+):
+    """Return the complete compatible alert list; use the paged route for large registers."""
+    return await _build_external_provider_evaluation_alerts(
+        db, days_ahead=days_ahead, alert_filter=alert_filter
+    )
+
+
+@router.get("/external-providers/evaluation-alerts/paged")
+async def list_external_provider_evaluation_alerts_paged(
+    _: Annotated[User, Depends(require_permission("laboratory.providers.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    days_ahead: int = 30,
+    alert_filter: str | None = None,
+    limit: int = 100,
+    offset: int = 0,
+):
+    if limit < 1 or limit > 500 or offset < 0:
+        raise HTTPException(422, "limit must be 1-500 and offset must be non-negative")
+    alerts = await _build_external_provider_evaluation_alerts(
+        db, days_ahead=days_ahead, alert_filter=alert_filter
+    )
+    total = len(alerts)
+    items = alerts[offset:offset + limit]
+    return {
+        "items": items,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "has_more": offset + len(items) < total,
+    }
 
 
 def calculate_provider_quality_score(*, rejected_reports: int, overdue_deliveries: int,
