@@ -981,6 +981,29 @@ async def list_equipment_usage(
         .order_by(EquipmentUsageRecord.started_at.desc(), EquipmentUsageRecord.id.desc()))
 
 
+async def _equipment_history_page(db: AsyncSession, equipment_id: int, model, order_column, limit: int, offset: int):
+    if not 1 <= limit <= 500 or offset < 0:
+        raise HTTPException(422, "limit must be between 1 and 500 and offset must be non-negative")
+    if await db.get(Equipment, equipment_id) is None:
+        raise HTTPException(404, "Equipment not found")
+    filtered = select(model).where(model.equipment_id == equipment_id)
+    total = int(await db.scalar(select(func.count()).select_from(filtered.subquery())) or 0)
+    query = filtered.order_by(order_column.desc(), model.id.desc()).offset(offset).limit(limit)
+    items = list((await db.scalars(query)).all())
+    return {"items": items, "total": total, "limit": limit, "offset": offset, "has_more": offset + len(items) < total}
+
+
+@router.get("/{equipment_id}/usage/paged")
+async def list_equipment_usage_paged(
+    equipment_id: int,
+    _: Annotated[User, Depends(require_permission("equipment.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    limit: int = 100,
+    offset: int = 0,
+):
+    return await _equipment_history_page(db, equipment_id, EquipmentUsageRecord, EquipmentUsageRecord.started_at, limit, offset)
+
+
 @router.post("/{equipment_id}/calibrations", status_code=201)
 async def add_calibration(
     equipment_id: int,
@@ -1579,6 +1602,17 @@ async def list_calibrations(
     return list(rows.all())
 
 
+@router.get("/{equipment_id}/calibrations/paged")
+async def list_calibrations_paged(
+    equipment_id: int,
+    _: Annotated[User, Depends(require_permission("equipment.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    limit: int = 100,
+    offset: int = 0,
+):
+    return await _equipment_history_page(db, equipment_id, EquipmentCalibration, EquipmentCalibration.calibrated_at, limit, offset)
+
+
 @router.post("/{equipment_id}/checks", status_code=201)
 async def add_check(
     equipment_id: int,
@@ -1612,6 +1646,17 @@ async def list_checks(
         raise HTTPException(404, "Equipment not found")
     rows = await db.scalars(select(EquipmentCheck).where(EquipmentCheck.equipment_id == equipment_id).order_by(EquipmentCheck.checked_at.desc()))
     return list(rows.all())
+
+
+@router.get("/{equipment_id}/checks/paged")
+async def list_checks_paged(
+    equipment_id: int,
+    _: Annotated[User, Depends(require_permission("equipment.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    limit: int = 100,
+    offset: int = 0,
+):
+    return await _equipment_history_page(db, equipment_id, EquipmentCheck, EquipmentCheck.checked_at, limit, offset)
 
 
 @router.post("/{equipment_id}/maintenance", status_code=201)
@@ -1658,6 +1703,17 @@ async def list_maintenance(
         raise HTTPException(404, "Equipment not found")
     rows = await db.scalars(select(EquipmentMaintenance).where(EquipmentMaintenance.equipment_id == equipment_id).order_by(EquipmentMaintenance.performed_at.desc()))
     return list(rows.all())
+
+
+@router.get("/{equipment_id}/maintenance/paged")
+async def list_maintenance_paged(
+    equipment_id: int,
+    _: Annotated[User, Depends(require_permission("equipment.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    limit: int = 100,
+    offset: int = 0,
+):
+    return await _equipment_history_page(db, equipment_id, EquipmentMaintenance, EquipmentMaintenance.performed_at, limit, offset)
 
 
 @router.post("/{equipment_id}/calibrations/{calibration_id}/impact-assessments", status_code=201)
