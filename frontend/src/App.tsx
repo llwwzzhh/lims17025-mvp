@@ -13,6 +13,7 @@ import ControlledDocumentsWorkspace from './ControlledDocumentsWorkspace';
 import CalibrationImpactWorkspace from './CalibrationImpactWorkspace';
 import EquipmentDueWorkspace from './EquipmentDueWorkspace';
 import UsersWorkspace from './UsersWorkspace';
+import AuditLogWorkspace from './AuditLogWorkspace';
 import ElectricalMeasurementWorkspace from './ElectricalMeasurementWorkspace';
 import SemiconductorQualityWorkspace from './SemiconductorQualityWorkspace';
 import ExternalProvidersWorkspace from './ExternalProvidersWorkspace';
@@ -21,7 +22,7 @@ import ProficiencyTestingWorkspace from './ProficiencyTestingWorkspace';
 import TaskSupervisorWorkspace from './TaskSupervisorWorkspace';
 import { api, type Contract, type Customer, type Equipment, type Nonconformity, type RawData, type Report, type Sample, type Task, type Template, type User, type ExternalProvider, type SampleCustodyTransfer, type SampleCustodian, type SampleAliquot, type SamplePreparationMethod, type SampleRetentionPlan, type SampleDisposition, type LaboratoryTechnicalScope, type LaboratoryComplaint, type LaboratoryComplaintEvent, type LaboratoryOptocouplerTestRecord, type LabOptoCorrection, label } from './api';
 
-type Section = 'overview' | 'customers' | 'contracts' | 'samples' | 'tasks' | 'equipment' | 'reports' | 'quality' | 'impartiality' | 'confidentiality' | 'scope' | 'complaints' | 'sampleOptoTests' | 'reliability' | 'optocouplers' | 'personnel' | 'qualityManagement' | 'qualityObjectives' | 'laboratoryRisk' | 'methodValidation' | 'measurementUncertainty' | 'environmentalConditions' | 'documentReading' | 'controlledDocuments' | 'methodChangeImpact' | 'calibrationImpact' | 'electrical' | 'users' | 'externalProviders' | 'proficiencyTesting' | 'semiconductorQuality';
+type Section = 'overview' | 'auditLogs' | 'customers' | 'contracts' | 'samples' | 'tasks' | 'equipment' | 'reports' | 'quality' | 'impartiality' | 'confidentiality' | 'scope' | 'complaints' | 'sampleOptoTests' | 'reliability' | 'optocouplers' | 'personnel' | 'qualityManagement' | 'qualityObjectives' | 'laboratoryRisk' | 'methodValidation' | 'measurementUncertainty' | 'environmentalConditions' | 'documentReading' | 'controlledDocuments' | 'methodChangeImpact' | 'calibrationImpact' | 'electrical' | 'users' | 'externalProviders' | 'proficiencyTesting' | 'semiconductorQuality';
 type LoginResponse = { access_token: string; token_type: string };
 type NonconformityEventRow = { id: number; event_type: string; details: Record<string, unknown>; actor_id: number; created_at: string };
 type CAPAActionRow = { id:number; nonconformity_id:number; action_type:string; description:string; owner_id:number; due_at:string; status:string; proposed_by:number };
@@ -35,6 +36,7 @@ type CAPAReminderRow = { id:number; action_id:number; recipient_id:number; remin
 const sections: { key: Section; title: string; permission?: string }[] = [
   { key: 'overview', title: '工作台' },
   { key: 'users', title: '用户与角色管理', permission: 'users.read' },
+  { key: 'auditLogs', title: '系统审计日志', permission: 'audit.read' },
   { key: 'customers', title: '客户', permission: 'contracts.read' },
   { key: 'contracts', title: '合同', permission: 'contracts.read' },
   { key: 'samples', title: '样品', permission: 'samples.read' },
@@ -351,6 +353,7 @@ function App() {
         {section === 'tasks' && <><DataTable columns={['任务编号', '样品 ID', '模板 ID', '外部服务商', '状态', '创建时间']} rows={tasks.map(x => [x.task_code, String(x.sample_id), String(x.template_id), externalProviders.find(p => p.id === x.external_provider_id)?.provider_name ?? '内部执行', label(x.status), new Date(x.created_at).toLocaleDateString()])} empty="暂无试验任务" /><TaskSupervisorWorkspace token={token} canManage={can('tasks.manage')} /><ExternalResultsWorkspace token={token} tasks={tasks} canSubmit={can('laboratory.external_results.submit')} canReview={can('laboratory.external_results.review')} canManageDeadline={can('tasks.manage')} canManageNonconformities={can('nonconformities.manage')} /></>}
         {section === 'personnel' && <PersonnelWorkspace token={token} canManage={can('personnel.manage')} />}
         {section === 'users' && <UsersWorkspace token={token} canManage={can('users.manage')} currentUserId={user.id} />}
+        {section === 'auditLogs' && <AuditLogWorkspace token={token} />}
         {section === 'qualityManagement' && <QualityManagementWorkspace token={token} canAudit={can('laboratory.audit.manage')} canReview={can('laboratory.management_review.manage')} canConvert={can('nonconformities.manage')} />}
         {section === 'proficiencyTesting' && <ProficiencyTestingWorkspace token={token} canManage={can('laboratory.pt_ilc.manage')} canSubmit={can('laboratory.pt_ilc.submit')} canEvaluate={can('laboratory.pt_ilc.evaluate')} canReview={can('laboratory.pt_ilc.review')} />}
         {section === 'qualityObjectives' && <QualityObjectivesWorkspace token={token} canManage={can('laboratory.quality_objectives.manage')} />}
