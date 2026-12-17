@@ -1,8 +1,8 @@
 """Controlled method verification and validation workflow."""
 from datetime import datetime,timezone
 from typing import Annotated
-from fastapi import APIRouter,Depends,HTTPException
-from sqlalchemy import select
+from fastapi import APIRouter,Depends,HTTPException,Query
+from sqlalchemy import func,select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
@@ -83,6 +83,28 @@ async def list_validations(_:Annotated[User,Depends(require_permission("laborato
         q=q.where(MethodValidation.status==status_filter)
     if product_family:q=q.where(MethodValidation.product_family==product_family.strip())
     return await _load_complete_register_rows(db, q)
+@router.get("/paged")
+async def list_validations_paged(
+    _:Annotated[User,Depends(require_permission("laboratory.methods.read"))],
+    db:Annotated[AsyncSession,Depends(get_db)],
+    status_filter:str|None=None,
+    product_family:str|None=None,
+    limit:int=Query(100,ge=1,le=500),
+    offset:int=Query(0,ge=0),
+):
+    filters=[]
+    if status_filter:
+        if status_filter not in {"draft","approved","rejected","needs_action","superseded"}:
+            raise HTTPException(422,"Invalid status filter")
+        filters.append(MethodValidation.status==status_filter)
+    if product_family:
+        filters.append(MethodValidation.product_family==product_family.strip())
+    total=await db.scalar(select(func.count(MethodValidation.id)).where(*filters))
+    items=list((await db.scalars(select(MethodValidation).where(*filters).order_by(
+        MethodValidation.created_at.desc(),MethodValidation.id.desc()
+    ).offset(offset).limit(limit))).all())
+    return {"items":items,"total":total or 0,"limit":limit,"offset":offset,
+            "has_more":offset+len(items)<(total or 0)}
 @router.post("/{validation_id}/review",response_model=MethodValidationView)
 async def review_validation(validation_id:int,payload:MethodValidationReview,actor:Annotated[User,Depends(require_permission("laboratory.methods.review"))],db:Annotated[AsyncSession,Depends(get_db)]):
     item=await db.scalar(_locked_method_validation_query(validation_id))
