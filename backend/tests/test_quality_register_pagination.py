@@ -78,3 +78,4 @@ def test_nonconformity_event_history_has_paged_and_legacy_routes():
     paths = {route.path for route in router.routes}
     assert "/api/nonconformities/{nc_id}/events" in paths
     assert "/api/nonconformities/{nc_id}/events/paged" in paths
+    assert "/api/nonconformities/{nc_id}/evidence/paged" in paths
