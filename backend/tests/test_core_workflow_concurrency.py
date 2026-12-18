@@ -10,6 +10,7 @@ from app.api.core import (
     _locked_equipment_query,
     _locked_sample_query,
     _locked_sample_retention_plan_query,
+    _locked_sample_disposition_query,
     _locked_sample_aliquot_query,
     _locked_sample_custody_transfer_query,
     _locked_task_query,
@@ -33,6 +34,14 @@ class CoreWorkflowRowLockTests(unittest.TestCase):
         sql = str(statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})).upper()
         self.assertIn("FOR UPDATE", sql)
         self.assertIn("SAMPLE_RETENTION_PLANS", sql)
+        self.assertIn("SAMPLE_ID = 20", sql)
+        self.assertIn("ID = 30", sql)
+
+    def test_disposition_transition_lock_is_scoped_to_owning_sample(self):
+        statement = _locked_sample_disposition_query(sample_id=20, disposition_id=30)
+        sql = str(statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})).upper()
+        self.assertIn("FOR UPDATE", sql)
+        self.assertIn("SAMPLE_DISPOSITIONS", sql)
         self.assertIn("SAMPLE_ID = 20", sql)
         self.assertIn("ID = 30", sql)
 
