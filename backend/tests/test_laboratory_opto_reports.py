@@ -1994,7 +1994,7 @@ def test_restricted_report_blocks_download_of_historical_delivery_pdf():
     from fastapi import HTTPException
     from app.api.laboratory_opto_reports import download_issued_delivery_pdf
 
-    report = SimpleNamespace(id=10, report_code="OPTO-010", version=1)
+    report = SimpleNamespace(id=10, report_code="OPTO-010", version=1, content={})
     delivery = SimpleNamespace(id=20, report_id=10)
 
     class FakeDB:
