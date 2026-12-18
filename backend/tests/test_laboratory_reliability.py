@@ -8,6 +8,7 @@ from sqlalchemy import event, inspect
 from sqlalchemy.orm.attributes import set_committed_value
 
 from app.models.laboratory_reliability import (
+    LaboratoryReliabilityStudy,
     LaboratoryReliabilityEvent,
     LaboratoryReliabilityObservation,
     _block_reliability_observation_mutation,
