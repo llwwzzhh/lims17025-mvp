@@ -579,7 +579,6 @@ async def start_test_run(run_id: int, actor: Annotated[User, Depends(require_per
     item.operator_user_id = actor.id
     item.status = "in_progress"
     item.started_at = datetime.now(timezone.utc)
-    lot = await db.get(ICLot, item.lot_id)
     lot.status = "in_testing"
     await write_audit(db, actor_user_id=actor.id, action="ic.test_run.start", entity_type="ic_test_run", entity_id=str(item.id))
     await db.commit()
