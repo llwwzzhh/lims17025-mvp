@@ -54,3 +54,15 @@ def test_reliability_report_export_delivery_and_download_lock_quality_context_fi
         assert quality_context < report_lock, function_name
         assert "_ensure_reliability_calibration_impact_clear" not in route
         assert "quality_study.id" in route
+
+
+def test_reliability_replacement_delivery_locks_calibration_context_before_report_rows():
+    content = _source()
+    start = content.index("async def deliver_replacement_reliability_report(")
+    end = content.index("\\n\\n@router.", start)
+    route = content[start:end]
+    quality_context = route.index("_lock_reliability_report_quality_context(")
+    notice_lock = route.index("LaboratoryReliabilityReportNotice.id == notice_id")
+    report_lock = route.index("_locked_reliability_notice_reports_query(")
+    assert quality_context < notice_lock < report_lock
+    assert "report.study_id != quality_study.id" in route
