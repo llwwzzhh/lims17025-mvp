@@ -487,6 +487,13 @@ async def link_optocoupler_retest(
     identity_fields = ("product_id", "lot_id", "unit_identifier", "parameter_code", "unit")
     if any(getattr(original, field) != getattr(retest, field) for field in identity_fields):
         raise HTTPException(422, "Retest must match the original product, lot, unit, parameter and unit of measure; the specification revision may differ and is retained on each record")
+    # Retest links are part of the formal report snapshot; serialize them with
+    # report generation and all other lot-scoped test mutations.
+    lot = await db.scalar(
+        select(ICLot).where(ICLot.id == original.lot_id).with_for_update()
+    )
+    if lot is None:
+        raise HTTPException(404, "Retest lot not found")
     original_time = original.measured_at
     retest_time = retest.measured_at
     if original_time and retest_time and retest_time < original_time:
@@ -886,7 +893,8 @@ async def _build_optocoupler_report_snapshot(
     fa_cases = list((await db.scalars(
         select(ICFailureAnalysisCase)
         .where(ICFailureAnalysisCase.lot_id == lot.id)
-        .order_by(ICFailureAnalysisCase.created_at, ICFailureAnalysisCase.id)
+        .order_by(ICFailureAnalysisCase.id)
+        .with_for_update()
     )).all())
     fa_snapshot = []
     for fa_case in fa_cases:
