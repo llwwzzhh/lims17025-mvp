@@ -1246,6 +1246,9 @@ async def create_failure_case(payload: FailureCaseCreate, actor: Annotated[User,
         run = await db.scalar(_locked_failure_test_run_query(payload.source_test_run_id))
         if run is None or (payload.lot_id is not None and run.lot_id != payload.lot_id):
             raise HTTPException(422, "Source test run does not match failure case lot")
+        program = await db.get(ICTestProgram, run.program_id)
+        if program is None or program.product_id != product.id:
+            raise HTTPException(422, "Source test run does not match failure case product")
     if payload.lot_id is not None:
         lot = await db.scalar(_locked_failure_lot_query(payload.lot_id))
         if lot is None or lot.product_id != product.id:
