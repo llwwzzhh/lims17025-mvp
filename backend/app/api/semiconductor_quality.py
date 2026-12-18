@@ -133,11 +133,6 @@ def _locked_package_report_inspections_query(lot_id: int):
     ).with_for_update()
 
 
-def _locked_reliability_study_query(study_id: int):
-    """Serialize observation writes against study completion."""
-    return select(ICReliabilityStudy).where(ICReliabilityStudy.id == study_id).with_for_update()
-
-
 def _locked_reliability_study_for_lot_query(*, lot_id: int, study_id: int):
     """Lock a reliability study only after its parent lot is locked."""
     return select(ICReliabilityStudy).where(
