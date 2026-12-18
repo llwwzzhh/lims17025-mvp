@@ -2001,10 +2001,16 @@ def test_restricted_report_blocks_download_of_historical_delivery_pdf():
         def __init__(self):
             self.results = [report, delivery, 99]
 
+        async def get(self, model, identity):
+            return report
+
         async def scalar(self, statement):
             return self.results.pop(0)
 
     with patch(
+        "app.api.laboratory_opto_reports._validate_report_calibration_quality_gate",
+        new=AsyncMock(),
+    ) as quality_gate, patch(
         "app.api.laboratory_opto_reports._verified_delivery_artifact",
         new=AsyncMock(),
     ) as verify_artifact:
@@ -2015,6 +2021,7 @@ def test_restricted_report_blocks_download_of_historical_delivery_pdf():
             ))
 
     assert error.value.status_code == 423
+    quality_gate.assert_awaited_once()
     verify_artifact.assert_not_awaited()
 
 
