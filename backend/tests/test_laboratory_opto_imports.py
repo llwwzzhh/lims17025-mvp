@@ -295,19 +295,34 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
     def test_import_context_locks_equipment_method_and_approved_specification(self):
         from sqlalchemy.dialects import postgresql
         statements = (
-            _locked_import_equipment_query(3),
-            _locked_import_method_query(4),
             _locked_import_specification_query(2, "R1"),
+            _locked_import_method_query(4),
+            _locked_import_equipment_query(3),
         )
         expected_tables = (
-            "EQUIPMENT",
-            "CONTROLLED_DOCUMENTS",
             "IC_OPTOCOUPLER_SPECIFICATIONS",
+            "CONTROLLED_DOCUMENTS",
+            "EQUIPMENT",
         )
         for statement, table in zip(statements, expected_tables, strict=True):
             sql = str(statement.compile(dialect=postgresql.dialect())).upper()
             self.assertIn("FOR UPDATE", sql)
             self.assertIn(table, sql)
+
+    def test_import_context_acquires_shared_source_locks_in_consistent_order(self):
+        from pathlib import Path
+
+        source = (Path(__file__).parents[1] / "app" / "api" / "laboratory_opto_imports.py").read_text()
+        start = source.index("async def _validate_batch_context(")
+        end = source.index("\n\ndef _validate_import_rows", start)
+        context = source[start:end]
+        positions = [
+            context.index("_locked_import_specification_query("),
+            context.index("_locked_import_method_query("),
+            context.index("DocumentVersion.document_id"),
+            context.index("_locked_import_equipment_query("),
+        ]
+        self.assertEqual(positions, sorted(positions))
 
     def test_import_context_locks_customer_sample(self):
         from sqlalchemy.dialects import postgresql
