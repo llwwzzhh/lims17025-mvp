@@ -222,7 +222,7 @@ class OptocouplerReportSnapshotLockTests(unittest.TestCase):
 
         sql = str(_locked_opto_report_for_lot_query(
             lot_id=17, report_id=23
-        ).compile(dialect=postgresql.dialect())).upper()
+        ).compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})).upper()
         self.assertIn("FOR UPDATE", sql)
         self.assertIn("IC_OPTOCOUPLER_REPORTS.LOT_ID = 17", sql)
         self.assertIn("IC_OPTOCOUPLER_REPORTS.ID = 23", sql)
