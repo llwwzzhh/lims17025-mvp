@@ -458,8 +458,9 @@ class ReliabilityObservationImmutabilityTests(unittest.TestCase):
 
 
 class ReliabilityCorrectionLockOrderTests(unittest.IsolatedAsyncioTestCase):
-    async def test_correction_source_locks_study_before_observation(self):
-        study = SimpleNamespace(id=17)
+    async def test_correction_source_locks_sample_then_study_then_observation(self):
+        sample = SimpleNamespace(id=3)
+        study = SimpleNamespace(id=17, sample_id=3)
         observation = SimpleNamespace(id=29, study_id=17)
         correction = SimpleNamespace(observation_id=29)
 
@@ -468,11 +469,17 @@ class ReliabilityCorrectionLockOrderTests(unittest.IsolatedAsyncioTestCase):
                 self.lock_order = []
 
             async def get(self, model, record_id):
-                self.assertion = (model.__name__, record_id)
-                return observation
+                if model is LaboratoryReliabilityObservation:
+                    return observation
+                if model is LaboratoryReliabilityStudy:
+                    return study
+                raise AssertionError(model)
 
             async def scalar(self, statement):
                 sql = str(statement).lower()
+                if "from samples" in sql:
+                    self.lock_order.append("sample")
+                    return sample
                 if "laboratory_reliability_studies" in sql:
                     self.lock_order.append("study")
                     return study
@@ -485,21 +492,31 @@ class ReliabilityCorrectionLockOrderTests(unittest.IsolatedAsyncioTestCase):
         locked_study, locked_observation = await _lock_reliability_correction_source(db, correction)
         self.assertIs(locked_study, study)
         self.assertIs(locked_observation, observation)
-        self.assertEqual(db.lock_order, ["study", "observation"])
+        self.assertEqual(db.lock_order, ["sample", "study", "observation"])
 
     async def test_correction_source_rejects_observation_reparented_while_waiting(self):
-        study = SimpleNamespace(id=17)
+        sample = SimpleNamespace(id=3)
+        study = SimpleNamespace(id=17, sample_id=3)
         observation = SimpleNamespace(id=29, study_id=18)
         correction = SimpleNamespace(observation_id=29)
 
         class FakeDB:
             async def get(self, model, record_id):
-                return SimpleNamespace(id=29, study_id=17)
+                if model is LaboratoryReliabilityObservation:
+                    return SimpleNamespace(id=29, study_id=17)
+                if model is LaboratoryReliabilityStudy:
+                    return study
+                raise AssertionError(model)
 
             async def scalar(self, statement):
-                if "laboratory_reliability_studies" in str(statement).lower():
+                sql = str(statement).lower()
+                if "from samples" in sql:
+                    return sample
+                if "laboratory_reliability_studies" in sql:
                     return study
-                return observation
+                if "laboratory_reliability_observations" in sql:
+                    return observation
+                raise AssertionError(sql)
 
         with self.assertRaises(HTTPException) as context:
             await _lock_reliability_correction_source(FakeDB(), correction)
