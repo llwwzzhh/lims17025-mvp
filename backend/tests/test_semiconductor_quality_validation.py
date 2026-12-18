@@ -1053,7 +1053,7 @@ def test_electrical_measurement_locks_specification_before_method():
 
     source = (Path(__file__).parents[1] / "app" / "api" / "semiconductor_quality.py").read_text()
     start = source.index("def add_electrical_measurement(")
-    end = source.index("\\n\\n@router.", start)
+    end = source.index("\n\n@router.", start)
     route = source[start:end]
     spec_lock = route.index("select(ICOptocouplerSpecification)")
     method_lock = route.index("_active_method(")
