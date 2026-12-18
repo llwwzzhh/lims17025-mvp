@@ -957,3 +957,50 @@ def test_package_report_orm_insert_requires_nonheld_lot_and_valid_snapshot():
         _validate_package_report_insert(
             None, Connection(), SimpleNamespace(**{**base, "content": {"tampered": True}})
         )
+
+
+def test_fa_attachment_integrity_verification_rejects_tampering_and_symlink_escape(tmp_path):
+    import hashlib
+    from types import SimpleNamespace
+    from app.api.semiconductor_quality import _failure_case_attachment_is_intact
+
+    root = tmp_path / "evidence"
+    root.mkdir()
+    payload = b"%PDF-1.7\ncontrolled FA evidence"
+    storage_key = "a" * 32
+    stored = root / storage_key
+    stored.write_bytes(payload)
+    item = SimpleNamespace(
+        storage_key=storage_key,
+        size_bytes=len(payload),
+        sha256=hashlib.sha256(payload).hexdigest(),
+    )
+    assert _failure_case_attachment_is_intact(item, root)
+
+    stored.write_bytes(payload + b"tampered")
+    assert not _failure_case_attachment_is_intact(item, root)
+
+    outside = tmp_path / "outside"
+    outside.write_bytes(payload)
+    stored.unlink()
+    try:
+        stored.symlink_to(outside)
+    except OSError:
+        pytest.skip("Symlink creation is unavailable on this platform")
+    assert not _failure_case_attachment_is_intact(item, root)
+
+
+def test_fa_attachment_storage_metadata_rejects_noncanonical_storage_keys(tmp_path):
+    from types import SimpleNamespace
+    from app.api.semiconductor_quality import _failure_case_attachment_is_intact
+
+    root = tmp_path / "evidence"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    outside.write_bytes(b"not evidence")
+    item = SimpleNamespace(
+        storage_key="../outside",
+        size_bytes=11,
+        sha256="0" * 64,
+    )
+    assert not _failure_case_attachment_is_intact(item, root)
