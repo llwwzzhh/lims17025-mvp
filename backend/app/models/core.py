@@ -1437,6 +1437,28 @@ def _validate_sample_disposition_insert(mapper, connection, target):
 
 
 def _guard_sample_disposition_update(mapper, connection, target):
+    state = inspect(target)
+    status_history = state.attrs.status.history
+    previous_status = status_history.deleted[0] if status_history.deleted else None
+    if previous_status == "approved" and target.status == "completed":
+        positive = lambda value: type(value) is int and value > 0
+        completed_at = target.completed_at
+        if (
+            not positive(target.completed_by)
+            or target.completed_by in {target.requested_by, target.approved_by}
+            or completed_at is None
+            or completed_at.tzinfo is None
+            or completed_at.utcoffset() is None
+            or not isinstance(target.completion_evidence, str)
+            or not target.completion_evidence.strip()
+        ):
+            raise ValueError("Sample disposition completion requires an independent actor, timezone-aware time, and evidence")
+        if target.action == "destroy" and (
+            not positive(target.witness_user_id)
+            or target.witness_user_id in {target.requested_by, target.approved_by, target.completed_by}
+        ):
+            raise ValueError("Sample destruction witness must be independent of requester, approver, and completer")
+        target.completion_evidence = target.completion_evidence.strip()
     _guard_sample_workflow_transition(
         target,
         transition_fields={
