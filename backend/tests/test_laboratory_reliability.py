@@ -67,7 +67,7 @@ from app.api.laboratory_reliability import (
     _initial_correction_impact_status,
     _validate_correction_impact_decision,
     ReliabilityCorrectionImpactAssessment,
-    _locked_reliability_study_query,
+    _locked_reliability_study_for_sample_query,
     _locked_reliability_report_query,
     _locked_reliability_report_series_query,
     _locked_reliability_notice_reports_query,
@@ -541,7 +541,7 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
     def test_study_and_report_lifecycle_queries_use_database_row_locks(self):
         from sqlalchemy.dialects import postgresql
 
-        study_sql = str(_locked_reliability_study_query(41).compile(
+        study_sql = str(_locked_reliability_study_for_sample_query(sample_id=3, study_id=41).compile(
             dialect=postgresql.dialect()
         )).upper()
         report_sql = str(_locked_reliability_report_query(52).compile(
