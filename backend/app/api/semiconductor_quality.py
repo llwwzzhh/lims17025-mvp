@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.personnel import require_current_authorization
@@ -74,6 +75,32 @@ def _locked_failure_lot_query(lot_id: int):
 
 def _locked_failure_test_run_query(run_id: int):
     return select(ICTestRun).where(ICTestRun.id == run_id).with_for_update()
+
+
+def _is_report_identity_unique_conflict(
+    error: IntegrityError, *, table_name: str, constraint_name: str,
+) -> bool:
+    """Recognize only the report-code/version uniqueness race, not unrelated DB errors."""
+    diagnostic = getattr(getattr(error.orig, "diag", None), "constraint_name", None)
+    if diagnostic == constraint_name:
+        return True
+    message = str(error.orig).lower()
+    expected = f"unique constraint failed: {table_name}.report_code, {table_name}.version"
+    return expected in message
+
+
+async def _flush_initial_ic_report(
+    db: AsyncSession, item: Any, *, table_name: str, constraint_name: str, conflict_message: str,
+) -> None:
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        if _is_report_identity_unique_conflict(
+            exc, table_name=table_name, constraint_name=constraint_name,
+        ):
+            raise HTTPException(409, conflict_message) from exc
+        raise
 
 
 def _locked_quality_report_query(report_model: Any, report_id: int):
@@ -865,7 +892,11 @@ async def create_reliability_report(
         content=snapshot, created_by=actor.id,
     )
     db.add(item)
-    await db.flush()
+    await _flush_initial_ic_report(
+        db, item, table_name="ic_reliability_reports",
+        constraint_name="uq_ic_reliability_report_code_version",
+        conflict_message="Reliability report code already exists",
+    )
     await write_audit(
         db, actor_user_id=actor.id, action="ic.reliability.report.create",
         entity_type="ic_reliability_report", entity_id=str(item.id),
@@ -1985,7 +2016,11 @@ async def create_package_inspection_report(
         status="draft", content=snapshot, created_by=actor.id,
     )
     db.add(item)
-    await db.flush()
+    await _flush_initial_ic_report(
+        db, item, table_name="ic_package_inspection_reports",
+        constraint_name="uq_ic_package_inspection_report_code_version",
+        conflict_message="Package inspection report code already exists",
+    )
     await write_audit(db, actor_user_id=actor.id, action="ic.package.report.create",
         entity_type="ic_package_inspection_report", entity_id=str(item.id),
         details={"report_code": item.report_code, "lot_id": lot.id, "inspection_count": len(inspections)})
