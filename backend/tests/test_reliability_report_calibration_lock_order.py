@@ -36,3 +36,21 @@ def test_reliability_report_decisions_lock_quality_context_before_report_rows():
         report_lock_position = route.index(report_lock)
         assert quality_context < report_lock_position, function_name
         assert "_ensure_reliability_calibration_impact_clear" not in route
+
+
+def test_reliability_report_export_delivery_and_download_lock_quality_context_first():
+    content = _source()
+    routes = (
+        ("export_reliability_report_pdf", "LaboratoryReliabilityReport.id == report_id"),
+        ("record_reliability_report_delivery", "LaboratoryReliabilityReport.id == report_id"),
+        ("download_issued_reliability_report_pdf", "LaboratoryReliabilityReport.id == report_id"),
+    )
+    for function_name, report_lookup in routes:
+        start = content.index(f"async def {function_name}(")
+        end = content.index("\\n\\n@router.", start)
+        route = content[start:end]
+        quality_context = route.index("_lock_reliability_report_quality_context(db, report_id)")
+        report_lock = route.index(report_lookup)
+        assert quality_context < report_lock, function_name
+        assert "_ensure_reliability_calibration_impact_clear" not in route
+        assert "quality_study.id" in route
