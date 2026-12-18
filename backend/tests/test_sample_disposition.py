@@ -196,10 +196,10 @@ class SampleDispositionTransitionGuardTests(unittest.TestCase):
             witness_user_id=10, completed_by=None, completed_at=None,
             completion_evidence=None,
         )
-        for field, value in (("status", "approved"), ("requested_by", 7),
-                             ("approved_by", 8), ("witness_user_id", 10),
-                             ("completed_by", None), ("completed_at", None),
-                             ("completion_evidence", None)):
+        for field, value in (("status", "approved"), ("action", "destroy"),
+                             ("requested_by", 7), ("approved_by", 8),
+                             ("witness_user_id", 10), ("completed_by", None),
+                             ("completed_at", None), ("completion_evidence", None)):
             set_committed_value(item, field, value)
         return item
 
