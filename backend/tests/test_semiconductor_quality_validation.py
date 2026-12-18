@@ -777,7 +777,8 @@ def test_fa_attachment_orm_insert_requires_safe_content_addressed_metadata():
     _validate_failure_analysis_attachment_insert(None, Connection(), SimpleNamespace(**base))
     for field, value in (
         ("original_filename", "../micrograph.png"), ("size_bytes", True),
-        ("sha256", "bad"), ("storage_key", "../escape"), ("uploaded_by", False),
+        ("sha256", "bad"), ("storage_key", "../escape"), ("storage_key", "short"),
+        ("storage_key", "B" * 32), ("uploaded_by", False),
     ):
         with pytest.raises(ValueError):
             _validate_failure_analysis_attachment_insert(
