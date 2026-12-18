@@ -3245,8 +3245,39 @@ def _validate_report_calibration_candidate_scope(*, observation_record_ids: set[
         )
 
 
+async def _lock_report_calibration_equipment_context(db: AsyncSession, report_content: dict | None) -> list[int]:
+    """Lock all source equipment in stable ID order before calibration assessments.
+
+    Calibration-impact creation/review takes Equipment before assessment and report rows.
+    Report decisions must acquire the same equipment parents first to prevent a newly
+    created adverse assessment from appearing after the report quality gate was checked.
+    """
+    record_ids = _report_observation_record_ids(report_content)
+    if not record_ids:
+        return []
+    equipment_ids = sorted({
+        equipment_id
+        for equipment_id in (await db.scalars(
+            select(LaboratoryOptocouplerTestRecord.equipment_id)
+            .where(LaboratoryOptocouplerTestRecord.id.in_(record_ids))
+            .order_by(LaboratoryOptocouplerTestRecord.equipment_id, LaboratoryOptocouplerTestRecord.id)
+        )).all()
+        if equipment_id is not None
+    })
+    if equipment_ids:
+        locked_ids = list((await db.scalars(
+            select(Equipment.id)
+            .where(Equipment.id.in_(equipment_ids))
+            .order_by(Equipment.id)
+            .with_for_update()
+        )).all())
+        if sorted(locked_ids) != equipment_ids:
+            raise HTTPException(409, "A source equipment record is unavailable during calibration quality review")
+    return equipment_ids
+
 async def _validate_report_calibration_quality_gate(db: AsyncSession, report_id: int, report_content: dict | None = None) -> None:
     """Prevent approval while calibration impact or report-use restrictions remain unresolved."""
+    await _lock_report_calibration_equipment_context(db, report_content)
     assessments = list((await db.scalars(
         select(EquipmentCalibrationImpactAssessment)
         .where(EquipmentCalibrationImpactAssessment.status.in_(["pending", "reviewed"]))
