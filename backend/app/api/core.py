@@ -43,6 +43,14 @@ def _locked_sample_query(sample_id: int):
     return select(Sample).where(Sample.id == sample_id).with_for_update()
 
 
+def _locked_sample_retention_plan_query(*, sample_id: int, plan_id: int):
+    """Lock a retention plan only when it belongs to the already-locked sample."""
+    return select(SampleRetentionPlan).where(
+        SampleRetentionPlan.id == plan_id,
+        SampleRetentionPlan.sample_id == sample_id,
+    ).with_for_update()
+
+
 def _locked_disposition_witness_query(witness_user_id: int):
     """Lock the witness identity while checking active status for a disposition transition."""
     return select(User).where(User.id == witness_user_id).with_for_update()
@@ -1120,7 +1128,7 @@ async def approve_sample_retention_plan(
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     sample = await db.scalar(select(Sample).where(Sample.id == sample_id).with_for_update())
-    item = await db.scalar(select(SampleRetentionPlan).where(SampleRetentionPlan.id == plan_id).with_for_update())
+    item = await db.scalar(_locked_sample_retention_plan_query(sample_id=sample_id, plan_id=plan_id))
     if sample is None or item is None or item.sample_id != sample_id:
         raise HTTPException(404, "Sample retention plan not found")
     if item.status != "draft":
@@ -1288,7 +1296,7 @@ async def request_sample_retention_release(
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     sample = await db.scalar(_locked_sample_query(sample_id))
-    item = await db.scalar(select(SampleRetentionPlan).where(SampleRetentionPlan.id == plan_id).with_for_update())
+    item = await db.scalar(_locked_sample_retention_plan_query(sample_id=sample_id, plan_id=plan_id))
     if sample is None or item is None or item.sample_id != sample_id:
         raise HTTPException(404, "Sample retention plan not found")
     now = datetime.now(timezone.utc)
@@ -1338,7 +1346,7 @@ async def approve_sample_retention_release(
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     sample = await db.scalar(_locked_sample_query(sample_id))
-    item = await db.scalar(select(SampleRetentionPlan).where(SampleRetentionPlan.id == plan_id).with_for_update())
+    item = await db.scalar(_locked_sample_retention_plan_query(sample_id=sample_id, plan_id=plan_id))
     if sample is None or item is None or item.sample_id != sample_id:
         raise HTTPException(404, "Sample retention plan not found")
     _validate_retention_release_approval(
@@ -1380,7 +1388,7 @@ async def reject_sample_retention_release(
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     sample = await db.scalar(_locked_sample_query(sample_id))
-    item = await db.scalar(select(SampleRetentionPlan).where(SampleRetentionPlan.id == plan_id).with_for_update())
+    item = await db.scalar(_locked_sample_retention_plan_query(sample_id=sample_id, plan_id=plan_id))
     if sample is None or item is None or item.sample_id != sample_id:
         raise HTTPException(404, "Sample retention plan not found")
     _validate_retention_release_rejection(
