@@ -92,3 +92,18 @@ def test_opto_report_submission_review_and_approval_share_calibration_gate():
         ]
         assert report_lock_candidates, function_name
         assert quality_gate < min(report_lock_candidates), function_name
+
+
+def test_opto_report_export_delivery_and_download_share_calibration_gate():
+    path = Path(__file__).resolve().parents[1] / "app" / "api" / "laboratory_opto_reports.py"
+    content = path.read_text(encoding="utf-8")
+    routes = (
+        ("export_approved_report_pdf", "LaboratoryOptocouplerReport.id == report_id"),
+        ("record_report_delivery", "_locked_report_series_query(candidate.report_code)"),
+        ("download_issued_delivery_pdf", "LaboratoryOptocouplerReport.id == report_id"),
+    )
+    for function_name, report_lock in routes:
+        route = _route(content, function_name)
+        quality_gate = route.index("_validate_report_calibration_quality_gate(db, report_id, candidate.content or {})")
+        report_lock_position = route.index(report_lock)
+        assert quality_gate < report_lock_position, function_name
