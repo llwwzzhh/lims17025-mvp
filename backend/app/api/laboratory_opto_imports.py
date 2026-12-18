@@ -624,6 +624,12 @@ async def _validate_batch_context(
         raise HTTPException(409, "客户合同必须处于已接受状态")
     if "opto" not in product.device_family.casefold() or sample.model.strip().casefold() not in {product.product_code.strip().casefold(), product.product_name.strip().casefold()}:
         raise HTTPException(422, "产品目录与客户样品型号不匹配，或不是光电耦合器")
+    # Shared semiconductor result workflows lock sources in the order
+    # specification -> controlled method/version -> equipment. Keep imports
+    # aligned so concurrent manual and file-based testing cannot deadlock.
+    spec = await db.scalar(_locked_import_specification_query(product.id, batch.specification_revision))
+    if spec is None or spec.status != "approved":
+        raise HTTPException(409, "必须选择已批准的产品规格版本")
     method = await db.scalar(_locked_import_method_query(batch.method_document_id))
     method_version = await db.scalar(select(DocumentVersion).where(
         DocumentVersion.document_id == batch.method_document_id,
@@ -642,9 +648,6 @@ async def _validate_batch_context(
         maintenance_due_at=equipment.maintenance_due_at if equipment else None,
         now=now,
     )
-    spec = await db.scalar(_locked_import_specification_query(product.id, batch.specification_revision))
-    if spec is None or spec.status != "approved":
-        raise HTTPException(409, "必须选择已批准的产品规格版本")
     return sample, product, method, equipment, spec
 
 
