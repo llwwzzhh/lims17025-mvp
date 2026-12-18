@@ -131,7 +131,9 @@ class SampleRetentionTransitionGuardTests(unittest.TestCase):
         plan = SampleRetentionPlan()
         defaults = {
             "status": status,
-            "release_requested_by": None,
+            "created_by": 10,
+            "approved_by": 11,
+            "release_requested_by": 12 if status in {"release_requested", "released"} else None,
             "release_requested_at": None,
             "release_request_reason": None,
             "release_request_evidence": None,
@@ -173,9 +175,17 @@ class SampleRetentionTransitionGuardTests(unittest.TestCase):
         _guard_sample_retention_plan_update(None, None, plan)
 
     def test_release_transition_cannot_rewrite_retention_terms(self):
-        plan = self.plan_with_committed_state("release_requested")
+        plan = self.plan_with_committed_state(
+            "release_requested",
+            release_requested_by=12,
+            release_requested_at=datetime.now(timezone.utc),
+            release_request_reason="Retention expired",
+            release_request_evidence="evidence://request",
+        )
         plan.status = "released"
         plan.released_by = 13
+        plan.released_at = datetime.now(timezone.utc)
+        plan.release_approval_evidence = "evidence://approval"
         plan.storage_location = "Uncontrolled desk"
         with self.assertRaisesRegex(ValueError, "cannot change"):
             _guard_sample_retention_plan_update(None, None, plan)
