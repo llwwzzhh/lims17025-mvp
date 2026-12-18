@@ -1018,7 +1018,7 @@ async def complete_sample_disposition(
     await write_audit(
         db, actor_user_id=actor.id, action="sample.disposition.complete",
         entity_type="sample_disposition", entity_id=str(item.id),
-        details={"sample_id": sample.id, "aliquot_id": item.aliquot_id, "outcome": outcome, "completed_by": actor.id, "completion_evidence": item.completion_evidence},
+        details={"sample_id": sample.id, "aliquot_id": item.aliquot_id, "action": item.action, "outcome": outcome, "event_type": event_type, "event_location": event_location, "event_target": event_target, "customer_authorization_reference": item.customer_authorization_reference, "completed_by": actor.id, "completion_evidence": item.completion_evidence},
     )
     await db.commit()
     await db.refresh(item)
