@@ -779,9 +779,21 @@ async def create_reliability_report(
     actor: Annotated[User, Depends(require_permission("reports.create"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    study = await db.get(ICReliabilityStudy, study_id)
-    if study is None:
+    study_snapshot = await db.get(ICReliabilityStudy, study_id)
+    if study_snapshot is None:
         raise HTTPException(404, "Reliability study not found")
+    # Serialize report snapshots with observation writes and study completion:
+    # every reliability mutation locks the parent lot before the study row.
+    lot = await db.scalar(
+        select(ICLot).where(ICLot.id == study_snapshot.lot_id).with_for_update()
+    )
+    if lot is None:
+        raise HTTPException(404, "Reliability study lot not found")
+    study = await db.scalar(_locked_reliability_study_for_lot_query(
+        lot_id=lot.id, study_id=study_id
+    ))
+    if study is None:
+        raise HTTPException(409, "Reliability study no longer matches its lot")
     if study.status != "completed":
         raise HTTPException(409, "Only completed reliability studies can be reported")
     existing = await db.scalar(select(ICReliabilityReport.id).where(ICReliabilityReport.report_code == payload.report_code))
