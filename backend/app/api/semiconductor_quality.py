@@ -1009,8 +1009,8 @@ async def add_electrical_measurement(payload: ElectricalMeasurementCreate, actor
         raise HTTPException(409, "Electrical measurements cannot be recorded for a held, released or scrapped lot")
     if not payload.method_document_id or not payload.method_version:
         raise HTTPException(422, "An active controlled method and exact version are required")
-    method = await _active_method(db, payload.method_document_id, payload.method_version)
-    await require_current_authorization(db, user_id=actor.id, test_type="electrical", method_code=method.document_code)
+    # Keep the shared source lock order aligned with optocoupler records:
+    # lot -> product specification -> controlled method -> equipment.
     spec = await db.scalar(select(ICOptocouplerSpecification).where(
         ICOptocouplerSpecification.product_id == product.id,
         ICOptocouplerSpecification.specification_revision == payload.specification_revision,
@@ -1024,6 +1024,8 @@ async def add_electrical_measurement(payload: ElectricalMeasurementCreate, actor
     lower, upper = limit.get("lower"), limit.get("upper")
     if lower is None and upper is None:
         raise HTTPException(409, "Approved specification has no numeric acceptance bound")
+    method = await _active_method(db, payload.method_document_id, payload.method_version)
+    await require_current_authorization(db, user_id=actor.id, test_type="electrical", method_code=method.document_code)
     if not math.isfinite(payload.measured_value):
         raise HTTPException(422, "Measured value must be finite")
     await _check_equipment(db, payload.equipment_id)
