@@ -15,13 +15,13 @@ from app.api.core import (
     _validate_no_pending_custody_transfer,
     _validate_no_open_disposition_for_retention,
     _retention_deadline_is_future,
-    _locked_retention_aliquot_query,
+    _locked_sample_aliquot_for_sample_query,
 )
 
 
 class SampleRetentionPlanSchemaTests(unittest.TestCase):
     def test_retention_release_locks_only_the_target_sample_aliquot(self):
-        statement = str(_locked_retention_aliquot_query(sample_id=5, aliquot_id=9).compile(dialect=postgresql.dialect()))
+        statement = str(_locked_sample_aliquot_for_sample_query(sample_id=5, aliquot_id=9).compile(dialect=postgresql.dialect()))
         self.assertIn("FROM sample_aliquots", statement)
         self.assertIn("sample_aliquots.id =", statement)
         self.assertIn("sample_aliquots.sample_id =", statement)
