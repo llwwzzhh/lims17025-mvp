@@ -51,6 +51,14 @@ def _locked_sample_retention_plan_query(*, sample_id: int, plan_id: int):
     ).with_for_update()
 
 
+def _locked_sample_disposition_query(*, sample_id: int, disposition_id: int):
+    """Lock a disposition only when it belongs to the already-locked sample."""
+    return select(SampleDisposition).where(
+        SampleDisposition.id == disposition_id,
+        SampleDisposition.sample_id == sample_id,
+    ).with_for_update()
+
+
 def _locked_disposition_witness_query(witness_user_id: int):
     """Lock the witness identity while checking active status for a disposition transition."""
     return select(User).where(User.id == witness_user_id).with_for_update()
@@ -879,7 +887,7 @@ async def reject_sample_disposition(
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     sample = await db.scalar(select(Sample).where(Sample.id == sample_id).with_for_update())
-    item = await db.scalar(select(SampleDisposition).where(SampleDisposition.id == disposition_id).with_for_update())
+    item = await db.scalar(_locked_sample_disposition_query(sample_id=sample_id, disposition_id=disposition_id))
     if sample is None or item is None or item.sample_id != sample_id:
         raise HTTPException(404, "Sample disposition request not found")
     _validate_sample_disposition_rejection(
@@ -913,7 +921,7 @@ async def approve_sample_disposition(
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     sample = await db.scalar(select(Sample).where(Sample.id == sample_id).with_for_update())
-    item = await db.scalar(select(SampleDisposition).where(SampleDisposition.id == disposition_id).with_for_update())
+    item = await db.scalar(_locked_sample_disposition_query(sample_id=sample_id, disposition_id=disposition_id))
     if sample is None or item is None or item.sample_id != sample_id:
         raise HTTPException(404, "Sample disposition request not found")
     _validate_sample_disposition_approval(status=item.status, requested_by=item.requested_by, actor_id=actor.id)
@@ -975,7 +983,7 @@ async def complete_sample_disposition(
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     sample = await db.scalar(select(Sample).where(Sample.id == sample_id).with_for_update())
-    item = await db.scalar(select(SampleDisposition).where(SampleDisposition.id == disposition_id).with_for_update())
+    item = await db.scalar(_locked_sample_disposition_query(sample_id=sample_id, disposition_id=disposition_id))
     if sample is None or item is None or item.sample_id != sample_id:
         raise HTTPException(404, "Sample disposition request not found")
     _validate_sample_disposition_completion(
