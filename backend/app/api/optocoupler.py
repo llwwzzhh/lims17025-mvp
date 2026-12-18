@@ -325,26 +325,10 @@ async def record_optocoupler_test(payload: OptocouplerTestCreate, actor: Annotat
         raise HTTPException(422, "Test product and lot must match")
     if lot.status not in {"received", "in_testing", "tested"}:
         raise HTTPException(409, "Lot is not eligible for testing")
-    method = await _active_method(db, payload.method_document_id, payload.method_version)
-    await require_current_authorization(db, user_id=actor.id, test_type="electrical", method_code=method.document_code)
-
-    equipment = None
-    if payload.equipment_id is not None:
-        equipment = await db.scalar(select(Equipment).where(Equipment.id == payload.equipment_id).with_for_update())
-        now = datetime.now(timezone.utc)
-        due = equipment.calibration_due_at if equipment else None
-        if due is not None and due.tzinfo is None:
-            due = due.replace(tzinfo=timezone.utc)
-        maintenance = equipment.maintenance_due_at if equipment else None
-        if maintenance is not None and maintenance.tzinfo is None:
-            maintenance = maintenance.replace(tzinfo=timezone.utc)
-        if equipment is None or equipment.status != "available" or due is None or due < now or (maintenance and maintenance < now):
-            raise HTTPException(409, "Equipment is unavailable, uncalibrated or overdue")
-
     spec = await db.scalar(select(ICOptocouplerSpecification).where(
         ICOptocouplerSpecification.product_id == product.id,
         ICOptocouplerSpecification.specification_revision == payload.specification_revision,
-    ))
+    ).with_for_update())
     if spec is None:
         raise HTTPException(409, "The referenced product specification revision does not exist")
     if spec.status != "approved":
@@ -360,6 +344,26 @@ async def record_optocoupler_test(payload: OptocouplerTestCreate, actor: Annotat
         verdict = "fail"
     if upper is not None and payload.measured_value > upper:
         verdict = "fail"
+
+    method = await db.scalar(select(ControlledDocument).where(
+        ControlledDocument.id == payload.method_document_id
+    ).with_for_update())
+    if method is None or method.status != "active" or method.current_version != payload.method_version:
+        raise HTTPException(409, "An active controlled method with the exact current version is required")
+    await require_current_authorization(db, user_id=actor.id, test_type="electrical", method_code=method.document_code)
+
+    equipment = None
+    if payload.equipment_id is not None:
+        equipment = await db.scalar(select(Equipment).where(Equipment.id == payload.equipment_id).with_for_update())
+        now = datetime.now(timezone.utc)
+        due = equipment.calibration_due_at if equipment else None
+        if due is not None and due.tzinfo is None:
+            due = due.replace(tzinfo=timezone.utc)
+        maintenance = equipment.maintenance_due_at if equipment else None
+        if maintenance is not None and maintenance.tzinfo is None:
+            maintenance = maintenance.replace(tzinfo=timezone.utc)
+        if equipment is None or equipment.status != "available" or due is None or due < now or (maintenance and maintenance < now):
+            raise HTTPException(409, "Equipment is unavailable, uncalibrated or overdue")
 
     item = ICOptocouplerTestRecord(
         **payload.model_dump(),
