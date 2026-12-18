@@ -137,7 +137,9 @@ def _validate_sample_event_insert(mapper, connection, target):
             raise ValueError(f"{field} must be a positive integer")
     allowed = {
         "received", "receipt_inspection", "sample_disposition_rejected",
-        "sample_disposition_approved", "retention_plan_approved",
+        "sample_disposition_approved", "sample_returned", "sample_destroyed",
+        "sample_aliquot_returned", "sample_aliquot_destroyed",
+        "retention_plan_approved",
         "retention_release_requested", "retention_released",
         "retention_release_rejected", "aliquot_prepared", "aliquot_approved",
         "custody_transfer_dispatched", "custody_transfer_accepted",
