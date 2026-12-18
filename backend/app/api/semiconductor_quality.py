@@ -598,7 +598,12 @@ async def _validate_package_profile_criteria_sources(db: AsyncSession, profile: 
     for entry in profile.inspection_items:
         document_id = entry.get("criteria_document_id")
         document_version = entry.get("criteria_document_version")
-        if not isinstance(document_id, int) or not document_version:
+        if (
+            not isinstance(document_id, int)
+            or isinstance(document_id, bool)
+            or not isinstance(document_version, str)
+            or not document_version.strip()
+        ):
             raise HTTPException(409, "Every package profile item must retain its controlled criteria source")
         previous_version = required_versions.setdefault(document_id, document_version)
         if previous_version != document_version:
