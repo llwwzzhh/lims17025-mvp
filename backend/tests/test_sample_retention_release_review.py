@@ -2,13 +2,13 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from fastapi import HTTPException
 
-from app.api.core import _validate_retention_release_request, _validate_retention_release_approval, _validate_retention_release_rejection, _locked_retention_aliquot_query
+from app.api.core import _validate_retention_release_request, _validate_retention_release_approval, _validate_retention_release_rejection, _locked_sample_aliquot_for_sample_query
 from sqlalchemy.dialects import postgresql
 
 
 class SampleRetentionReleaseReviewTests(unittest.TestCase):
     def test_release_approval_locks_exact_aliquot_for_the_same_sample(self):
-        statement = str(_locked_retention_aliquot_query(sample_id=5, aliquot_id=9).compile(dialect=postgresql.dialect()))
+        statement = str(_locked_sample_aliquot_for_sample_query(sample_id=5, aliquot_id=9).compile(dialect=postgresql.dialect()))
         self.assertIn("sample_aliquots", statement)
         self.assertIn("sample_id =", statement)
         self.assertIn("id =", statement)
