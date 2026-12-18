@@ -799,6 +799,18 @@ async def create_reliability_report(
     existing = await db.scalar(select(ICReliabilityReport.id).where(ICReliabilityReport.report_code == payload.report_code))
     if existing is not None:
         raise HTTPException(409, "Reliability report code already exists")
+    # Match study completion/observation lock order so source metadata cannot
+    # change while the immutable report snapshot is assembled.
+    method = await db.scalar(
+        select(ControlledDocument)
+        .where(ControlledDocument.id == study.method_document_id)
+        .with_for_update()
+    )
+    equipment = await db.scalar(
+        select(Equipment)
+        .where(Equipment.id == study.equipment_id)
+        .with_for_update()
+    ) if study.equipment_id else None
     observations = list((await db.scalars(
         select(ICReliabilityObservation)
         .where(ICReliabilityObservation.study_id == study.id)
@@ -812,9 +824,7 @@ async def create_reliability_report(
     if missing:
         raise HTTPException(409, f"Reliability report cannot be created: {len(missing)} scheduled observations are missing")
     product = await db.get(ICProduct, study.product_id)
-    # Reuse the already locked parent lot for a consistent report snapshot.
-    method = await db.get(ControlledDocument, study.method_document_id)
-    equipment = await db.get(Equipment, study.equipment_id) if study.equipment_id else None
+    # Reuse the already locked parent lot and source records for a consistent snapshot.
     snapshot = {
         "captured_at": datetime.now(timezone.utc).isoformat(),
         "study": {
