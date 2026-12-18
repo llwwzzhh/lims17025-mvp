@@ -273,6 +273,19 @@ class OptocouplerReportSnapshotLockTests(unittest.TestCase):
         case_query = builder.index("select(ICFailureAnalysisCase)")
         self.assertLess(builder.index(".with_for_update()", case_query), builder.index("select(ICFailureAnalysisEvent)", case_query))
 
+    def test_test_record_locks_specification_before_method_and_equipment(self):
+        source = (Path(__file__).parents[1] / "app" / "api" / "optocoupler.py").read_text()
+        start = source.index("def record_optocoupler_test(")
+        end = source.index("\n\n@router.", start)
+        route = source[start:end]
+        spec_lock = route.index("select(ICOptocouplerSpecification)")
+        method_lock = route.index("select(ControlledDocument)")
+        equipment_lock = route.index("select(Equipment)")
+        self.assertLess(spec_lock, method_lock)
+        self.assertLess(method_lock, equipment_lock)
+        self.assertIn(".with_for_update()", route[spec_lock:method_lock])
+        self.assertIn(".with_for_update()", route[method_lock:equipment_lock])
+
     def test_report_snapshot_locks_method_and_equipment_metadata_in_stable_order(self):
         source = (Path(__file__).parents[1] / "app" / "api" / "optocoupler.py").read_text()
         start = source.index("def _build_optocoupler_report_snapshot(")
