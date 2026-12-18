@@ -30,7 +30,7 @@ def test_reliability_report_decisions_lock_quality_context_before_report_rows():
     )
     for function_name, report_lock in routes:
         start = content.index(f"async def {function_name}(")
-        end = content.index("\n\n@router.", start)
+        end = content.find("\n\n@router.", start)\n        if end < 0:\n            end = len(content)
         route = content[start:end]
         quality_context = route.index("_lock_reliability_report_quality_context(db, report_id)")
         report_lock_position = route.index(report_lock)
@@ -47,7 +47,7 @@ def test_reliability_report_export_delivery_and_download_lock_quality_context_fi
     )
     for function_name, report_lookup in routes:
         start = content.index(f"async def {function_name}(")
-        end = content.index("\n\n@router.", start)
+        end = content.find("\n\n@router.", start)\n    if end < 0:\n        end = len(content)
         route = content[start:end]
         quality_context = route.index("_lock_reliability_report_quality_context(db, report_id)")
         report_lock = route.index(report_lookup)
