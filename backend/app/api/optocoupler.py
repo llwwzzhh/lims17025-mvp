@@ -42,6 +42,15 @@ def _locked_opto_report_query(report_id: int):
     return select(ICOptocouplerReport).where(ICOptocouplerReport.id == report_id).with_for_update()
 
 
+def _locked_opto_report_for_lot_query(*, lot_id: int, report_id: int):
+    """Lock a report only after its parent lot has been locked."""
+    return (
+        select(ICOptocouplerReport)
+        .where(ICOptocouplerReport.id == report_id, ICOptocouplerReport.lot_id == lot_id)
+        .with_for_update()
+    )
+
+
 def _locked_opto_specifications_query(product_id: int):
     """Serialize approval of all revisions belonging to one product."""
     return (
@@ -754,9 +763,14 @@ def _report_view(item: ICOptocouplerReport) -> dict[str, Any]:
 
 
 async def _build_optocoupler_report_snapshot(
-    db: AsyncSession, *, lot_id: int, specification_revision: str
+    db: AsyncSession, *, lot_id: int, specification_revision: str,
+    locked_lot: ICLot | None = None,
 ) -> tuple[ICLot, ICProduct, ICOptocouplerSpecification, dict[str, Any]]:
-    lot = await db.get(ICLot, lot_id)
+    # Test, reliability and lot-state mutations lock the lot first. Holding this
+    # parent lock keeps their source rows stable while the immutable snapshot is built.
+    lot = locked_lot or await db.scalar(
+        select(ICLot).where(ICLot.id == lot_id).with_for_update()
+    )
     if lot is None:
         raise HTTPException(404, "Optocoupler lot not found")
     if lot.status == "hold":
@@ -770,7 +784,7 @@ async def _build_optocoupler_report_snapshot(
         ICOptocouplerSpecification.product_id == lot.product_id,
         ICOptocouplerSpecification.specification_revision == specification_revision,
         ICOptocouplerSpecification.status == "approved",
-    ))
+    ).with_for_update())
     if spec is None:
         raise HTTPException(409, "The report must reference an approved product specification revision")
     if spec.required_sample_quantity < 1 or not spec.required_test_parameters:
@@ -1053,11 +1067,18 @@ async def revise_optocoupler_report(
     actor: Annotated[User, Depends(require_permission("reports.create"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    original = await db.scalar(
-        select(ICOptocouplerReport)
-        .where(ICOptocouplerReport.id == report_id)
-        .with_for_update()
+    report_snapshot = await db.get(ICOptocouplerReport, report_id)
+    if report_snapshot is None:
+        raise HTTPException(404, "Optocoupler report not found")
+    # Keep the same parent-first order as test writes and report creation.
+    lot = await db.scalar(
+        select(ICLot).where(ICLot.id == report_snapshot.lot_id).with_for_update()
     )
+    if lot is None:
+        raise HTTPException(404, "Optocoupler report lot not found")
+    original = await db.scalar(_locked_opto_report_for_lot_query(
+        lot_id=lot.id, report_id=report_id
+    ))
     if original is None:
         raise HTTPException(404, "Optocoupler report not found")
     latest = await db.scalar(
@@ -1073,6 +1094,7 @@ async def revise_optocoupler_report(
     )
     _, _, spec, snapshot = await _build_optocoupler_report_snapshot(
         db, lot_id=original.lot_id, specification_revision=original.specification_revision,
+        locked_lot=lot,
     )
     item = ICOptocouplerReport(
         report_code=original.report_code, version=latest.version + 1,
