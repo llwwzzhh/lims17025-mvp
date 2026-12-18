@@ -491,6 +491,41 @@ def _locked_reliability_report_query(report_id: int):
         LaboratoryReliabilityReport.id == report_id
     ).with_for_update()
 
+async def _lock_reliability_report_quality_context(
+    db: AsyncSession, report_id: int,
+) -> tuple[LaboratoryReliabilityReport, LaboratoryReliabilityStudy, list[dict[str, Any]]] | None:
+    """Lock equipment and impact assessments before report rows for quality decisions.
+
+    Calibration-impact workflows use equipment -> calibration/assessment -> reliability
+    evidence ordering. Report decisions must follow the same parent-first order so a
+    pending assessment cannot be inserted or reviewed concurrently past the quality gate.
+    """
+    candidate = await db.get(LaboratoryReliabilityReport, report_id)
+    if candidate is None:
+        return None
+    study = await db.get(LaboratoryReliabilityStudy, candidate.study_id)
+    if study is None:
+        raise HTTPException(409, "可靠性报告关联的试验不存在")
+    equipment = await db.scalar(
+        select(Equipment).where(Equipment.id == study.equipment_id).with_for_update()
+    )
+    if equipment is None:
+        raise HTTPException(409, "可靠性报告关联的试验设备不存在")
+    assessments = list((await db.scalars(
+        select(EquipmentCalibrationImpactAssessment)
+        .where(
+            EquipmentCalibrationImpactAssessment.equipment_id == equipment.id,
+            EquipmentCalibrationImpactAssessment.status.in_(["pending", "reviewed"]),
+        )
+        .order_by(EquipmentCalibrationImpactAssessment.id)
+        .with_for_update()
+    )).all())
+    evidence = _validate_reliability_calibration_impact_scope(
+        study_id=study.id, report_id=report_id, assessments=assessments,
+    )
+    return candidate, study, evidence
+
+
 
 async def _lock_reliability_correction_source(db: AsyncSession, correction: LaboratoryReliabilityObservationCorrection):
     """Lock study before observation, matching report snapshot and import workflows.
@@ -2338,9 +2373,10 @@ async def create_reliability_report_revision(
     actor: Annotated[User, Depends(require_permission("reports.create"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    candidate = await db.get(LaboratoryReliabilityReport, report_id)
-    if candidate is None:
+    quality_context = await _lock_reliability_report_quality_context(db, report_id)
+    if quality_context is None:
         raise HTTPException(404, "原可靠性报告不存在")
+    candidate, revision_study, _ = quality_context
     series = list((await db.scalars(
         _locked_reliability_report_series_query(candidate.report_code)
     )).all())
@@ -2350,10 +2386,8 @@ async def create_reliability_report_revision(
         raise HTTPException(404, "原可靠性报告不存在")
     if original.status != "approved":
         raise HTTPException(409, "只有当前有效且已批准的报告可以发起修订")
-    revision_study = await db.get(LaboratoryReliabilityStudy, original.study_id)
-    if revision_study is None:
-        raise HTTPException(409, "可靠性报告关联的试验不存在")
-    await _ensure_reliability_calibration_impact_clear(db, revision_study, report_id=original.id)
+    if original.study_id != revision_study.id:
+        raise HTTPException(409, "可靠性报告关联关系在加锁期间发生变化")
     if latest is None or latest.id != original.id:
         raise HTTPException(409, "该报告已有更新版本，不得从旧版本再次发起修订")
     canonical = json.dumps(original.content, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -2730,16 +2764,14 @@ async def submit_reliability_report_review(
     actor: Annotated[User, Depends(require_permission("reports.create"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    report = await db.scalar(select(LaboratoryReliabilityReport).where(
-        LaboratoryReliabilityReport.id == report_id
-    ).with_for_update())
-    if report is None:
+    quality_context = await _lock_reliability_report_quality_context(db, report_id)
+    if quality_context is None:
         raise HTTPException(404, "可靠性报告不存在")
+    _, submit_study, _ = quality_context
+    report = await db.scalar(_locked_reliability_report_query(report_id))
+    if report is None or report.study_id != submit_study.id:
+        raise HTTPException(409, "可靠性报告关联关系在加锁期间发生变化")
     _validate_reliability_report_snapshot(report)
-    submit_study = await db.get(LaboratoryReliabilityStudy, report.study_id)
-    if submit_study is None:
-        raise HTTPException(409, "可靠性报告关联的试验不存在")
-    await _ensure_reliability_calibration_impact_clear(db, submit_study, report_id=report.id)
     if report.created_by != actor.id:
         raise HTTPException(403, "只有报告编制人可以提交技术审核")
     if report.status != "draft":
@@ -2758,16 +2790,14 @@ async def technically_review_reliability_report(
     actor: Annotated[User, Depends(require_permission("reports.review"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    report = await db.scalar(select(LaboratoryReliabilityReport).where(
-        LaboratoryReliabilityReport.id == report_id
-    ).with_for_update())
-    if report is None:
+    quality_context = await _lock_reliability_report_quality_context(db, report_id)
+    if quality_context is None:
         raise HTTPException(404, "可靠性报告不存在")
+    _, review_study, _ = quality_context
+    report = await db.scalar(_locked_reliability_report_query(report_id))
+    if report is None or report.study_id != review_study.id:
+        raise HTTPException(409, "可靠性报告关联关系在加锁期间发生变化")
     _validate_reliability_report_snapshot(report)
-    review_study = await db.get(LaboratoryReliabilityStudy, report.study_id)
-    if review_study is None:
-        raise HTTPException(409, "可靠性报告关联的试验不存在")
-    await _ensure_reliability_calibration_impact_clear(db, review_study, report_id=report.id)
     if report.status != "technical_review":
         raise HTTPException(409, "报告当前不在技术审核状态")
     if report.created_by == actor.id:
@@ -2794,11 +2824,12 @@ async def approve_reliability_report(
     actor: Annotated[User, Depends(require_permission("reports.approve"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    candidate = await db.get(LaboratoryReliabilityReport, report_id)
-    if candidate is None:
+    quality_context = await _lock_reliability_report_quality_context(db, report_id)
+    if quality_context is None:
         raise HTTPException(404, "可靠性报告不存在")
-    # Lock the complete report series in one deterministic order. Revision creation,
-    # correction review and approval all use this lock to prevent stale-version races.
+    candidate, approval_study, _ = quality_context
+    # Lock equipment and impact assessments before the report series, matching the
+    # calibration-impact workflows and preventing stale quality-gate decisions.
     series = list((await db.scalars(
         _locked_reliability_report_series_query(candidate.report_code)
     )).all())
@@ -2808,10 +2839,8 @@ async def approve_reliability_report(
     if not series or series[-1].id != report.id:
         raise HTTPException(409, "该报告已有更新版本，不得批准过期草稿")
     _validate_reliability_report_snapshot(report)
-    approval_study = await db.get(LaboratoryReliabilityStudy, report.study_id)
-    if approval_study is None:
-        raise HTTPException(409, "可靠性报告关联的试验不存在")
-    await _ensure_reliability_calibration_impact_clear(db, approval_study, report_id=report.id)
+    if report.study_id != approval_study.id:
+        raise HTTPException(409, "可靠性报告关联关系在加锁期间发生变化")
     if report.status != "technically_reviewed":
         raise HTTPException(409, "只有完成技术审核的报告才能批准")
     if actor.id in {report.created_by, report.technical_reviewed_by}:
