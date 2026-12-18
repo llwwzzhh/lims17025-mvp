@@ -1,3 +1,4 @@
+from app.models.core import _validate_sample_event_insert
 from datetime import datetime, timezone
 import unittest
 from sqlalchemy import inspect
@@ -591,6 +592,35 @@ class AppendOnlyModelGuardTests(unittest.TestCase):
             _block_sample_event_update(None, None, item)
         with self.assertRaisesRegex(ValueError, "cannot be deleted"):
             _block_sample_event_delete(None, None, item)
+
+    def test_sample_disposition_completion_events_are_allowed_in_timeline(self):
+        from types import SimpleNamespace
+
+        class MappingResult:
+            def mappings(self):
+                return self
+            def first(self):
+                return {"created_by": 7}
+
+        class Connection:
+            def execute(self, statement, params):
+                self.params = params
+                return MappingResult()
+
+        allowed = (
+            "sample_returned", "sample_destroyed",
+            "sample_aliquot_returned", "sample_aliquot_destroyed",
+        )
+        for event_type in allowed:
+            with self.subTest(event_type=event_type):
+                item = SimpleNamespace(
+                    sample_id=5, actor_user_id=9, event_type=event_type,
+                    location="Lab", notes="Disposition completed",
+                    occurred_at=datetime.now(timezone.utc),
+                )
+                _validate_sample_event_insert(None, Connection(), item)
+                self.assertEqual(item.event_type, event_type)
+
 
 
     def test_reliability_and_fa_evidence_foreign_keys_restrict_parent_deletion(self):
