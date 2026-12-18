@@ -2823,6 +2823,17 @@ def _report_notice_integrity(*, notices: list[Any], reports: list[Any], deliveri
                 "notice_id": notice.id,
                 "related_record_id": notice.replacement_delivery_id,
             })
+        if replacement_delivery is not None and (
+            (getattr(notice, "recipient_name", None) or "").strip().casefold()
+            != (getattr(replacement_delivery, "recipient_name", None) or "").strip().casefold()
+            or (getattr(notice, "recipient_email", None) or "").strip().casefold()
+            != (getattr(replacement_delivery, "recipient_email", None) or "").strip().casefold()
+        ):
+            warnings.append({
+                "code": "notice_replacement_delivery_recipient_mismatch",
+                "notice_id": notice.id,
+                "related_record_id": notice.replacement_delivery_id,
+            })
         if (
             original_delivery is not None
             and replacement_delivery is not None
