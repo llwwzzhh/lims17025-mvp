@@ -1859,9 +1859,29 @@ async def create_package_inspection_report(
     profile_ids = {row.profile_id for row in inspections}
     method_ids = {row.method_document_id for row in inspections}
     equipment_ids = {row.equipment_id for row in inspections if row.equipment_id is not None}
-    profiles = {key: await db.scalar(select(ICPackageInspectionProfile).where(ICPackageInspectionProfile.id == key).with_for_update()) for key in profile_ids}
-    methods = {key: await db.scalar(select(ControlledDocument).where(ControlledDocument.id == key).with_for_update()) for key in method_ids}
-    equipment = {key: await db.scalar(select(Equipment).where(Equipment.id == key).with_for_update()) for key in equipment_ids}
+    # Stable ordering avoids cross-lot deadlocks when reports share source records.
+    profiles = {
+        key: await db.scalar(
+            select(ICPackageInspectionProfile)
+            .where(ICPackageInspectionProfile.id == key)
+            .with_for_update()
+        )
+        for key in sorted(profile_ids)
+    }
+    methods = {
+        key: await db.scalar(
+            select(ControlledDocument)
+            .where(ControlledDocument.id == key)
+            .with_for_update()
+        )
+        for key in sorted(method_ids)
+    }
+    equipment = {
+        key: await db.scalar(
+            select(Equipment).where(Equipment.id == key).with_for_update()
+        )
+        for key in sorted(equipment_ids)
+    }
     _validate_package_report_sources(
         product=product, profiles=profiles, methods=methods,
         equipment=equipment, inspections=inspections,
