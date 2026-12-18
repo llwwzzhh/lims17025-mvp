@@ -68,8 +68,8 @@ def _locked_sample_aliquot_query(aliquot_id: int):
     return select(SampleAliquot).where(SampleAliquot.id == aliquot_id).with_for_update()
 
 
-def _locked_retention_aliquot_query(*, sample_id: int, aliquot_id: int):
-    """Lock the exact aliquot before changing its retention reservation state."""
+def _locked_sample_aliquot_for_sample_query(*, sample_id: int, aliquot_id: int):
+    """Lock an aliquot only when it belongs to the already-locked sample."""
     return select(SampleAliquot).where(
         SampleAliquot.id == aliquot_id,
         SampleAliquot.sample_id == sample_id,
@@ -843,7 +843,7 @@ async def create_sample_disposition(
     _validate_sample_disposition_parent_eligibility(receipt_status=sample.receipt_status, sample_status=sample.status)
     await _ensure_no_open_sample_tasks(db, sample.id)
     if payload.aliquot_id is not None:
-        aliquot = await db.scalar(_locked_retention_aliquot_query(sample_id=sample.id, aliquot_id=payload.aliquot_id))
+        aliquot = await db.scalar(_locked_sample_aliquot_for_sample_query(sample_id=sample.id, aliquot_id=payload.aliquot_id))
         if aliquot is None or aliquot.sample_id != sample.id or aliquot.status != "available":
             raise HTTPException(422, "Disposition target must be an available aliquot belonging to this sample")
     else:
@@ -1093,7 +1093,7 @@ async def create_sample_retention_plan(
         ).limit(1))
         _validate_aliquot_retention_eligibility(whole_sample_plan is not None)
     if payload.aliquot_id is not None:
-        aliquot = await db.scalar(_locked_retention_aliquot_query(sample_id=sample.id, aliquot_id=payload.aliquot_id))
+        aliquot = await db.scalar(_locked_sample_aliquot_for_sample_query(sample_id=sample.id, aliquot_id=payload.aliquot_id))
         if aliquot is None or aliquot.sample_id != sample.id or aliquot.status != "available":
             raise HTTPException(422, "Retention target aliquot must belong to this sample and remain in laboratory custody")
         open_study = await db.scalar(select(LaboratoryReliabilityStudy.id).where(
@@ -1172,7 +1172,7 @@ async def approve_sample_retention_plan(
         if whole_sample_plan is not None:
             raise HTTPException(409, "Whole-sample retention already reserves this sample")
     if item.aliquot_id is not None:
-        aliquot = await db.scalar(_locked_retention_aliquot_query(sample_id=sample.id, aliquot_id=item.aliquot_id))
+        aliquot = await db.scalar(_locked_sample_aliquot_for_sample_query(sample_id=sample.id, aliquot_id=item.aliquot_id))
         if aliquot is None or aliquot.status != "available":
             raise HTTPException(409, "Aliquot is no longer eligible for retention")
         open_study = await db.scalar(select(LaboratoryReliabilityStudy.id).where(
@@ -1314,7 +1314,7 @@ async def request_sample_retention_release(
     )
     await _ensure_no_pending_custody_transfer(db, sample.id)
     if item.aliquot_id is not None:
-        aliquot = await db.scalar(_locked_retention_aliquot_query(sample_id=sample.id, aliquot_id=item.aliquot_id))
+        aliquot = await db.scalar(_locked_sample_aliquot_for_sample_query(sample_id=sample.id, aliquot_id=item.aliquot_id))
         if aliquot is None or aliquot.status != "available":
             raise HTTPException(409, "Retention target aliquot is no longer in laboratory custody")
     item.status = "release_requested"
@@ -1363,7 +1363,7 @@ async def approve_sample_retention_release(
     )
     await _ensure_no_pending_custody_transfer(db, sample.id)
     if item.aliquot_id is not None:
-        aliquot = await db.scalar(_locked_retention_aliquot_query(sample_id=sample.id, aliquot_id=item.aliquot_id))
+        aliquot = await db.scalar(_locked_sample_aliquot_for_sample_query(sample_id=sample.id, aliquot_id=item.aliquot_id))
         if aliquot is None or aliquot.status != "available":
             raise HTTPException(409, "Retention target aliquot is no longer in laboratory custody")
     now = datetime.now(timezone.utc)
@@ -1590,7 +1590,7 @@ async def approve_sample_aliquot(
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     sample = await db.scalar(_locked_sample_query(sample_id))
-    item = await db.scalar(_locked_sample_aliquot_query(aliquot_id))
+    item = await db.scalar(_locked_sample_aliquot_for_sample_query(sample_id=sample_id, aliquot_id=aliquot_id))
     if sample is None or item is None or item.sample_id != sample_id:
         raise HTTPException(404, "Sample aliquot not found")
     if item.status != "draft":
