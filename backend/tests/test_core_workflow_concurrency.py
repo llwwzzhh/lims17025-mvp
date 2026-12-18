@@ -12,7 +12,6 @@ from app.api.core import (
     _locked_sample_retention_plan_query,
     _locked_sample_disposition_query,
     _locked_sample_aliquot_for_sample_query,
-    _locked_sample_aliquot_query,
     _locked_sample_custody_transfer_query,
     _locked_task_query,
 )
@@ -54,8 +53,13 @@ class CoreWorkflowRowLockTests(unittest.TestCase):
         self.assertIn("SAMPLE_ID = 20", sql)
         self.assertIn("ID = 31", sql)
 
-    def test_sample_aliquot_approval_locks_aliquot_row(self):
-        self.assert_for_update(_locked_sample_aliquot_query(21), "SAMPLE_ALIQUOTS")
+    def test_sample_aliquot_approval_lock_is_scoped_to_owning_sample(self):
+        statement = _locked_sample_aliquot_for_sample_query(sample_id=20, aliquot_id=21)
+        sql = str(statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})).upper()
+        self.assertIn("FOR UPDATE", sql)
+        self.assertIn("SAMPLE_ALIQUOTS", sql)
+        self.assertIn("SAMPLE_ID = 20", sql)
+        self.assertIn("ID = 21", sql)
 
     def test_custody_confirmation_locks_transfer_row(self):
         self.assert_for_update(_locked_sample_custody_transfer_query(sample_id=20, transfer_id=22), "SAMPLE_CUSTODY_TRANSFERS")
