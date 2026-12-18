@@ -901,12 +901,15 @@ async def approve_reliability_report(
 
 @router.post("/reliability-studies/{study_id}/complete")
 async def complete_reliability_study(study_id: int, actor: Annotated[User, Depends(require_permission("ic.execute"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    item = await db.scalar(_locked_reliability_study_query(study_id))
-    if item is None or item.status != "in_progress":
-        raise HTTPException(409, "An in-progress reliability study is required")
-    lot = await db.scalar(select(ICLot).where(ICLot.id == item.lot_id).with_for_update())
+    study_snapshot = await db.get(ICReliabilityStudy, study_id)
+    if study_snapshot is None:
+        raise HTTPException(404, "Reliability study not found")
+    lot = await db.scalar(select(ICLot).where(ICLot.id == study_snapshot.lot_id).with_for_update())
     if lot is None or lot.status in {"hold", "released", "scrapped"}:
         raise HTTPException(409, "Cannot complete a reliability study for a missing, held, released or scrapped lot")
+    item = await db.scalar(_locked_reliability_study_for_lot_query(lot_id=lot.id, study_id=study_id))
+    if item is None or item.status != "in_progress":
+        raise HTTPException(409, "An in-progress reliability study is required for the locked lot")
     method = await _active_method(db, item.method_document_id, item.method_version)
     await require_current_authorization(db, user_id=actor.id, test_type="reliability", method_code=method.document_code)
     await _check_equipment(db, item.equipment_id)
