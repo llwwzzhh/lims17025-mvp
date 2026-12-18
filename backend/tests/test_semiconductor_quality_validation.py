@@ -168,9 +168,13 @@ class SemiconductorQualityValidationTests(unittest.TestCase):
         source = inspect.getsource(create_reliability_report)
         lot_lock = source.index("select(ICLot)")
         study_lock = source.index("_locked_reliability_study_for_lot_query(")
+        method_lock = source.index("select(ControlledDocument)")
+        equipment_lock = source.index("select(Equipment)")
         observations_read = source.index("select(ICReliabilityObservation)")
         self.assertLess(lot_lock, study_lock)
-        self.assertLess(study_lock, observations_read)
+        self.assertLess(study_lock, method_lock)
+        self.assertLess(method_lock, equipment_lock)
+        self.assertLess(equipment_lock, observations_read)
         self.assertIn("study.status != \"completed\"", source)
 
 
