@@ -13,6 +13,8 @@ class ICFailureCaseLockOrderTests(unittest.TestCase):
         lot_lock = source.index("_locked_failure_lot_query(")
         self.assertLess(run_lock, lot_lock)
         self.assertIn("Match test-run workflows", source)
+        self.assertIn("program.product_id != product.id", source)
+        self.assertIn("Source test run does not match failure case product", source)
 
 
 if __name__ == "__main__":
