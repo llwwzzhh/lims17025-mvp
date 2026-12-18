@@ -237,13 +237,6 @@ class OptocouplerTestCreate(BaseModel):
         return self
 
 
-async def _active_method(db: AsyncSession, document_id: int, version: str) -> ControlledDocument:
-    method = await db.get(ControlledDocument, document_id)
-    if method is None or method.status != "active" or method.current_version != version:
-        raise HTTPException(409, "An active controlled method with the exact current version is required")
-    return method
-
-
 @router.put("/{product_id}/specification")
 async def save_specification(product_id: int, payload: OptocouplerSpecificationCreate, actor: Annotated[User, Depends(require_permission("ic.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
     if await db.get(ICProduct, product_id) is None:
