@@ -1047,3 +1047,17 @@ def test_fa_attachment_storage_metadata_rejects_noncanonical_storage_keys(tmp_pa
         sha256="0" * 64,
     )
     assert not _failure_case_attachment_is_intact(item, root)
+
+def test_electrical_measurement_locks_specification_before_method():
+    from pathlib import Path
+
+    source = (Path(__file__).parents[1] / "app" / "api" / "semiconductor_quality.py").read_text()
+    start = source.index("def add_electrical_measurement(")
+    end = source.index("\\n\\n@router.", start)
+    route = source[start:end]
+    spec_lock = route.index("select(ICOptocouplerSpecification)")
+    method_lock = route.index("_active_method(")
+    equipment_lock = route.index("_check_equipment(")
+    assert spec_lock < method_lock < equipment_lock
+    assert ".with_for_update()" in route[spec_lock:method_lock]
+
