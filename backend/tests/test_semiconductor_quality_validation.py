@@ -1070,5 +1070,5 @@ def test_package_inspection_locks_all_controlled_methods_in_sorted_id_order():
     route = source[start:end]
     assert "for document_id in sorted(required_methods)" in route
     assert route.index("sorted(required_methods)") < route.index("select(ControlledDocument)")
-    assert route.index("select(ControlledDocument)") < route.index("select(Equipment)")
+    assert route.index("select(ControlledDocument)") < route.index("_check_equipment(")
 
