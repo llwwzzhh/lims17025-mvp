@@ -1265,8 +1265,12 @@ class SampleAndCalibrationWorkflowProtectionTests(unittest.TestCase):
         from app.models.core import SampleRetentionPlan, _guard_sample_retention_plan_update
         item = SampleRetentionPlan()
         set_committed_value(item, "status", "draft")
+        set_committed_value(item, "created_by", 7)
+        set_committed_value(item, "approved_by", None)
+        set_committed_value(item, "approved_at", None)
         item.status = "active"
         item.approved_by = 8
+        item.approved_at = datetime.now(timezone.utc)
         _guard_sample_retention_plan_update(None, None, item)
 
         previous = SampleRetentionPlan()
@@ -1284,6 +1288,59 @@ class SampleAndCalibrationWorkflowProtectionTests(unittest.TestCase):
         invalid.status = "draft"
         with self.assertRaisesRegex(ValueError, "invalid status transition"):
             _guard_sample_retention_plan_update(None, None, invalid)
+
+    def test_retention_release_model_guard_requires_independent_provenance(self):
+        from sqlalchemy.orm.attributes import set_committed_value
+        from app.models.core import SampleRetentionPlan, _guard_sample_retention_plan_update
+
+        requested = SampleRetentionPlan()
+        committed = {
+            "status": "active", "created_by": 7, "approved_by": 8,
+            "release_requested_by": None, "release_requested_at": None,
+            "release_request_reason": None, "release_request_evidence": None,
+        }
+        for field, value in committed.items():
+            set_committed_value(requested, field, value)
+        requested.status = "release_requested"
+        requested.release_requested_by = 9
+        requested.release_requested_at = datetime.now(timezone.utc)
+        requested.release_request_reason = "Retention period completed"
+        requested.release_request_evidence = "release-request-2026-01"
+        _guard_sample_retention_plan_update(None, None, requested)
+
+        released = SampleRetentionPlan()
+        committed_release = {
+            "status": "release_requested", "created_by": 7, "approved_by": 8,
+            "release_requested_by": 9, "released_by": None, "released_at": None,
+            "release_approval_evidence": None,
+        }
+        for field, value in committed_release.items():
+            set_committed_value(released, field, value)
+        released.status = "released"
+        released.released_by = 10
+        released.released_at = datetime.now(timezone.utc)
+        released.release_approval_evidence = "independent-release-approval"
+        _guard_sample_retention_plan_update(None, None, released)
+
+        invalid = SampleRetentionPlan()
+        for field, value in committed_release.items():
+            set_committed_value(invalid, field, value)
+        invalid.status = "released"
+        invalid.released_by = 9
+        invalid.released_at = datetime.now(timezone.utc)
+        invalid.release_approval_evidence = "release approval"
+        with self.assertRaisesRegex(ValueError, "independent approver"):
+            _guard_sample_retention_plan_update(None, None, invalid)
+
+        missing_evidence = SampleRetentionPlan()
+        for field, value in committed_release.items():
+            set_committed_value(missing_evidence, field, value)
+        missing_evidence.status = "released"
+        missing_evidence.released_by = 10
+        missing_evidence.released_at = datetime.now(timezone.utc)
+        missing_evidence.release_approval_evidence = " "
+        with self.assertRaisesRegex(ValueError, "independent approver"):
+            _guard_sample_retention_plan_update(None, None, missing_evidence)
 
     def test_disposition_allows_request_approval_and_completion_only(self):
         from sqlalchemy.orm.attributes import set_committed_value
