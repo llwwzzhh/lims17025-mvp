@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -35,6 +36,26 @@ async def _load_complete_optocoupler_rows(db: AsyncSession, query, batch_size: i
         if len(batch) < batch_size:
             return rows
         offset += len(batch)
+
+
+def _is_opto_report_identity_unique_conflict(error: IntegrityError) -> bool:
+    diagnostic = getattr(getattr(error.orig, "diag", None), "constraint_name", None)
+    if diagnostic == "uq_ic_opto_report_code_version":
+        return True
+    message = str(error.orig).lower()
+    return "unique constraint failed: ic_optocoupler_reports.report_code, ic_optocoupler_reports.version" in message
+
+
+async def _flush_initial_opto_report(db: AsyncSession, item: ICOptocouplerReport) -> None:
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        if _is_opto_report_identity_unique_conflict(exc):
+            raise HTTPException(
+                409, "Report code already exists; use the revision endpoint for an existing report"
+            ) from exc
+        raise
 
 
 def _locked_opto_report_query(report_id: int):
@@ -986,7 +1007,7 @@ async def create_optocoupler_report(
         specification_revision=spec.specification_revision, content=snapshot, created_by=actor.id,
     )
     db.add(item)
-    await db.flush()
+    await _flush_initial_opto_report(db, item)
     await write_audit(
         db, actor_user_id=actor.id, action="ic.optocoupler.report.create",
         entity_type="ic_optocoupler_report", entity_id=str(item.id),
