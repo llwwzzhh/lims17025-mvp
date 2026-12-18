@@ -710,8 +710,12 @@ def _validate_failure_analysis_attachment_insert(mapper, connection, target):
     if not isinstance(target.sha256, str) or len(target.sha256) != 64 or any(ch not in "0123456789abcdefABCDEF" for ch in target.sha256):
         raise ValueError("FA attachment SHA-256 must be a 64-character hexadecimal digest")
     target.sha256 = target.sha256.lower()
-    if not isinstance(target.storage_key, str) or not target.storage_key.strip() or "/" in target.storage_key or "\\\\" in target.storage_key or target.storage_key in {".", ".."}:
-        raise ValueError("FA attachment storage_key must be a safe single path component")
+    if (
+        not isinstance(target.storage_key, str)
+        or len(target.storage_key) != 32
+        or any(character not in "0123456789abcdef" for character in target.storage_key)
+    ):
+        raise ValueError("FA attachment storage_key must be a 32-character lowercase hexadecimal key")
     target.uploaded_at = target.uploaded_at or utcnow()
     _ic_quality_aware(target.uploaded_at, "uploaded_at")
     case = connection.execute(
