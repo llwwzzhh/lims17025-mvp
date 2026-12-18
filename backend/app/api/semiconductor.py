@@ -546,7 +546,11 @@ async def create_test_run(payload: ICTestRunCreate, actor: Annotated[User, Depen
 
 @router.post("/test-runs/{run_id}/start")
 async def start_test_run(run_id: int, actor: Annotated[User, Depends(require_permission("ic.execute"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    item = await db.get(ICTestRun, run_id)
+    # Match result recording/completion: lock the run first, then its parent lot.
+    # The lot lock serializes this transition with concurrent quality-hold actions.
+    item = await db.scalar(
+        select(ICTestRun).where(ICTestRun.id == run_id).with_for_update()
+    )
     if item is None:
         raise HTTPException(404, "Test run not found")
     if item.status != "planned":
@@ -555,7 +559,9 @@ async def start_test_run(run_id: int, actor: Annotated[User, Depends(require_per
     method = await db.get(ControlledDocument, program.method_document_id) if program else None
     if program is None or program.status != "active" or method is None or method.status != "active" or method.current_version != program.method_version:
         raise HTTPException(409, "Active test program and controlled method version are required")
-    lot = await db.get(ICLot, item.lot_id)
+    lot = await db.scalar(
+        select(ICLot).where(ICLot.id == item.lot_id).with_for_update()
+    )
     if lot is None or lot.status not in {"received", "in_testing", "tested"}:
         raise HTTPException(409, "Lot is on hold or already quality-released; test run cannot start")
     await require_current_authorization(db, user_id=actor.id, test_type=program.test_stage, method_code=method.document_code)
