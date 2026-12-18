@@ -334,7 +334,7 @@ class OptocouplerManualCompletionConcurrencyTests(unittest.TestCase):
     def test_manual_completion_locks_lot_before_approved_specification(self):
         source = (Path(__file__).parents[1] / "app" / "api" / "optocoupler.py").read_text()
         start = source.index("def complete_optocoupler_manual_testing(")
-        end = source.index("\\n\\n@router.", start)
+        end = source.index("\n\n@router.", start)
         route = source[start:end]
         lot_lock = route.index("select(ICLot)")
         spec_lock = route.index("select(ICOptocouplerSpecification)")
