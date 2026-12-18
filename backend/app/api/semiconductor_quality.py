@@ -81,6 +81,20 @@ def _locked_quality_report_query(report_model: Any, report_id: int):
     return select(report_model).where(report_model.id == report_id).with_for_update()
 
 
+def _locked_reliability_report_for_study_query(*, study_id: int, report_id: int):
+    return select(ICReliabilityReport).where(
+        ICReliabilityReport.id == report_id,
+        ICReliabilityReport.study_id == study_id,
+    ).with_for_update()
+
+
+def _locked_package_report_for_lot_query(*, lot_id: int, report_id: int):
+    return select(ICPackageInspectionReport).where(
+        ICPackageInspectionReport.id == report_id,
+        ICPackageInspectionReport.lot_id == lot_id,
+    ).with_for_update()
+
+
 def _canonical_ic_report_snapshot(content: dict[str, Any]) -> str:
     """Serialize only strict JSON values so unsupported objects cannot be silently stringified."""
     payload = {key: value for key, value in content.items() if key != "snapshot_sha256"}
@@ -1650,7 +1664,25 @@ async def create_reliability_report_revision(
     actor: Annotated[User, Depends(require_permission("reports.create"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    source = await db.scalar(_locked_quality_report_query(ICReliabilityReport, report_id))
+    snapshot = await db.get(ICReliabilityReport, report_id)
+    if snapshot is None:
+        raise HTTPException(404, "Reliability report not found")
+    # Preserve the global hierarchy: parent lot -> study -> report.
+    lot = await db.scalar(
+        select(ICLot).where(ICLot.id == snapshot.content.get("study", {}).get("lot_id")).with_for_update()
+    )
+    if lot is None:
+        raise HTTPException(404, "Reliability report lot not found")
+    study = await db.scalar(
+        select(ICReliabilityStudy)
+        .where(ICReliabilityStudy.id == snapshot.study_id, ICReliabilityStudy.lot_id == lot.id)
+        .with_for_update()
+    )
+    if study is None:
+        raise HTTPException(409, "Reliability report study no longer matches its lot")
+    source = await db.scalar(_locked_reliability_report_for_study_query(
+        study_id=study.id, report_id=report_id
+    ))
     if source is None:
         raise HTTPException(404, "Reliability report not found")
     latest = await db.scalar(
@@ -1955,7 +1987,16 @@ async def create_package_inspection_report_revision(
     actor: Annotated[User, Depends(require_permission("reports.create"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    source = await db.scalar(_locked_quality_report_query(ICPackageInspectionReport, report_id))
+    snapshot = await db.get(ICPackageInspectionReport, report_id)
+    if snapshot is None:
+        raise HTTPException(404, "Package inspection report not found")
+    # Match package inspection/report creation: parent lot before child report.
+    lot = await db.scalar(select(ICLot).where(ICLot.id == snapshot.lot_id).with_for_update())
+    if lot is None:
+        raise HTTPException(404, "Package inspection report lot not found")
+    source = await db.scalar(_locked_package_report_for_lot_query(
+        lot_id=lot.id, report_id=report_id
+    ))
     if source is None:
         raise HTTPException(404, "Package inspection report not found")
     latest_version = await db.scalar(select(func.max(ICPackageInspectionReport.version)).where(
