@@ -1391,13 +1391,28 @@ async def reject_sample_retention_release(
     db.add(SampleEvent(
         sample_id=sample.id, event_type="retention_release_rejected",
         location=item.storage_location,
-        notes=f"Retention plan #{item.id} release rejected; reason={payload.reason}; prior request reason={item.release_request_reason}; request evidence={item.release_request_evidence}",
+        notes=(
+            f"Retention plan #{item.id} revision {item.revision} release rejected; "
+            f"rejection reason={payload.reason}; prior requester={item.release_requested_by}; "
+            f"prior request time={item.release_requested_at.isoformat() if item.release_requested_at else 'unknown'}; "
+            f"prior request reason={item.release_request_reason}; "
+            f"request evidence={item.release_request_evidence}"
+        ),
         actor_user_id=actor.id,
     ))
     await write_audit(
         db, actor_user_id=actor.id, action="sample.retention_plan.reject_release",
         entity_type="sample_retention_plan", entity_id=str(item.id),
-        details={"sample_id": sample.id, "aliquot_id": item.aliquot_id, "release_requested_by": item.release_requested_by, "rejection_reason": payload.reason},
+        details={
+            "sample_id": sample.id,
+            "aliquot_id": item.aliquot_id,
+            "revision": item.revision,
+            "release_requested_by": item.release_requested_by,
+            "release_requested_at": item.release_requested_at.isoformat() if item.release_requested_at else None,
+            "release_request_reason": item.release_request_reason,
+            "release_request_evidence": item.release_request_evidence,
+            "rejection_reason": payload.reason,
+        },
     )
     await db.commit()
     await db.refresh(item)
