@@ -41,6 +41,19 @@ class PackageProfileSourceRevalidationTests(unittest.IsolatedAsyncioTestCase):
             await _validate_package_profile_criteria_sources(db, malformed)
         self.assertEqual(ctx.exception.status_code, 409)
 
+    async def test_boolean_document_id_and_blank_version_are_rejected(self):
+        for source in [
+            {"code": "VIS", "criteria_document_id": True, "criteria_document_version": "A"},
+            {"code": "VIS", "criteria_document_id": 12, "criteria_document_version": "   "},
+        ]:
+            db = SimpleNamespace(scalar=AsyncMock())
+            with self.assertRaises(HTTPException) as ctx:
+                await _validate_package_profile_criteria_sources(
+                    db, SimpleNamespace(inspection_items=[source])
+                )
+            self.assertEqual(ctx.exception.status_code, 409)
+            db.scalar.assert_not_awaited()
+
     async def test_same_document_cannot_be_referenced_at_multiple_versions(self):
         profile = SimpleNamespace(inspection_items=[
             {"code": "VIS", "criteria_document_id": 12, "criteria_document_version": "A"},
