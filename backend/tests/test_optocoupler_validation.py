@@ -216,6 +216,27 @@ class OptocouplerSpecificationValidationTests(unittest.TestCase):
 
 
 class OptocouplerReportSnapshotLockTests(unittest.TestCase):
+
+    def test_initial_report_identity_conflict_matches_only_report_code_version(self):
+        from sqlalchemy.exc import IntegrityError
+        from app.api.optocoupler import _is_opto_report_identity_unique_conflict
+
+        duplicate = IntegrityError(
+            "insert", {},
+            Exception("UNIQUE constraint failed: ic_optocoupler_reports.report_code, ic_optocoupler_reports.version"),
+        )
+        unrelated = IntegrityError(
+            "insert", {},
+            Exception("FOREIGN KEY constraint failed"),
+        )
+        other_table = IntegrityError(
+            "insert", {},
+            Exception("UNIQUE constraint failed: other_table.report_code, other_table.version"),
+        )
+        self.assertTrue(_is_opto_report_identity_unique_conflict(duplicate))
+        self.assertFalse(_is_opto_report_identity_unique_conflict(unrelated))
+        self.assertFalse(_is_opto_report_identity_unique_conflict(other_table))
+
     def test_report_row_lock_is_scoped_to_parent_lot(self):
         from sqlalchemy.dialects import postgresql
         from app.api.optocoupler import _locked_opto_report_for_lot_query
