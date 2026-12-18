@@ -2882,13 +2882,15 @@ async def export_reliability_report_pdf(
     actor: Annotated[User, Depends(require_permission("reports.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    report = await db.get(LaboratoryReliabilityReport, report_id)
-    if report is None:
+    quality_context = await _lock_reliability_report_quality_context(db, report_id)
+    if quality_context is None:
         raise HTTPException(404, "可靠性报告不存在")
-    export_study = await db.get(LaboratoryReliabilityStudy, report.study_id)
-    if export_study is None:
-        raise HTTPException(409, "可靠性报告关联的试验不存在")
-    await _ensure_reliability_calibration_impact_clear(db, export_study, report_id=report.id)
+    _, quality_study, _ = quality_context
+    report = await db.scalar(select(LaboratoryReliabilityReport).where(
+        LaboratoryReliabilityReport.id == report_id
+    ).with_for_update())
+    if report is None or report.study_id != quality_study.id:
+        raise HTTPException(409, "可靠性报告关联的试验在质量门禁期间发生变化")
     _validate_reliability_report_snapshot(report)
     await _validate_reliability_report_predecessor_snapshot(db, report)
     pdf = _build_reliability_report_pdf(report)
@@ -2904,15 +2906,17 @@ async def record_reliability_report_delivery(
     actor: Annotated[User, Depends(require_permission("reports.deliver"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    report = await db.scalar(select(LaboratoryReliabilityReport).where(LaboratoryReliabilityReport.id == report_id).with_for_update())
-    if report is None:
+    quality_context = await _lock_reliability_report_quality_context(db, report_id)
+    if quality_context is None:
         raise HTTPException(404, "可靠性报告不存在")
+    _, quality_study, _ = quality_context
+    report = await db.scalar(select(LaboratoryReliabilityReport).where(
+        LaboratoryReliabilityReport.id == report_id
+    ).with_for_update())
+    if report is None or report.study_id != quality_study.id:
+        raise HTTPException(409, "可靠性报告关联的试验在质量门禁期间发生变化")
     if report.status != "approved":
         raise HTTPException(409, "只有已批准且当前有效的可靠性报告可以登记交付")
-    delivery_study = await db.get(LaboratoryReliabilityStudy, report.study_id)
-    if delivery_study is None:
-        raise HTTPException(409, "可靠性报告关联的试验不存在")
-    await _ensure_reliability_calibration_impact_clear(db, delivery_study, report_id=report.id)
     snapshot_digest = _validate_reliability_report_snapshot(report)
     await _validate_reliability_report_predecessor_snapshot(db, report)
     pdf_content = _build_reliability_report_pdf(report)
@@ -2946,15 +2950,15 @@ async def download_issued_reliability_report_pdf(
     actor: Annotated[User, Depends(require_permission("reports.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
+    quality_context = await _lock_reliability_report_quality_context(db, report_id)
+    if quality_context is None:
+        raise HTTPException(404, "可靠性报告不存在")
+    _, quality_study, _ = quality_context
     report = await db.scalar(select(LaboratoryReliabilityReport).where(
         LaboratoryReliabilityReport.id == report_id
     ).with_for_update())
-    if report is None:
-        raise HTTPException(404, "可靠性报告不存在")
-    download_study = await db.get(LaboratoryReliabilityStudy, report.study_id)
-    if download_study is None:
-        raise HTTPException(409, "可靠性报告关联的试验不存在")
-    await _ensure_reliability_calibration_impact_clear(db, download_study, report_id=report.id)
+    if report is None or report.study_id != quality_study.id:
+        raise HTTPException(409, "可靠性报告关联的试验在质量门禁期间发生变化")
     delivery = await db.scalar(select(LaboratoryReliabilityReportDelivery).where(
         LaboratoryReliabilityReportDelivery.id == delivery_id,
         LaboratoryReliabilityReportDelivery.report_id == report.id,
