@@ -29,3 +29,15 @@ def test_reliability_study_lock_is_scoped_to_locked_parent_lot():
     assert "ICReliabilityStudy.id == study_id" in helper
     assert "ICReliabilityStudy.lot_id == lot_id" in helper
     assert ".with_for_update()" in helper
+
+
+def test_reliability_study_completion_locks_parent_lot_before_child():
+    source = Path(__file__).resolve().parents[1] / "app" / "api" / "semiconductor_quality.py"
+    content = source.read_text(encoding="utf-8")
+    start = content.index("async def complete_reliability_study(")
+    end = content.index("\n\n@router.", start)
+    route = content[start:end]
+    lot_lock = route.index("select(ICLot).where(ICLot.id == study_snapshot.lot_id).with_for_update()")
+    study_lock = route.index("_locked_reliability_study_for_lot_query(lot_id=lot.id, study_id=study_id)")
+    completion_write = route.index('item.status, item.completed_at = "completed"')
+    assert lot_lock < study_lock < completion_write
