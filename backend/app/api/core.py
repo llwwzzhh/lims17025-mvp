@@ -76,8 +76,12 @@ def _locked_sample_aliquot_for_sample_query(*, sample_id: int, aliquot_id: int):
     ).with_for_update()
 
 
-def _locked_sample_custody_transfer_query(transfer_id: int):
-    return select(SampleCustodyTransfer).where(SampleCustodyTransfer.id == transfer_id).with_for_update()
+def _locked_sample_custody_transfer_query(*, sample_id: int, transfer_id: int):
+    """Lock a custody transfer only when it belongs to the already-locked sample."""
+    return select(SampleCustodyTransfer).where(
+        SampleCustodyTransfer.id == transfer_id,
+        SampleCustodyTransfer.sample_id == sample_id,
+    ).with_for_update()
 
 
 def _validate_custody_transfer_source(current_location: str | None, from_location: str) -> None:
@@ -1705,7 +1709,7 @@ async def confirm_sample_custody_transfer(
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     sample = await db.scalar(_locked_sample_query(sample_id))
-    item = await db.scalar(_locked_sample_custody_transfer_query(transfer_id))
+    item = await db.scalar(_locked_sample_custody_transfer_query(sample_id=sample_id, transfer_id=transfer_id))
     if sample is None or item is None or item.sample_id != sample_id:
         raise HTTPException(404, "Sample custody transfer not found")
     if item.status != "pending":
