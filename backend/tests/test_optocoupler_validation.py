@@ -273,6 +273,20 @@ class OptocouplerReportSnapshotLockTests(unittest.TestCase):
         case_query = builder.index("select(ICFailureAnalysisCase)")
         self.assertLess(builder.index(".with_for_update()", case_query), builder.index("select(ICFailureAnalysisEvent)", case_query))
 
+    def test_report_snapshot_locks_method_and_equipment_metadata_in_stable_order(self):
+        source = (Path(__file__).parents[1] / "app" / "api" / "optocoupler.py").read_text()
+        start = source.index("def _build_optocoupler_report_snapshot(")
+        end = source.index("\n\n@router.", start)
+        builder = source[start:end]
+        method_lock = builder.index("select(ControlledDocument)")
+        equipment_lock = builder.index("select(Equipment)", method_lock)
+        observation_copy = builder.index("observations = []", equipment_lock)
+        self.assertLess(builder.index("order_by(ControlledDocument.id)", method_lock), method_lock + 300)
+        self.assertLess(builder.index("with_for_update()", method_lock), observation_copy)
+        self.assertLess(builder.index("order_by(Equipment.id)", equipment_lock), equipment_lock + 300)
+        self.assertLess(builder.index("with_for_update()", equipment_lock), observation_copy)
+        self.assertLess(method_lock, equipment_lock)
+
     def test_report_snapshot_locks_lot_before_reading_source_records(self):
         source = (Path(__file__).parents[1] / "app" / "api" / "optocoupler.py").read_text()
         start = source.index("def _build_optocoupler_report_snapshot(")
