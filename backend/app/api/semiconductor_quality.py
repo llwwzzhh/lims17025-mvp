@@ -1668,14 +1668,17 @@ async def create_reliability_report_revision(
     if snapshot is None:
         raise HTTPException(404, "Reliability report not found")
     # Preserve the global hierarchy: parent lot -> study -> report.
+    study_snapshot = await db.get(ICReliabilityStudy, snapshot.study_id)
+    if study_snapshot is None:
+        raise HTTPException(404, "Reliability report study not found")
     lot = await db.scalar(
-        select(ICLot).where(ICLot.id == snapshot.content.get("study", {}).get("lot_id")).with_for_update()
+        select(ICLot).where(ICLot.id == study_snapshot.lot_id).with_for_update()
     )
     if lot is None:
         raise HTTPException(404, "Reliability report lot not found")
     study = await db.scalar(
         select(ICReliabilityStudy)
-        .where(ICReliabilityStudy.id == snapshot.study_id, ICReliabilityStudy.lot_id == lot.id)
+        .where(ICReliabilityStudy.id == study_snapshot.id, ICReliabilityStudy.lot_id == lot.id)
         .with_for_update()
     )
     if study is None:
