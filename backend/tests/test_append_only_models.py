@@ -1263,10 +1263,19 @@ class SampleAndCalibrationWorkflowProtectionTests(unittest.TestCase):
         item.approved_by = 8
         _guard_sample_disposition_update(None, None, item)
 
-        completed = SampleDisposition()
-        set_committed_value(completed, "status", "approved")
+        completed = SampleDisposition(
+            action="destroy", requested_by=7, approved_by=8, witness_user_id=10,
+            completed_by=9, completed_at=datetime.now(timezone.utc),
+            completion_evidence="signed handover",
+        )
+        for field, value in (("status", "approved"), ("action", "destroy"),
+                             ("requested_by", 7), ("approved_by", 8),
+                             ("witness_user_id", 10), ("completed_by", None),
+                             ("completed_at", None), ("completion_evidence", None)):
+            set_committed_value(completed, field, value)
         completed.status = "completed"
         completed.completed_by = 9
+        completed.completed_at = datetime.now(timezone.utc)
         completed.completion_evidence = "signed handover"
         _guard_sample_disposition_update(None, None, completed)
 
