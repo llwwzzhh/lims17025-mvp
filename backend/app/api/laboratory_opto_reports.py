@@ -1312,6 +1312,10 @@ async def export_approved_report_pdf(
     # Lock correction records before the report row, matching correction review's
     # correction -> complaint -> report lock order.
     await _assert_no_unapplied_approved_correction(db, report_id)
+    candidate = await db.get(LaboratoryOptocouplerReport, report_id)
+    if candidate is None:
+        raise HTTPException(404, "Optocoupler laboratory report not found")
+    await _validate_report_calibration_quality_gate(db, report_id, candidate.content or {})
     item = await db.scalar(select(LaboratoryOptocouplerReport).where(
         LaboratoryOptocouplerReport.id == report_id
     ).with_for_update())
@@ -3898,6 +3902,7 @@ async def record_report_delivery(
     await _assert_no_unapplied_approved_correction(db, candidate.id)
     # Match method-change review lock order: methods/assessments before report series.
     await _validate_report_current_method_impacts(db, candidate.content or {})
+    await _validate_report_calibration_quality_gate(db, report_id, candidate.content or {})
     series = list((await db.scalars(_locked_report_series_query(candidate.report_code))).all())
     report = _require_latest_approved_report(series, report_id)
     await _assert_no_pending_report_revision(db, report.id)
@@ -5201,6 +5206,10 @@ async def download_issued_delivery_pdf(
     actor: Annotated[User, Depends(require_permission("reports.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
+    candidate = await db.get(LaboratoryOptocouplerReport, report_id)
+    if candidate is None:
+        raise HTTPException(404, "Optocoupler laboratory report not found")
+    await _validate_report_calibration_quality_gate(db, report_id, candidate.content or {})
     report = await db.scalar(select(LaboratoryOptocouplerReport).where(
         LaboratoryOptocouplerReport.id == report_id
     ).with_for_update())
