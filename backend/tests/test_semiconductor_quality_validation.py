@@ -161,6 +161,19 @@ class SemiconductorQualityValidationTests(unittest.TestCase):
             self.assertIn(parent, sql)
             self.assertIn(child, sql)
 
+    def test_reliability_report_snapshot_locks_parent_lot_and_study_before_observations(self):
+        import inspect
+        from app.api.semiconductor_quality import create_reliability_report
+
+        source = inspect.getsource(create_reliability_report)
+        lot_lock = source.index("select(ICLot)")
+        study_lock = source.index("_locked_reliability_study_for_lot_query(")
+        observations_read = source.index("select(ICReliabilityObservation)")
+        self.assertLess(lot_lock, study_lock)
+        self.assertLess(study_lock, observations_read)
+        self.assertIn("study.status != \"completed\"", source)
+
+
     def test_package_report_locks_shared_sources_in_stable_id_order(self):
         import inspect
         from app.api.semiconductor_quality import create_package_inspection_report
