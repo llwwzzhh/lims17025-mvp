@@ -599,8 +599,8 @@ async def add_test_result(run_id: int, payload: ICTestResultCreate, actor: Annot
         raise HTTPException(409, "Active test program and current controlled method version are required to record results")
     await require_current_authorization(db, user_id=actor.id, test_type=program.test_stage, method_code=method.document_code)
     run_lot = await db.scalar(select(ICLot).where(ICLot.id == run.lot_id).with_for_update())
-    if run_lot is None or run_lot.status == "hold":
-        raise HTTPException(409, "The lot is on quality hold; no additional test results can be recorded")
+    if run_lot is None or run_lot.status not in {"received", "in_testing", "tested"}:
+        raise HTTPException(409, "The lot is on hold, released or scrapped; no additional test results can be recorded")
     existing = await db.scalar(select(ICTestResult).where(
         ICTestResult.test_run_id == run.id,
         ICTestResult.unit_identifier == payload.unit_identifier,
@@ -638,8 +638,8 @@ async def complete_test_run(run_id: int, actor: Annotated[User, Depends(require_
     lot = await db.scalar(select(ICLot).where(ICLot.id == run.lot_id).with_for_update())
     if lot is None:
         raise HTTPException(404, "Lot not found")
-    if lot.status == "hold":
-        raise HTTPException(409, "The lot was placed on quality hold during testing; resolve the hold before completing the run")
+    if lot.status not in {"received", "in_testing", "tested"}:
+        raise HTTPException(409, "The lot is on hold, released or scrapped; resolve its lifecycle state before completing the run")
     run.yield_percent = round(run.pass_quantity * 100.0 / run.tested_quantity, 4)
     run.status = "completed"
     run.completed_at = datetime.now(timezone.utc)
