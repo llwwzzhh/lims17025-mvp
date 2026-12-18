@@ -508,7 +508,7 @@ async def _lock_reliability_correction_source(db: AsyncSession, correction: Labo
     candidate = await db.get(LaboratoryReliabilityObservation, correction.observation_id)
     if candidate is None:
         raise HTTPException(409, "更正所引用的原始观察记录已不存在")
-    study = await db.scalar(_locked_reliability_study_query(candidate.study_id))
+    study = await _lock_reliability_study_with_sample(db, candidate.study_id)
     if study is None:
         raise HTTPException(409, "可靠性试验记录不存在，不能评估更正影响")
     observation = await db.scalar(
