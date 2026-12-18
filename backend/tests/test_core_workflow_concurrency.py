@@ -47,7 +47,7 @@ class CoreWorkflowRowLockTests(unittest.TestCase):
         self.assertIn("ID = 30", sql)
 
     def test_retention_aliquot_lock_is_scoped_to_owning_sample(self):
-        statement = _locked_retention_aliquot_query(sample_id=20, aliquot_id=31)
+        statement = _locked_sample_aliquot_for_sample_query(sample_id=20, aliquot_id=31)
         sql = str(statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})).upper()
         self.assertIn("FOR UPDATE", sql)
         self.assertIn("SAMPLE_ALIQUOTS", sql)
