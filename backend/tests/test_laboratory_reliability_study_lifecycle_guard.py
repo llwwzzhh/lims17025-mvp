@@ -4,6 +4,9 @@ import unittest
 from datetime import datetime, timezone
 
 from sqlalchemy.orm.attributes import set_committed_value
+from sqlalchemy.dialects import postgresql
+
+from app.api.laboratory_reliability import _locked_reliability_study_for_sample_query
 
 from app.models.laboratory_reliability import (
     LaboratoryReliabilityStudy,
@@ -13,6 +16,14 @@ from app.models.laboratory_reliability import (
 
 
 class LaboratoryReliabilityStudyGuardTests(unittest.TestCase):
+    def test_study_lock_is_scoped_to_owning_sample(self):
+        statement = _locked_reliability_study_for_sample_query(sample_id=3, study_id=51)
+        sql = str(statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})).upper()
+        self.assertIn("FOR UPDATE", sql)
+        self.assertIn("LABORATORY_RELIABILITY_STUDIES", sql)
+        self.assertIn("SAMPLE_ID = 3", sql)
+        self.assertIn("ID = 51", sql)
+
     def make_study(self, status="planned"):
         item = LaboratoryReliabilityStudy(
             id=51, study_number="LAB-REL-051", sample_id=3, aliquot_id=4,
