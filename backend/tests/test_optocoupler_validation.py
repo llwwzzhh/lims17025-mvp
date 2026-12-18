@@ -1,5 +1,6 @@
 """Unit tests for optocoupler specification input validation."""
 import unittest
+from pathlib import Path
 
 from pydantic import ValidationError
 from fastapi import HTTPException
@@ -212,6 +213,36 @@ class OptocouplerSpecificationValidationTests(unittest.TestCase):
                 method_document_id=1,
                 method_version="1.0",
             )
+
+
+class OptocouplerReportSnapshotLockTests(unittest.TestCase):
+    def test_report_row_lock_is_scoped_to_parent_lot(self):
+        from sqlalchemy.dialects import postgresql
+        from app.api.optocoupler import _locked_opto_report_for_lot_query
+
+        sql = str(_locked_opto_report_for_lot_query(
+            lot_id=17, report_id=23
+        ).compile(dialect=postgresql.dialect())).upper()
+        self.assertIn("FOR UPDATE", sql)
+        self.assertIn("IC_OPTOCOUPLER_REPORTS.LOT_ID = 17", sql)
+        self.assertIn("IC_OPTOCOUPLER_REPORTS.ID = 23", sql)
+
+    def test_report_revision_locks_lot_before_report(self):
+        source = (Path(__file__).parents[1] / "app" / "api" / "optocoupler.py").read_text()
+        start = source.index("def revise_optocoupler_report(")
+        end = source.index("\n\n@router.", start)
+        route = source[start:end]
+        self.assertLess(route.index("select(ICLot)"), route.index("_locked_opto_report_for_lot_query"))
+        self.assertLess(route.index("_locked_opto_report_for_lot_query"), route.index("select(ICOptocouplerReport)"))
+
+    def test_report_snapshot_locks_lot_before_reading_source_records(self):
+        source = (Path(__file__).parents[1] / "app" / "api" / "optocoupler.py").read_text()
+        start = source.index("def _build_optocoupler_report_snapshot(")
+        end = source.index("\n\n@router.", start)
+        builder = source[start:end]
+        self.assertIn("select(ICLot).where(ICLot.id == lot_id).with_for_update()", builder)
+        self.assertLess(builder.index("with_for_update()"), builder.index("select(ICOptocouplerTestRecord)"))
+        self.assertIn("ICOptocouplerSpecification.status == \"approved\",\n    ).with_for_update())", builder)
 
 
 if __name__ == "__main__":
