@@ -124,6 +124,14 @@ class SemiconductorQualityValidationTests(unittest.TestCase):
                 self.assertIn("FOR UPDATE", str(statement).upper())
                 self.assertIn(model.__tablename__, str(statement))
 
+    def test_package_report_locks_shared_sources_in_stable_id_order(self):
+        import inspect
+        from app.api.semiconductor_quality import create_package_inspection_report
+
+        source = inspect.getsource(create_package_inspection_report)
+        for source_ids in ("profile_ids", "method_ids", "equipment_ids"):
+            self.assertIn(f"for key in sorted({source_ids})", source)
+
     def test_package_profile_activation_locks_all_revisions_for_identity(self):
         from app.api.semiconductor_quality import _locked_package_profile_query
         statement = _locked_package_profile_query("DIP-4", "DIP-4").compile(dialect=postgresql.dialect())
