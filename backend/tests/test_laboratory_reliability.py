@@ -542,13 +542,15 @@ class LaboratoryReliabilityPlanTests(unittest.TestCase):
         from sqlalchemy.dialects import postgresql
 
         study_sql = str(_locked_reliability_study_for_sample_query(sample_id=3, study_id=41).compile(
-            dialect=postgresql.dialect()
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
         )).upper()
         report_sql = str(_locked_reliability_report_query(52).compile(
             dialect=postgresql.dialect()
         )).upper()
         self.assertIn("FOR UPDATE", study_sql)
         self.assertIn("LABORATORY_RELIABILITY_STUDIES", study_sql)
+        self.assertIn("SAMPLE_ID = 3", study_sql)
+        self.assertIn("ID = 41", study_sql)
         self.assertIn("FOR UPDATE", report_sql)
         self.assertIn("LABORATORY_RELIABILITY_REPORTS", report_sql)
         series_sql = str(_locked_reliability_report_series_query("REL-2026-001").compile(
