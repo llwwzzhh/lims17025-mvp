@@ -235,6 +235,23 @@ class OptocouplerReportSnapshotLockTests(unittest.TestCase):
         self.assertLess(route.index("select(ICLot)"), route.index("_locked_opto_report_for_lot_query"))
         self.assertLess(route.index("_locked_opto_report_for_lot_query"), route.index("select(ICOptocouplerReport)"))
 
+
+    def test_retest_link_locks_parent_lot_before_insert(self):
+        source = (Path(__file__).parents[1] / "app" / "api" / "optocoupler.py").read_text()
+        start = source.index("def link_optocoupler_retest(")
+        end = source.index("\n\n@router.", start)
+        route = source[start:end]
+        self.assertLess(route.index("select(ICLot)"), route.index("db.add(item)"))
+
+
+    def test_report_snapshot_locks_fa_cases_before_reading_events(self):
+        source = (Path(__file__).parents[1] / "app" / "api" / "optocoupler.py").read_text()
+        start = source.index("def _build_optocoupler_report_snapshot(")
+        end = source.index("\n\n@router.", start)
+        builder = source[start:end]
+        case_query = builder.index("select(ICFailureAnalysisCase)")
+        self.assertLess(builder.index(".with_for_update()", case_query), builder.index("select(ICFailureAnalysisEvent)", case_query))
+
     def test_report_snapshot_locks_lot_before_reading_source_records(self):
         source = (Path(__file__).parents[1] / "app" / "api" / "optocoupler.py").read_text()
         start = source.index("def _build_optocoupler_report_snapshot(")
