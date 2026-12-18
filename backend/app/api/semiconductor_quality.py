@@ -1254,8 +1254,10 @@ async def add_package_inspection(payload: PackageInspectionCreate, actor: Annota
     # deadlocks when two inspection requests reference overlapping documents.
     required_methods = {
         profile_item["criteria_document_id"]: profile_item["criteria_document_version"],
-        payload.method_document_id: payload.method_version,
     }
+    execution_version = required_methods.setdefault(payload.method_document_id, payload.method_version)
+    if execution_version != payload.method_version:
+        raise HTTPException(409, "The execution method version must match the profile's controlled criteria version when they share a document")
     locked_methods = {}
     for document_id in sorted(required_methods):
         locked_methods[document_id] = await db.scalar(
