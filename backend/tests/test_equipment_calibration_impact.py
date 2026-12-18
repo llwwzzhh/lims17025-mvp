@@ -41,6 +41,7 @@ from app.api.equipment import (
     _calibration_record_audit_details,
     _validate_calibration_impact_nc_link,
     _validate_calibration_report_action,
+    _calibration_impact_report_action_integrity,
     _validate_replacement_report,
     _validate_report_action_customer_closure,
     _validate_calibration_report_revision_delivery_closure,
@@ -450,6 +451,33 @@ class EquipmentCalibrationImpactQueryTests(unittest.TestCase):
                     _validate_calibration_impact_snapshot(**values)
                 self.assertEqual(conflict.exception.status_code, 409)
 
+    def test_calibration_report_action_integrity_reports_missing_duplicate_and_out_of_scope_links(self):
+        actions = [
+            SimpleNamespace(id=10, report_id=1, action_type="revise"),
+            SimpleNamespace(id=11, report_id=1, action_type="revise"),
+            SimpleNamespace(id=12, report_id=99, action_type="revise"),
+        ]
+        warnings = _calibration_impact_report_action_integrity(
+            candidate_report_ids=[1, 2], actions=actions, disposition="report_revision",
+        )
+        codes = {item["code"] for item in warnings}
+        self.assertIn("duplicate_report_disposition_actions", codes)
+        self.assertIn("missing_report_disposition_action", codes)
+        self.assertIn("report_action_outside_affected_snapshot", codes)
+
+    def test_calibration_report_action_integrity_checks_action_matches_disposition(self):
+        warnings = _calibration_impact_report_action_integrity(
+            candidate_report_ids=[1],
+            actions=[SimpleNamespace(id=10, report_id=1, action_type="withdraw")],
+            disposition="report_revision",
+        )
+        self.assertEqual([item["code"] for item in warnings], ["report_disposition_action_mismatch"])
+
+    def test_calibration_report_action_integrity_rejects_corrupt_candidate_snapshot(self):
+        warnings = _calibration_impact_report_action_integrity(
+            candidate_report_ids=[1, True], actions=[], disposition="no_impact",
+        )
+        self.assertEqual(warnings, [{"code": "invalid_affected_report_snapshot"}])
     def test_impact_assessment_requires_independent_review(self):
         with self.assertRaises(HTTPException) as same_actor:
             _validate_impact_assessment_review(status="pending", created_by=4, actor_id=4)
