@@ -1971,6 +1971,36 @@ async def list_calibration_impact_nonconformities(
     )).all())
 
 
+def _calibration_impact_report_action_integrity(*, candidate_report_ids: list[int], actions: list[Any], disposition: str | None) -> list[dict[str, Any]]:
+    """Expose missing, duplicate, out-of-scope and mismatched report disposition links."""
+    warnings: list[dict[str, Any]] = []
+    if (not isinstance(candidate_report_ids, list)
+            or any(type(value) is not int or value <= 0 for value in candidate_report_ids)
+            or len(candidate_report_ids) != len(set(candidate_report_ids))):
+        return [{"code": "invalid_affected_report_snapshot"}]
+    expected_action = _expected_report_action(disposition) if disposition in {
+        "no_impact", "retest_required", "report_restriction", "report_revision", "report_withdrawal"
+    } else None
+    by_report: dict[int, list[Any]] = {}
+    for action in actions:
+        report_id = getattr(action, "report_id", None)
+        if type(report_id) is not int or report_id <= 0:
+            warnings.append({"code": "invalid_report_action_report_id", "action_id": getattr(action, "id", None)})
+            continue
+        by_report.setdefault(report_id, []).append(action)
+        if report_id not in set(candidate_report_ids):
+            warnings.append({"code": "report_action_outside_affected_snapshot", "action_id": getattr(action, "id", None), "report_id": report_id})
+    for report_id in candidate_report_ids:
+        linked = by_report.get(report_id, [])
+        if not linked:
+            warnings.append({"code": "missing_report_disposition_action", "report_id": report_id})
+        elif len(linked) > 1:
+            warnings.append({"code": "duplicate_report_disposition_actions", "report_id": report_id, "action_ids": sorted(getattr(item, "id", 0) for item in linked)})
+        for action in linked:
+            if expected_action is not None and getattr(action, "action_type", None) != expected_action:
+                warnings.append({"code": "report_disposition_action_mismatch", "action_id": getattr(action, "id", None), "report_id": report_id, "expected_action": expected_action, "actual_action": getattr(action, "action_type", None)})
+    return warnings
+
 @router.get("/calibration-impact-assessments/{assessment_id}/report-actions")
 async def list_calibration_impact_report_actions(
     assessment_id: int,
@@ -2012,6 +2042,10 @@ async def list_calibration_impact_report_actions(
             "completed_by": action.completed_by,
             "completed_at": action.completed_at,
         })
+    integrity_warnings = _calibration_impact_report_action_integrity(
+        candidate_report_ids=assessment.affected_report_ids or [],
+        actions=[row[0] for row in rows], disposition=assessment.disposition,
+    )
     return {
         "assessment_id": assessment.id,
         "assessment_status": assessment.status,
@@ -2020,6 +2054,8 @@ async def list_calibration_impact_report_actions(
         "action_count": len(actions),
         "completed_count": sum(1 for item in actions if item["status"] == "completed"),
         "outstanding_count": sum(1 for item in actions if item["status"] != "completed"),
+        "integrity_status": "consistent" if not integrity_warnings else "attention_required",
+        "integrity_warnings": integrity_warnings,
         "actions": actions,
     }
 
