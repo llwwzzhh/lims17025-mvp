@@ -1236,8 +1236,25 @@ async def add_package_inspection(payload: PackageInspectionCreate, actor: Annota
     profile_item = next((row for row in profile.inspection_items if row.get("name") == payload.inspection_item or row.get("code") == payload.inspection_item), None)
     if profile_item is None:
         raise HTTPException(422, "Inspection item must belong to the selected approved package profile")
-    await _active_method(db, profile_item["criteria_document_id"], profile_item["criteria_document_version"])
-    method = await _active_method(db, payload.method_document_id, payload.method_version)
+    # Reports lock all source methods in ascending ID order. Lock both
+    # criteria and execution methods in that same order to avoid cross-profile
+    # deadlocks when two inspection requests reference overlapping documents.
+    required_methods = {
+        profile_item["criteria_document_id"]: profile_item["criteria_document_version"],
+        payload.method_document_id: payload.method_version,
+    }
+    locked_methods = {}
+    for document_id in sorted(required_methods):
+        locked_methods[document_id] = await db.scalar(
+            select(ControlledDocument)
+            .where(ControlledDocument.id == document_id)
+            .with_for_update()
+        )
+    for document_id, version in required_methods.items():
+        source_method = locked_methods[document_id]
+        if source_method is None or source_method.status != "active" or source_method.current_version != version:
+            raise HTTPException(409, "An active controlled method with the exact current version is required")
+    method = locked_methods[payload.method_document_id]
     await require_current_authorization(db, user_id=actor.id, test_type="package", method_code=method.document_code)
     equipment = await _check_equipment(db, payload.equipment_id)
     item = ICPackageInspection(**payload.model_dump(), inspected_by=actor.id)
