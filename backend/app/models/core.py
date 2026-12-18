@@ -1338,6 +1338,49 @@ def _validate_sample_retention_plan_insert(mapper, connection, target):
 
 
 def _guard_sample_retention_plan_update(mapper, connection, target):
+    state = inspect(target)
+    status_history = state.attrs.status.history
+    previous_status = status_history.deleted[0] if status_history.deleted else None
+    positive = lambda value: type(value) is int and value > 0
+    if previous_status == "draft" and target.status == "active":
+        approved_at = target.approved_at
+        if (
+            not positive(target.approved_by)
+            or target.approved_by == target.created_by
+            or approved_at is None
+            or approved_at.tzinfo is None
+            or approved_at.utcoffset() is None
+        ):
+            raise ValueError("Retention plan approval requires an independent approver and timezone-aware approval time")
+    if previous_status == "active" and target.status == "release_requested":
+        requested_at = target.release_requested_at
+        if (
+            not positive(target.release_requested_by)
+            or target.release_requested_by in {target.created_by, target.approved_by}
+            or requested_at is None
+            or requested_at.tzinfo is None
+            or requested_at.utcoffset() is None
+            or not isinstance(target.release_request_reason, str)
+            or not target.release_request_reason.strip()
+            or not isinstance(target.release_request_evidence, str)
+            or not target.release_request_evidence.strip()
+        ):
+            raise ValueError("Retention release request requires an independent requester, timezone-aware time, reason, and evidence")
+        target.release_request_reason = target.release_request_reason.strip()
+        target.release_request_evidence = target.release_request_evidence.strip()
+    if previous_status == "release_requested" and target.status == "released":
+        released_at = target.released_at
+        if (
+            not positive(target.released_by)
+            or target.released_by in {target.created_by, target.approved_by, target.release_requested_by}
+            or released_at is None
+            or released_at.tzinfo is None
+            or released_at.utcoffset() is None
+            or not isinstance(target.release_approval_evidence, str)
+            or not target.release_approval_evidence.strip()
+        ):
+            raise ValueError("Retention release approval requires an independent approver, timezone-aware time, and evidence")
+        target.release_approval_evidence = target.release_approval_evidence.strip()
     _guard_sample_workflow_transition(
         target,
         transition_fields={
