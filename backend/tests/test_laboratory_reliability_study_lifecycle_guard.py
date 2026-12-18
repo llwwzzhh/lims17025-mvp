@@ -1,18 +1,48 @@
 """Regression tests for independent-laboratory reliability study lifecycle protection."""
 
 import unittest
+from types import SimpleNamespace
 from datetime import datetime, timezone
 
 from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.dialects import postgresql
 
-from app.api.laboratory_reliability import _locked_reliability_study_for_sample_query
+from app.api.laboratory_reliability import _lock_reliability_study_with_sample, _locked_reliability_study_for_sample_query
 
 from app.models.laboratory_reliability import (
     LaboratoryReliabilityStudy,
     _block_laboratory_reliability_study_delete,
     _guard_laboratory_reliability_study_update,
 )
+
+
+class ReliabilityStudyLockOrderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_sample_row_is_locked_before_study_row(self):
+        class FakeSession:
+            def __init__(self):
+                self.statements = []
+
+            async def get(self, model, identity):
+                self.statements.append(("get", model.__name__, identity))
+                return SimpleNamespace(sample_id=3)
+
+            async def scalar(self, statement):
+                sql = str(statement.compile(
+                    dialect=postgresql.dialect(),
+                    compile_kwargs={"literal_binds": True},
+                )).upper()
+                self.statements.append(("scalar", sql))
+                return SimpleNamespace(id=3) if len(self.statements) == 2 else "locked-study"
+
+        session = FakeSession()
+        result = await _lock_reliability_study_with_sample(session, 51)
+        self.assertEqual(result, "locked-study")
+        self.assertEqual(session.statements[0], ("get", "LaboratoryReliabilityStudy", 51))
+        self.assertIn("FROM SAMPLES", session.statements[1][1])
+        self.assertIn("FOR UPDATE", session.statements[1][1])
+        self.assertIn("SAMPLE_ID = 3", session.statements[2][1])
+        self.assertIn("ID = 51", session.statements[2][1])
+        self.assertIn("FOR UPDATE", session.statements[2][1])
 
 
 class LaboratoryReliabilityStudyGuardTests(unittest.TestCase):
