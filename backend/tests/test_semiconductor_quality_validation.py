@@ -1061,3 +1061,14 @@ def test_electrical_measurement_locks_specification_before_method():
     assert spec_lock < method_lock < equipment_lock
     assert ".with_for_update()" in route[spec_lock:method_lock]
 
+def test_package_inspection_locks_all_controlled_methods_in_sorted_id_order():
+    from pathlib import Path
+
+    source = (Path(__file__).parents[1] / "app" / "api" / "semiconductor_quality.py").read_text()
+    start = source.index("def add_package_inspection(")
+    end = source.index("\n\n@router.", start)
+    route = source[start:end]
+    assert "for document_id in sorted(required_methods)" in route
+    assert route.index("sorted(required_methods)") < route.index("select(ControlledDocument)")
+    assert route.index("select(ControlledDocument)") < route.index("select(Equipment)")
+
