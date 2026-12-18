@@ -839,10 +839,31 @@ async def _build_optocoupler_report_snapshot(
     if not records:
         raise HTTPException(409, "No optocoupler test records exist for this lot and specification revision")
 
+    # Method and equipment metadata can be revised independently of a lot.
+    # Lock their source rows in stable ID order before copying them into the snapshot.
+    method_ids = sorted({record.method_document_id for record in records})
+    equipment_ids = sorted({record.equipment_id for record in records if record.equipment_id is not None})
+    methods = {
+        item.id: item for item in (await db.scalars(
+            select(ControlledDocument)
+            .where(ControlledDocument.id.in_(method_ids))
+            .order_by(ControlledDocument.id)
+            .with_for_update()
+        )).all()
+    } if method_ids else {}
+    equipment_by_id = {
+        item.id: item for item in (await db.scalars(
+            select(Equipment)
+            .where(Equipment.id.in_(equipment_ids))
+            .order_by(Equipment.id)
+            .with_for_update()
+        )).all()
+    } if equipment_ids else {}
+
     observations = []
     for record in records:
-        method = await db.get(ControlledDocument, record.method_document_id)
-        equipment = await db.get(Equipment, record.equipment_id) if record.equipment_id else None
+        method = methods.get(record.method_document_id)
+        equipment = equipment_by_id.get(record.equipment_id) if record.equipment_id else None
         observations.append({
             "record_id": record.id,
             "unit_identifier": record.unit_identifier,
