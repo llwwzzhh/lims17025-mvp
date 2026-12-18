@@ -64,10 +64,6 @@ def _locked_disposition_witness_query(witness_user_id: int):
     return select(User).where(User.id == witness_user_id).with_for_update()
 
 
-def _locked_sample_aliquot_query(aliquot_id: int):
-    return select(SampleAliquot).where(SampleAliquot.id == aliquot_id).with_for_update()
-
-
 def _locked_sample_aliquot_for_sample_query(*, sample_id: int, aliquot_id: int):
     """Lock an aliquot only when it belongs to the already-locked sample."""
     return select(SampleAliquot).where(
