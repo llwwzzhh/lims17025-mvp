@@ -3063,11 +3063,22 @@ async def deliver_replacement_reliability_report(
     actor: Annotated[User, Depends(require_permission("reports.deliver"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
+    candidate_notice = await db.get(LaboratoryReliabilityReportNotice, notice_id)
+    if candidate_notice is None:
+        raise HTTPException(404, "客户报告替代通知不存在")
+    quality_context = await _lock_reliability_report_quality_context(
+        db, candidate_notice.replacement_report_id
+    )
+    if quality_context is None:
+        raise HTTPException(409, "客户替代通知关联的新版报告不存在")
+    _, quality_study, _ = quality_context
     notice = await db.scalar(select(LaboratoryReliabilityReportNotice).where(
         LaboratoryReliabilityReportNotice.id == notice_id
     ).with_for_update())
     if notice is None:
         raise HTTPException(404, "客户报告替代通知不存在")
+    if notice.replacement_report_id != candidate_notice.replacement_report_id:
+        raise HTTPException(409, "客户替代通知关联的新版报告在质量门禁期间发生变化")
     if notice.status not in {"notified", "acknowledged"}:
         raise HTTPException(409, "必须先登记旧报告替代通知，才能登记新版报告重新交付")
     if notice.replacement_delivery_id is not None:
@@ -3082,6 +3093,8 @@ async def deliver_replacement_reliability_report(
     original = reports_by_id.get(notice.original_report_id)
     if report is None or report.status != "approved":
         raise HTTPException(409, "替代报告必须处于已批准状态")
+    if report.study_id != quality_study.id:
+        raise HTTPException(409, "替代报告关联的试验在质量门禁期间发生变化")
     original_delivery = await db.scalar(select(LaboratoryReliabilityReportDelivery).where(
         LaboratoryReliabilityReportDelivery.id == notice.original_delivery_id
     ).with_for_update())
