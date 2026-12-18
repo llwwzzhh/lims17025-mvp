@@ -467,6 +467,31 @@ def _locked_reliability_study_query(study_id: int):
     ).with_for_update()
 
 
+def _locked_reliability_study_for_sample_query(*, sample_id: int, study_id: int):
+    """Lock a reliability study only when it belongs to the already-locked sample."""
+    return select(LaboratoryReliabilityStudy).where(
+        LaboratoryReliabilityStudy.id == study_id,
+        LaboratoryReliabilityStudy.sample_id == sample_id,
+    ).with_for_update()
+
+
+async def _lock_reliability_study_with_sample(db: AsyncSession, study_id: int):
+    """Acquire sample then study locks to match all sample lifecycle workflows."""
+    snapshot = await db.get(LaboratoryReliabilityStudy, study_id)
+    if snapshot is None:
+        return None
+    sample = await db.scalar(
+        select(Sample).where(Sample.id == snapshot.sample_id).with_for_update()
+    )
+    if sample is None:
+        return None
+    return await db.scalar(
+        _locked_reliability_study_for_sample_query(
+            sample_id=sample.id, study_id=study_id
+        )
+    )
+
+
 def _locked_reliability_report_query(report_id: int):
     """Serialize reliability report review, approval and submission transitions."""
     return select(LaboratoryReliabilityReport).where(
@@ -1099,7 +1124,7 @@ async def start_laboratory_reliability_study(
     actor: Annotated[User, Depends(require_permission("laboratory.reliability.execute"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    study = await db.scalar(_locked_reliability_study_query(study_id))
+    study = await _lock_reliability_study_with_sample(db, study_id)
     if study is None or study.status != "planned":
         raise HTTPException(409, "只有计划状态的可靠性试验可以启动")
     await _validate_study_context(db, study, actor)
@@ -1119,7 +1144,7 @@ async def pause_laboratory_reliability_study(
     actor: Annotated[User, Depends(require_permission("laboratory.reliability.execute"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    study = await db.scalar(select(LaboratoryReliabilityStudy).where(LaboratoryReliabilityStudy.id == study_id).with_for_update())
+    study = await _lock_reliability_study_with_sample(db, study_id)
     if study is None or study.status != "in_progress":
         raise HTTPException(409, "只有进行中的可靠性试验可以登记中断并暂停")
     study.status = "paused"
@@ -1141,7 +1166,7 @@ async def resume_laboratory_reliability_study(
     actor: Annotated[User, Depends(require_permission("laboratory.reliability.execute"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    study = await db.scalar(select(LaboratoryReliabilityStudy).where(LaboratoryReliabilityStudy.id == study_id).with_for_update())
+    study = await _lock_reliability_study_with_sample(db, study_id)
     if study is None or study.status != "paused":
         raise HTTPException(409, "只有已暂停的可靠性试验可以恢复")
     await _validate_study_context(db, study, actor)
@@ -1305,7 +1330,7 @@ async def add_laboratory_reliability_observation(
     actor: Annotated[User, Depends(require_permission("laboratory.reliability.execute"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    study = await db.scalar(select(LaboratoryReliabilityStudy).where(LaboratoryReliabilityStudy.id == study_id).with_for_update())
+    study = await _lock_reliability_study_with_sample(db, study_id)
     if study is None or study.status != "in_progress":
         raise HTTPException(409, "只有进行中的可靠性试验可以记录观察结果")
     await _validate_study_context(db, study, actor)
@@ -1340,7 +1365,7 @@ async def preview_laboratory_reliability_export(
     db: Annotated[AsyncSession, Depends(get_db)],
     column_mapping: Annotated[str, Form()] = "{}",
 ):
-    study = await db.scalar(select(LaboratoryReliabilityStudy).where(LaboratoryReliabilityStudy.id == study_id).with_for_update())
+    study = await _lock_reliability_study_with_sample(db, study_id)
     if study is None or study.status != "in_progress":
         raise HTTPException(409, "只有进行中的可靠性试验可以导入测试系统数据")
     await _validate_study_context(db, study, actor)
@@ -1572,7 +1597,7 @@ async def complete_laboratory_reliability_study(
     actor: Annotated[User, Depends(require_permission("laboratory.reliability.execute"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    study = await db.scalar(select(LaboratoryReliabilityStudy).where(LaboratoryReliabilityStudy.id == study_id).with_for_update())
+    study = await _lock_reliability_study_with_sample(db, study_id)
     if study is None or study.status != "in_progress":
         raise HTTPException(409, "只有进行中的可靠性试验可以完成")
     await _validate_study_context(db, study, actor)
@@ -2245,7 +2270,7 @@ async def create_reliability_report(
     actor: Annotated[User, Depends(require_permission("reports.create"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    study = await db.scalar(select(LaboratoryReliabilityStudy).where(LaboratoryReliabilityStudy.id == study_id).with_for_update())
+    study = await _lock_reliability_study_with_sample(db, study_id)
     if study is None:
         raise HTTPException(404, "可靠性试验不存在")
     if study.status != "completed":
