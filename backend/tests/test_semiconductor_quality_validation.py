@@ -1061,6 +1061,18 @@ def test_electrical_measurement_locks_specification_before_method():
     assert spec_lock < method_lock < equipment_lock
     assert ".with_for_update()" in route[spec_lock:method_lock]
 
+def test_package_inspection_rejects_conflicting_versions_when_criteria_and_execution_share_method():
+    from pathlib import Path
+
+    source = (Path(__file__).parents[1] / "app" / "api" / "semiconductor_quality.py").read_text()
+    start = source.index("def add_package_inspection(")
+    end = source.index("\n\n@router.", start)
+    route = source[start:end]
+    assert "execution_version = required_methods.setdefault(payload.method_document_id, payload.method_version)" in route
+    assert "if execution_version != payload.method_version:" in route
+    assert "The execution method version must match the profile's controlled criteria version" in route
+
+
 def test_package_inspection_locks_all_controlled_methods_in_sorted_id_order():
     from pathlib import Path
 
