@@ -460,13 +460,6 @@ def _validate_reliability_equipment_readiness(
         raise HTTPException(409, "可靠性试验设备必须可用、校准有效且处于维护周期内")
 
 
-def _locked_reliability_study_query(study_id: int):
-    """Serialize study state changes with observation and import operations."""
-    return select(LaboratoryReliabilityStudy).where(
-        LaboratoryReliabilityStudy.id == study_id
-    ).with_for_update()
-
-
 def _locked_reliability_study_for_sample_query(*, sample_id: int, study_id: int):
     """Lock a reliability study only when it belongs to the already-locked sample."""
     return select(LaboratoryReliabilityStudy).where(
