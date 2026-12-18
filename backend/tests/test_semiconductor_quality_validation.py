@@ -30,6 +30,8 @@ from app.api.semiconductor_quality import (
     _locked_package_report_lot_query,
     _locked_package_report_inspections_query,
     _locked_quality_report_query,
+    _locked_reliability_report_for_study_query,
+    _locked_package_report_for_lot_query,
     _locked_reliability_study_for_lot_query,
     _validate_reliability_observation_checkpoint,
     _validate_reliability_unit_capacity,
@@ -123,6 +125,41 @@ class SemiconductorQualityValidationTests(unittest.TestCase):
                 statement = _locked_quality_report_query(model, 7).compile(dialect=postgresql.dialect())
                 self.assertIn("FOR UPDATE", str(statement).upper())
                 self.assertIn(model.__tablename__, str(statement))
+
+    def test_report_revisions_lock_parent_before_scoped_report_row(self):
+        import inspect
+        from app.api.semiconductor_quality import (
+            create_reliability_report_revision,
+            create_package_inspection_report_revision,
+        )
+
+        reliability = inspect.getsource(create_reliability_report_revision)
+        self.assertLess(reliability.index("select(ICLot)"), reliability.index("select(ICReliabilityStudy)"))
+        self.assertLess(reliability.index("select(ICReliabilityStudy)"), reliability.index("_locked_reliability_report_for_study_query("))
+        package = inspect.getsource(create_package_inspection_report_revision)
+        self.assertLess(package.index("select(ICLot)"), package.index("_locked_package_report_for_lot_query("))
+
+    def test_report_revision_locks_are_scoped_to_parent_and_report(self):
+        reliability_sql = str(_locked_reliability_report_for_study_query(
+            study_id=31, report_id=42
+        ).compile(
+            dialect=postgresql.dialect(),
+            compile_kwargs={"literal_binds": True},
+        )).upper()
+        package_sql = str(_locked_package_report_for_lot_query(
+            lot_id=51, report_id=62
+        ).compile(
+            dialect=postgresql.dialect(),
+            compile_kwargs={"literal_binds": True},
+        )).upper()
+        for sql, table, parent, child in (
+            (reliability_sql, "IC_RELIABILITY_REPORTS", "31", "42"),
+            (package_sql, "IC_PACKAGE_INSPECTION_REPORTS", "51", "62"),
+        ):
+            self.assertIn("FOR UPDATE", sql)
+            self.assertIn(table, sql)
+            self.assertIn(parent, sql)
+            self.assertIn(child, sql)
 
     def test_package_report_locks_shared_sources_in_stable_id_order(self):
         import inspect
