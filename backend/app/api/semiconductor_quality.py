@@ -812,7 +812,7 @@ async def create_reliability_report(
     if missing:
         raise HTTPException(409, f"Reliability report cannot be created: {len(missing)} scheduled observations are missing")
     product = await db.get(ICProduct, study.product_id)
-    lot = await db.get(ICLot, study.lot_id)
+    # Reuse the already locked parent lot for a consistent report snapshot.
     method = await db.get(ControlledDocument, study.method_document_id)
     equipment = await db.get(Equipment, study.equipment_id) if study.equipment_id else None
     snapshot = {
