@@ -591,15 +591,28 @@ async def _active_method(db: AsyncSession, document_id: int, version: str) -> Co
 
 
 async def _validate_package_profile_criteria_sources(db: AsyncSession, profile: ICPackageInspectionProfile) -> None:
-    """Re-check every controlled acceptance source at approval and use time."""
+    """Re-check every controlled acceptance source using a stable lock order."""
     if not profile.inspection_items:
         raise HTTPException(409, "Package inspection profile must contain inspection items")
+    required_versions: dict[int, str] = {}
     for entry in profile.inspection_items:
         document_id = entry.get("criteria_document_id")
         document_version = entry.get("criteria_document_version")
         if not isinstance(document_id, int) or not document_version:
             raise HTTPException(409, "Every package profile item must retain its controlled criteria source")
-        await _active_method(db, document_id, document_version)
+        previous_version = required_versions.setdefault(document_id, document_version)
+        if previous_version != document_version:
+            raise HTTPException(409, "A package profile cannot reference multiple versions of the same controlled criteria document")
+    # Concurrent profile approvals may share several controlled documents.
+    # Acquire every method lock in ascending primary-key order.
+    for document_id in sorted(required_versions):
+        method = await db.scalar(
+            select(ControlledDocument)
+            .where(ControlledDocument.id == document_id)
+            .with_for_update()
+        )
+        if method is None or method.status != "active" or method.current_version != required_versions[document_id]:
+            raise HTTPException(409, "An active controlled method with the exact current version is required")
 
 
 async def _check_equipment(db: AsyncSession, equipment_id: int | None) -> Equipment | None:
