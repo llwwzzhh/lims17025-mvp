@@ -418,7 +418,8 @@ async def complete_optocoupler_manual_testing(
     actor: Annotated[User, Depends(require_permission("ic.execute"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    lot = await db.get(ICLot, lot_id)
+    # Serialize completion with test recording, lot disposition and report snapshots.
+    lot = await db.scalar(select(ICLot).where(ICLot.id == lot_id).with_for_update())
     if lot is None:
         raise HTTPException(404, "IC lot not found")
     if lot.status == "hold":
@@ -428,7 +429,7 @@ async def complete_optocoupler_manual_testing(
     spec = await db.scalar(select(ICOptocouplerSpecification).where(
         ICOptocouplerSpecification.product_id == lot.product_id,
         ICOptocouplerSpecification.specification_revision == payload.specification_revision,
-    ))
+    ).with_for_update())
     if spec is None or spec.status != "approved":
         raise HTTPException(409, "An approved specification revision is required to complete manual testing")
     if spec.required_sample_quantity > lot.quantity:
