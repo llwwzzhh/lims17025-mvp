@@ -18,7 +18,7 @@ from app.api.core import (
 
 class CoreWorkflowRowLockTests(unittest.TestCase):
     def assert_for_update(self, statement, table_name):
-        sql = str(statement.compile(dialect=postgresql.dialect())).upper()
+        sql = str(statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})).upper()
         self.assertIn("FOR UPDATE", sql)
         self.assertIn(table_name, sql)
 
