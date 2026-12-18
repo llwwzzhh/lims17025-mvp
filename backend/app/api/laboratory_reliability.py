@@ -1452,12 +1452,28 @@ async def commit_laboratory_reliability_import(
     actor: Annotated[User, Depends(require_permission("laboratory.reliability.execute"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    batch = await db.scalar(select(LaboratoryReliabilityImportBatch).where(LaboratoryReliabilityImportBatch.id == batch_id).with_for_update())
+    batch_snapshot = await db.get(LaboratoryReliabilityImportBatch, batch_id)
+    if batch_snapshot is None:
+        raise HTTPException(404, "可靠性导入批次不存在")
+    study_snapshot = await db.get(LaboratoryReliabilityStudy, batch_snapshot.study_id)
+    if study_snapshot is None:
+        raise HTTPException(409, "可靠性试验记录不存在，不能提交导入批次")
+    sample = await db.scalar(
+        select(Sample).where(Sample.id == study_snapshot.sample_id).with_for_update()
+    )
+    if sample is None:
+        raise HTTPException(404, "可靠性试验关联的客户样品不存在")
+    batch = await db.scalar(select(LaboratoryReliabilityImportBatch).where(
+        LaboratoryReliabilityImportBatch.id == batch_id,
+        LaboratoryReliabilityImportBatch.study_id == study_snapshot.id,
+    ).with_for_update())
     if batch is None:
         raise HTTPException(404, "可靠性导入批次不存在")
     if batch.status != "previewed":
         raise HTTPException(409, "只有待确认的可靠性导入批次可以提交")
-    study = await db.scalar(select(LaboratoryReliabilityStudy).where(LaboratoryReliabilityStudy.id == batch.study_id).with_for_update())
+    study = await db.scalar(_locked_reliability_study_for_sample_query(
+        sample_id=sample.id, study_id=study_snapshot.id,
+    ))
     if study is None or study.status != "in_progress":
         raise HTTPException(409, "可靠性试验已不处于进行中状态")
     await _validate_study_context(db, study, actor)
