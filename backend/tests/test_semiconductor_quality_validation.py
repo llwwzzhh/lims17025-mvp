@@ -212,6 +212,31 @@ class SemiconductorQualityValidationTests(unittest.TestCase):
         self.assertEqual(_ALLOWED_FA_UPLOADS[".jpg"][1], bytes.fromhex("ffd8ff"))
         self.assertTrue(_ALLOWED_FA_UPLOADS[".pdf"][1].startswith(b"%PDF-"))
 
+    def test_initial_report_duplicate_code_race_maps_only_matching_unique_constraint(self):
+        import sqlite3
+        from sqlalchemy.exc import IntegrityError
+        from app.api.semiconductor_quality import _is_report_identity_unique_conflict
+
+        reliability_error = IntegrityError(
+            "INSERT", {}, sqlite3.IntegrityError(
+                "UNIQUE constraint failed: ic_reliability_reports.report_code, ic_reliability_reports.version"
+            ),
+        )
+        self.assertTrue(_is_report_identity_unique_conflict(
+            reliability_error, table_name="ic_reliability_reports",
+            constraint_name="uq_ic_reliability_report_code_version",
+        ))
+        self.assertFalse(_is_report_identity_unique_conflict(
+            reliability_error, table_name="ic_package_inspection_reports",
+            constraint_name="uq_ic_package_inspection_report_code_version",
+        ))
+        unrelated_error = IntegrityError("INSERT", {}, sqlite3.IntegrityError("FOREIGN KEY constraint failed"))
+        self.assertFalse(_is_report_identity_unique_conflict(
+            unrelated_error, table_name="ic_reliability_reports",
+            constraint_name="uq_ic_reliability_report_code_version",
+        ))
+
+
     def test_reliability_report_code_is_trimmed_and_required(self):
         self.assertEqual(ReliabilityReportCreate(report_code="  REL-REPORT-001  ").report_code, "REL-REPORT-001")
         with self.assertRaises(ValidationError):
