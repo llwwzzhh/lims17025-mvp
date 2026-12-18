@@ -30,7 +30,7 @@ from app.api.semiconductor_quality import (
     _locked_package_report_lot_query,
     _locked_package_report_inspections_query,
     _locked_quality_report_query,
-    _locked_reliability_study_query,
+    _locked_reliability_study_for_lot_query,
     _validate_reliability_observation_checkpoint,
     _validate_reliability_unit_capacity,
     _validate_reliability_checkpoint_due,
@@ -103,10 +103,17 @@ class SemiconductorQualityValidationTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             PackageInspectionCreate(**base, result="fail", defect_code="BOND_LIFT", inspection_data={"location":"lead-3"}, disposition="approved")
 
-    def test_reliability_study_completion_query_locks_against_observation_writes(self):
-        statement = _locked_reliability_study_query(9).compile(dialect=postgresql.dialect())
-        self.assertIn("FOR UPDATE", str(statement).upper())
-        self.assertIn(ICReliabilityStudy.__tablename__, str(statement))
+    def test_reliability_study_query_scopes_lock_to_parent_lot_and_study(self):
+        statement = _locked_reliability_study_for_lot_query(
+            lot_id=12, study_id=9
+        ).compile(dialect=postgresql.dialect())
+        sql = str(statement).upper()
+        self.assertIn("FOR UPDATE", sql)
+        self.assertIn(ICReliabilityStudy.__tablename__.upper(), sql)
+        self.assertIn("LOT_ID", sql)
+        self.assertIn("ID", sql)
+        self.assertIn("12", sql)
+        self.assertIn("9", sql)
 
     def test_quality_report_review_approval_and_revision_queries_lock_report_rows(self):
         for model in (ICReliabilityReport, ICPackageInspectionReport):
