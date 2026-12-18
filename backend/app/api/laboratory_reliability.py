@@ -1089,7 +1089,7 @@ async def get_laboratory_reliability_study(
         raise HTTPException(404, "可靠性试验任务不存在")
     observations = list((await db.scalars(select(LaboratoryReliabilityObservation).where(LaboratoryReliabilityObservation.study_id == study.id).order_by(LaboratoryReliabilityObservation.unit_identifier, LaboratoryReliabilityObservation.observation_time_hours))).all())
     batches = list((await db.scalars(select(LaboratoryReliabilityImportBatch).where(LaboratoryReliabilityImportBatch.study_id == study.id).order_by(LaboratoryReliabilityImportBatch.id.desc()))).all())
-    events = list((await db.scalars(select(LaboratoryReliabilityEvent).where(LaboratoryReliabilityEvent.study_id == study.id).order_by(LaboratoryReliabilityEvent.created_at, LaboratoryReliabilityEvent.id).with_for_update())).all())
+    events = list((await db.scalars(select(LaboratoryReliabilityEvent).where(LaboratoryReliabilityEvent.study_id == study.id).order_by(LaboratoryReliabilityEvent.created_at, LaboratoryReliabilityEvent.id))).all())
     return {
         "study": {**_study_view(study), "started_at": study.started_at.isoformat() if study.started_at else None, "completed_at": study.completed_at.isoformat() if study.completed_at else None, "created_at": study.created_at.isoformat() if study.created_at else None},
         "events": [{
@@ -2473,7 +2473,7 @@ async def list_reliability_observation_corrections(
     _: Annotated[User, Depends(require_permission("reports.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    report = await db.scalar(select(LaboratoryReliabilityReport).where(LaboratoryReliabilityReport.id == report_id).with_for_update())
+    report = await db.scalar(select(LaboratoryReliabilityReport).where(LaboratoryReliabilityReport.id == report_id))
     if report is None:
         raise HTTPException(404, "可靠性报告不存在")
     rows = (await db.scalars(select(LaboratoryReliabilityObservationCorrection).where(
