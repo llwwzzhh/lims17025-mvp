@@ -106,12 +106,14 @@ class SemiconductorQualityValidationTests(unittest.TestCase):
     def test_reliability_study_query_scopes_lock_to_parent_lot_and_study(self):
         statement = _locked_reliability_study_for_lot_query(
             lot_id=12, study_id=9
-        ).compile(dialect=postgresql.dialect())
+        ).compile(
+            dialect=postgresql.dialect(),
+            compile_kwargs={"literal_binds": True},
+        )
         sql = str(statement).upper()
         self.assertIn("FOR UPDATE", sql)
         self.assertIn(ICReliabilityStudy.__tablename__.upper(), sql)
         self.assertIn("LOT_ID", sql)
-        self.assertIn("ID", sql)
         self.assertIn("12", sql)
         self.assertIn("9", sql)
 
