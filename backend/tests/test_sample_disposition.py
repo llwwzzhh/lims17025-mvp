@@ -190,6 +190,46 @@ class SampleDispositionTransitionGuardTests(unittest.TestCase):
         item.rejection_reason = "Customer authorization withdrawn"
         _guard_sample_disposition_update(None, None, item)
 
+    def _approved_item(self):
+        item = SampleDisposition(
+            status="approved", action="destroy", requested_by=7, approved_by=8,
+            witness_user_id=10, completed_by=None, completed_at=None,
+            completion_evidence=None,
+        )
+        for field, value in (("status", "approved"), ("requested_by", 7),
+                             ("approved_by", 8), ("witness_user_id", 10),
+                             ("completed_by", None), ("completed_at", None),
+                             ("completion_evidence", None)):
+            set_committed_value(item, field, value)
+        return item
+
+    def test_approved_to_completed_requires_full_independent_execution_provenance(self):
+        item = self._approved_item()
+        item.status = "completed"
+        item.completed_by = 9
+        item.completed_at = datetime.now(timezone.utc)
+        item.completion_evidence = " DESTROY-CERT-001 "
+        _guard_sample_disposition_update(None, None, item)
+        self.assertEqual(item.completion_evidence, "DESTROY-CERT-001")
+
+        invalid_changes = (
+            {"completed_by": 7},
+            {"completed_by": 8},
+            {"completed_at": datetime(2026, 12, 1, 10, 0, tzinfo=None)},
+            {"completion_evidence": "   "},
+            {"witness_user_id": 9},
+        )
+        for changes in invalid_changes:
+            with self.subTest(changes=changes):
+                item = self._approved_item()
+                item.status = "completed"
+                item.completed_by = 9
+                item.completed_at = datetime.now(timezone.utc)
+                item.completion_evidence = "DESTROY-CERT-001"
+                for field, value in changes.items():
+                    setattr(item, field, value)
+                with self.assertRaises(ValueError):
+                    _guard_sample_disposition_update(None, None, item)
     def test_rejected_disposition_reason_cannot_be_rewritten(self):
         item = SampleDisposition(status="rejected", rejected_by=8, rejected_at=datetime.now(timezone.utc), rejection_reason="Original reason")
         set_committed_value(item, "status", "rejected")
