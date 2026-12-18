@@ -58,3 +58,37 @@ def test_calibration_certificate_upload_uses_equipment_then_calibration_order():
     equipment_lock = route.index("_locked_equipment_query(equipment_id)")
     calibration_lock = route.index("EquipmentCalibration.id == calibration_id")
     assert equipment_lock < calibration_lock
+
+
+def test_opto_report_calibration_gate_locks_source_equipment_before_assessments():
+    path = Path(__file__).resolve().parents[1] / "app" / "api" / "laboratory_opto_reports.py"
+    content = path.read_text(encoding="utf-8")
+    helper_start = content.index("async def _lock_report_calibration_equipment_context(")
+    helper_end = content.index("\n\nasync def _validate_report_calibration_quality_gate(", helper_start)
+    helper = content[helper_start:helper_end]
+    record_lookup = helper.index("LaboratoryOptocouplerTestRecord.equipment_id")
+    equipment_lock = helper.index("select(Equipment.id)")
+    order_lock = helper.index(".order_by(Equipment.id)")
+    for_update = helper.index(".with_for_update()")
+    assert record_lookup < equipment_lock < order_lock < for_update
+
+    gate_start = content.index("async def _validate_report_calibration_quality_gate(")
+    gate_end = content.index("\n\n@router.", gate_start)
+    gate = content[gate_start:gate_end]
+    equipment_context = gate.index("_lock_report_calibration_equipment_context(db, report_content)")
+    assessment_query = gate.index("EquipmentCalibrationImpactAssessment")
+    assert equipment_context < assessment_query
+
+
+def test_opto_report_submission_review_and_approval_share_calibration_gate():
+    path = Path(__file__).resolve().parents[1] / "app" / "api" / "laboratory_opto_reports.py"
+    content = path.read_text(encoding="utf-8")
+    for function_name in ("submit_technical_review", "technically_review_report", "approve_report"):
+        route = _route(content, function_name)
+        quality_gate = route.index("_validate_report_calibration_quality_gate(db, report_id, candidate.content or {})")
+        report_lock_candidates = [
+            position for token in ("_locked_report_or_404(db, report_id)", "_locked_report_series_query(candidate.report_code)")
+            if (position := route.find(token)) >= 0
+        ]
+        assert report_lock_candidates, function_name
+        assert quality_gate < min(report_lock_candidates), function_name
