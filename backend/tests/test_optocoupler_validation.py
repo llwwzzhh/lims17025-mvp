@@ -329,3 +329,16 @@ class OptocouplerConcurrencyLockTests(unittest.TestCase):
         sql = str(_locked_opto_report_query(23).compile(dialect=postgresql.dialect())).upper()
         self.assertIn("FOR UPDATE", sql)
         self.assertIn("IC_OPTOCOUPLER_REPORTS", sql)
+
+class OptocouplerManualCompletionConcurrencyTests(unittest.TestCase):
+    def test_manual_completion_locks_lot_before_approved_specification(self):
+        source = (Path(__file__).parents[1] / "app" / "api" / "optocoupler.py").read_text()
+        start = source.index("def complete_optocoupler_manual_testing(")
+        end = source.index("\\n\\n@router.", start)
+        route = source[start:end]
+        lot_lock = route.index("select(ICLot)")
+        spec_lock = route.index("select(ICOptocouplerSpecification)")
+        self.assertLess(lot_lock, spec_lock)
+        self.assertIn(".with_for_update()", route[lot_lock:spec_lock])
+        self.assertIn(".with_for_update()", route[spec_lock:])
+
