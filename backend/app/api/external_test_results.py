@@ -800,7 +800,7 @@ async def download_external_test_result_file(
         raise HTTPException(410, "The archived external report failed its integrity check")
     await write_audit(db, actor_user_id=actor.id, action="laboratory.external_test_result.file_download",
         entity_type="external_test_result_file", entity_id=str(item.id),
-        details={"submission_id": submission_id, "sha256": item.sha256})
+        details={"submission_id": submission_id, "filename": item.file_name, "content_type": item.content_type, "size_bytes": item.size_bytes, "sha256": item.sha256})
     await db.commit()
     return FileResponse(path, media_type=item.content_type, filename=item.file_name)
 
