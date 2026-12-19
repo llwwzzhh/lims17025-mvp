@@ -16,12 +16,12 @@ def _function(path: str, name: str) -> ast.AsyncFunctionDef:
 
 
 def _call_lines(function: ast.AsyncFunctionDef, call_name: str) -> list[int]:
-    return [
+    return sorted(
         node.lineno for node in ast.walk(function)
         if isinstance(node, ast.Call)
         and ((isinstance(node.func, ast.Name) and node.func.id == call_name)
              or (isinstance(node.func, ast.Attribute) and node.func.attr == call_name))
-    ]
+    )
 
 
 def test_fa_attachment_download_is_audited_after_integrity_verification():
@@ -37,6 +37,8 @@ def test_nonconformity_evidence_download_is_audited_after_hash_verification():
     function = _function("quality.py", "download_nonconformity_evidence")
     lines = _call_lines(function, "write_audit")
     assert len(lines) == 1
+    integrity_lines = _call_lines(function, "hexdigest")
+    assert integrity_lines and integrity_lines[0] < lines[0]
     source = (API_ROOT / "quality.py").read_text(encoding="utf-8")
     assert "action=\"nonconformity.evidence.download\"" in ast.get_source_segment(source, function)
     assert function.lineno < lines[0] < _call_lines(function, "FileResponse")[0]
