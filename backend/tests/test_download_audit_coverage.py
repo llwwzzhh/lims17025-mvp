@@ -58,3 +58,22 @@ def test_reliability_raw_import_download_is_audited_after_sha256_verification():
     assert integrity_lines and integrity_lines[0] < lines[0]
     assert _call_lines(function, "Response")[0] > lines[0]
     assert any(arg.arg == "actor" for arg in function.args.args)
+
+def test_external_result_file_download_audits_verified_file_metadata():
+    function = _function("external_test_results.py", "download_external_test_result_file")
+    source = (API_ROOT / "external_test_results.py").read_text(encoding="utf-8")
+    segment = ast.get_source_segment(source, function)
+    assert _call_lines(function, "verify_external_report_file_integrity")[0] < _call_lines(function, "write_audit")[0]
+    assert _call_lines(function, "write_audit")[0] < _call_lines(function, "FileResponse")[0]
+    for field in ("filename", "content_type", "size_bytes", "sha256"):
+        assert f'"{field}"' in segment
+
+
+def test_calibration_certificate_download_audits_verified_file_metadata():
+    function = _function("equipment.py", "download_calibration_certificate")
+    source = (API_ROOT / "equipment.py").read_text(encoding="utf-8")
+    segment = ast.get_source_segment(source, function)
+    assert _call_lines(function, "_verify_calibration_certificate_file")[0] < _call_lines(function, "write_audit")[0]
+    assert _call_lines(function, "write_audit")[0] < _call_lines(function, "FileResponse")[0]
+    for field in ("equipment_id", "calibration_id", "filename", "content_type", "size_bytes", "sha256"):
+        assert f'"{field}"' in segment
