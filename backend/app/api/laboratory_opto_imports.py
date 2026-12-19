@@ -800,6 +800,30 @@ def _verified_source_content(data: bytes, expected_sha256: str) -> bytes:
     return data
 
 
+def _opto_import_source_download_audit_details(batch: LaboratoryOptocouplerImportBatch) -> dict[str, Any]:
+    """Record the source identity and import context for every raw-file download."""
+    return {
+        "filename": batch.original_filename,
+        "file_format": batch.file_format,
+        "content_type": batch.content_type,
+        "file_size": batch.file_size,
+        "sha256": batch.sha256,
+        "sample_id": batch.sample_id,
+        "product_id": batch.product_id,
+        "equipment_id": batch.equipment_id,
+        "method_document_id": batch.method_document_id,
+        "method_version": batch.method_version,
+        "specification_revision": batch.specification_revision,
+        "template_id": batch.template_id,
+        "row_count": batch.row_count,
+        "valid_count": batch.valid_count,
+        "invalid_count": batch.invalid_count,
+        "status": batch.status,
+        "committed_by": batch.committed_by,
+        "committed_at": batch.committed_at.isoformat() if batch.committed_at else None,
+    }
+
+
 def _batch_view(batch: LaboratoryOptocouplerImportBatch) -> dict[str, Any]:
     return {
         "id": batch.id, "original_filename": batch.original_filename, "file_format": batch.file_format,
@@ -1090,7 +1114,7 @@ async def download_original_export(
     if batch is None:
         raise HTTPException(404, "导入批次不存在")
     source_content = _verified_source_content(batch.raw_file_data, batch.sha256)
-    await write_audit(db, actor_user_id=actor.id, action="laboratory.opto_import.source.download", entity_type="laboratory_opto_import_batch", entity_id=str(batch.id), details={"filename": batch.original_filename, "sha256": batch.sha256})
+    await write_audit(db, actor_user_id=actor.id, action="laboratory.opto_import.source.download", entity_type="laboratory_opto_import_batch", entity_id=str(batch.id), details=_opto_import_source_download_audit_details(batch))
     await db.commit()
     return Response(
         content=source_content,
