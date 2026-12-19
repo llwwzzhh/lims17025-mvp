@@ -77,3 +77,22 @@ def test_calibration_certificate_download_audits_verified_file_metadata():
     assert _call_lines(function, "write_audit")[0] < _call_lines(function, "FileResponse")[0]
     for field in ("equipment_id", "calibration_id", "filename", "content_type", "size_bytes", "sha256"):
         assert f'"{field}"' in segment
+
+def test_controlled_document_archive_download_audits_file_identity():
+    function = _function("core.py", "download_document_version_file")
+    source = (API_ROOT / "core.py").read_text(encoding="utf-8")
+    segment = ast.get_source_segment(source, function)
+    assert _call_lines(function, "_verify_document_version_archive")[0] < _call_lines(function, "write_audit")[0]
+    assert _call_lines(function, "write_audit")[0] < _call_lines(function, "FileResponse")[0]
+    for field in ("document_id", "version_id", "filename", "media_type", "sha256"):
+        assert f'"{field}"' in segment
+
+
+def test_pt_ilc_evidence_download_audits_file_identity():
+    function = _function("laboratory_proficiency_testing.py", "download_ptilc_evidence_file")
+    source = (API_ROOT / "laboratory_proficiency_testing.py").read_text(encoding="utf-8")
+    segment = ast.get_source_segment(source, function)
+    assert _call_lines(function, "_verify_ptilc_evidence_file")[0] < _call_lines(function, "write_audit")[0]
+    assert _call_lines(function, "write_audit")[0] < _call_lines(function, "FileResponse")[0]
+    for field in ("program_id", "filename", "content_type", "size_bytes", "sha256"):
+        assert f'"{field}"' in segment
