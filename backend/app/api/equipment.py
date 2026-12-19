@@ -1221,7 +1221,7 @@ async def download_calibration_certificate(
     await write_audit(
         db, actor_user_id=actor.id, action="equipment.calibration.certificate_download",
         entity_type="equipment_calibration_certificate_file", entity_id=str(item.id),
-        details={"equipment_id": equipment_id, "calibration_id": calibration.id, "filename": item.file_name, "media_type": "application/pdf", "size_bytes": item.size_bytes, "sha256": item.sha256},
+        details={"equipment_id": equipment_id, "calibration_id": calibration.id, "filename": item.file_name, "content_type": item.content_type, "size_bytes": item.size_bytes, "sha256": item.sha256},
     )
     await db.commit()
     return FileResponse(archived, media_type="application/pdf", filename=item.file_name)
