@@ -1999,7 +1999,7 @@ async def download_document_version_file(
     await write_audit(
         db, actor_user_id=_.id, action="document.version.file_download",
         entity_type="document_version_file", entity_id=str(archive.id),
-        details={"document_id": document_id, "version_id": version.id, "sha256": archive.sha256},
+        details={"document_id": document_id, "version_id": version.id, "filename": archive.file_name, "media_type": "application/pdf", "sha256": archive.sha256},
     )
     await db.commit()
     return FileResponse(archived, media_type="application/pdf", filename=archive.file_name)
