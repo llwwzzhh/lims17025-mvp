@@ -1,0 +1,68 @@
+from pathlib import Path
+from types import SimpleNamespace
+import unittest
+
+from fastapi import HTTPException
+
+from app.api.semiconductor_quality import _validate_ic_equipment_calibration_impact
+
+
+def _source() -> str:
+    path = Path(__file__).resolve().parents[1] / "app" / "api" / "semiconductor_quality.py"
+    return path.read_text(encoding="utf-8")
+
+
+def _route(content: str, function_name: str) -> str:
+    start = content.index(f"async def {function_name}(")
+    end = content.find("\n\n@router.", start)
+    return content[start:end if end >= 0 else len(content)]
+
+
+class ICEquipmentCalibrationImpactGateTests(unittest.TestCase):
+    def test_pending_and_adverse_reviewed_assessments_block_ic_equipment(self):
+        for assessment in (
+            SimpleNamespace(id=2, equipment_id=7, status="pending", disposition=None),
+            SimpleNamespace(id=3, equipment_id=7, status="reviewed", disposition="retest_required"),
+            SimpleNamespace(id=4, equipment_id=7, status="reviewed", disposition="report_withdrawal"),
+        ):
+            with self.subTest(assessment=assessment.id), self.assertRaises(HTTPException) as ctx:
+                _validate_ic_equipment_calibration_impact(
+                    equipment_id=7, assessments=[assessment]
+                )
+            self.assertEqual(ctx.exception.status_code, 409)
+
+    def test_no_impact_and_other_equipment_assessments_do_not_block(self):
+        _validate_ic_equipment_calibration_impact(
+            equipment_id=7,
+            assessments=[
+                SimpleNamespace(id=2, equipment_id=7, status="reviewed", disposition="no_impact"),
+                SimpleNamespace(id=3, equipment_id=8, status="pending", disposition=None),
+            ],
+        )
+
+    def test_shared_equipment_gate_covers_electrical_package_and_reliability_creation(self):
+        content = _source()
+        for function_name in (
+            "add_electrical_measurement",
+            "add_package_inspection",
+            "create_reliability_study",
+        ):
+            route = _route(content, function_name)
+            self.assertIn("_check_equipment(db, payload.equipment_id)", route, function_name)
+
+    def test_equipment_is_locked_before_calibration_assessment_rows(self):
+        content = _source()
+        start = content.index("async def _check_equipment(")
+        end = content.index("\n\n@router.", start)
+        helper = content[start:end]
+        equipment_lock = helper.index("select(Equipment).where(Equipment.id == equipment_id).with_for_update()")
+        assessment_query = helper.index("select(EquipmentCalibrationImpactAssessment)")
+        assessment_lock = helper.index(".with_for_update()", assessment_query)
+        validation = helper.index("_validate_ic_equipment_calibration_impact(")
+        self.assertLess(equipment_lock, assessment_query)
+        self.assertLess(assessment_query, assessment_lock)
+        self.assertLess(assessment_lock, validation)
+
+
+if __name__ == "__main__":
+    unittest.main()
