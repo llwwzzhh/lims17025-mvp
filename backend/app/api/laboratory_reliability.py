@@ -75,6 +75,21 @@ def _reliability_attachment_content_disposition(filename: str) -> str:
     return f'attachment; filename="{fallback}"; filename*=UTF-8\'\'{quote(safe_name, safe="")}'
 
 
+def _reliability_import_source_download_audit_details(batch) -> dict[str, Any]:
+    """Capture the immutable source-file identity whenever a raw import is downloaded."""
+    return {
+        "study_id": batch.study_id,
+        "original_filename": batch.original_filename,
+        "file_format": batch.file_format,
+        "file_size": batch.file_size,
+        "sha256": batch.sha256,
+        "row_count": batch.row_count,
+        "valid_count": batch.valid_count,
+        "invalid_count": batch.invalid_count,
+        "status": batch.status,
+    }
+
+
 def _validate_no_pending_sample_custody_transfer(has_pending_transfer: bool) -> None:
     if has_pending_transfer:
         raise HTTPException(409, "样品正在等待接收人确认交接，不能启动或继续可靠性试验")
@@ -1459,7 +1474,7 @@ async def preview_laboratory_reliability_export(
 @router.get("/imports/{batch_id}/source")
 async def download_laboratory_reliability_import_source(
     batch_id: int,
-    _: Annotated[User, Depends(require_permission("laboratory.reliability.read"))],
+    actor: Annotated[User, Depends(require_permission("laboratory.reliability.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     batch = await db.get(LaboratoryReliabilityImportBatch, batch_id)
@@ -1467,6 +1482,15 @@ async def download_laboratory_reliability_import_source(
         raise HTTPException(404, "可靠性导入批次不存在")
     if hashlib.sha256(batch.raw_file_data).hexdigest() != batch.sha256:
         raise HTTPException(500, "可靠性原始文件完整性校验失败，请联系系统管理员")
+    await write_audit(
+        db,
+        actor_user_id=actor.id,
+        action="laboratory.reliability.import_source.download",
+        entity_type="laboratory_reliability_import_batch",
+        entity_id=str(batch.id),
+        details=_reliability_import_source_download_audit_details(batch),
+    )
+    await db.commit()
     return Response(
         content=batch.raw_file_data,
         media_type=batch.content_type or "application/octet-stream",
