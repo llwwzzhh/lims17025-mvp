@@ -96,3 +96,32 @@ def test_pt_ilc_evidence_download_audits_file_identity():
     assert _call_lines(function, "write_audit")[0] < _call_lines(function, "FileResponse")[0]
     for field in ("program_id", "filename", "content_type", "size_bytes", "sha256"):
         assert f'"{field}"' in segment
+
+def test_opto_import_original_export_download_is_audited_after_sha256_verification():
+    function = _function("laboratory_opto_imports.py", "download_original_export")
+    source = (API_ROOT / "laboratory_opto_imports.py").read_text(encoding="utf-8")
+    segment = ast.get_source_segment(source, function)
+    assert _call_lines(function, "_verified_source_content")[0] < _call_lines(function, "write_audit")[0]
+    assert _call_lines(function, "write_audit")[0] < _call_lines(function, "Response")[0]
+    assert 'action="laboratory.opto_import.source.download"' in segment
+    details = _function("laboratory_opto_imports.py", "_opto_import_source_download_audit_details")
+    details_source = ast.get_source_segment(source, details)
+    for field in (
+        "filename", "file_format", "content_type", "file_size", "sha256",
+        "sample_id", "product_id", "equipment_id", "method_document_id",
+        "method_version", "specification_revision", "template_id",
+        "row_count", "valid_count", "invalid_count", "status",
+    ):
+        assert f'"{field}"' in details_source
+
+
+def test_opto_report_delivery_pdf_download_is_audited_after_artifact_verification():
+    function = _function("laboratory_opto_reports.py", "download_issued_delivery_pdf")
+    source = (API_ROOT / "laboratory_opto_reports.py").read_text(encoding="utf-8")
+    segment = ast.get_source_segment(source, function)
+    assert _call_lines(function, "_verified_delivery_artifact")[0] < _call_lines(function, "write_audit")[0]
+    assert _call_lines(function, "write_audit")[0] < _call_lines(function, "Response")[0]
+    assert 'action="laboratory.optocoupler_report.delivery_pdf.download"' in segment
+    for field in ("report_id", "report_code", "version", "artifact_id", "snapshot_sha256", "pdf_sha256"):
+        assert f'"{field}"' in segment
+
