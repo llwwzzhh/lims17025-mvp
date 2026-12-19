@@ -21,7 +21,7 @@ from app.core.audit import write_audit
 from app.core.config import settings
 from app.core.security import require_permission
 from app.db import get_db
-from app.models.core import ControlledDocument, DocumentVersion, Equipment, Sample
+from app.models.core import ControlledDocument, DocumentVersion, Equipment, EquipmentCalibrationImpactAssessment, Sample
 from app.models.identity import User
 from app.models.semiconductor import ICProduct, ICLot, ICTestRun
 from app.models.optocoupler import ICOptocouplerSpecification
@@ -1944,6 +1944,84 @@ def _validate_package_report_sources(*, product: Any, profiles: dict[int, Any], 
             raise HTTPException(409, f"Inspection {row.id} references missing equipment")
 
 
+def _package_report_equipment_ids(content: dict[str, Any]) -> list[int]:
+    """Extract and validate the equipment identity retained by a package report."""
+    inspections = content.get("inspections")
+    if not isinstance(inspections, list):
+        raise HTTPException(409, "Package report snapshot has no valid inspection equipment scope")
+    equipment_ids: set[int] = set()
+    for inspection in inspections:
+        if not isinstance(inspection, dict):
+            raise HTTPException(409, "Package report snapshot contains an invalid inspection row")
+        equipment_id = inspection.get("equipment_id")
+        if equipment_id is None:
+            continue
+        if type(equipment_id) is not int or equipment_id <= 0:
+            raise HTTPException(409, "Package report snapshot contains an invalid equipment identifier")
+        equipment_ids.add(equipment_id)
+    return sorted(equipment_ids)
+
+
+def _validate_package_report_calibration_impact_scope(
+    *, equipment_ids: list[int], assessments: list[Any],
+) -> None:
+    """Fail closed while calibration impact for equipment in the report is unresolved.
+
+    Package inspection records do not yet have a dedicated calibration-assessment
+    candidate-ID column. Until that linkage exists, any unresolved assessment for
+    equipment used by the report blocks technical review, approval and PDF delivery.
+    """
+    equipment_scope = set(equipment_ids)
+    blocked = [
+        assessment.id for assessment in assessments
+        if assessment.equipment_id in equipment_scope
+        and (
+            assessment.status == "pending"
+            or (
+                assessment.status == "reviewed"
+                and assessment.disposition != "no_impact"
+            )
+        )
+    ]
+    if blocked:
+        raise HTTPException(
+            409,
+            "Package report is blocked by unresolved calibration impact assessment(s): "
+            + ", ".join(str(item_id) for item_id in sorted(set(blocked))),
+        )
+
+
+async def _lock_package_report_calibration_context(
+    db: AsyncSession, report: ICPackageInspectionReport,
+) -> list[int]:
+    """Lock equipment and calibration assessments before locking the report row."""
+    equipment_ids = _package_report_equipment_ids(report.content)
+    if not equipment_ids:
+        return equipment_ids
+    equipment_rows = list((await db.scalars(
+        select(Equipment)
+        .where(Equipment.id.in_(equipment_ids))
+        .order_by(Equipment.id)
+        .with_for_update()
+    )).all())
+    found_ids = {item.id for item in equipment_rows}
+    if found_ids != set(equipment_ids):
+        raise HTTPException(409, "Package report references missing equipment; calibration impact cannot be verified")
+    assessments = list((await db.scalars(
+        select(EquipmentCalibrationImpactAssessment)
+        .where(
+            EquipmentCalibrationImpactAssessment.equipment_id.in_(equipment_ids),
+            EquipmentCalibrationImpactAssessment.status.in_(["pending", "reviewed"]),
+        )
+        .order_by(EquipmentCalibrationImpactAssessment.id)
+        .with_for_update()
+    )).all())
+    _validate_package_report_calibration_impact_scope(
+        equipment_ids=equipment_ids, assessments=assessments,
+    )
+    return equipment_ids
+
+
 def _validate_package_report_revision(*, status: str, source_version: int, latest_version: int) -> None:
     if status != "approved":
         raise HTTPException(409, "Only an approved package report can be revised")
@@ -2146,9 +2224,15 @@ async def technical_review_package_inspection_report(
     actor: Annotated[User, Depends(require_permission("reports.review"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
+    candidate = await db.get(ICPackageInspectionReport, report_id)
+    if candidate is None:
+        raise HTTPException(404, "Package inspection report not found")
+    equipment_ids = await _lock_package_report_calibration_context(db, candidate)
     item = await db.scalar(_locked_quality_report_query(ICPackageInspectionReport, report_id))
     if item is None:
         raise HTTPException(404, "Package inspection report not found")
+    if _package_report_equipment_ids(item.content) != equipment_ids:
+        raise HTTPException(409, "Package report equipment scope changed during calibration quality review")
     _verify_ic_report_snapshot(item.content)
     _validate_package_report_technical_review(status=item.status, created_by=item.created_by, actor_id=actor.id)
     item.status, item.technical_reviewed_by, item.technical_reviewed_at = "technical_reviewed", actor.id, datetime.now(timezone.utc)
@@ -2165,9 +2249,15 @@ async def approve_package_inspection_report(
     actor: Annotated[User, Depends(require_permission("reports.approve"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
+    candidate = await db.get(ICPackageInspectionReport, report_id)
+    if candidate is None:
+        raise HTTPException(404, "Package inspection report not found")
+    equipment_ids = await _lock_package_report_calibration_context(db, candidate)
     item = await db.scalar(_locked_quality_report_query(ICPackageInspectionReport, report_id))
     if item is None:
         raise HTTPException(404, "Package inspection report not found")
+    if _package_report_equipment_ids(item.content) != equipment_ids:
+        raise HTTPException(409, "Package report equipment scope changed during calibration quality review")
     _verify_ic_report_snapshot(item.content)
     _validate_package_report_approval(status=item.status, created_by=item.created_by,
         technical_reviewed_by=item.technical_reviewed_by, actor_id=actor.id)
@@ -2194,9 +2284,15 @@ async def download_package_inspection_report_pdf(
     from reportlab.pdfbase.cidfonts import UnicodeCIDFont
     from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
+    candidate = await db.get(ICPackageInspectionReport, report_id)
+    if candidate is None:
+        raise HTTPException(404, "Package inspection report not found")
+    equipment_ids = await _lock_package_report_calibration_context(db, candidate)
     item = await db.scalar(_locked_quality_report_query(ICPackageInspectionReport, report_id))
     if item is None:
         raise HTTPException(404, "Package inspection report not found")
+    if _package_report_equipment_ids(item.content) != equipment_ids:
+        raise HTTPException(409, "Package report equipment scope changed during calibration quality review")
     if item.status != "approved":
         raise HTTPException(409, "Only finally approved package reports may be exported")
     _verify_ic_report_snapshot(item.content)
