@@ -38,6 +38,7 @@ from app.api.laboratory_opto_imports import (
     _ensure_retest_target_is_latest_failure,
     _validate_template_snapshot,
     _build_import_nonconformity_source_details,
+    _opto_import_source_download_audit_details,
 )
 
 
@@ -795,3 +796,43 @@ def test_import_batch_history_supports_paging_and_legacy_route():
     paths = {route.path for route in router.routes}
     assert "/api/laboratory/optocoupler-tests/imports" in paths
     assert "/api/laboratory/optocoupler-tests/imports/paged" in paths
+
+class LaboratoryOptocouplerImportDownloadAuditTests(unittest.TestCase):
+    def test_source_download_audit_captures_file_and_import_traceability(self):
+        batch = SimpleNamespace(
+            original_filename="ATE-final-test.xlsx", file_format="xlsx",
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            file_size=16384, sha256="b" * 64, sample_id=12, product_id=4,
+            equipment_id=8, method_document_id=22, method_version="C",
+            specification_revision="R3", template_id=5, row_count=40,
+            valid_count=38, invalid_count=2, status="committed",
+            committed_by=17, committed_at=__import__("datetime").datetime(
+                2026, 12, 18, 8, 30, tzinfo=__import__("datetime").timezone.utc
+            ),
+        )
+        details = _opto_import_source_download_audit_details(batch)
+        self.assertEqual(details["filename"], "ATE-final-test.xlsx")
+        self.assertEqual(details["sha256"], "b" * 64)
+        self.assertEqual(details["file_size"], 16384)
+        self.assertEqual(details["sample_id"], 12)
+        self.assertEqual(details["equipment_id"], 8)
+        self.assertEqual(details["method_version"], "C")
+        self.assertEqual(details["specification_revision"], "R3")
+        self.assertEqual((details["row_count"], details["valid_count"], details["invalid_count"]), (40, 38, 2))
+        self.assertEqual(details["status"], "committed")
+        self.assertEqual(details["committed_by"], 17)
+        self.assertEqual(details["committed_at"], "2026-12-18T08:30:00+00:00")
+
+    def test_source_download_audit_handles_uncommitted_preview_batch(self):
+        batch = SimpleNamespace(
+            original_filename="preview.csv", file_format="csv", content_type="text/csv",
+            file_size=120, sha256="c" * 64, sample_id=2, product_id=3,
+            equipment_id=None, method_document_id=4, method_version="A",
+            specification_revision="R1", template_id=None, row_count=3,
+            valid_count=2, invalid_count=1, status="previewed",
+            committed_by=None, committed_at=None,
+        )
+        details = _opto_import_source_download_audit_details(batch)
+        self.assertIsNone(details["committed_by"])
+        self.assertIsNone(details["committed_at"])
+        self.assertEqual(details["status"], "previewed")
