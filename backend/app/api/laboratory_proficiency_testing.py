@@ -618,7 +618,7 @@ async def download_ptilc_evidence_file(program_id: int, file_id: int,
         raise HTTPException(410, "PT/ILC archived evidence is unavailable or failed SHA-256 verification")
     await write_audit(db, actor_user_id=actor.id, action="laboratory.pt_ilc.evidence_download",
         entity_type="proficiency_testing_evidence_file", entity_id=str(item.id),
-        details={"program_id": program_id, "sha256": item.sha256})
+        details={"program_id": program_id, "filename": item.file_name, "content_type": item.content_type, "size_bytes": item.size_bytes, "sha256": item.sha256})
     await db.commit()
     return FileResponse(archived, media_type=item.content_type, filename=item.file_name)
 
