@@ -104,7 +104,11 @@ def test_opto_import_original_export_download_is_audited_after_sha256_verificati
     assert _call_lines(function, "_verified_source_content")[0] < _call_lines(function, "write_audit")[0]
     assert _call_lines(function, "write_audit")[0] < _call_lines(function, "Response")[0]
     assert 'action="laboratory.opto_import.source.download"' in segment
-    details = _function("laboratory_opto_imports.py", "_opto_import_source_download_audit_details")
+    details = next(
+        node for node in ast.parse(source).body
+        if isinstance(node, ast.FunctionDef)
+        and node.name == "_opto_import_source_download_audit_details"
+    )
     details_source = ast.get_source_segment(source, details)
     for field in (
         "filename", "file_format", "content_type", "file_size", "sha256",
