@@ -1,0 +1,58 @@
+"""Regression coverage for audited evidence and raw-source downloads."""
+
+import ast
+from pathlib import Path
+
+
+API_ROOT = Path(__file__).resolve().parents[1] / "app" / "api"
+
+
+def _function(path: str, name: str) -> ast.AsyncFunctionDef:
+    tree = ast.parse((API_ROOT / path).read_text(encoding="utf-8"))
+    return next(
+        node for node in tree.body
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == name
+    )
+
+
+def _call_lines(function: ast.AsyncFunctionDef, call_name: str) -> list[int]:
+    return [
+        node.lineno for node in ast.walk(function)
+        if isinstance(node, ast.Call)
+        and ((isinstance(node.func, ast.Name) and node.func.id == call_name)
+             or (isinstance(node.func, ast.Attribute) and node.func.attr == call_name))
+    ]
+
+
+def test_fa_attachment_download_is_audited_after_integrity_verification():
+    function = _function("semiconductor_quality.py", "download_failure_case_attachment")
+    lines = _call_lines(function, "write_audit")
+    assert len(lines) == 1
+    assert _call_lines(function, "_failure_case_attachment_is_intact")[0] < lines[0]
+    assert _call_lines(function, "FileResponse")[0] > lines[0]
+    assert any(arg.arg == "actor" for arg in function.args.args)
+
+
+def test_nonconformity_evidence_download_is_audited_after_hash_verification():
+    function = _function("quality.py", "download_nonconformity_evidence")
+    lines = _call_lines(function, "write_audit")
+    assert len(lines) == 1
+    source = (API_ROOT / "quality.py").read_text(encoding="utf-8")
+    assert "action=\"nonconformity.evidence.download\"" in ast.get_source_segment(source, function)
+    assert function.lineno < lines[0] < _call_lines(function, "FileResponse")[0]
+    assert any(arg.arg == "actor" for arg in function.args.args)
+
+
+def test_reliability_raw_import_download_is_audited_after_sha256_verification():
+    function = _function("laboratory_reliability.py", "download_laboratory_reliability_import_source")
+    lines = _call_lines(function, "write_audit")
+    assert len(lines) == 1
+    integrity_lines = [
+        node.lineno for node in ast.walk(function)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "hexdigest"
+    ]
+    assert integrity_lines and integrity_lines[0] < lines[0]
+    assert _call_lines(function, "Response")[0] > lines[0]
+    assert any(arg.arg == "actor" for arg in function.args.args)
