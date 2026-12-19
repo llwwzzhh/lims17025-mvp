@@ -1709,7 +1709,7 @@ async def list_failure_case_attachments(
 async def download_failure_case_attachment(
     case_id: int,
     attachment_id: int,
-    _: User = Depends(require_permission("ic.read")),
+    actor: User = Depends(require_permission("ic.read")),
     db: AsyncSession = Depends(get_db),
 ):
     item = await db.get(ICFailureAnalysisAttachment, attachment_id)
@@ -1721,6 +1721,14 @@ async def download_failure_case_attachment(
         raise HTTPException(404, "FA attachment content is unavailable")
     if not _failure_case_attachment_is_intact(item, root):
         raise HTTPException(409, "FA attachment size or SHA-256 integrity check failed")
+    await write_audit(
+        db, actor_user_id=actor.id, action="ic.fa.attachment.download",
+        entity_type="ic_failure_analysis_attachment", entity_id=str(item.id),
+        details={"case_id": case_id, "filename": item.original_filename,
+                 "media_type": item.media_type, "size_bytes": item.size_bytes,
+                 "sha256": item.sha256},
+    )
+    await db.commit()
     return FileResponse(
         path,
         media_type=item.media_type,
