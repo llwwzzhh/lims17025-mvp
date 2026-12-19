@@ -2373,7 +2373,7 @@ async def list_nonconformity_evidence_paged(
 async def download_nonconformity_evidence(
     nc_id: int,
     evidence_id: int,
-    _: Annotated[User, Depends(require_permission("nonconformities.read"))],
+    actor: Annotated[User, Depends(require_permission("nonconformities.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     item = await db.get(NonconformityEvidence, evidence_id)
@@ -2385,6 +2385,14 @@ async def download_nonconformity_evidence(
         raise HTTPException(404, "Evidence content is unavailable")
     if hashlib.sha256(path.read_bytes()).hexdigest() != item.sha256:
         raise HTTPException(409, "Evidence integrity check failed")
+    await write_audit(
+        db, actor_user_id=actor.id, action="nonconformity.evidence.download",
+        entity_type="nonconformity_evidence", entity_id=str(item.id),
+        details={"nonconformity_id": nc_id, "filename": item.original_filename,
+                 "media_type": item.media_type, "size_bytes": item.size_bytes,
+                 "sha256": item.sha256, "evidence_type": item.evidence_type},
+    )
+    await db.commit()
     return FileResponse(path, media_type=item.media_type, filename=item.original_filename,
         content_disposition_type="attachment",
         headers={"X-Content-SHA256": item.sha256, "X-Content-Type-Options": "nosniff"})
