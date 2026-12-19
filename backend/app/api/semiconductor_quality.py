@@ -620,6 +620,29 @@ async def _validate_package_profile_criteria_sources(db: AsyncSession, profile: 
             raise HTTPException(409, "An active controlled method with the exact current version is required")
 
 
+def _validate_ic_equipment_calibration_impact(
+    *, equipment_id: int, assessments: list[Any],
+) -> None:
+    """Keep IC testing equipment out of service while calibration impact is unresolved."""
+    blocked = [
+        assessment.id for assessment in assessments
+        if assessment.equipment_id == equipment_id
+        and (
+            assessment.status == "pending"
+            or (
+                assessment.status == "reviewed"
+                and assessment.disposition != "no_impact"
+            )
+        )
+    ]
+    if blocked:
+        raise HTTPException(
+            409,
+            "IC testing is blocked by unresolved calibration impact assessment(s): "
+            + ", ".join(str(item_id) for item_id in sorted(set(blocked))),
+        )
+
+
 async def _check_equipment(db: AsyncSession, equipment_id: int | None) -> Equipment | None:
     if equipment_id is None:
         return None
@@ -633,6 +656,18 @@ async def _check_equipment(db: AsyncSession, equipment_id: int | None) -> Equipm
         maintenance = maintenance.replace(tzinfo=timezone.utc)
     if equipment is None or equipment.status != "available" or due is None or due < now or (maintenance and maintenance < now):
         raise HTTPException(409, "Equipment is unavailable, uncalibrated or overdue")
+    assessments = list((await db.scalars(
+        select(EquipmentCalibrationImpactAssessment)
+        .where(
+            EquipmentCalibrationImpactAssessment.equipment_id == equipment.id,
+            EquipmentCalibrationImpactAssessment.status.in_(["pending", "reviewed"]),
+        )
+        .order_by(EquipmentCalibrationImpactAssessment.id)
+        .with_for_update()
+    )).all())
+    _validate_ic_equipment_calibration_impact(
+        equipment_id=equipment.id, assessments=assessments,
+    )
     return equipment
 
 
