@@ -82,6 +82,7 @@ from app.api.laboratory_reliability import (
     _match_planned_reliability_timepoint,
     _validate_reliability_import_preview_integrity,
     _reliability_import_commit_audit_details,
+    _reliability_import_source_download_audit_details,
     _normalize_and_validate_reliability_import_rows,
     _validate_reliability_failure_nc_coverage,
     _validate_reliability_nonconformity_sample_link,
@@ -2564,3 +2565,23 @@ def test_reliability_study_register_has_sample_filtered_paged_route():
     )
     params = {parameter.name for parameter in route.dependant.query_params}
     assert {"sample_id", "limit", "offset"} <= params
+
+class ReliabilityImportSourceDownloadAuditTests(unittest.TestCase):
+    def test_download_audit_captures_source_identity_and_validation_counts(self):
+        batch = SimpleNamespace(
+            id=51, study_id=12, original_filename="ATE_2026-12-18.xlsx",
+            file_format="xlsx", file_size=8192, sha256="a" * 64,
+            row_count=24, valid_count=22, invalid_count=2, status="validated",
+        )
+        details = _reliability_import_source_download_audit_details(batch)
+        self.assertEqual(details, {
+            "study_id": 12,
+            "original_filename": "ATE_2026-12-18.xlsx",
+            "file_format": "xlsx",
+            "file_size": 8192,
+            "sha256": "a" * 64,
+            "row_count": 24,
+            "valid_count": 22,
+            "invalid_count": 2,
+            "status": "validated",
+        })
