@@ -906,6 +906,8 @@ class CAPAAction(Base):
 def _block_append_only_update(mapper, connection, target) -> None:
     state = inspect(target)
     changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
+    event_row = None
+    evidence_id = filename = sha256 = None
     if isinstance(target, NonconformityEvidence) and changed == {"event_id"}:
         history = state.attrs.event_id.history
         if (
