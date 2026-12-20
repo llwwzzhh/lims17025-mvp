@@ -29,3 +29,38 @@ def test_every_migration_parent_resolves_inside_the_revision_graph():
             assert parent_id in revisions, (
                 f"Migration {revision.revision} references missing parent {parent_id}"
             )
+
+def test_post_baseline_tables_are_excluded_from_dynamic_bootstrap_creation():
+    import ast
+
+    migration_dir = Path(__file__).resolve().parents[1] / "migrations" / "versions"
+    baseline_path = migration_dir / "0001_initial_schema.py"
+    baseline_tree = ast.parse(baseline_path.read_text(encoding="utf-8"))
+    assignment = next(
+        node for node in baseline_tree.body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == "POST_BASELINE_TABLES" for target in node.targets)
+    )
+    excluded = set(ast.literal_eval(assignment.value))
+    created_by_later_revisions = set()
+    for migration_path in migration_dir.glob("*.py"):
+        if migration_path == baseline_path or migration_path.name == "__init__.py":
+            continue
+        tree = ast.parse(migration_path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "op"
+                and node.func.attr == "create_table"
+                and node.args
+                and isinstance(node.args[0], ast.Constant)
+                and isinstance(node.args[0].value, str)
+            ):
+                created_by_later_revisions.add(node.args[0].value)
+    missing = created_by_later_revisions - excluded
+    assert not missing, (
+        "Tables created by later revisions must be excluded from the dynamic bootstrap baseline: "
+        + ", ".join(sorted(missing))
+    )
