@@ -968,7 +968,11 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
         supersession_opened = client.post(
             f"/api/laboratory/optocoupler-tests/notices/{supersession_notice_id}/follow-up-events",
             headers=report_creator,
-            json={"event_type": "opened", "notes": "Customer portal delivery of the supersession notice was opened."},
+            json={
+                "event_type": "opened",
+                "response_due_at": (now + timedelta(days=30)).isoformat(),
+                "notes": "Customer portal delivery of the supersession notice was opened.",
+            },
         )
         assert supersession_opened.status_code == 201, supersession_opened.text
         supersession_acknowledged = client.post(
