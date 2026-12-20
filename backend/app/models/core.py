@@ -1054,6 +1054,8 @@ class EquipmentCalibrationImpactAssessment(Base):
     candidate_test_record_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     candidate_ic_electrical_measurement_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     candidate_ic_package_inspection_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    candidate_ic_reliability_study_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    affected_ic_reliability_report_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     candidate_usage_record_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     candidate_task_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     candidate_reliability_study_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
@@ -1525,7 +1527,9 @@ def _validate_calibration_impact_assessment_insert(mapper, connection, target):
     """Validate immutable impact snapshots and calibration provenance at creation."""
     positive = lambda value: type(value) is int and value > 0
     snapshot_fields = (
-        "candidate_test_record_ids", "candidate_usage_record_ids",
+        "candidate_test_record_ids", "candidate_ic_electrical_measurement_ids",
+        "candidate_ic_package_inspection_ids", "candidate_ic_reliability_study_ids",
+        "affected_ic_reliability_report_ids", "candidate_usage_record_ids",
         "candidate_task_ids", "candidate_reliability_study_ids",
         "affected_report_ids", "affected_reliability_report_ids",
     )
