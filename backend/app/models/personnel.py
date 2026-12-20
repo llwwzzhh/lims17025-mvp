@@ -151,7 +151,7 @@ def _validate_personnel_authorization_insert(mapper, connection, target):
         if review_due.tzinfo is None or review_due.astimezone(timezone.utc) <= now or target.valid_from.astimezone(timezone.utc) >= review_due.astimezone(timezone.utc):
             raise ValueError("Competence assessment must remain current throughout the authorization start")
     overlapping = connection.execute(
-        text("SELECT id FROM personnel_authorizations WHERE user_id = :user_id AND test_type = :test_type AND method_code = :method_code AND status = 'active' AND (valid_until IS NULL OR valid_until > :valid_from) AND (:valid_until IS NULL OR valid_from < :valid_until) LIMIT 1"),
+        text("SELECT id FROM personnel_authorizations WHERE user_id = :user_id AND test_type = :test_type AND method_code = :method_code AND status = 'active' AND (valid_until IS NULL OR valid_until > :valid_from) AND (CAST(:valid_until AS TIMESTAMP WITH TIME ZONE) IS NULL OR valid_from < CAST(:valid_until AS TIMESTAMP WITH TIME ZONE)) LIMIT 1"),
         {"user_id": target.user_id, "test_type": target.test_type, "method_code": target.method_code,
          "valid_from": target.valid_from, "valid_until": target.valid_until},
     ).first()
