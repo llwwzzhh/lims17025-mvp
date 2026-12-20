@@ -2,8 +2,8 @@
 
 from alembic import op
 
-revision = "0243_opto_report_scope_reassessment_guard"
-down_revision = "0242_opto_report_json_guard"
+revision = "0245_opto_report_scope_reassessment_guard"
+down_revision = "0244_capa_clock_timestamp_guards"
 branch_labels = None
 depends_on = None
 
