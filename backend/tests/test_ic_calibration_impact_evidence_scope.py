@@ -139,6 +139,32 @@ class ICCalibrationImpactEvidenceTests(unittest.TestCase):
             current_ic_package_ids={20},
         )
 
+    def test_matching_ic_reliability_snapshot_is_accepted(self):
+        _validate_calibration_impact_snapshot(
+            recorded_test_ids=[], current_test_ids=set(),
+            recorded_usage_ids=[], current_usage_ids=set(),
+            recorded_task_ids=[], current_task_ids=set(),
+            recorded_report_ids=[], current_report_ids=set(),
+            recorded_ic_reliability_study_ids=[31],
+            current_ic_reliability_study_ids={31},
+            recorded_ic_reliability_report_ids=[41, 42],
+            current_ic_reliability_report_ids={41, 42},
+        )
+
+    def test_snapshot_rejects_duplicate_ic_reliability_ids(self):
+        base = dict(
+            recorded_test_ids=[], current_test_ids=set(),
+            recorded_usage_ids=[], current_usage_ids=set(),
+            recorded_task_ids=[], current_task_ids=set(),
+            recorded_report_ids=[], current_report_ids=set(),
+        )
+        with self.assertRaises(HTTPException):
+            _validate_calibration_impact_snapshot(
+                **base,
+                recorded_ic_reliability_study_ids=[31, 31],
+                current_ic_reliability_study_ids={31},
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
