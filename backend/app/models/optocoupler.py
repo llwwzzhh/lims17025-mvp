@@ -141,6 +141,7 @@ class LaboratoryOptocouplerTestRecord(Base):
     task_id: Mapped[int | None] = mapped_column(ForeignKey("test_tasks.id", ondelete="RESTRICT"), index=True)
     unit_identifier: Mapped[str] = mapped_column(String(120), index=True)
     parameter_code: Mapped[str] = mapped_column(String(60), index=True)
+    test_stage: Mapped[str] = mapped_column(String(30), default="other", server_default="other", index=True)
     measured_value: Mapped[float] = mapped_column(Float)
     # Optional repeated readings from exported test-system data or controlled manual transcription.
     raw_readings: Mapped[list] = mapped_column(NestedMutableList.as_mutable(JSON), default=list, nullable=False)
