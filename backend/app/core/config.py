@@ -20,7 +20,7 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def validate_production_secrets(self) -> "Settings":
         if self.environment.lower() in {"production", "prod"}:
-            if self.jwt_secret == "development-only-change-me" or len(self.jwt_secret) < 32:
+            if self.jwt_secret == "development-only-change-me" or len(self.jwt_secret) < 32 or self.jwt_secret.startswith("replace-with-"):
                 raise ValueError("JWT_SECRET must be a unique secret of at least 32 characters in production")
             try:
                 database_password = make_url(self.database_url).password
