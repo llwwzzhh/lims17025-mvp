@@ -1052,6 +1052,8 @@ class EquipmentCalibrationImpactAssessment(Base):
     equipment_id: Mapped[int] = mapped_column(ForeignKey("equipment.id", ondelete="RESTRICT"), index=True)
     calibration_id: Mapped[int] = mapped_column(ForeignKey("equipment_calibrations.id", ondelete="RESTRICT"), index=True)
     candidate_test_record_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    candidate_ic_electrical_measurement_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    candidate_ic_package_inspection_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     candidate_usage_record_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     candidate_task_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     candidate_reliability_study_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
