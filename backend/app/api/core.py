@@ -209,7 +209,7 @@ def _validate_task_result_matches_execution(*, record, task, template, now: date
         raise HTTPException(409, "A task-linked result no longer matches the task sample or equipment")
     if record.method_version != task.method_version or record.method_version != template.method_version:
         raise HTTPException(409, "A task-linked result method revision no longer matches its controlled task")
-    if record.method_document_id != template.method_document_id or record.test_stage != template.test_type:
+    if record.method_document_id != template.method_document_id:
         raise HTTPException(409, "A task-linked result method or test category no longer matches its controlled template")
     if task.assigned_to is not None and record.recorded_by != task.assigned_to:
         raise HTTPException(409, "A task-linked result operator no longer matches the assigned executor")
