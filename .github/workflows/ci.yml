@@ -49,6 +49,15 @@ jobs:
           DATABASE_URL: postgresql+asyncpg://lims:ci-password@localhost:5432/lims
           JWT_SECRET: ci-only-secret-not-for-production
         run: alembic upgrade head
+      - name: Exercise independent laboratory intake API workflow on PostgreSQL
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql+asyncpg://lims:ci-password@localhost:5432/lims
+          JWT_SECRET: ci-only-secret-not-for-production
+          LIMS_RUN_E2E: "1"
+        run: |
+          set -Eeuo pipefail
+          pytest -q tests/test_independent_laboratory_e2e.py
       - name: Capture the actual 0001 baseline PostgreSQL schema
         working-directory: backend
         env:
