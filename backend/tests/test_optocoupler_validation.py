@@ -175,6 +175,26 @@ class OptocouplerSpecificationValidationTests(unittest.TestCase):
         )
         self.assertEqual(record.test_conditions["led_forward_current_ma"], 10)
 
+    def test_manual_measurement_rejects_boolean_as_numeric_value(self):
+        with self.assertRaises(ValidationError):
+            OptocouplerTestCreate(
+                product_id=1, lot_id=1, unit_identifier="U001",
+                parameter_code="VF", measured_value=True, unit="V",
+                method_document_id=1, method_version="1.0",
+                specification_revision="A",
+            )
+
+    def test_manual_measurement_rejects_non_finite_values(self):
+        for value in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(value=value):
+                with self.assertRaises(ValidationError):
+                    OptocouplerTestCreate(
+                        product_id=1, lot_id=1, unit_identifier="U001",
+                        parameter_code="VF", measured_value=value, unit="V",
+                        method_document_id=1, method_version="1.0",
+                        specification_revision="A",
+                    )
+
     def test_ctr_rejects_non_numeric_test_conditions(self):
         with self.assertRaises(ValidationError):
             OptocouplerTestCreate(
