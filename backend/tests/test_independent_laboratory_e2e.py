@@ -580,6 +580,8 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
         assert nc_audit_response.status_code == 200, nc_audit_response.text
         nc_audit_actions = {entry["action"] for entry in nc_audit_response.json()}
         assert {"nonconformity.update", "nonconformity.effectiveness_verify"} <= nc_audit_actions
+        technician_audit_denial = client.get("/api/audit-logs", headers=technician)
+        assert technician_audit_denial.status_code == 403, technician_audit_denial.text
 
         report_creator = {"Authorization": f"Bearer {tokens['report_creator']}"}
         report_response = client.post(
@@ -605,6 +607,16 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
         assert technical_review_response.json()["status"] == "technically_reviewed"
 
         report_approver = {"Authorization": f"Bearer {tokens['report_approver']}"}
+        reviewer_approval_denial = client.post(
+            f"/api/laboratory/optocoupler-tests/reports/{report_id}/approve",
+            headers=technical_reviewer,
+        )
+        assert reviewer_approval_denial.status_code == 403, reviewer_approval_denial.text
+        creator_approval_denial = client.post(
+            f"/api/laboratory/optocoupler-tests/reports/{report_id}/approve",
+            headers=report_creator,
+        )
+        assert creator_approval_denial.status_code == 403, creator_approval_denial.text
         approval_response = client.post(
             f"/api/laboratory/optocoupler-tests/reports/{report_id}/approve",
             headers=report_approver,
