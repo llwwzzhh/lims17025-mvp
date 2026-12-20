@@ -443,47 +443,37 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
         import xlwt
         from openpyxl import Workbook
 
-        import_rows = [
-            ["unit_identifier", "parameter_code", "measured_value", "unit", "raw_readings", "test_conditions"],
-            ["U3", "CTR", 120.0, "%", "[119,120,121]", json.dumps({
-                "led_forward_current_ma": 10.0,
-                "collector_emitter_voltage_v": 5.0,
-                "ambient_temperature_c": 25.0,
-            })],
-        ]
+        def import_rows(unit_identifier: str):
+            return [
+                ["unit_identifier", "parameter_code", "measured_value", "unit", "raw_readings", "test_conditions"],
+                [unit_identifier, "CTR", 120.0, "%", "[119,120,121]", json.dumps({
+                    "led_forward_current_ma": 10.0,
+                    "collector_emitter_voltage_v": 5.0,
+                    "ambient_temperature_c": 25.0,
+                })],
+            ]
+
         csv_buffer = io.StringIO(newline="")
-        csv.writer(csv_buffer).writerows(import_rows)
+        csv.writer(csv_buffer).writerows(import_rows("U3"))
         xlsx_buffer = io.BytesIO()
         xlsx_workbook = Workbook()
         xlsx_sheet = xlsx_workbook.active
-        for row in import_rows:
+        for row in import_rows("U4"):
             xlsx_sheet.append(row)
         xlsx_workbook.save(xlsx_buffer)
         xls_buffer = io.BytesIO()
         xls_workbook = xlwt.Workbook()
         xls_sheet = xls_workbook.add_sheet("Results")
-        for row_index, row in enumerate(import_rows):
+        for row_index, row in enumerate(import_rows("U5")):
             for column_index, value in enumerate(row):
                 xls_sheet.write(row_index, column_index, value)
         xls_workbook.save(xls_buffer)
         import_exports = [
-            ("csv", "tester-export.csv", csv_buffer.getvalue().encode("utf-8"), "text/csv", "U3"),
-            ("xlsx", "tester-export.xlsx", xlsx_buffer.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "U4"),
-            ("xls", "tester-export.xls", xls_buffer.getvalue(), "application/vnd.ms-excel", "U5"),
+            ("csv", "tester-export.csv", csv_buffer.getvalue().encode("utf-8"), "text/csv"),
+            ("xlsx", "tester-export.xlsx", xlsx_buffer.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+            ("xls", "tester-export.xls", xls_buffer.getvalue(), "application/vnd.ms-excel"),
         ]
-        for export_format, filename, source_bytes, content_type, unit_identifier in import_exports:
-            # Each format has a unique source row identity and the same semantic data.
-            if unit_identifier != "U3":
-                if export_format == "xlsx":
-                    xlsx_sheet.cell(row=2, column=1, value=unit_identifier)
-                    xlsx_buffer = io.BytesIO()
-                    xlsx_workbook.save(xlsx_buffer)
-                    source_bytes = xlsx_buffer.getvalue()
-                else:
-                    xls_sheet.write(1, 0, unit_identifier)
-                    xls_buffer = io.BytesIO()
-                    xls_workbook.save(xls_buffer)
-                    source_bytes = xls_buffer.getvalue()
+        for export_format, filename, source_bytes, content_type in import_exports:
             preview_import = client.post(
                 "/api/laboratory/optocoupler-tests/imports/preview",
                 headers=technician,
