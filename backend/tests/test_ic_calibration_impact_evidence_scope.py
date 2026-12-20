@@ -59,6 +59,7 @@ class ICCalibrationImpactEvidenceTests(unittest.TestCase):
         self.assertIn("ic_reliability_studies.equipment_id", sql)
         self.assertIn("ic_reliability_studies.started_at", sql)
         self.assertIn("ic_reliability_studies.completed_at", sql)
+        self.assertIn("ic_reliability_studies.started_at IS NULL", sql)
         self.assertIn("ORDER BY ic_reliability_studies.started_at", sql)
 
     def test_ic_reliability_candidate_query_locks_rows(self):
