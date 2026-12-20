@@ -123,13 +123,14 @@ class ComplaintOrmClosureEvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "delivery history"):
             _validate_complaint_closure_evidence(Connection([empty, report, empty, empty]), target)
 
-        deliveries = Result([{"id": 100, "replaces_delivery_id": 200}])
+        deliveries = Result([{"id": 100, "replaces_delivery_id": None}])
         notices = Result([{"id": 300, "original_delivery_id": 100,
                            "replacement_delivery_id": 200, "notice_type": "superseded"}])
+        replacement = Result([{"id": 200, "replaces_delivery_id": 100}])
         opened_only = Result([{"notice_id": 300, "event_type": "opened"}])
         with self.assertRaisesRegex(ValueError, "acknowledge or dispute"):
             _validate_complaint_closure_evidence(
-                Connection([empty, report, empty, deliveries, notices, opened_only]), target,
+                Connection([empty, report, empty, deliveries, notices, replacement, opened_only]), target,
             )
 
         response = Result([
@@ -137,8 +138,14 @@ class ComplaintOrmClosureEvidenceTests(unittest.TestCase):
             {"notice_id": 300, "event_type": "acknowledged"},
         ])
         _validate_complaint_closure_evidence(
-            Connection([empty, report, empty, deliveries, notices, response]), target,
+            Connection([empty, report, empty, deliveries, notices, replacement, response]), target,
         )
+
+        mismatched_replacement = Result([{"id": 200, "replaces_delivery_id": 101}])
+        with self.assertRaisesRegex(ValueError, "exact replacement delivery"):
+            _validate_complaint_closure_evidence(
+                Connection([empty, report, empty, deliveries, notices, mismatched_replacement, response]), target,
+            )
 
 
 class IndependentLaboratoryComplaintTests(unittest.TestCase):
