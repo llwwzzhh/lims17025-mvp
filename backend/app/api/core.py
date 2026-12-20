@@ -642,6 +642,9 @@ async def create_sample_receipt_inspection(
     )
     item = SampleReceiptInspection(sample_id=sample.id, reviewed_by=actor.id, **payload.model_dump())
     db.add(item)
+    # Validate and persist the inspection while the sample is still pending.
+    # The model's before-insert guard intentionally checks the pre-decision state.
+    await db.flush()
     sample.receipt_status = payload.decision
     sample.status = {"accepted": "accepted_for_testing", "conditional": "quarantined", "rejected": "rejected"}[payload.decision]
     await db.flush()
