@@ -1244,6 +1244,10 @@ async def commit_import_batch(
                 original_test_record_id=retest_target.id, retest_test_record_id=item.id,
                 reason=batch.retest_reason, initiated_by=actor.id, created_at=now,
             ))
+            # The database retest guard requires the source batch to remain previewed
+            # while the immutable retest edge is inserted. Flush it before marking
+            # the batch committed later in this transaction.
+            await db.flush()
             await write_audit(db, actor_user_id=actor.id, action="laboratory.opto_retest.imported", entity_type="laboratory_optocoupler_retest", entity_id=str(item.id), details={"original_record_id": retest_target.id, "retest_record_id": item.id, "reason": batch.retest_reason, "import_batch_id": batch.id, "source_row": row["source_row"]})
         if item.verdict == "fail":
             nc = Nonconformity(
