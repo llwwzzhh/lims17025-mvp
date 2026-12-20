@@ -1,6 +1,5 @@
 """Optocoupler-specific product specifications and test observations."""
 from datetime import datetime, timezone
-import copy
 import hashlib
 import json
 
@@ -577,12 +576,12 @@ def _guard_laboratory_opto_report_update(mapper, connection, target):
                 # The row read before UPDATE is the authoritative immutable baseline.
                 # ORM mutable-JSON history may contain an empty placeholder or a value
                 # affected by in-place mutation, so never use it for seal comparisons.
-                previous = copy.deepcopy(persisted["content"])
+                previous = json.loads(json.dumps(persisted["content"], ensure_ascii=False, allow_nan=False))
                 previous_status = persisted["status"]
                 previous_predecessor_id = persisted["supersedes_report_id"]
         current = target.content or {}
-        previous_content = copy.deepcopy(previous or {})
-        current_content = copy.deepcopy(current)
+        previous_content = json.loads(json.dumps(previous or {}, ensure_ascii=False, allow_nan=False))
+        current_content = json.loads(json.dumps(current, ensure_ascii=False, allow_nan=False))
         digest = current_content.pop("snapshot_sha256", None)
         previous_digest = previous_content.pop("snapshot_sha256", None)
         canonical = json.dumps(current_content, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
@@ -597,8 +596,8 @@ def _guard_laboratory_opto_report_update(mapper, connection, target):
         ):
             # A corrected draft revision may only update its technical-scope reassessment.
             # Verify both persisted seals and require every other snapshot field to remain equivalent.
-            previous_full = copy.deepcopy(previous or {})
-            current_full = copy.deepcopy(current)
+            previous_full = json.loads(json.dumps(previous or {}, ensure_ascii=False, allow_nan=False))
+            current_full = json.loads(json.dumps(current, ensure_ascii=False, allow_nan=False))
             previous_digest = previous_full.pop("snapshot_sha256", None)
             current_digest = current_full.pop("snapshot_sha256", None)
             previous_canonical = json.dumps(previous_full, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
