@@ -1698,6 +1698,10 @@ class SampleAndCalibrationWorkflowProtectionTests(unittest.TestCase):
         item = EquipmentCalibrationImpactAssessment(
             equipment_id=7, calibration_id=8,
             candidate_test_record_ids=[10, 11],
+            candidate_ic_electrical_measurement_ids=[],
+            candidate_ic_package_inspection_ids=[],
+            candidate_ic_reliability_study_ids=[],
+            affected_ic_reliability_report_ids=[],
             candidate_usage_record_ids=[20], candidate_task_ids=[30],
             candidate_reliability_study_ids=[],
             affected_report_ids=[40], affected_reliability_report_ids=[],
