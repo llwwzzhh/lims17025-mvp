@@ -83,6 +83,16 @@ class PackageReportCalibrationImpactGateTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("ORDER BY EQUIPMENT_CALIBRATION_IMPACT_ASSESSMENTS.ID", statements[1])
         self.assertIn("FOR UPDATE", statements[1])
 
+    def test_report_creation_locks_calibration_assessments_after_equipment(self):
+        route = _route_source(_source(), "create_package_inspection_report")
+        equipment_lock = route.index("select(Equipment).where(Equipment.id == key).with_for_update()")
+        assessment_query = route.index("select(EquipmentCalibrationImpactAssessment)")
+        assessment_lock = route.index(".with_for_update()", assessment_query)
+        validation = route.index("_validate_package_report_calibration_impact_scope(")
+        self.assertLess(equipment_lock, assessment_query)
+        self.assertLess(assessment_query, assessment_lock)
+        self.assertLess(assessment_lock, validation)
+
     def test_report_workflows_lock_calibration_context_before_report_rows(self):
         content = _source()
         for function_name in (
