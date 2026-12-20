@@ -198,6 +198,28 @@ def test_0001_snapshot_constraints_foreign_keys_and_indexes_are_complete():
     assert migration_constraints == snapshot_constraints
     assert migration_foreign_keys == snapshot_foreign_keys
 
+    check_expressions = {
+        node.keywords[0].value.value: node.args[0].value
+        for call in _op_calls(tree, "create_table")
+        for node in call.args[1:]
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "CheckConstraint"
+        and node.args
+        and node.keywords
+        and node.keywords[0].arg == "name"
+    }
+    assert "length(btrim(reason)) >= 10" in check_expressions["ck_document_retirement_request_reason"]
+    assert "replacement_document_id <> document_id" in check_expressions["ck_document_retirement_not_self_replacement"]
+    assert all(
+        value in check_expressions["ck_document_retirement_request_status"]
+        for value in ("pending", "approved", "rejected")
+    )
+    assert all(
+        value in check_expressions["ck_document_retirement_decision_pair"]
+        for value in ("decided_by IS NULL", "decided_at IS NULL", "decided_by IS NOT NULL", "decided_at IS NOT NULL")
+    )
+
     snapshot_indexes = {
         match.group(1)
         for match in re.finditer(
