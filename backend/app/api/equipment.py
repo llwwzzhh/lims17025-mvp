@@ -1616,6 +1616,28 @@ async def calibration_impact_assessment_candidates(
     ic_package_rows = list((await db.scalars(_calibration_impact_ic_package_query(
         equipment_id=equipment_id, start_at=start_at, end_at=calibration.calibrated_at,
     ))).all())
+    ic_reliability_studies = list((await db.scalars(_calibration_impact_ic_reliability_study_query(
+        equipment_id=equipment_id, start_at=start_at, end_at=calibration.calibrated_at,
+    ))).all())
+    ic_reliability_study_ids = {study.id for study in ic_reliability_studies}
+    ic_reliability_reports = list((await db.scalars(
+        _locked_calibration_impact_ic_reliability_reports_query(ic_reliability_study_ids)
+    )).all())
+    candidate_ic_reliability_studies = [
+        {
+            "study_id": study.id, "study_number": study.study_number,
+            "test_type": study.test_type, "status": study.status,
+            "started_at": study.started_at, "completed_at": study.completed_at,
+            "equipment_id": study.equipment_id,
+        } for study in ic_reliability_studies
+    ]
+    candidate_ic_reliability_reports = [
+        {
+            "report_id": report.id, "report_code": report.report_code,
+            "version": report.version, "status": report.status,
+            "study_id": report.study_id,
+        } for report in ic_reliability_reports
+    ]
     candidate_ic_electrical_measurements = [
         {
             "measurement_id": row.id, "product_id": row.product_id,
@@ -1675,6 +1697,10 @@ async def calibration_impact_assessment_candidates(
         "candidate_ic_electrical_measurements": candidate_ic_electrical_measurements,
         "candidate_ic_package_inspection_count": len(candidate_ic_package_inspections),
         "candidate_ic_package_inspections": candidate_ic_package_inspections,
+        "candidate_ic_reliability_study_count": len(candidate_ic_reliability_studies),
+        "candidate_ic_reliability_studies": candidate_ic_reliability_studies,
+        "affected_ic_reliability_report_count": len(candidate_ic_reliability_reports),
+        "affected_ic_reliability_reports": candidate_ic_reliability_reports,
         "affected_issued_report_count": len(issued_reports),
         "affected_issued_report_candidates": issued_reports,
         "assessment_status": "technical_review_required",
