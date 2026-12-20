@@ -199,13 +199,13 @@ def test_0001_snapshot_constraints_foreign_keys_and_indexes_are_complete():
     assert migration_foreign_keys == snapshot_foreign_keys
 
     snapshot_indexes = {
-        match.group(2)
+        match.group(1)
         for match in re.finditer(
             r"CREATE (?:UNIQUE )?INDEX (\w+) ON public\.(\w+) ",
             sql,
             re.I,
         )
-        if match.group(2) in snapshot_tables
+        if match.group(1) in snapshot_tables
     }
     migration_indexes = {
         call.args[0].value
