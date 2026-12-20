@@ -6,6 +6,10 @@ This repository is being developed as a **standalone independent testing laborat
 
 The optocoupler modules support the laboratory's actual measurement work (including CTR and its test conditions, electrical, reliability, package inspection, and FA). They must be configured from the applicable customer requirements and approved controlled methods; the software does not invent test limits or claim ISO/IEC 17025 or CNAS accreditation.
 
+### Customer-data access boundary
+
+This is a single internal laboratory deployment, not a multi-tenant customer portal. Internal users with the relevant LIMS permissions can work across the laboratory's customer records; customer records are not isolated by separate customer login identities. Sample registration validates that the selected contract belongs to the selected customer, and non-public API routes require explicit permissions. Do not expose this application directly to customers or use it as a multi-tenant service without implementing customer principals, customer-scoped query authorization, and corresponding isolation tests.
+
 
 ## Run the application
 
@@ -40,7 +44,7 @@ cd frontend && npm install && npm test && npm run build
 cd ../backend && pip install -r requirements-dev.txt && python -m compileall -q app migrations && pytest -q
 ```
 
-The backend suite contains unit and workflow-validation tests and is run with pytest in CI. Run Alembic upgrades against a disposable PostgreSQL database before deployment. Full integration and concurrency testing with representative laboratory data, backup/restore drills, production security hardening, report-rendering verification, and complete intended-use validation are still required. Do not treat this development MVP as a validated production LIMS.
+The backend suite contains unit and workflow-validation tests and is run with pytest in CI. CI upgrades an empty PostgreSQL database to head, downgrades to base, re-upgrades, and exercises a disposable database-plus-attachment backup/restore with sentinel data. Full end-to-end validation with representative laboratory data, production-data restore drills, production security hardening and penetration testing, report rendering across the intended devices/printers, and complete intended-use validation remain required. Do not treat this development MVP as a validated production LIMS.
 
 
 ## IC optocoupler laboratory workflow
