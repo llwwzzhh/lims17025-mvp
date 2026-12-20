@@ -1004,7 +1004,11 @@ class OptocouplerHistoryProtectionTests(unittest.TestCase):
             },
         }
         _seal_report_content(previous)
-        report = LaboratoryOptocouplerReport(id=10, created_by=1)
+        # Model a row loaded from the database; constructor-assigned fields on a
+        # transient instance remain dirty and are not part of a real UPDATE event.
+        report = LaboratoryOptocouplerReport()
+        set_committed_value(report, "id", 10)
+        set_committed_value(report, "created_by", 1)
         set_committed_value(report, "status", "draft")
         set_committed_value(report, "supersedes_report_id", 9)
         set_committed_value(report, "content", previous)
