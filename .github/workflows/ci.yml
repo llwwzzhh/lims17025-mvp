@@ -61,6 +61,32 @@ jobs:
           mkdir -p ../artifacts
           PGPASSWORD=ci-password pg_dump --schema-only --no-owner --no-privileges -h localhost -U lims -d lims_baseline_snapshot > ../artifacts/0001_initial_schema.sql
           test -s ../artifacts/0001_initial_schema.sql
+          python - <<'PY'
+          from pathlib import Path
+          import difflib
+          import sys
+
+          def normalized(path):
+              lines = Path(path).read_text(encoding="utf-8").splitlines()
+              return "\\n".join(
+                  line for line in lines
+                  if line and not line.startswith("--")
+                  and not line.startswith("\\\\restrict ")
+                  and not line.startswith("\\\\unrestrict ")
+              ) + "\\n"
+
+          expected = normalized("tests/fixtures/0001_initial_schema.sql")
+          actual = normalized("../artifacts/0001_initial_schema.sql")
+          if expected != actual:
+              sys.stdout.writelines(difflib.unified_diff(
+                  expected.splitlines(keepends=True),
+                  actual.splitlines(keepends=True),
+                  fromfile="committed-0001-snapshot",
+                  tofile="fresh-0001-postgresql-schema",
+              ))
+              raise SystemExit("Frozen 0001 migration does not reproduce the captured PostgreSQL schema")
+          print("Frozen 0001 migration exactly matches the committed PostgreSQL schema snapshot.")
+          PY
       - name: Upload actual 0001 baseline schema snapshot
         uses: actions/upload-artifact@v4
         with:
