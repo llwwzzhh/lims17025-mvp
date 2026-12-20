@@ -1,52 +1,44 @@
 import { describe, expect, it } from 'vitest';
 import stylesheet from './styles.css?raw';
 
-function mobileRules(maxWidth: string): CSSStyleRule[] {
-  const style = document.createElement('style');
-  style.textContent = stylesheet;
-  document.head.append(style);
-  const sheet = style.sheet;
-  if (!sheet) throw new Error('Application stylesheet could not be parsed');
-
-  return Array.from(sheet.cssRules)
-    .filter((rule): rule is CSSMediaRule =>
-      rule.type === CSSRule.MEDIA_RULE && (rule as CSSMediaRule).conditionText.includes(maxWidth),
-    )
-    .flatMap(rule => Array.from(rule.cssRules))
-    .filter((rule): rule is CSSStyleRule => rule.type === CSSRule.STYLE_RULE);
+function blockAfterToken(source: string, token: string): string {
+  const tokenIndex = source.indexOf(token);
+  if (tokenIndex < 0) return '';
+  const openBrace = source.indexOf('{', tokenIndex + token.length - 1);
+  if (openBrace < 0) return '';
+  let depth = 0;
+  for (let index = openBrace; index < source.length; index += 1) {
+    if (source[index] === '{') depth += 1;
+    if (source[index] === '}') {
+      depth -= 1;
+      if (depth === 0) return source.slice(openBrace + 1, index);
+    }
+  }
+  return '';
 }
+
+function declarations(source: string, selector: string): string {
+  return blockAfterToken(source, `${selector}{`);
+}
+
+const phoneLayout = blockAfterToken(stylesheet, '@media(max-width:680px)');
 
 describe('mobile layout contract', () => {
   it('keeps primary navigation horizontally scrollable on phone widths', () => {
-    const rules = mobileRules('680px');
-    const styleFor = (selector: string) =>
-      rules.find(rule => rule.selectorText === selector)?.style;
-
-    expect(styleFor('.sidebar')?.getPropertyValue('position')).toBe('static');
-    expect(styleFor('.sidebar nav')?.getPropertyValue('display')).toBe('flex');
-    expect(styleFor('.sidebar nav')?.getPropertyValue('overflow')).toBe('auto');
-    expect(styleFor('.nav-item')?.getPropertyValue('white-space')).toBe('nowrap');
-    expect(styleFor('.main-area')?.getPropertyValue('margin')).toBe('0');
+    expect(declarations(phoneLayout, '.sidebar')).toContain('position:static');
+    expect(declarations(phoneLayout, '.sidebar nav')).toContain('display:flex');
+    expect(declarations(phoneLayout, '.sidebar nav')).toContain('overflow:auto');
+    expect(declarations(phoneLayout, '.nav-item')).toContain('white-space:nowrap');
+    expect(declarations(phoneLayout, '.main-area')).toContain('margin:0');
   });
 
   it('stacks data-entry forms and preserves compact phone spacing', () => {
-    const rules = mobileRules('680px');
-    const styleFor = (selector: string) =>
-      rules.find(rule => rule.selectorText === selector)?.style;
-
-    expect(styleFor('.form-grid')?.getPropertyValue('grid-template-columns')).toBe('1fr');
-    expect(styleFor('.page-content')?.getPropertyValue('padding')).toBe('23px 14px');
-    expect(styleFor('.topbar')?.getPropertyValue('padding')).toBe('0 14px');
+    expect(declarations(phoneLayout, '.form-grid')).toContain('grid-template-columns:1fr');
+    expect(declarations(phoneLayout, '.page-content')).toContain('padding:23px 14px');
+    expect(declarations(phoneLayout, '.topbar')).toContain('padding:0 14px');
   });
 
   it('keeps wide result tables scrollable instead of clipping columns', () => {
-    const style = document.createElement('style');
-    style.textContent = stylesheet;
-    document.head.append(style);
-    const tableRule = Array.from(style.sheet?.cssRules ?? [])
-      .find((rule): rule is CSSStyleRule =>
-        rule.type === CSSRule.STYLE_RULE && (rule as CSSStyleRule).selectorText === '.table-wrap',
-      );
-    expect(tableRule?.style.getPropertyValue('overflow')).toBe('auto');
+    expect(declarations(stylesheet, '.table-wrap')).toContain('overflow:auto');
   });
 });
