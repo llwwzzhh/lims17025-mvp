@@ -918,6 +918,11 @@ def _block_append_only_update(mapper, connection, target) -> None:
                 {"id": history.added[0]},
             ).mappings().first()
             details = event_row["details"] if event_row is not None else None
+            if isinstance(details, str):
+                try:
+                    details = json.loads(details)
+                except (TypeError, ValueError):
+                    details = None
             if (
                 event_row is not None
                 and event_row["nonconformity_id"] == target.nonconformity_id
