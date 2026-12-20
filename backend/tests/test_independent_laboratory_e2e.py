@@ -644,5 +644,20 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
         assert pdf_response.status_code == 200, pdf_response.text
         assert pdf_response.content.startswith(b"%PDF-")
 
+        report_audit_response = client.get(
+            "/api/audit-logs",
+            headers=admin,
+            params={"limit": 500},
+        )
+        assert report_audit_response.status_code == 200, report_audit_response.text
+        report_audit_actions = {entry["action"] for entry in report_audit_response.json()}
+        assert {
+            "laboratory.optocoupler_report.create",
+            "laboratory.optocoupler_report.submit_review",
+            "laboratory.optocoupler_report.technical_review",
+            "laboratory.optocoupler_report.approve",
+            "laboratory.optocoupler_report.deliver",
+        } <= report_audit_actions
+
         assert client.get("/api/contracts", headers=admin).status_code == 200
         assert client.get("/api/samples", headers={"Authorization": f"Bearer {tokens['reviewer']}"}).status_code == 200
