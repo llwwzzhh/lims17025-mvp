@@ -26,7 +26,11 @@ class Settings(BaseSettings):
                 database_password = make_url(self.database_url).password
             except Exception as exc:
                 raise ValueError("DATABASE_URL must be a valid SQLAlchemy database URL in production") from exc
-            if not database_password or len(database_password) < 32:
+            if (
+                not database_password
+                or len(database_password) < 32
+                or database_password.startswith("replace-with-")
+            ):
                 raise ValueError("DATABASE_URL password must be a unique secret of at least 32 characters in production")
         return self
 
