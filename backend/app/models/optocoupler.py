@@ -568,6 +568,28 @@ def _guard_laboratory_opto_report_update(mapper, connection, target):
         canonical = json.dumps(current_content, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
         expected = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
         allowed_content_seal = previous_digest is None and previous_content == current_content and digest == expected
+        if not allowed_content_seal and target.status == "draft" and target.supersedes_report_id is not None:
+            # A corrected draft revision may only update its technical-scope reassessment.
+            # Verify both seals and require every other snapshot field to remain byte-for-byte equivalent.
+            previous_full = dict(previous or {})
+            current_full = dict(current)
+            previous_digest = previous_full.pop("snapshot_sha256", None)
+            current_digest = current_full.pop("snapshot_sha256", None)
+            previous_canonical = json.dumps(previous_full, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+            current_canonical = json.dumps(current_full, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+            previous_expected = hashlib.sha256(previous_canonical.encode("utf-8")).hexdigest()
+            current_expected = hashlib.sha256(current_canonical.encode("utf-8")).hexdigest()
+            missing = object()
+            previous_scope = previous_full.pop("technical_scope_assessment", missing)
+            current_scope = current_full.pop("technical_scope_assessment", missing)
+            allowed_content_seal = (
+                previous_digest == previous_expected
+                and current_digest == current_expected
+                and previous_scope is not missing
+                and current_scope is not missing
+                and previous_scope != current_scope
+                and previous_full == current_full
+            )
     if allowed_content_seal:
         return
 
