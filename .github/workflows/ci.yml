@@ -71,8 +71,8 @@ jobs:
               return "\\n".join(
                   line for line in lines
                   if line and not line.startswith("--")
-                  and not line.startswith("\\\\restrict ")
-                  and not line.startswith("\\\\unrestrict ")
+                  and not line.startswith("\\restrict ")
+                  and not line.startswith("\\unrestrict ")
               ) + "\\n"
 
           expected = normalized("tests/fixtures/0001_initial_schema.sql")
