@@ -247,7 +247,7 @@ jobs:
             rm -rf backups
           }
           trap cleanup EXIT
-          docker compose up -d db attachments-init api
+          docker compose up -d db attachments-init api web
           API_CID=""
           MIGRATION_REVISION=""
           for attempt in {1..90}; do
@@ -271,6 +271,15 @@ jobs:
             sleep 2
           done
           [[ "$API_READY" -eq 1 ]] || { echo "API liveness/readiness did not become healthy." >&2; docker compose logs api; exit 1; }
+          WEB_READY=0
+          for attempt in {1..30}; do
+            if docker compose exec -T web wget -q -O /dev/null http://127.0.0.1:8080/health && docker compose exec -T web wget -q -O /dev/null http://127.0.0.1:8080/; then
+              WEB_READY=1
+              break
+            fi
+            sleep 2
+          done
+          [[ "$WEB_READY" -eq 1 ]] || { echo "Nginx frontend health or SPA root did not become available." >&2; docker compose logs web; exit 1; }
           docker compose exec -T db sh -ec 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "CREATE TABLE ci_backup_restore_probe (probe_key text PRIMARY KEY, probe_value text NOT NULL)"'
           docker compose exec -T db sh -ec 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "INSERT INTO ci_backup_restore_probe (probe_key, probe_value) VALUES (\$q\$roundtrip\$q\$, \$q\$database-restore-ok\$q\$)"'
           docker compose exec -T api sh -ec 'mkdir -p /app/var/lims-attachments/ci-backup-check && printf "backup-check" > /app/var/lims-attachments/ci-backup-check/probe.txt'
