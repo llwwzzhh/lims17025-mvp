@@ -51,4 +51,5 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    _replace_guard_fragment("guard_task_measurement_link", _NEW, _OLD)\n    _replace_guard_fragment("guard_lab_opto_test_record_insert", _NEW, _OLD)
+    _replace_guard_fragment("guard_task_measurement_link", _NEW, _OLD)
+    _replace_guard_fragment("guard_lab_opto_test_record_insert", _NEW, _OLD)
