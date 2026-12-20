@@ -175,6 +175,15 @@ class ManualTestCompletionRequest(BaseModel):
     specification_revision: str = Field(min_length=1, max_length=40)
 
 
+def _classify_measurement(*, measured_value: float, lower_limit: float | None, upper_limit: float | None) -> str:
+    """Apply inclusive, specification-controlled acceptance bounds to one result."""
+    if lower_limit is not None and measured_value < lower_limit:
+        return "fail"
+    if upper_limit is not None and measured_value > upper_limit:
+        return "fail"
+    return "pass"
+
+
 def _validate_manual_test_coverage(
     *,
     required_parameters: list[str],
@@ -339,11 +348,11 @@ async def record_optocoupler_test(payload: OptocouplerTestCreate, actor: Annotat
     if payload.unit != approved_limit["unit"]:
         raise HTTPException(422, "Measurement unit does not match the approved product specification")
     lower, upper = approved_limit.get("lower"), approved_limit.get("upper")
-    verdict = "pass"
-    if lower is not None and payload.measured_value < lower:
-        verdict = "fail"
-    if upper is not None and payload.measured_value > upper:
-        verdict = "fail"
+    verdict = _classify_measurement(
+        measured_value=payload.measured_value,
+        lower_limit=lower,
+        upper_limit=upper,
+    )
 
     method = await db.scalar(select(ControlledDocument).where(
         ControlledDocument.id == payload.method_document_id
