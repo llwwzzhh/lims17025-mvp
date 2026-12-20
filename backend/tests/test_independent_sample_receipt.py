@@ -132,3 +132,37 @@ class CrossCustomerSampleContractIsolationTests(unittest.TestCase):
                 contract_exists=False, contract_customer_id=None, selected_customer_id=101,
             )
         self.assertEqual(caught.exception.status_code, 422)
+
+
+    async def test_create_sample_rejects_cross_customer_contract_before_persisting(self):
+        from app.api.core import create_sample
+        from app.schemas_core import SampleCreate
+
+        class FakeSession:
+            def __init__(self):
+                self.added = []
+                self.committed = False
+
+            async def scalar(self, statement):
+                return SimpleNamespace(id=55, customer_id=202, review_status="accepted")
+
+            def add(self, item):
+                self.added.append(item)
+
+            async def commit(self):
+                self.committed = True
+
+        db = FakeSession()
+        payload = SampleCreate(
+            sample_code="CROSS-CUSTOMER-001",
+            customer_id=101,
+            contract_id=55,
+            model="Optocoupler",
+            quantity=5,
+        )
+        with self.assertRaises(HTTPException) as caught:
+            await create_sample(payload, SimpleNamespace(id=7), db)
+
+        self.assertEqual(caught.exception.status_code, 422)
+        self.assertEqual(db.added, [])
+        self.assertFalse(db.committed)
