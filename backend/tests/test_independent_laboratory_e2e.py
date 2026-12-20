@@ -489,7 +489,7 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
             )
             assert preview_import.status_code == 201, preview_import.text
             preview_body = preview_import.json()
-            assert preview_body["valid_count"] == 1, preview_body
+            assert preview_body["valid_count"] == 1, {"format": export_format, "valid_count": preview_body["valid_count"], "invalid_count": preview_body["invalid_count"], "parsed_rows": preview_body.get("parsed_rows")}
             assert preview_body["invalid_count"] == 0, preview_body
             import_batch_id = preview_body["id"]
             commit_import = client.post(
