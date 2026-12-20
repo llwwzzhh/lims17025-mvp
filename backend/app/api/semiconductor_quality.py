@@ -1909,9 +1909,20 @@ async def download_reliability_report_pdf(
     from reportlab.pdfbase import pdfmetrics
     from reportlab.pdfbase.cidfonts import UnicodeCIDFont
     from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+    candidate = await db.get(ICReliabilityReport, report_id)
+    if candidate is None:
+        raise HTTPException(404, "Reliability report not found")
+    study = await db.get(ICReliabilityStudy, candidate.study_id)
+    if study is None:
+        raise HTTPException(409, "Reliability report study no longer exists")
+    # Recheck calibration impact before every issued-report export. A report
+    # approved before an adverse calibration finding must not remain distributable.
+    await _lock_ic_report_calibration_impact_context(db, study.equipment_id)
     item = await db.scalar(_locked_quality_report_query(ICReliabilityReport, report_id))
     if item is None:
         raise HTTPException(404, "Reliability report not found")
+    if item.study_id != study.id:
+        raise HTTPException(409, "Reliability report study changed during export")
     if item.status != "approved":
         raise HTTPException(409, "Only finally approved reliability reports may be exported")
     _verify_ic_report_snapshot(item.content)
