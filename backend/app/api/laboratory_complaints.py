@@ -583,7 +583,7 @@ def _check_recalled_report_closure(
 
 def _check_superseded_report_closure(
     *, report_status: str, deliveries: list, notices: list,
-    replacement_deliveries: list,
+    replacement_deliveries: list | None = None,
     follow_up_events: list | None = None,
 ) -> None:
     """Require an exact replacement-delivery lineage, notice and customer response per recipient."""
@@ -599,7 +599,7 @@ def _check_superseded_report_closure(
     missing = delivery_ids - notified_ids
     if missing:
         raise HTTPException(409, f"Customer supersession notice is missing for {len(missing)} original delivery record(s)")
-    replacement_by_id = {item.id: item for item in replacement_deliveries}
+    replacement_by_id = {item.id: item for item in (replacement_deliveries or [])}
     events_by_notice: dict[int, list[Any]] = {}
     for event in follow_up_events or []:
         events_by_notice.setdefault(event.notice_id, []).append(event)
