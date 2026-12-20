@@ -1580,6 +1580,28 @@ async def calibration_impact_assessment_candidates(
         for row in rows
     ]
     candidate_record_ids = {item["test_record_id"] for item in candidates}
+    ic_electrical_rows = list((await db.scalars(_calibration_impact_ic_electrical_query(
+        equipment_id=equipment_id, start_at=start_at, end_at=calibration.calibrated_at,
+    ))).all())
+    ic_package_rows = list((await db.scalars(_calibration_impact_ic_package_query(
+        equipment_id=equipment_id, start_at=start_at, end_at=calibration.calibrated_at,
+    ))).all())
+    candidate_ic_electrical_measurements = [
+        {
+            "measurement_id": row.id, "product_id": row.product_id,
+            "lot_id": row.lot_id, "unit_identifier": row.unit_identifier,
+            "parameter_code": row.parameter_code, "measured_value": row.measured_value,
+            "unit": row.unit, "verdict": row.verdict, "measured_at": row.measured_at,
+        } for row in ic_electrical_rows
+    ]
+    candidate_ic_package_inspections = [
+        {
+            "inspection_id": row.id, "product_id": row.product_id,
+            "lot_id": row.lot_id, "unit_identifier": row.unit_identifier,
+            "inspection_item": row.inspection_item, "result": row.result,
+            "inspected_at": row.inspected_at,
+        } for row in ic_package_rows
+    ]
     usage_records = (await db.scalars(_calibration_impact_usage_query(
         equipment_id=equipment_id, start_at=start_at, end_at=calibration.calibrated_at,
     ))).all()
@@ -1619,6 +1641,10 @@ async def calibration_impact_assessment_candidates(
         "candidate_count": len(candidates),
         "candidate_usage_record_count": len(candidate_usage_records),
         "candidate_usage_records": candidate_usage_records,
+        "candidate_ic_electrical_measurement_count": len(candidate_ic_electrical_measurements),
+        "candidate_ic_electrical_measurements": candidate_ic_electrical_measurements,
+        "candidate_ic_package_inspection_count": len(candidate_ic_package_inspections),
+        "candidate_ic_package_inspections": candidate_ic_package_inspections,
         "affected_issued_report_count": len(issued_reports),
         "affected_issued_report_candidates": issued_reports,
         "assessment_status": "technical_review_required",
