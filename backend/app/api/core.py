@@ -576,11 +576,19 @@ async def review_contract(contract_id: int, payload: ContractReview, actor: Anno
     return item
 
 
+def _validate_sample_contract_customer(*, contract_exists: bool, contract_customer_id: int | None, selected_customer_id: int) -> None:
+    if not contract_exists or contract_customer_id != selected_customer_id:
+        raise HTTPException(422, "Contract must exist and belong to the selected customer")
+
+
 @router.post("/samples", response_model=SampleView, status_code=201)
 async def create_sample(payload: SampleCreate, actor: Annotated[User, Depends(require_permission("samples.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
     contract = await db.scalar(_locked_contract_query(payload.contract_id))
-    if contract is None or contract.customer_id != payload.customer_id:
-        raise HTTPException(422, "Contract must exist and belong to the selected customer")
+    _validate_sample_contract_customer(
+        contract_exists=contract is not None,
+        contract_customer_id=contract.customer_id if contract is not None else None,
+        selected_customer_id=payload.customer_id,
+    )
     if contract.review_status != "accepted":
         raise HTTPException(409, "Contract must be accepted before sample registration")
     item = Sample(**payload.model_dump(), created_by=actor.id)
