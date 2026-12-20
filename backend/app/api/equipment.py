@@ -367,7 +367,7 @@ def _calibration_impact_assessment_audit_details(item, *, certificate_evidence: 
 
 
 
-def _validate_calibration_impact_snapshot(*, recorded_test_ids: list[int], current_test_ids: set[int], recorded_ic_electrical_ids: list[int] | None = None, current_ic_electrical_ids: set[int] | None = None, recorded_ic_package_ids: list[int] | None = None, current_ic_package_ids: set[int] | None = None, recorded_usage_ids: list[int], current_usage_ids: set[int], recorded_task_ids: list[int], current_task_ids: set[int], recorded_report_ids: list[int], current_report_ids: set[int], recorded_reliability_study_ids: list[int] | None = None, current_reliability_study_ids: set[int] | None = None, recorded_reliability_report_ids: list[int] | None = None, current_reliability_report_ids: set[int] | None = None) -> None:
+def _validate_calibration_impact_snapshot(*, recorded_test_ids: list[int], current_test_ids: set[int], recorded_usage_ids: list[int], current_usage_ids: set[int], recorded_task_ids: list[int], current_task_ids: set[int], recorded_report_ids: list[int], current_report_ids: set[int], recorded_ic_electrical_ids: list[int] | None = None, current_ic_electrical_ids: set[int] | None = None, recorded_ic_package_ids: list[int] | None = None, current_ic_package_ids: set[int] | None = None, recorded_reliability_study_ids: list[int] | None = None, current_reliability_study_ids: set[int] | None = None, recorded_reliability_report_ids: list[int] | None = None, current_reliability_report_ids: set[int] | None = None) -> None:
     """Require the independently reviewed scope to match the live locked evidence."""
     raw_snapshots = (
         (recorded_test_ids, current_test_ids, "test records"),
