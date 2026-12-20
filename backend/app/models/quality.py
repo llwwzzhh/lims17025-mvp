@@ -30,8 +30,7 @@ class RawDataRecord(Base):
 
 def _canonical_raw_data_digest(values: dict[str, Any]) -> str:
     import hashlib
-    import json
-    serialized = json.dumps(
+        serialized = json.dumps(
         values, ensure_ascii=False, sort_keys=True,
         separators=(",", ":"), allow_nan=False,
     ).encode("utf-8")
@@ -914,24 +913,25 @@ def _block_append_only_update(mapper, connection, target) -> None:
             and type(target.id) is int and target.id > 0
         ):
             event_row = connection.execute(
-                text("SELECT nonconformity_id, event_type, actor_id, details FROM nonconformity_events WHERE id = :id"),
+                text("""
+                    SELECT nonconformity_id, event_type, actor_id,
+                           details->>'evidence_id' AS evidence_id,
+                           details->>'filename' AS filename,
+                           details->>'sha256' AS sha256
+                      FROM nonconformity_events
+                     WHERE id = :id
+                """),
                 {"id": history.added[0]},
             ).mappings().first()
-            details = event_row["details"] if event_row is not None else None
-            if isinstance(details, str):
-                try:
-                    details = json.loads(details)
-                except (TypeError, ValueError):
-                    details = None
             if (
                 event_row is not None
                 and event_row["nonconformity_id"] == target.nonconformity_id
                 and event_row["event_type"] == "evidence_uploaded"
                 and event_row["actor_id"] == target.uploaded_by
-                and isinstance(details, dict)
-                and details.get("evidence_id") == target.id
-                and details.get("filename") == target.original_filename
-                and details.get("sha256") == target.sha256
+                and event_row["evidence_id"] == str(target.id)
+                and event_row["filename"] == target.original_filename
+                and event_row["sha256"] == target.sha256
+                
             ):
                 return
     raise ValueError(f"{type(target).__name__} is append-only; create a correction or a new event instead")
