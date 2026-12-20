@@ -21,6 +21,27 @@ from app.models.semiconductor import ICProduct
 
 router = APIRouter(prefix="/api/laboratory/optocoupler-tests", tags=["independent laboratory optocoupler testing"])
 
+# Customer notice follow-up is exposed under the optocoupler-tests resource
+# namespace for compatibility with the established customer workflow URL.
+from app.api.laboratory_opto_reports import (
+    ReportNoticeFollowUpEventCreate,
+    record_report_notice_follow_up_event as _record_report_notice_follow_up_event,
+)
+
+
+@router.post("/notices/{notice_id}/follow-up-events", status_code=201)
+async def record_customer_report_notice_follow_up_event(
+    notice_id: int,
+    payload: ReportNoticeFollowUpEventCreate,
+    actor: Annotated[User, Depends(require_permission("reports.deliver"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    return await _record_report_notice_follow_up_event(
+        notice_id=notice_id, payload=payload, actor=actor, db=db,
+    )
+
+
+
 async def _load_complete_opto_test_rows(db: AsyncSession, query, batch_size: int = 500):
     """Read all matching optocoupler test records in bounded batches."""
     rows = []
