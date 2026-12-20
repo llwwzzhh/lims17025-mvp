@@ -1,15 +1,16 @@
-FROM node:22-alpine
+FROM node:22-alpine AS build
 
 WORKDIR /app
 
-COPY --chown=node:node package*.json ./
-# WORKDIR is created by the base image as root; grant the unprivileged
-# runtime user ownership before npm creates node_modules.
-RUN chown node:node /app
-USER node
+COPY package*.json ./
 RUN npm install --no-audit --no-fund
 
-COPY --chown=node:node . .
+COPY . .
+RUN npm run build
 
-EXPOSE 5173
-CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0"]
+FROM nginxinc/nginx-unprivileged:1.29-alpine
+
+COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=build /app/dist /usr/share/nginx/html
+
+EXPOSE 8080
