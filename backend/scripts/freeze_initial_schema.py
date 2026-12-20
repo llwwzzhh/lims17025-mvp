@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Generate the explicit 0001 Alembic revision from a pg_dump schema snapshot.
 
+Triggered freeze generation from the verified CI snapshot artifact.
+
 The input must be the schema-only dump produced by the 0001 migration itself.
 This script deliberately excludes Alembic's own version table.
 """
