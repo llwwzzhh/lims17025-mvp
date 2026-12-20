@@ -402,6 +402,8 @@ async def create_laboratory_optocoupler_test(
         task_template = await db.scalar(select(TestTemplate).where(TestTemplate.id == task.template_id).with_for_update())
         if task_template is None:
             raise HTTPException(409, "The linked laboratory test template no longer exists")
+        if task_template.test_type != payload.test_type:
+            raise HTTPException(409, "The measurement test stage must match the assigned task template")
     contract = await db.get(Contract, sample.contract_id)
     if contract is None or contract.customer_id != sample.customer_id or contract.review_status != "accepted":
         raise HTTPException(409, "The customer contract must remain accepted for this sample")
