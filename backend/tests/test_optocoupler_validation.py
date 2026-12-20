@@ -5,7 +5,7 @@ from pathlib import Path
 from pydantic import ValidationError
 from fastapi import HTTPException
 
-from app.api.optocoupler import OptocouplerSpecificationCreate, OptocouplerTestCreate, OptocouplerRetestLinkCreate, OptocouplerReportCreate, OptocouplerReportRevision, _validate_manual_test_coverage, _validate_opto_report_technical_review, _validate_opto_report_approval, _validate_opto_report_pdf_export, _validate_opto_report_revision, _csv_safe
+from app.api.optocoupler import OptocouplerSpecificationCreate, OptocouplerTestCreate, OptocouplerRetestLinkCreate, OptocouplerReportCreate, OptocouplerReportRevision, _validate_manual_test_coverage, _classify_measurement, _validate_opto_report_technical_review, _validate_opto_report_approval, _validate_opto_report_pdf_export, _validate_opto_report_revision, _csv_safe
 
 
 class OptocouplerSpecificationValidationTests(unittest.TestCase):
@@ -371,3 +371,17 @@ class OptocouplerManualCompletionConcurrencyTests(unittest.TestCase):
         self.assertIn(".with_for_update()", route[lot_lock:spec_lock])
         self.assertIn(".with_for_update()", route[spec_lock:])
 
+class OptocouplerAcceptanceDecisionBoundaryTests(unittest.TestCase):
+    def test_lower_and_upper_limits_are_inclusive(self):
+        self.assertEqual(_classify_measurement(measured_value=50.0, lower_limit=50.0, upper_limit=600.0), "pass")
+        self.assertEqual(_classify_measurement(measured_value=600.0, lower_limit=50.0, upper_limit=600.0), "pass")
+
+    def test_values_outside_either_limit_fail(self):
+        self.assertEqual(_classify_measurement(measured_value=49.999, lower_limit=50.0, upper_limit=600.0), "fail")
+        self.assertEqual(_classify_measurement(measured_value=600.001, lower_limit=50.0, upper_limit=600.0), "fail")
+
+    def test_one_sided_specification_limits_are_supported(self):
+        self.assertEqual(_classify_measurement(measured_value=10.0, lower_limit=10.0, upper_limit=None), "pass")
+        self.assertEqual(_classify_measurement(measured_value=9.99, lower_limit=10.0, upper_limit=None), "fail")
+        self.assertEqual(_classify_measurement(measured_value=20.0, lower_limit=None, upper_limit=20.0), "pass")
+        self.assertEqual(_classify_measurement(measured_value=20.01, lower_limit=None, upper_limit=20.0), "fail")
