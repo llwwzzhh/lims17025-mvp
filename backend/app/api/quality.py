@@ -1632,7 +1632,10 @@ async def update_nonconformity(nc_id: int, payload: NonconformityUpdate, actor: 
         item.closed_by = actor.id
         item.closed_at = datetime.now(timezone.utc)
     _append_nonconformity_event(db, nonconformity_id=item.id, event_type="updated", actor_id=actor.id, details={"changes": {key: value.isoformat() if isinstance(value, datetime) else value for key, value in changes.items()}})
-    update_audit_details = payload.model_dump(exclude_unset=True)
+    update_audit_details = {
+        key: value.isoformat() if isinstance(value, datetime) else value
+        for key, value in payload.model_dump(exclude_unset=True).items()
+    }
     if item.status == "closed":
         update_audit_details["effectiveness_evidence"] = closure_effectiveness_evidence
         update_audit_details["calibration_task_id"] = closure_calibration_task_id
