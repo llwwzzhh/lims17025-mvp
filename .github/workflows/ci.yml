@@ -112,6 +112,7 @@ jobs:
           done
           [[ -n "$API_CID" ]]
           [[ -n "$MIGRATION_REVISION" ]] || { echo "API did not finish database migrations before backup exercise." >&2; docker compose logs api; exit 1; }
+          docker compose exec -T api python -c 'from urllib.request import urlopen; assert urlopen("http://127.0.0.1:8000/health/live", timeout=5).status == 200; assert urlopen("http://127.0.0.1:8000/health/ready", timeout=5).status == 200'
           docker compose exec -T db sh -ec 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "CREATE TABLE ci_backup_restore_probe (probe_key text PRIMARY KEY, probe_value text NOT NULL)" -c "INSERT INTO ci_backup_restore_probe (probe_key, probe_value) VALUES ('"'"'roundtrip'"'"', '"'"'database-restore-ok'"')"'
           docker compose exec -T api sh -ec 'mkdir -p /app/var/lims-attachments/ci-backup-check && printf "backup-check" > /app/var/lims-attachments/ci-backup-check/probe.txt'
           bash scripts/backup-lims.sh
