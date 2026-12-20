@@ -671,7 +671,6 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
         )
         assert retest_commit.status_code == 200, retest_commit.text
         assert retest_commit.json()["status"] == "committed"
-        retest_record_id = retest_commit.json()["parsed_rows"][0].get("record_id")
         retest_history = client.get(
             f"/api/laboratory/optocoupler-tests/retests/{failed_result_response.json()['id']}",
             headers=technician,
