@@ -386,7 +386,7 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
                 "measured_value": 120.0,
                 "raw_readings": [119.0, 120.0, 121.0],
                 "unit": "%",
-                "test_conditions": {"temperature_c": 25, "humidity_percent": 50},
+                "test_conditions": {"led_forward_current_ma": 10.0, "collector_emitter_voltage_v": 5.0, "ambient_temperature_c": 25.0},
                 "equipment_id": equipment_id,
                 "method_document_id": document_id,
                 "method_version": "1.0",
