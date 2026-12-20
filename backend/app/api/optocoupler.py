@@ -177,6 +177,17 @@ class ManualTestCompletionRequest(BaseModel):
 
 def _classify_measurement(*, measured_value: float, lower_limit: float | None, upper_limit: float | None) -> str:
     """Apply inclusive, specification-controlled acceptance bounds to one result."""
+    numeric_values = (measured_value, lower_limit, upper_limit)
+    if any(
+        value is not None
+        and (isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value))
+        for value in numeric_values
+    ):
+        raise HTTPException(422, "Measurement and acceptance bounds must be finite numeric values")
+    if lower_limit is None and upper_limit is None:
+        raise HTTPException(422, "At least one approved acceptance bound is required")
+    if lower_limit is not None and upper_limit is not None and lower_limit > upper_limit:
+        raise HTTPException(422, "Lower acceptance bound cannot exceed upper acceptance bound")
     if lower_limit is not None and measured_value < lower_limit:
         return "fail"
     if upper_limit is not None and measured_value > upper_limit:
