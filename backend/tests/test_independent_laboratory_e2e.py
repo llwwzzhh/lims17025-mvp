@@ -430,6 +430,23 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
             assert imported_source.content == source_bytes
             assert hashlib.sha256(imported_source.content).hexdigest() == preview_body["sha256"]
 
+        imported_results_response = client.get(
+            "/api/laboratory/optocoupler-tests",
+            headers=admin,
+            params={"sample_id": sample_id},
+        )
+        assert imported_results_response.status_code == 200, imported_results_response.text
+        imported_results_by_unit = {
+            record["unit_identifier"]: record
+            for record in imported_results_response.json()
+        }
+        for unit_identifier in ("U3", "U4", "U5"):
+            imported_record = imported_results_by_unit[unit_identifier]
+            assert imported_record["parameter_code"] == "CTR"
+            assert imported_record["measured_value"] == 120.0
+            assert imported_record["verdict"] == "pass"
+            assert imported_record["source_file_row"] == 2
+
         # Two simultaneous confirmations of one batch must serialize: one commits,
         # and the competing request observes the committed state and receives 409.
         from concurrent.futures import ThreadPoolExecutor
