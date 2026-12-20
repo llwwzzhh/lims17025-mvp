@@ -134,6 +134,8 @@ class CrossCustomerSampleContractIsolationTests(unittest.TestCase):
         self.assertEqual(caught.exception.status_code, 422)
 
 
+
+class CrossCustomerSampleContractApiIsolationTests(unittest.IsolatedAsyncioTestCase):
     async def test_create_sample_rejects_cross_customer_contract_before_persisting(self):
         from app.api.core import create_sample
         from app.schemas_core import SampleCreate
