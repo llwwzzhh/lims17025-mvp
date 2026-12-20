@@ -78,7 +78,8 @@ class ICCalibrationImpactEvidenceTests(unittest.TestCase):
         query = _locked_calibration_impact_ic_reliability_reports_query(set())
         sql = str(query.compile(dialect=postgresql.dialect()))
         self.assertIn("ic_reliability_reports.id", sql)
-        self.assertIn("-1", sql)
+        self.assertIn("WHERE", sql)
+        self.assertIn(-1, query.compile(dialect=postgresql.dialect()).params.values())
         self.assertIsNotNone(query._for_update_arg)
 
     def test_snapshot_detects_ic_reliability_evidence_changes(self):
