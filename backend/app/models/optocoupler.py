@@ -560,6 +560,22 @@ def _guard_laboratory_opto_report_update(mapper, connection, target):
     if changed == {"content"}:
         history = state.attrs.content.history
         previous = history.deleted[0] if history.deleted else None
+        previous_status = None
+        previous_predecessor_id = None
+        if previous is None and connection is not None and target.id is not None:
+            # Mutable JSON history can omit the deleted value unless it was loaded with
+            # active history. Read the persisted predecessor snapshot before UPDATE.
+            persisted = connection.execute(
+                text(
+                    "SELECT content, status, supersedes_report_id "
+                    "FROM laboratory_optocoupler_reports WHERE id = :report_id"
+                ),
+                {"report_id": target.id},
+            ).mappings().first()
+            if persisted is not None:
+                previous = persisted["content"]
+                previous_status = persisted["status"]
+                previous_predecessor_id = persisted["supersedes_report_id"]
         current = target.content or {}
         previous_content = dict(previous or {})
         current_content = dict(current)
@@ -568,9 +584,15 @@ def _guard_laboratory_opto_report_update(mapper, connection, target):
         canonical = json.dumps(current_content, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
         expected = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
         allowed_content_seal = previous_digest is None and previous_content == current_content and digest == expected
-        if not allowed_content_seal and target.status == "draft" and target.supersedes_report_id is not None:
+        if (
+            not allowed_content_seal
+            and target.status == "draft"
+            and target.supersedes_report_id is not None
+            and previous_status == "draft"
+            and previous_predecessor_id == target.supersedes_report_id
+        ):
             # A corrected draft revision may only update its technical-scope reassessment.
-            # Verify both seals and require every other snapshot field to remain byte-for-byte equivalent.
+            # Verify both persisted seals and require every other snapshot field to remain equivalent.
             previous_full = dict(previous or {})
             current_full = dict(current)
             previous_digest = previous_full.pop("snapshot_sha256", None)
