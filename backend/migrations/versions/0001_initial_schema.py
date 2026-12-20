@@ -208,9 +208,11 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_table("nonconformities")
-    op.drop_table("test_tasks")
     tables = [
         table for table in reversed(Base.metadata.sorted_tables)
-        if table.name not in POST_BASELINE_TABLES
+        if table.name not in POST_BASELINE_TABLES and table.name != "test_tasks"
     ]
     Base.metadata.drop_all(bind=op.get_bind(), tables=tables)
+    # Drop the explicitly frozen task table only after its dependent baseline
+    # tables (including the transitive closure) have been removed.
+    op.drop_table("test_tasks")
