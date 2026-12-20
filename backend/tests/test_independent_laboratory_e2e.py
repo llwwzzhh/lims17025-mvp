@@ -98,6 +98,8 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
         admin = {"Authorization": f"Bearer {tokens['admin']}"}
         reviewer = {"Authorization": f"Bearer {tokens['reviewer']}"}
         sample_manager = {"Authorization": f"Bearer {tokens['sample_manager']}"}
+        report_creator = {"Authorization": f"Bearer {tokens['report_creator']}"}
+        capa_verifier = {"Authorization": f"Bearer {tokens['capa_verifier']}"}
 
         customer_response = client.post(
             "/api/customers",
