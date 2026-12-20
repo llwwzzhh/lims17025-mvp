@@ -1444,6 +1444,7 @@ async def _validate_report_current_method_impacts(db: AsyncSession, content: dic
         if methods_by_id[document_id].current_version != version
     )
     assessments_by_pair = {}
+    assessments = []
     if assessment_pairs:
         pair_filters = [
             (MethodChangeImpactAssessment.method_document_id == document_id)
