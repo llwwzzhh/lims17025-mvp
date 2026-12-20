@@ -915,7 +915,7 @@ def _block_append_only_update(mapper, connection, target) -> None:
         ):
             event_row = connection.execute(
                 text("""
-                    SELECT nonconformity_id, event_type, actor_id,
+                    SELECT nonconformity_id, event_type, actor_id, details,
                            details->>'evidence_id' AS evidence_id,
                            details->>'filename' AS filename,
                            details->>'sha256' AS sha256
@@ -924,14 +924,27 @@ def _block_append_only_update(mapper, connection, target) -> None:
                 """),
                 {"id": history.added[0]},
             ).mappings().first()
+            details = event_row["details"] if event_row is not None and "details" in event_row else None
+            if isinstance(details, str):
+                try:
+                    details = json.loads(details)
+                except (TypeError, ValueError):
+                    details = None
+            evidence_id = event_row.get("evidence_id") if event_row is not None else None
+            filename = event_row.get("filename") if event_row is not None else None
+            sha256 = event_row.get("sha256") if event_row is not None else None
+            if isinstance(details, dict):
+                evidence_id = evidence_id if evidence_id is not None else details.get("evidence_id")
+                filename = filename if filename is not None else details.get("filename")
+                sha256 = sha256 if sha256 is not None else details.get("sha256")
             if (
                 event_row is not None
                 and event_row["nonconformity_id"] == target.nonconformity_id
                 and event_row["event_type"] == "evidence_uploaded"
                 and event_row["actor_id"] == target.uploaded_by
-                and event_row["evidence_id"] == str(target.id)
-                and event_row["filename"] == target.original_filename
-                and event_row["sha256"] == target.sha256
+                and str(evidence_id) == str(target.id)
+                and filename == target.original_filename
+                and sha256 == target.sha256
             ):
                 return
     raise ValueError(f"{type(target).__name__} is append-only; create a correction or a new event instead")
