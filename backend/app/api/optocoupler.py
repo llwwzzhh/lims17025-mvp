@@ -408,6 +408,7 @@ async def record_optocoupler_test(payload: OptocouplerTestCreate, actor: Annotat
             ),
             source="optocoupler_test",
             optocoupler_test_record_id=item.id,
+            risk_level="medium",
             created_by=actor.id,
         )
         db.add(nc)
