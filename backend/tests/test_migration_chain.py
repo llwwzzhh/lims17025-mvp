@@ -49,7 +49,7 @@ def _baseline_snapshot():
     tables = {
         match.group(1): match.group(2)
         for match in re.finditer(
-            r"CREATE TABLE public\\.(\\w+)\\s*\\((.*?)\\n\\);",
+            r"CREATE TABLE public\.(\w+)\s*\((.*?)\n\);",
             sql,
             re.S,
         )
@@ -112,8 +112,8 @@ def test_0001_is_a_frozen_explicit_baseline_with_exact_table_and_column_snapshot
 
     for table, body in snapshot_tables.items():
         snapshot_columns = {
-            re.match(r'(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_]*))\\s+', item).group(1)
-            or re.match(r'(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_]*))\\s+', item).group(2)
+            re.match(r'(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_]*))\s+', item).group(1)
+            or re.match(r'(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_]*))\s+', item).group(2)
             for item in _split_sql_items(body)
             if not item.upper().startswith("CONSTRAINT ")
         }
@@ -155,11 +155,11 @@ def test_0001_snapshot_constraints_foreign_keys_and_indexes_are_complete():
     snapshot_foreign_keys = set()
     for table, body in snapshot_tables.items():
         for item in _split_sql_items(body):
-            match = re.match(r"CONSTRAINT\\s+(\\w+)\\s+CHECK", item, re.I)
+            match = re.match(r"CONSTRAINT\s+(\w+)\s+CHECK", item, re.I)
             if match:
                 snapshot_constraints.add((table, match.group(1)))
     for match in re.finditer(
-        r"ALTER TABLE ONLY public\\.(\\w+)\\s+ADD CONSTRAINT (\\w+) (.*?);",
+        r"ALTER TABLE ONLY public\.(\w+)\s+ADD CONSTRAINT (\w+) (.*?);",
         sql,
         re.S | re.I,
     ):
@@ -168,7 +168,7 @@ def test_0001_snapshot_constraints_foreign_keys_and_indexes_are_complete():
             continue
         snapshot_constraints.add((table, name))
         fk = re.match(
-            r"FOREIGN KEY \\(([^)]+)\\) REFERENCES public\\.(\\w+)\\(([^)]+)\\)",
+            r"FOREIGN KEY \(([^)]+)\) REFERENCES public\.(\w+)\(([^)]+)\)",
             definition.strip(),
             re.I,
         )
@@ -201,7 +201,7 @@ def test_0001_snapshot_constraints_foreign_keys_and_indexes_are_complete():
     snapshot_indexes = {
         match.group(2)
         for match in re.finditer(
-            r"CREATE (?:UNIQUE )?INDEX (\\w+) ON public\\.(\\w+) ",
+            r"CREATE (?:UNIQUE )?INDEX (\w+) ON public\.(\w+) ",
             sql,
             re.I,
         )
@@ -233,7 +233,7 @@ def test_0001_key_schema_contracts_and_cyclic_reference_order_are_explicit():
         actual = {
             re_match.group(1) or re_match.group(2)
             for item in _split_sql_items(snapshot_tables[table])
-            if (re_match := __import__("re").match(r'(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_]*))\\s+', item))
+            if (re_match := __import__("re").match(r'(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_]*))\s+', item))
             and not item.upper().startswith("CONSTRAINT ")
         }
         assert expected <= actual
@@ -245,7 +245,7 @@ def test_0001_key_schema_contracts_and_cyclic_reference_order_are_explicit():
     ]
     position = {name: index for index, name in enumerate(create_order)}
     for match in __import__("re").finditer(
-        r"ALTER TABLE ONLY public\\.(\\w+)\\s+ADD CONSTRAINT \\w+ FOREIGN KEY \\([^)]+\\) REFERENCES public\\.(\\w+)\\(",
+        r"ALTER TABLE ONLY public\.(\w+)\s+ADD CONSTRAINT \w+ FOREIGN KEY \([^)]+\) REFERENCES public\.(\w+)\(",
         sql,
         __import__("re").I,
     ):
