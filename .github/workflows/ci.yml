@@ -271,6 +271,8 @@ jobs:
           docker compose config --quiet
       - name: Build application containers
         run: docker compose build
+      - name: Validate Nginx ingress configuration
+        run: docker compose run --rm --no-deps web nginx -t
       - name: Exercise coordinated database and attachment backup
         shell: bash
         run: |
