@@ -4,7 +4,7 @@ set -Eeuo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-for command in docker sha256sum awk date; do
+for command in docker sha256sum awk date flock; do
   command -v "$command" >/dev/null 2>&1 || { echo "缺少命令：$command" >&2; exit 1; }
 done
 docker compose config --quiet
@@ -13,6 +13,16 @@ BACKUP_DIR="${BACKUP_DIR:-$ROOT_DIR/backups}"
 mkdir -p "$BACKUP_DIR"
 chmod 700 "$BACKUP_DIR"
 umask 077
+
+# Serialize scheduled and manually-triggered backups. Without this lock, two
+# runs started in the same UTC second could both pass the filename check and
+# truncate/write the same database, attachment, or manifest files.
+exec 9>"$BACKUP_DIR/.lims-backup.lock"
+chmod 600 "$BACKUP_DIR/.lims-backup.lock"
+if ! flock -n 9; then
+  echo "已有 LIMS 备份任务正在运行；本次任务安全退出。" >&2
+  exit 1
+fi
 
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 DB_FILE="$BACKUP_DIR/lims-database-$STAMP.dump"
