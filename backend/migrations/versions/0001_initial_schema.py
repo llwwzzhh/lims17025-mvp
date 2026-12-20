@@ -140,11 +140,21 @@ def upgrade() -> None:
         table for table in Base.metadata.sorted_tables
         if table.name not in POST_BASELINE_TABLES and table.name != "test_tasks"
     ]
-    task_dependents = [
-        table for table in tables
-        if any(foreign_key.column.table.name == "test_tasks" for foreign_key in table.foreign_keys)
-    ]
-    task_independent = [table for table in tables if table not in task_dependents]
+    # Defer the full transitive dependency closure (for example,
+    # data_corrections -> raw_data_records -> test_tasks), not only direct
+    # test_tasks foreign keys.
+    deferred_names = {"test_tasks"}
+    changed = True
+    while changed:
+        changed = False
+        for table in tables:
+            if table.name in deferred_names:
+                continue
+            if any(foreign_key.column.table.name in deferred_names for foreign_key in table.foreign_keys):
+                deferred_names.add(table.name)
+                changed = True
+    task_dependents = [table for table in tables if table.name in deferred_names]
+    task_independent = [table for table in tables if table.name not in deferred_names]
     Base.metadata.create_all(bind=op.get_bind(), tables=task_independent)
     op.create_table(
         "test_tasks",
