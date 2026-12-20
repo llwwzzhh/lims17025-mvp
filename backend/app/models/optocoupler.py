@@ -573,9 +573,11 @@ def _guard_laboratory_opto_report_update(mapper, connection, target):
                 {"report_id": target.id},
             ).mappings().first()
             if persisted is not None:
-                # The database row is authoritative; ORM history may contain a stale
-                # mutable-JSON snapshot that does not reflect the committed row.
-                previous = persisted["content"]
+                # Prefer the ORM's captured pre-update content when available; it is
+                # the exact value being replaced in this unit of work. Fall back to the
+                # persisted JSON only when mutable-JSON history omitted the old value.
+                if previous is None:
+                    previous = persisted["content"]
                 previous_status = persisted["status"]
                 previous_predecessor_id = persisted["supersedes_report_id"]
         current = target.content or {}
