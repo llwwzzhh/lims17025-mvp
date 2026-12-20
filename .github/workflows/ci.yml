@@ -121,6 +121,7 @@ jobs:
             sleep 2
           done
           [[ "$API_READY" -eq 1 ]] || { echo "API liveness/readiness did not become healthy." >&2; docker compose logs api; exit 1; }
+          docker compose exec -T db sh -ec 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "CREATE TABLE ci_backup_restore_probe (probe_key text PRIMARY KEY, probe_value text NOT NULL)"'
           docker compose exec -T db sh -ec 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "INSERT INTO ci_backup_restore_probe (probe_key, probe_value) VALUES (\$q\$roundtrip\$q\$, \$q\$database-restore-ok\$q\$)"'
           docker compose exec -T api sh -ec 'mkdir -p /app/var/lims-attachments/ci-backup-check && printf "backup-check" > /app/var/lims-attachments/ci-backup-check/probe.txt'
           bash scripts/backup-lims.sh
