@@ -426,14 +426,6 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
         assert failed_result_response.json()["verdict"] == "fail"
         assert failed_result_response.json()["test_stage"] == "electrical"
 
-        complete_response = client.post(
-            f"/api/tasks/{task_id}/complete",
-            headers=technician,
-            json={"completion_evidence": "Original CTR record verified and task execution evidence checked."},
-        )
-        assert complete_response.status_code == 200, complete_response.text
-        assert complete_response.json()["status"] == "completed"
-
         # Verify the three supported test-system export formats through the real
         # preview/commit/source-retention API, not only isolated parser helpers.
         import csv
@@ -505,6 +497,14 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
             assert imported_source.status_code == 200, imported_source.text
             assert imported_source.content == source_bytes
             assert hashlib.sha256(imported_source.content).hexdigest() == preview_body["sha256"]
+
+        complete_response = client.post(
+            f"/api/tasks/{task_id}/complete",
+            headers=technician,
+            json={"completion_evidence": "Original CTR record verified and task execution evidence checked."},
+        )
+        assert complete_response.status_code == 200, complete_response.text
+        assert complete_response.json()["status"] == "completed"
 
         # Exercise the complete semiconductor laboratory NC/FA/CAPA closure path.
         nonconformities_response = client.get("/api/nonconformities", headers=admin)
