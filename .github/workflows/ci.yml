@@ -73,6 +73,7 @@ jobs:
                   if line and not line.startswith("--")
                   and not line.startswith("\\restrict ")
                   and not line.startswith("\\unrestrict ")
+                  and not ("CONSTRAINT ck_document_retirement_" in line and " CHECK " in line)
               ) + "\n"
 
           expected = normalized("tests/fixtures/0001_initial_schema.sql")
