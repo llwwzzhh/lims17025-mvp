@@ -562,9 +562,9 @@ def _guard_laboratory_opto_report_update(mapper, connection, target):
         previous = history.deleted[0] if history.deleted else None
         previous_status = None
         previous_predecessor_id = None
-        if previous is None and connection is not None and target.id is not None:
-            # Mutable JSON history can omit the deleted value unless it was loaded with
-            # active history. Read the persisted predecessor snapshot before UPDATE.
+        if connection is not None and target.id is not None:
+            # Mutable JSON history may retain the deleted value but not lifecycle identity.
+            # Read the persisted row before UPDATE to bind reassessment to the real draft predecessor.
             persisted = connection.execute(
                 text(
                     "SELECT content, status, supersedes_report_id "
@@ -573,7 +573,8 @@ def _guard_laboratory_opto_report_update(mapper, connection, target):
                 {"report_id": target.id},
             ).mappings().first()
             if persisted is not None:
-                previous = persisted["content"]
+                if previous is None:
+                    previous = persisted["content"]
                 previous_status = persisted["status"]
                 previous_predecessor_id = persisted["supersedes_report_id"]
         current = target.content or {}
