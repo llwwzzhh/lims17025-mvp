@@ -25,7 +25,7 @@ from app.models.core import ControlledDocument, DocumentVersion, Equipment, Equi
 from app.models.identity import User
 from app.models.semiconductor import ICProduct, ICLot, ICTestRun
 from app.models.optocoupler import ICOptocouplerSpecification
-from app.models.quality import Nonconformity, RawDataRecord, _canonical_raw_data_digest
+from app.models.quality import Nonconformity, NonconformityEvent, RawDataRecord, _canonical_raw_data_digest
 from app.models.semiconductor_quality import ICFailureAnalysisEvidence, ICFailureAnalysisEvent, ICFailureAnalysisAttachment, ICPackageInspectionProfile
 from app.models.semiconductor_quality import ICReliabilityStudy, ICReliabilityObservation, ICReliabilityReport, ICElectricalMeasurement, ICPackageInspection, ICFailureAnalysisCase, ICPackageInspectionReport
 
@@ -815,6 +815,8 @@ async def add_reliability_observation(study_id: int, payload: ReliabilityObserva
             created_by=actor.id,
         )
         db.add(nc)
+        await db.flush()
+        db.add(NonconformityEvent(nonconformity_id=nc.id, event_type="created", actor_id=actor.id, details={"nc_code": nc.nc_code}))
         await db.flush()
         hold_created = _apply_reliability_failure_hold(
             lot=lot, nonconformity=nc, actor_id=actor.id, held_at=datetime.now(timezone.utc),
