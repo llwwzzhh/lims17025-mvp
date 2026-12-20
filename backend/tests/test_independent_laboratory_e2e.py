@@ -644,6 +644,102 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
         assert pdf_response.status_code == 200, pdf_response.text
         assert pdf_response.content.startswith(b"%PDF-")
 
+        # Customer complaint: reject cross-customer linkage, then complete the
+        # independent investigation/response cycle with the already verified NC.
+        complaint_payload = {
+            "complaint_code": f"E2E-COMPLAINT-{suffix}",
+            "customer_id": customer_id,
+            "sample_id": sample_id,
+            "laboratory_report_id": report_id,
+            "source": "customer",
+            "subject": "Customer questions the low CTR result for unit U2",
+            "description": "Customer requests a traceable explanation of the failed CTR result and the laboratory's corrective-action evidence.",
+            "received_at": (now - timedelta(minutes=1)).isoformat(),
+        }
+        cross_customer_complaint = client.post(
+            "/api/laboratory/complaints",
+            headers=sample_manager,
+            json={**complaint_payload, "customer_id": other_customer_id},
+        )
+        assert cross_customer_complaint.status_code == 422, cross_customer_complaint.text
+        complaint_response = client.post(
+            "/api/laboratory/complaints",
+            headers=sample_manager,
+            json=complaint_payload,
+        )
+        assert complaint_response.status_code == 201, complaint_response.text
+        complaint_id = complaint_response.json()["id"]
+        complaint_assignment = client.post(
+            f"/api/laboratory/complaints/{complaint_id}/assign",
+            headers=sample_manager,
+            json={
+                "assigned_to": user_ids["technician"],
+                "assignment_notes": "Assign independent investigation to the authorized electrical test technician.",
+            },
+        )
+        assert complaint_assignment.status_code == 200, complaint_assignment.text
+        complaint_investigation = client.post(
+            f"/api/laboratory/complaints/{complaint_id}/investigation",
+            headers=technician,
+            json={
+                "investigation_summary": "Reviewed the approved CTR specification, source readings, equipment calibration and the completed NC/CAPA evidence.",
+                "root_cause": "The submitted unit's measured CTR is below the approved specification lower limit.",
+                "corrective_action": "Preserve the original result, retain the affected-unit traceability and verify the controlled retest evidence.",
+                "proposed_response": "Explain the unit-level nonconformity and provide the approved corrective-action and independent effectiveness evidence.",
+            },
+        )
+        assert complaint_investigation.status_code == 200, complaint_investigation.text
+        complaint_self_review = client.post(
+            f"/api/laboratory/complaints/{complaint_id}/response-review",
+            headers=sample_manager,
+            json={"decision": "approved", "review_notes": "Complaint registrar cannot independently approve the response."},
+        )
+        assert complaint_self_review.status_code == 403, complaint_self_review.text
+        complaint_review = client.post(
+            f"/api/laboratory/complaints/{complaint_id}/response-review",
+            headers=reviewer,
+            json={
+                "decision": "approved",
+                "review_notes": "Independent review confirms the response is evidence-based, bounded to the submitted unit and consistent with the closed NC/CAPA record.",
+            },
+        )
+        assert complaint_review.status_code == 200, complaint_review.text
+        complaint_dispatch = client.post(
+            f"/api/laboratory/complaints/{complaint_id}/send-response",
+            headers=sample_manager,
+            json={
+                "delivery_method": "customer_portal",
+                "evidence_reference": f"CUSTOMER-PORTAL-RESPONSE-{suffix}",
+                "dispatch_notes": "Approved customer response issued through the customer portal.",
+            },
+        )
+        assert complaint_dispatch.status_code == 200, complaint_dispatch.text
+        complaint_nc_link = client.post(
+            f"/api/laboratory/complaints/{complaint_id}/nonconformities",
+            headers=sample_manager,
+            json={
+                "nonconformity_id": nc_id,
+                "linkage_reason": "The customer's disputed CTR result is the same sample-linked nonconformity with completed independent CAPA effectiveness verification.",
+            },
+        )
+        assert complaint_nc_link.status_code == 201, complaint_nc_link.text
+        complaint_close = client.post(
+            f"/api/laboratory/complaints/{complaint_id}/close",
+            headers=admin,
+            json={"closure_notes": "Customer response issued; linked NC is closed with passed independent CAPA effectiveness evidence."},
+        )
+        assert complaint_close.status_code == 200, complaint_close.text
+        assert complaint_close.json()["status"] == "closed"
+        complaint_events = client.get(
+            f"/api/laboratory/complaints/{complaint_id}/events",
+            headers=admin,
+        )
+        assert complaint_events.status_code == 200, complaint_events.text
+        assert {
+            "received", "assigned", "investigation_submitted", "response_approved",
+            "response_sent", "nonconformity_linked", "closed",
+        } <= {event["action"] for event in complaint_events.json()}
+
         approver_self_recall = client.post(
             f"/api/laboratory/optocoupler-tests/reports/{report_id}/recall",
             headers=report_approver,
