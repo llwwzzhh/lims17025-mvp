@@ -663,8 +663,17 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
             files={"file": ("controlled-retest.csv", retest_csv.getvalue().encode("utf-8"), "text/csv")},
         )
         assert retest_preview.status_code == 201, retest_preview.text
-        assert retest_preview.json()["valid_count"] == 1, retest_preview.json().get("parsed_rows")
-        retest_batch_id = retest_preview.json()["id"]
+        retest_preview_body = retest_preview.json()
+        assert retest_preview_body["valid_count"] == 1, retest_preview_body.get("rows")
+        assert retest_preview_body["retest_of_record_id"] == failed_result_response.json()["id"], retest_preview_body
+        assert retest_preview_body["retest_reason"] == "Controlled retest after corrective action implementation and setup verification.", retest_preview_body
+        original_measured_at = datetime.fromisoformat(failed_result_response.json()["measured_at"])
+        preview_retest_measured_at = datetime.fromisoformat(retest_preview_body["rows"][0]["measured_at"])
+        assert preview_retest_measured_at >= original_measured_at, {
+            "original_measured_at": original_measured_at.isoformat(),
+            "retest_measured_at": preview_retest_measured_at.isoformat(),
+        }
+        retest_batch_id = retest_preview_body["id"]
         retest_commit = client.post(
             f"/api/laboratory/optocoupler-tests/imports/{retest_batch_id}/commit",
             headers=technician,
