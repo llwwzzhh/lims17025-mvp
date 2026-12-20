@@ -31,7 +31,7 @@ class RawDataRecord(Base):
 
 def _canonical_raw_data_digest(values: dict[str, Any]) -> str:
     import hashlib
-        serialized = json.dumps(
+    serialized = json.dumps(
         values, ensure_ascii=False, sort_keys=True,
         separators=(",", ":"), allow_nan=False,
     ).encode("utf-8")
