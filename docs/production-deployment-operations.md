@@ -146,6 +146,39 @@ docker compose up -d
 
 Never use `docker compose down --volumes` in a production environment; it deletes persistent database and attachment volumes. Do not downgrade a production database to roll back an application image unless a separately approved, tested reverse-migration and data-recovery plan explicitly permits it. If a migration has changed data, prefer a reviewed forward fix or a coordinated restore into a separately verified target. Never overwrite the production database as an exploratory recovery step.
 
-## 9. Operational controls not supplied by this repository
+## 9. Scheduled coordinated backups (systemd)
+
+The repository includes a daily systemd timer for the full database-plus-attachment backup. The timer runs at 02:00 host-local time with up to 15 minutes of randomized delay. The service uses the existing `scripts/backup-lims.sh` workflow, writes a protected manifest and archives to `/srv/lims-backups`, and preserves the API's pre-backup running state. The API is stopped during the coordinated snapshot, so choose a low-activity window and notify laboratory users.
+
+Install on a Linux host where the repository is deployed at `/opt/lims17025-mvp` and Docker Engine is managed by `docker.service`:
+
+```bash
+sudo install -d -o root -g root -m 0700 /srv/lims-backups
+sudo install -m 0644 ops/systemd/lims-backup.service /etc/systemd/system/lims-backup.service
+sudo install -m 0644 ops/systemd/lims-backup.timer /etc/systemd/system/lims-backup.timer
+sudo systemd-analyze verify /etc/systemd/system/lims-backup.service /etc/systemd/system/lims-backup.timer
+sudo systemctl daemon-reload
+sudo systemctl enable --now lims-backup.timer
+sudo systemctl list-timers lims-backup.timer
+```
+
+If the repository is installed elsewhere, update `WorkingDirectory` and `ExecStart` in the service unit before enabling the timer. Verify the configured host timezone and backup window. Run one controlled initial backup and inspect the result:
+
+```bash
+sudo systemctl start lims-backup.service
+sudo systemctl status lims-backup.service --no-pager
+sudo journalctl -u lims-backup.service --since today --no-pager
+sudo find /srv/lims-backups -maxdepth 1 -type f -printf '%f %s bytes\\n'
+```
+
+The service runs as root because access to the Docker daemon socket is effectively root-level access on the host. Keep unit files, repository deployment permissions and Docker socket access restricted to trusted administrators. The backup directory is root-only by default. This timer does not encrypt or replicate backups off-host, prune old backups, or prove recoverability; configure approved encrypted off-host replication and retention separately, and continue periodic isolated restore drills. Do not add destructive retention cleanup to this service without a separately approved retention policy.
+
+To disable scheduled execution without deleting backups:
+
+```bash
+sudo systemctl disable --now lims-backup.timer
+```
+
+## 10. Operational controls not supplied by this repository
 
 The repository supplies Compose services, container health checks, Alembic startup migrations, backup generation/verification scripts and CI isolated restore probes. The deploying organization must still provide and validate host patching, TLS certificates, secrets management, firewall/ingress, off-host encrypted backup storage, backup scheduling, monitoring/alerting, retention policy, disaster-recovery objectives, operator training and periodic production-environment restore drills.
