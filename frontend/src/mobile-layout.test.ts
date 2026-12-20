@@ -1,7 +1,5 @@
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-
-const stylesheet = readFileSync('src/styles.css', 'utf8');
+import stylesheet from './styles.css?raw';
 
 function mobileRules(maxWidth: string): CSSStyleRule[] {
   const style = document.createElement('style');
@@ -12,7 +10,7 @@ function mobileRules(maxWidth: string): CSSStyleRule[] {
 
   return Array.from(sheet.cssRules)
     .filter((rule): rule is CSSMediaRule =>
-      rule.type === CSSRule.MEDIA_RULE && rule.conditionText.includes(maxWidth),
+      rule.type === CSSRule.MEDIA_RULE && (rule as CSSMediaRule).conditionText.includes(maxWidth),
     )
     .flatMap(rule => Array.from(rule.cssRules))
     .filter((rule): rule is CSSStyleRule => rule.type === CSSRule.STYLE_RULE);
