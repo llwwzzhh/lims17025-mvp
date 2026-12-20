@@ -1861,7 +1861,7 @@ async def list_sample_retention_plans_paged(
 
 @router.post("/documents", response_model=DocumentView, status_code=201)
 async def create_document(payload: DocumentCreate, actor: Annotated[User, Depends(require_permission("documents.manage"))], db: Annotated[AsyncSession, Depends(get_db)]):
-    item = ControlledDocument(**payload.model_dump(), created_by=actor.id)
+    # Controlled documents must enter the lifecycle in draft; the ORM's safety guard rejects implicit active status.\n    item = ControlledDocument(**payload.model_dump(), status="draft", created_by=actor.id)
     db.add(item)
     await db.flush()
     db.add(DocumentVersion(document_id=item.id, version=item.current_version, change_summary="Initial version", status="draft", created_by=actor.id))
