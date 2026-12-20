@@ -825,6 +825,17 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
             json={**complaint_payload, "customer_id": other_customer_id},
         )
         assert cross_customer_complaint.status_code == 422, cross_customer_complaint.text
+        cross_customer_report_complaint = client.post(
+            "/api/laboratory/complaints",
+            headers=sample_manager,
+            json={
+                **complaint_payload,
+                "complaint_code": f"E2E-CROSS-REPORT-{suffix}",
+                "customer_id": other_customer_id,
+                "sample_id": None,
+            },
+        )
+        assert cross_customer_report_complaint.status_code == 422, cross_customer_report_complaint.text
         complaint_response = client.post(
             "/api/laboratory/complaints",
             headers=sample_manager,
@@ -1023,6 +1034,26 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
             "received", "assigned", "investigation_submitted", "response_approved",
             "response_sent", "nonconformity_linked", "closed",
         } <= {event["action"] for event in complaint_events.json()}
+        complaint_audit_response = client.get(
+            "/api/audit-logs",
+            headers=admin,
+            params={
+                "entity_type": "laboratory_complaint",
+                "entity_id": str(complaint_id),
+                "limit": 500,
+            },
+        )
+        assert complaint_audit_response.status_code == 200, complaint_audit_response.text
+        complaint_audit_actions = {entry["action"] for entry in complaint_audit_response.json()}
+        assert {
+            "laboratory.complaint.received",
+            "laboratory.complaint.assigned",
+            "laboratory.complaint.investigation_submitted",
+            "laboratory.complaint.response_approved",
+            "laboratory.complaint.response_sent",
+            "laboratory.complaint.nonconformity_linked",
+            "laboratory.complaint.closed",
+        } <= complaint_audit_actions
 
         approver_self_recall = client.post(
             f"/api/laboratory/optocoupler-tests/reports/{report_id}/recall",
@@ -1086,6 +1117,9 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
             "laboratory.optocoupler_report.deliver",
             "laboratory.optocoupler_report.recall",
             "laboratory.optocoupler_report.recall_notice",
+            "laboratory.optocoupler_report.revision.create",
+            "laboratory.optocoupler_report.supersession_notice",
+            "laboratory.optocoupler_report.notice_follow_up_event",
         } <= report_audit_actions
 
         assert client.get("/api/contracts", headers=admin).status_code == 200
