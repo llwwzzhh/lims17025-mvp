@@ -1498,13 +1498,19 @@ def _locked_calibration_impact_ic_electrical_query(*, equipment_id: int, start_a
 
 
 def _calibration_impact_ic_reliability_study_query(*, equipment_id: int, start_at: datetime | None, end_at: datetime):
+    # A study with an unknown start timestamp cannot safely be excluded from
+    # an adverse calibration interval. Include it so the reviewer must resolve
+    # the missing chronology instead of silently omitting potentially affected work.
     query = select(ICReliabilityStudy).where(
         ICReliabilityStudy.equipment_id == equipment_id,
-        ICReliabilityStudy.started_at.is_not(None),
-        ICReliabilityStudy.started_at <= end_at,
+        or_(
+            ICReliabilityStudy.started_at.is_(None),
+            ICReliabilityStudy.started_at <= end_at,
+        ),
     )
     if start_at is not None:
         query = query.where(or_(
+            ICReliabilityStudy.started_at.is_(None),
             ICReliabilityStudy.completed_at.is_(None),
             ICReliabilityStudy.completed_at >= start_at,
         ))
