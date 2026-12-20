@@ -55,8 +55,6 @@ POST_BASELINE_TABLES = {
     "laboratory_external_assessments",
     "laboratory_external_assessment_events",
     "laboratory_external_assessment_finding_links",
-    "laboratory_external_providers",
-    "laboratory_external_provider_evaluations",
     "external_test_result_submissions",
     "external_test_result_reviews",
     "document_version_files",
