@@ -1585,6 +1585,8 @@ async def update_nonconformity(nc_id: int, payload: NonconformityUpdate, actor: 
         setattr(item, key, value)
     if item.status == "closed":
         # Set closure provenance before any subsequent query can autoflush the status transition.
+        item.closed_by = actor.id
+        item.closed_at = datetime.now(timezone.utc)
     closure_effectiveness_evidence = []
     closure_calibration_task_id = None
     closure_calibration_impact_evidence = []
@@ -1631,8 +1633,6 @@ async def update_nonconformity(nc_id: int, payload: NonconformityUpdate, actor: 
         await _check_capa_escalation_reviews(db, nonconformity_id=item.id)
         if not item.effectiveness_check:
             raise HTTPException(422, "Effectiveness check is required before closure")
-        item.closed_by = actor.id
-        item.closed_at = datetime.now(timezone.utc)
     _append_nonconformity_event(db, nonconformity_id=item.id, event_type="updated", actor_id=actor.id, details={"changes": {key: value.isoformat() if isinstance(value, datetime) else value for key, value in changes.items()}})
     update_audit_details = {
         key: value.isoformat() if isinstance(value, datetime) else value
