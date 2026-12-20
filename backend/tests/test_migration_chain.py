@@ -293,6 +293,7 @@ def test_0001_sequences_are_created_and_owned_by_their_primary_key_tables():
     upgrade = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "upgrade")
     source = migration_path.read_text(encoding="utf-8")
     assert source.count("CreateSequence(sa.Sequence(") == 19
+    assert source.count("data_type=sa.Integer()") == 19
     assert source.count("OWNED BY public.") == 19
     assert "Base.metadata" not in source
     assert "POST_BASELINE_TABLES" not in source
