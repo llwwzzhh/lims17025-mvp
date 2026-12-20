@@ -50,6 +50,27 @@ class ICEquipmentCalibrationImpactGateTests(unittest.TestCase):
             route = _route(content, function_name)
             self.assertIn("_check_equipment(db, payload.equipment_id)", route, function_name)
 
+    def test_reliability_report_creation_review_and_approval_share_calibration_gate(self):
+        content = _source()
+        helper_start = content.index("async def _lock_ic_report_calibration_impact_context(")
+        helper_end = content.index("\n\nasync def _check_equipment(", helper_start)
+        helper = content[helper_start:helper_end]
+        self.assertIn("EquipmentCalibrationImpactAssessment.equipment_id == equipment_id", helper)
+        self.assertIn("_validate_ic_equipment_calibration_impact(", helper)
+        for function_name in (
+            "create_reliability_report",
+            "technical_review_reliability_report",
+            "approve_reliability_report",
+        ):
+            route = _route(content, function_name)
+            self.assertIn("_lock_ic_report_calibration_impact_context(db,", route, function_name)
+        for function_name in ("technical_review_reliability_report", "approve_reliability_report"):
+            route = _route(content, function_name)
+            self.assertLess(
+                route.index("_lock_ic_report_calibration_impact_context(db,"),
+                route.index("_locked_quality_report_query(ICReliabilityReport, report_id)"),
+            )
+
     def test_equipment_is_locked_before_calibration_assessment_rows(self):
         content = _source()
         start = content.index("async def _check_equipment(")
