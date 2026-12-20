@@ -635,6 +635,55 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
         )
         assert implementation_response.status_code == 200, implementation_response.text
 
+        # Retest the original failed unit only after corrective-action implementation.
+        retest_timestamp = datetime.now(timezone.utc).isoformat()
+        retest_csv = io.StringIO(newline="")
+        csv.writer(retest_csv).writerows([
+            ["unit_identifier", "parameter_code", "measured_value", "unit", "raw_readings", "test_conditions", "measured_at"],
+            ["U2", "CTR", 80.0, "%", "79;80;81", json.dumps({
+                "led_forward_current_ma": 10.0,
+                "collector_emitter_voltage_v": 5.0,
+                "ambient_temperature_c": 25.0,
+            }), retest_timestamp],
+        ])
+        retest_preview = client.post(
+            "/api/laboratory/optocoupler-tests/imports/preview",
+            headers=technician,
+            data={
+                "sample_id": str(sample_id),
+                "product_id": str(product_id),
+                "equipment_id": str(equipment_id),
+                "method_document_id": str(document_id),
+                "method_version": "1.0",
+                "specification_revision": "A",
+                "column_mapping": json.dumps({"measured_at": "measured_at"}),
+                "retest_of_record_id": str(failed_result_response.json()["id"]),
+                "retest_reason": "Controlled retest after corrective action implementation and setup verification.",
+            },
+            files={"file": ("controlled-retest.csv", retest_csv.getvalue().encode("utf-8"), "text/csv")},
+        )
+        assert retest_preview.status_code == 201, retest_preview.text
+        assert retest_preview.json()["valid_count"] == 1, retest_preview.json().get("parsed_rows")
+        retest_batch_id = retest_preview.json()["id"]
+        retest_commit = client.post(
+            f"/api/laboratory/optocoupler-tests/imports/{retest_batch_id}/commit",
+            headers=technician,
+        )
+        assert retest_commit.status_code == 200, retest_commit.text
+        assert retest_commit.json()["status"] == "committed"
+        retest_record_id = retest_commit.json()["parsed_rows"][0].get("record_id")
+        retest_history = client.get(
+            f"/api/laboratory/optocoupler-tests/retests/{failed_result_response.json()['id']}",
+            headers=technician,
+        )
+        assert retest_history.status_code == 200, retest_history.text
+        assert retest_history.json()["is_original_failed_record"] is True
+        assert len(retest_history.json()["retests"]) == 1
+        assert retest_history.json()["retests"][0]["original_verdict"] == "fail"
+        assert retest_history.json()["retests"][0]["retest_verdict"] == "pass"
+        assert retest_history.json()["retests"][0]["retest_import_batch_id"] == retest_batch_id
+        retest_record_id = retest_history.json()["retests"][0]["retest_test_record_id"]
+
         capa_verifier = {"Authorization": f"Bearer {tokens['capa_verifier']}"}
         effectiveness_evidence = client.post(
             f"/api/nonconformities/{nc_id}/evidence",
