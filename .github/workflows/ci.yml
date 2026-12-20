@@ -68,12 +68,12 @@ jobs:
 
           def normalized(path):
               lines = Path(path).read_text(encoding="utf-8").splitlines()
-              return "\\n".join(
+              return "\n".join(
                   line for line in lines
                   if line and not line.startswith("--")
                   and not line.startswith("\\restrict ")
                   and not line.startswith("\\unrestrict ")
-              ) + "\\n"
+              ) + "\n"
 
           expected = normalized("tests/fixtures/0001_initial_schema.sql")
           actual = normalized("../artifacts/0001_initial_schema.sql")
