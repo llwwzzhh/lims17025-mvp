@@ -305,21 +305,7 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
         assert certificate_upload.status_code == 201, certificate_upload.text
         assert len(certificate_upload.json()["sha256"]) == 64
 
-        # Personnel authorization and competence are separate, independently assessed evidence.
-        authorization_response = client.post(
-            "/api/personnel-authorizations",
-            headers=reviewer,
-            json={
-                "user_id": user_ids["technician"],
-                "test_type": "electrical",
-                "method_code": method_code,
-                "scope_description": "Manual CTR electrical measurement under the controlled optocoupler method.",
-                "valid_from": (now - timedelta(days=1)).isoformat(),
-                "valid_until": future,
-                "evidence_reference": f"AUTH-E2E-{suffix}",
-            },
-        )
-        assert authorization_response.status_code == 201, authorization_response.text
+        # Competence is assessed first; only then may the method-specific authorization be issued.
         competence_response = client.post(
             "/api/personnel-authorizations/competence-assessments",
             headers=reviewer,
@@ -337,6 +323,20 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
         )
         assert competence_response.status_code == 201, competence_response.text
 
+        authorization_response = client.post(
+            "/api/personnel-authorizations",
+            headers=reviewer,
+            json={
+                "user_id": user_ids["technician"],
+                "test_type": "electrical",
+                "method_code": method_code,
+                "scope_description": "Manual CTR electrical measurement under the controlled optocoupler method.",
+                "valid_from": (now - timedelta(days=1)).isoformat(),
+                "valid_until": future,
+                "evidence_reference": f"AUTH-E2E-{suffix}",
+            },
+        )
+        assert authorization_response.status_code == 201, authorization_response.text
         template_response = client.post(
             "/api/test-templates",
             headers=admin,
