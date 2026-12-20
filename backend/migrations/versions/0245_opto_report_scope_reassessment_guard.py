@@ -162,7 +162,7 @@ def downgrade() -> None:
         CREATE OR REPLACE FUNCTION guard_laboratory_optocoupler_report_snapshot()
         RETURNS trigger
         LANGUAGE plpgsql
-        AS $
+        AS $$
         BEGIN
             IF TG_OP = 'DELETE' THEN
                 RAISE EXCEPTION 'Laboratory optocoupler report history cannot be deleted; create a controlled revision';
@@ -263,5 +263,5 @@ def downgrade() -> None:
             END IF;
             RAISE EXCEPTION 'Laboratory optocoupler report lifecycle transition is not permitted';
         END;
-        $;
+        $$;
     """)
