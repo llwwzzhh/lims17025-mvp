@@ -644,6 +644,12 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
         assert pdf_response.status_code == 200, pdf_response.text
         assert pdf_response.content.startswith(b"%PDF-")
 
+        approver_self_recall = client.post(
+            f"/api/laboratory/optocoupler-tests/reports/{report_id}/recall",
+            headers=report_approver,
+            json={"reason": "Approver cannot independently recall the report they approved."},
+        )
+        assert approver_self_recall.status_code == 403, approver_self_recall.text
         recall_response = client.post(
             f"/api/laboratory/optocoupler-tests/reports/{report_id}/recall",
             headers=admin,
@@ -663,6 +669,27 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
         )
         assert recall_notice_response.status_code == 201, recall_notice_response.text
         assert recall_notice_response.json()["notice_type"] == "recalled"
+        duplicate_recall_notice = client.post(
+            f"/api/laboratory/optocoupler-tests/reports/{report_id}/recall-notices",
+            headers=admin,
+            json={
+                "original_delivery_id": delivery_id,
+                "channel": "portal",
+                "evidence_reference": f"PORTAL-RECALL-DUPLICATE-{suffix}",
+            },
+        )
+        assert duplicate_recall_notice.status_code == 409, duplicate_recall_notice.text
+        recall_notices = client.get(
+            f"/api/laboratory/optocoupler-tests/reports/{report_id}/notices",
+            headers=admin,
+        )
+        assert recall_notices.status_code == 200, recall_notices.text
+        assert any(
+            notice["notice_type"] == "recalled"
+            and notice["original_delivery_id"] == delivery_id
+            and notice["recipient_name"] == "Customer QA"
+            for notice in recall_notices.json()
+        )
 
         report_audit_response = client.get(
             "/api/audit-logs",
