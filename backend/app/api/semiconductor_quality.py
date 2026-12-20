@@ -1158,6 +1158,8 @@ async def add_electrical_measurement(payload: ElectricalMeasurementCreate, actor
         )
         db.add(nc)
         await db.flush()
+        db.add(NonconformityEvent(nonconformity_id=nc.id, event_type="created", actor_id=actor.id, details={"nc_code": nc.nc_code}))
+        await db.flush()
         await write_audit(
             db, actor_user_id=actor.id, action="ic.electrical.nonconformity.auto_create",
             entity_type="nonconformity", entity_id=str(nc.id),
@@ -1377,6 +1379,8 @@ async def add_package_inspection(payload: PackageInspectionCreate, actor: Annota
         db.add(nc)
         await db.flush()
         item.nonconformity_id = nc.id
+        db.add(NonconformityEvent(nonconformity_id=nc.id, event_type="created", actor_id=actor.id, details={"nc_code": nc.nc_code}))
+        await db.flush()
         hold_created = False
         if lot.status != "hold":
             if lot.status not in {"received", "in_testing", "tested"}:
