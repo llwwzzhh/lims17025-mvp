@@ -430,6 +430,39 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
             assert imported_source.content == source_bytes
             assert hashlib.sha256(imported_source.content).hexdigest() == preview_body["sha256"]
 
+        # Two simultaneous confirmations of one batch must serialize: one commits,
+        # and the competing request observes the committed state and receives 409.
+        from concurrent.futures import ThreadPoolExecutor
+
+        concurrent_csv = io.StringIO(newline="")
+        csv.writer(concurrent_csv).writerows(import_rows("U6"))
+        concurrent_preview = client.post(
+            "/api/laboratory/optocoupler-tests/imports/preview",
+            headers=technician,
+            data={
+                "sample_id": str(sample_id),
+                "product_id": str(product_id),
+                "equipment_id": str(equipment_id),
+                "method_document_id": str(document_id),
+                "method_version": "1.0",
+                "specification_revision": "A",
+            },
+            files={"file": ("concurrent-export.csv", concurrent_csv.getvalue().encode("utf-8"), "text/csv")},
+        )
+        assert concurrent_preview.status_code == 201, concurrent_preview.text
+        concurrent_batch_id = concurrent_preview.json()["id"]
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            concurrent_results = list(executor.map(
+                lambda _: client.post(
+                    f"/api/laboratory/optocoupler-tests/imports/{concurrent_batch_id}/commit",
+                    headers=technician,
+                ),
+                range(2),
+            ))
+        assert sorted(response.status_code for response in concurrent_results) == [200, 409], [
+            (response.status_code, response.text) for response in concurrent_results
+        ]
+
         task_response = client.post(
             "/api/tasks",
             headers=admin,
