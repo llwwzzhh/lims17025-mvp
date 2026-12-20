@@ -137,7 +137,7 @@ def test_retirement_migration_requires_independent_approval_and_keeps_history():
     assert "NEW.status <> 'planned'" in migration
     assert "Obsolete controlled documents cannot be reactivated" in migration
     assert "ON DELETE RESTRICT" in migration
-    assert "DROP TABLE IF EXISTS document_retirement_requests" in migration
+    # The table and indexes are owned by 0001; this revision only adds guards.\n    assert "DROP TABLE IF EXISTS document_retirement_requests" not in migration
     assert "Cannot downgrade controlled-document retirement while retirement evidence or obsolete documents exist" in migration
 
 
