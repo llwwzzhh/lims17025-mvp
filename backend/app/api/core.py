@@ -205,7 +205,7 @@ def _task_execution_risk_codes(*, assigned_to: int | None, assignee_active: bool
 
 def _validate_task_result_matches_execution(*, record, task, template, now: datetime) -> None:
     """Recheck immutable result identity and measurement time before closing its task."""
-    if record.sample_id != task.sample_id or record.equipment_id != task.equipment_id:
+    if record.task_id != task.id or record.sample_id != task.sample_id or record.equipment_id != task.equipment_id:
         raise HTTPException(409, "A task-linked result no longer matches the task sample or equipment")
     if record.method_version != task.method_version or record.method_version != template.method_version:
         raise HTTPException(409, "A task-linked result method revision no longer matches its controlled task")
