@@ -138,9 +138,14 @@ def upgrade() -> None:
     # so the bootstrap does not depend on tables that do not exist yet.
     tables = [
         table for table in Base.metadata.sorted_tables
-        if table.name not in POST_BASELINE_TABLES
+        if table.name not in POST_BASELINE_TABLES and table.name != "test_tasks"
     ]
-    Base.metadata.create_all(bind=op.get_bind(), tables=tables)
+    task_dependents = [
+        table for table in tables
+        if any(foreign_key.column.table.name == "test_tasks" for foreign_key in table.foreign_keys)
+    ]
+    task_independent = [table for table in tables if table not in task_dependents]
+    Base.metadata.create_all(bind=op.get_bind(), tables=task_independent)
     op.create_table(
         "test_tasks",
         sa.Column("id", sa.Integer(), primary_key=True),
@@ -160,6 +165,7 @@ def upgrade() -> None:
     op.create_index("ix_test_tasks_task_code", "test_tasks", ["task_code"], unique=True)
     op.create_index("ix_test_tasks_sample_id", "test_tasks", ["sample_id"])
     op.create_index("ix_test_tasks_status", "test_tasks", ["status"])
+    Base.metadata.create_all(bind=op.get_bind(), tables=task_dependents)
     # Freeze the original nonconformity schema here. Later optocoupler links
     # belong in revision 0008, not in this baseline snapshot.
     op.create_table(
