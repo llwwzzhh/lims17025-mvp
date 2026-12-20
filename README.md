@@ -28,13 +28,13 @@ API docs: http://localhost:8000/docs
 
 By default, PostgreSQL, API, and web ports bind to `127.0.0.1` only, so they are not exposed directly on external network interfaces. If a reverse proxy or remote access is intentionally required, set the corresponding `POSTGRES_BIND`, `API_BIND`, or `WEB_BIND` to an explicitly chosen interface in `.env` and protect the service with network controls and TLS. Do not expose PostgreSQL publicly.
 
-The frontend is a React/TypeScript operational dashboard. Use `docker compose exec api python -m app.bootstrap_admin` to create the initial administrator, then sign in through the web UI.
+The frontend is a React/TypeScript single-page application built into static assets and served by an unprivileged Nginx container; Nginx proxies same-origin `/api/` requests to the internal API. Use `docker compose exec api python -m app.bootstrap_admin` to create the initial administrator, then sign in through the web UI. See [production deployment and operations](docs/production-deployment-operations.md) for secret preparation, TLS ingress, health checks, release gates and recovery.
 
 ## Database migrations
 
 - Schema creation is no longer performed implicitly by FastAPI startup.
 - Use Alembic for all subsequent schema revisions; review generated SQL and test upgrades and downgrades against a disposable database before deployment.
-- The first revision is a bootstrap baseline for the repository's current SQLAlchemy metadata. Before treating this branch as a production migration lineage, freeze that baseline as explicit revision operations and validate upgrade paths against both an empty database and a database created by the earlier MVP.
+- Revision `0001_initial_schema` is frozen as explicit Alembic operations rather than runtime SQLAlchemy `metadata.create_all()` / `drop_all()` calls. The CI workflow captures the actual PostgreSQL baseline schema, checks the frozen schema snapshot, upgrades a legacy MVP database while preserving representative records, and exercises upgrade → downgrade → re-upgrade on a separate empty disposable database.
 - Back up the database before applying any migration to a real environment.
 
 ## Checks
