@@ -41,8 +41,8 @@ def upgrade() -> None:
                AND (NEW.content::jsonb - 'technical_scope_assessment' - 'snapshot_sha256')
                    IS NOT DISTINCT FROM
                    (OLD.content::jsonb - 'technical_scope_assessment' - 'snapshot_sha256')
-               AND NEW.content->'technical_scope_assessment'
-                   IS DISTINCT FROM OLD.content->'technical_scope_assessment'
+               AND NEW.content::jsonb->'technical_scope_assessment'
+                   IS DISTINCT FROM OLD.content::jsonb->'technical_scope_assessment'
                AND NEW.content->>'snapshot_sha256' ~ '^[0-9a-f]{64}$'
                AND OLD.content->>'snapshot_sha256' ~ '^[0-9a-f]{64}$'
             THEN
