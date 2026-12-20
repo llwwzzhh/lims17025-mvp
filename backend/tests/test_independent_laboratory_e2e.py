@@ -38,6 +38,7 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
         "report_creator": "E2E-report-creator-Strong-Password-2026",
         "technical_reviewer": "E2E-technical-reviewer-Strong-Password-2026",
         "report_approver": "E2E-report-approver-Strong-Password-2026",
+        "capa_verifier": "E2E-capa-verifier-Strong-Password-2026",
     }
     usernames = {key: f"e2e_{key}_{suffix}" for key in passwords}
 
@@ -66,6 +67,7 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
                 ("report_creator", "quality_manager"),
                 ("technical_reviewer", "technical_reviewer"),
                 ("report_approver", "report_approver"),
+                ("capa_verifier", "quality_manager"),
             ):
                 user = User(
                     username=usernames[key],
@@ -395,6 +397,32 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
         )
         assert result_response.status_code == 201, result_response.text
         assert result_response.json()["verdict"] == "pass"
+        assert result_response.json()["test_stage"] == "electrical"
+
+        # A second unit fails its approved CTR limit and must create a linked laboratory NC.
+        failed_result_response = client.post(
+            "/api/laboratory/optocoupler-tests",
+            headers=technician,
+            json={
+                "sample_id": sample_id,
+                "product_id": product_id,
+                "task_id": task_id,
+                "unit_identifier": "U2",
+                "parameter_code": "CTR",
+                "test_type": "electrical",
+                "measured_value": 40.0,
+                "raw_readings": [39.0, 40.0, 41.0],
+                "unit": "%",
+                "test_conditions": {"led_forward_current_ma": 10.0, "collector_emitter_voltage_v": 5.0, "ambient_temperature_c": 25.0},
+                "equipment_id": equipment_id,
+                "method_document_id": document_id,
+                "method_version": "1.0",
+                "specification_revision": "A",
+            },
+        )
+        assert failed_result_response.status_code == 201, failed_result_response.text
+        assert failed_result_response.json()["verdict"] == "fail"
+        assert failed_result_response.json()["test_stage"] == "electrical"
 
         complete_response = client.post(
             f"/api/tasks/{task_id}/complete",
@@ -403,6 +431,137 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
         )
         assert complete_response.status_code == 200, complete_response.text
         assert complete_response.json()["status"] == "completed"
+
+        # Exercise the complete semiconductor laboratory NC/FA/CAPA closure path.
+        nonconformities_response = client.get("/api/nonconformities", headers=admin)
+        assert nonconformities_response.status_code == 200, nonconformities_response.text
+        nc = next(
+            item for item in nonconformities_response.json()
+            if item["laboratory_optocoupler_test_record_id"] == failed_result_response.json()["id"]
+        )
+        nc_id = nc["id"]
+        failure_analysis_response = client.post(
+            f"/api/nonconformities/{nc_id}/failure-analysis",
+            headers=reviewer,
+            json={
+                "analysis_method": "electrical_characterization",
+                "failure_mode": "CTR below the approved lower acceptance boundary",
+                "observed_evidence": "The second unit measured 40 percent CTR against the approved minimum of 50 percent.",
+                "root_cause_hypothesis": "The unit may have an internal optocoupler transfer degradation requiring containment and investigation.",
+                "hypothesis_verification": "The original raw readings and controlled method conditions were reviewed against the approved specification.",
+                "conclusion": "The result is a unit-level nonconformity; no batch-wide rejection or manufacturing disposition is inferred.",
+            },
+        )
+        assert failure_analysis_response.status_code == 201, failure_analysis_response.text
+        nc_events_response = client.get(f"/api/nonconformities/{nc_id}/events", headers=admin)
+        assert nc_events_response.status_code == 200, nc_events_response.text
+        fa_event = next(
+            event for event in nc_events_response.json()
+            if event["event_type"] == "structured_failure_analysis_submitted"
+        )
+        fa_review_response = client.post(
+            f"/api/nonconformities/{nc_id}/failure-analysis/{fa_event['id']}/review",
+            headers=admin,
+            json={"decision": "accepted", "notes": "Independent FA review accepts the source-linked electrical evidence and bounded conclusion."},
+        )
+        assert fa_review_response.status_code == 201, fa_review_response.text
+
+        nc_update_response = client.patch(
+            f"/api/nonconformities/{nc_id}",
+            headers=reviewer,
+            json={
+                "status": "action_pending",
+                "immediate_action": "Quarantine the affected submitted unit within the laboratory sample custody process and prevent result omission.",
+                "root_cause": "The unit-level CTR result is below the approved specification boundary; investigation supports a device-level transfer degradation hypothesis.",
+                "corrective_action": "Repeat the controlled electrical characterization on the identified unit and verify instrument/method conditions before disposition.",
+                "due_at": future,
+                "risk_level": "medium",
+                "risk_assessment": "A single customer-submitted unit is affected; the laboratory retains the original evidence and does not infer manufacturing-lot disposition.",
+            },
+        )
+        assert nc_update_response.status_code == 200, nc_update_response.text
+        assert nc_update_response.json()["status"] == "action_pending"
+
+        capa_create_response = client.post(
+            f"/api/nonconformities/{nc_id}/capa-actions",
+            headers=reviewer,
+            json={
+                "action_type": "corrective",
+                "description": "Complete controlled repeat characterization and document verification of the affected optocoupler unit.",
+                "owner_id": user_ids["report_creator"],
+                "due_at": future,
+            },
+        )
+        assert capa_create_response.status_code == 201, capa_create_response.text
+        capa_id = capa_create_response.json()["id"]
+        capa_approval_response = client.post(
+            f"/api/capa-actions/{capa_id}/review",
+            headers=admin,
+            json={"decision": "approved", "notes": "Independent CAPA review confirms the scope and accountable owner."},
+        )
+        assert capa_approval_response.status_code == 200, capa_approval_response.text
+
+        implementation_evidence = client.post(
+            f"/api/nonconformities/{nc_id}/evidence",
+            headers=report_creator,
+            data={"evidence_type": "corrective_action", "description": "Controlled repeat characterization and method-condition verification."},
+            files={"upload": ("corrective-action.txt", b"Controlled repeat characterization completed for unit U2; source identity and instrument conditions verified.", "text/plain")},
+        )
+        assert implementation_evidence.status_code == 201, implementation_evidence.text
+        implementation_link = client.post(
+            f"/api/capa-actions/{capa_id}/evidence",
+            headers=admin,
+            json={"evidence_id": implementation_evidence.json()["id"], "link_type": "implementation", "note": "Immutable corrective-action evidence."},
+        )
+        assert implementation_link.status_code == 201, implementation_link.text
+        implementation_response = client.post(
+            f"/api/capa-actions/{capa_id}/implementation",
+            headers=report_creator,
+            json={"summary": "The affected unit was re-characterized under the controlled method and the test setup was independently checked.", "evidence_reference": "LAB-RETEST-EVIDENCE-U2"},
+        )
+        assert implementation_response.status_code == 200, implementation_response.text
+
+        capa_verifier = {"Authorization": f"Bearer {tokens['capa_verifier']}"}
+        effectiveness_evidence = client.post(
+            f"/api/nonconformities/{nc_id}/evidence",
+            headers=capa_verifier,
+            data={"evidence_type": "effectiveness", "description": "Independent effectiveness verification evidence."},
+            files={"upload": ("effectiveness.txt", b"Independent verification confirms the corrective process is effective and traceable to unit U2.", "text/plain")},
+        )
+        assert effectiveness_evidence.status_code == 201, effectiveness_evidence.text
+        effectiveness_link = client.post(
+            f"/api/capa-actions/{capa_id}/evidence",
+            headers=capa_verifier,
+            json={"evidence_id": effectiveness_evidence.json()["id"], "link_type": "effectiveness", "note": "Independent effectiveness evidence."},
+        )
+        assert effectiveness_link.status_code == 201, effectiveness_link.text
+        capa_verification_response = client.post(
+            f"/api/capa-actions/{capa_id}/verification",
+            headers=capa_verifier,
+            json={"outcome": "effective", "evidence_reference": "LAB-CAPA-EFFECTIVE-U2", "notes": "Independent verification confirms the implemented corrective action is effective and its source evidence is intact."},
+        )
+        assert capa_verification_response.status_code == 200, capa_verification_response.text
+        assert capa_verification_response.json()["status"] == "effective"
+
+        nc_effectiveness_response = client.post(
+            f"/api/nonconformities/{nc_id}/effectiveness-verification",
+            headers=capa_verifier,
+            json={"outcome": "passed", "evidence_reference": "LAB-NC-EFFECTIVE-U2", "notes": "The corrective action and independent evidence demonstrate effective containment and control."},
+        )
+        assert nc_effectiveness_response.status_code == 200, nc_effectiveness_response.text
+        assert nc_effectiveness_response.json()["status"] == "effectiveness_check"
+        nc_close_response = client.patch(
+            f"/api/nonconformities/{nc_id}",
+            headers=admin,
+            json={"status": "closed"},
+        )
+        assert nc_close_response.status_code == 200, nc_close_response.text
+        assert nc_close_response.json()["status"] == "closed"
+        final_nc_events = client.get(f"/api/nonconformities/{nc_id}/events", headers=admin)
+        assert final_nc_events.status_code == 200, final_nc_events.text
+        assert {"created", "structured_failure_analysis_submitted", "structured_failure_analysis_reviewed", "capa_action_proposed", "capa_action_reviewed", "capa_action_implemented", "effectiveness_verified", "updated"} <= {
+            event["event_type"] for event in final_nc_events.json()
+        }
 
         report_creator = {"Authorization": f"Bearer {tokens['report_creator']}"}
         report_response = client.post(
