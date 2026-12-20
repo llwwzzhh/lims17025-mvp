@@ -486,6 +486,25 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
         self.assertEqual(parsed[0]["errors"], [])
         self.assertEqual(parsed[0]["source_row"], 2)
 
+    def test_legacy_xls_export_is_parsed(self):
+        import xlwt
+
+        workbook = xlwt.Workbook()
+        sheet = workbook.add_sheet("Measurements")
+        for column, value in enumerate(("unit_identifier", "parameter_code", "measured_value", "unit")):
+            sheet.write(0, column, value)
+        for column, value in enumerate(("U003", "VCE", 1.75, "V")):
+            sheet.write(1, column, value)
+        buffer = io.BytesIO()
+        workbook.save(buffer)
+
+        headers, rows = _read_export_file("legacy-export.xls", buffer.getvalue())
+        parsed = _map_export_rows(headers, rows, {})
+        self.assertEqual(parsed[0]["unit_identifier"], "U003")
+        self.assertEqual(parsed[0]["measured_value"], 1.75)
+        self.assertEqual(parsed[0]["errors"], [])
+        self.assertEqual(parsed[0]["source_row"], 2)
+
     def test_missing_required_column_is_rejected(self):
         with self.assertRaises(Exception):
             _map_export_rows(["unit_identifier", "parameter_code"], [["U001", "VCE"]], {})
