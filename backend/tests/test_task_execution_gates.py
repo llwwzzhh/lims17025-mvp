@@ -265,7 +265,7 @@ def test_task_completion_rechecks_result_identity_method_operator_and_time_windo
     from app.api.core import _validate_task_result_matches_execution
 
     task = SimpleNamespace(
-        sample_id=5, equipment_id=7, method_version="REV-02",
+        id=101, sample_id=5, equipment_id=7, method_version="REV-02",
         assigned_to=17,
         started_at=datetime(2026, 12, 4, 9, tzinfo=timezone.utc),
     )
@@ -273,18 +273,18 @@ def test_task_completion_rechecks_result_identity_method_operator_and_time_windo
         method_version="REV-02", method_document_id=31, test_type="reliability",
     )
     record = SimpleNamespace(
-        sample_id=5, equipment_id=7, method_version="REV-02",
-        method_document_id=31, test_stage="reliability", recorded_by=17,
+        task_id=101, sample_id=5, equipment_id=7, method_version="REV-02",
+        method_document_id=31, recorded_by=17,
         measured_at=datetime(2026, 12, 4, 9, 30, tzinfo=timezone.utc),
     )
     now = datetime(2026, 12, 4, 10, tzinfo=timezone.utc)
     _validate_task_result_matches_execution(record=record, task=task, template=template, now=now)
     invalid = [
+        {"task_id": 102},
         {"sample_id": 6},
         {"equipment_id": 8},
         {"method_version": "REV-01"},
         {"method_document_id": 32},
-        {"test_stage": "final"},
         {"recorded_by": 18},
         {"measured_at": datetime(2026, 12, 4, 8, 59, tzinfo=timezone.utc)},
         {"measured_at": datetime(2026, 12, 4, 10, 1, tzinfo=timezone.utc)},
