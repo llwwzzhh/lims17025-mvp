@@ -502,7 +502,7 @@ async def create_laboratory_optocoupler_test(
             title=f"客户送检光耦检测不符合：{sample.sample_code} / {item.unit_identifier} / {item.parameter_code}",
             description=f"由独立实验室光耦检测记录 #{item.id} 触发。客户样品={sample.sample_code}，型号={sample.model}，单颗={item.unit_identifier}，参数={item.parameter_code}，失效分类={item.failure_category}，实测值={item.measured_value} {item.unit}，批准限值={lower}～{upper} {item.unit}。该结果不自动代表客户整批报废或自动执行制造端隔离。",
             source="laboratory_optocoupler_test",
-            sample_id=sample.id,
+            sample_id=sample.id, risk_level="medium",
             laboratory_optocoupler_test_record_id=item.id,
             created_by=actor.id,
         )
