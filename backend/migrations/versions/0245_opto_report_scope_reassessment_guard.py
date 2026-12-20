@@ -51,11 +51,11 @@ def upgrade() -> None:
 
             IF ROW(
                 NEW.report_code, NEW.version, NEW.sample_id, NEW.product_id,
-                NEW.specification_revision, NEW.content, NEW.revision_reason,
+                NEW.specification_revision, NEW.content::text, NEW.revision_reason,
                 NEW.supersedes_report_id, NEW.created_by, NEW.created_at
             ) IS DISTINCT FROM ROW(
                 OLD.report_code, OLD.version, OLD.sample_id, OLD.product_id,
-                OLD.specification_revision, OLD.content, OLD.revision_reason,
+                OLD.specification_revision, OLD.content::text, OLD.revision_reason,
                 OLD.supersedes_report_id, OLD.created_by, OLD.created_at
             ) THEN
                 -- revision_reason is lifecycle evidence only during a documented review rejection/decision.
@@ -64,11 +64,11 @@ def upgrade() -> None:
                     AND NEW.status IN ('draft', 'technically_reviewed')
                     AND ROW(
                         NEW.report_code, NEW.version, NEW.sample_id, NEW.product_id,
-                        NEW.specification_revision, NEW.content, NEW.supersedes_report_id,
+                        NEW.specification_revision, NEW.content::text, NEW.supersedes_report_id,
                         NEW.created_by, NEW.created_at
                     ) IS NOT DISTINCT FROM ROW(
                         OLD.report_code, OLD.version, OLD.sample_id, OLD.product_id,
-                        OLD.specification_revision, OLD.content, OLD.supersedes_report_id,
+                        OLD.specification_revision, OLD.content::text, OLD.supersedes_report_id,
                         OLD.created_by, OLD.created_at
                     )
                 ) THEN
@@ -169,11 +169,11 @@ def downgrade() -> None:
             END IF;
             IF ROW(
                 NEW.report_code, NEW.version, NEW.sample_id, NEW.product_id,
-                NEW.specification_revision, NEW.content, NEW.revision_reason,
+                NEW.specification_revision, NEW.content::text, NEW.revision_reason,
                 NEW.supersedes_report_id, NEW.created_by, NEW.created_at
             ) IS DISTINCT FROM ROW(
                 OLD.report_code, OLD.version, OLD.sample_id, OLD.product_id,
-                OLD.specification_revision, OLD.content, OLD.revision_reason,
+                OLD.specification_revision, OLD.content::text, OLD.revision_reason,
                 OLD.supersedes_report_id, OLD.created_by, OLD.created_at
             ) THEN
                 IF NOT (
@@ -181,11 +181,11 @@ def downgrade() -> None:
                     AND NEW.status IN ('draft', 'technically_reviewed')
                     AND ROW(
                         NEW.report_code, NEW.version, NEW.sample_id, NEW.product_id,
-                        NEW.specification_revision, NEW.content, NEW.supersedes_report_id,
+                        NEW.specification_revision, NEW.content::text, NEW.supersedes_report_id,
                         NEW.created_by, NEW.created_at
                     ) IS NOT DISTINCT FROM ROW(
                         OLD.report_code, OLD.version, OLD.sample_id, OLD.product_id,
-                        OLD.specification_revision, OLD.content, OLD.supersedes_report_id,
+                        OLD.specification_revision, OLD.content::text, OLD.supersedes_report_id,
                         OLD.created_by, OLD.created_at
                     )
                 ) THEN
