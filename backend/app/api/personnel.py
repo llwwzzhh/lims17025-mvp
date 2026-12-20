@@ -490,7 +490,7 @@ async def create_competence_assessment(
         raise HTTPException(409, "Cannot assess an inactive user")
     if target.id == actor.id:
         raise HTTPException(403, "A person cannot assess their own competence")
-    item = PersonnelCompetenceAssessment(**payload.model_dump(), assessor_id=actor.id)
+    # Persist creation time from PostgreSQL so its immutable guard cannot see app/DB clock skew.\n    created_at = await db.scalar(select(func.now()))\n    item = PersonnelCompetenceAssessment(**payload.model_dump(), assessor_id=actor.id, created_at=created_at)
     db.add(item)
     await db.flush()
     await write_audit(db, actor_user_id=actor.id, action="personnel.competence_assessment.create",
