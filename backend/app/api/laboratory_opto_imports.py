@@ -22,7 +22,14 @@ from openpyxl import load_workbook
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.laboratory_opto_tests import LaboratoryOptocouplerTestCreate, _authorization_test_type, _classify_opto_failure
+from app.api.laboratory_opto_tests import (
+    LaboratoryOptocouplerTestCreate,
+    _authorization_test_type,
+    _capture_personnel_qualification_snapshot,
+    _classify_opto_failure,
+    _opto_test_record_audit_details,
+    _required_authorization_test_types,
+)
 from app.api.personnel import require_current_authorization
 from app.core.audit import write_audit
 from app.core.security import require_permission
@@ -1140,7 +1147,7 @@ async def commit_import_batch(
     _verify_import_batch_integrity(batch)
     if batch.invalid_count or batch.valid_count != batch.row_count:
         raise HTTPException(409, "批次存在校验失败行，必须先修正源文件并重新预览")
-    sample, _, _, _, spec = await _validate_batch_context(db, batch, actor, sample=locked_sample)
+    sample, _, method, _, spec = await _validate_batch_context(db, batch, actor, sample=locked_sample)
     now = datetime.now(timezone.utc)
     prior_committed_file = await db.scalar(
         _committed_import_file_query(batch.sample_id, batch.sha256, exclude_batch_id=batch.id)
@@ -1198,6 +1205,14 @@ async def commit_import_batch(
         raise HTTPException(409, "预览后样品或检测依据发生变化；原始预览证据已保留，请重新上传并预览后再提交")
     imported_record_ids: list[int] = []
     for row in checked:
+        measured_at = datetime.fromisoformat(row["measured_at"]) if row.get("measured_at") else now
+        qualification_snapshot = await _capture_personnel_qualification_snapshot(
+            db,
+            user_id=actor.id,
+            test_types=_required_authorization_test_types(row["parameter_code"]),
+            method_code=method.document_code,
+            at=measured_at,
+        )
         item = LaboratoryOptocouplerTestRecord(
             sample_id=sample.id, product_id=batch.product_id, unit_identifier=row["unit_identifier"],
             parameter_code=row["parameter_code"], test_stage=_authorization_test_type(row["parameter_code"]), measured_value=row["measured_value"],
@@ -1206,11 +1221,24 @@ async def commit_import_batch(
             test_conditions=row["test_conditions"], equipment_id=batch.equipment_id,
             method_document_id=batch.method_document_id, method_version=batch.method_version,
             specification_revision=batch.specification_revision, recorded_by=actor.id,
-            measured_at=datetime.fromisoformat(row["measured_at"]) if row.get("measured_at") else now,
+            measured_at=measured_at,
         )
         db.add(item)
         await db.flush()
         imported_record_ids.append(item.id)
+        await write_audit(
+            db,
+            actor_user_id=actor.id,
+            action="laboratory.optocoupler_test.record",
+            entity_type="laboratory_optocoupler_test_record",
+            entity_id=str(item.id),
+            details=_opto_test_record_audit_details(
+                item,
+                sample_code=sample.sample_code,
+                test_type=_authorization_test_type(row["parameter_code"]),
+                personnel_qualification_snapshot=qualification_snapshot,
+            ),
+        )
         if retest_target is not None:
             db.add(LaboratoryOptocouplerRetest(
                 original_test_record_id=retest_target.id, retest_test_record_id=item.id,
