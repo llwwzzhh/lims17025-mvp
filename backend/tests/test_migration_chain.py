@@ -87,3 +87,23 @@ def test_post_baseline_tables_are_excluded_from_dynamic_bootstrap_creation():
         "Tables created by later revisions must be excluded from the dynamic bootstrap baseline: "
         + ", ".join(sorted(missing))
     )
+
+
+def test_task_table_is_dropped_after_baseline_dependents():
+    import ast
+
+    migration_path = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0001_initial_schema.py"
+    tree = ast.parse(migration_path.read_text(encoding="utf-8"))
+    downgrade = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "downgrade")
+    calls = [
+        node.func.attr for node in ast.walk(downgrade)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+    ]
+    drop_task = next(i for i, node in enumerate(ast.walk(downgrade))
+                     if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                     and node.func.attr == "drop_table" and node.args
+                     and isinstance(node.args[0], ast.Constant) and node.args[0].value == "test_tasks")
+    drop_all = next(i for i, node in enumerate(ast.walk(downgrade))
+                    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "drop_all")
+    assert drop_all < drop_task
