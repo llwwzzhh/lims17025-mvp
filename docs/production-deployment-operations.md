@@ -171,7 +171,7 @@ sudo journalctl -u lims-backup.service --since today --no-pager
 sudo find /srv/lims-backups -maxdepth 1 -type f -printf '%f %s bytes\\n'
 ```
 
-The service runs as root because access to the Docker daemon socket is effectively root-level access on the host. Keep unit files, repository deployment permissions and Docker socket access restricted to trusted administrators. The backup directory is root-only by default. This timer does not encrypt or replicate backups off-host, prune old backups, or prove recoverability; configure approved encrypted off-host replication and retention separately, and continue periodic isolated restore drills. Do not add destructive retention cleanup to this service without a separately approved retention policy.
+The service runs as root because access to the Docker daemon socket is effectively root-level access on the host. Keep unit files, repository deployment permissions and Docker socket access restricted to trusted administrators. The backup directory is root-only by default. The backup script requires the Linux `flock` utility (normally provided by `util-linux`) and takes a non-blocking lock in the backup directory, so a scheduled run and a manually started run cannot write the same timestamped artifacts concurrently; a second run exits safely while the first is active. This timer does not encrypt or replicate backups off-host, prune old backups, or prove recoverability; configure approved encrypted off-host replication and retention separately, and continue periodic isolated restore drills. Do not add destructive retention cleanup to this service without a separately approved retention policy.
 
 To disable scheduled execution without deleting backups:
 
