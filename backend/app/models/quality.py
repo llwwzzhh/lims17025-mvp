@@ -666,7 +666,14 @@ def _guard_nonconformity_update(mapper, connection, target) -> None:
             if target.source == "calibration_retest":
                 _validate_calibration_retest_capa_closure(connection, target.id, target.closed_at)
             return
-        raise ValueError("Nonconformity closure requires independent, passed, timestamped effectiveness verification")
+        raise ValueError(
+            "Nonconformity closure requires independent, passed, timestamped effectiveness verification "
+            f"(changed={sorted(changed)}, allowed={changed.issubset(allowed)}, "
+            f"closer_independent={target.closed_by not in {target.created_by, target.owner_id, target.effectiveness_verified_by}}, "
+            f"closed_at_present={target.closed_at is not None}, "
+            f"verified_at_before_close={target.effectiveness_verified_at is not None and target.closed_at is not None and target.effectiveness_verified_at <= target.closed_at}, "
+            f"outcome={target.effectiveness_outcome}, verification_valid={valid_verification()})"
+        )
 
     if new_status == "effectiveness_check":
         if changed.issubset({"status", *verification_fields}) and valid_verification() and target.effectiveness_outcome == "passed":
