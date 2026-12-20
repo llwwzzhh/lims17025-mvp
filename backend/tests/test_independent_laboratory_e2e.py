@@ -496,6 +496,12 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
         )
         assert capa_create_response.status_code == 201, capa_create_response.text
         capa_id = capa_create_response.json()["id"]
+        self_review_response = client.post(
+            f"/api/capa-actions/{capa_id}/review",
+            headers=reviewer,
+            json={"decision": "approved", "notes": "Proposer cannot approve their own CAPA action."},
+        )
+        assert self_review_response.status_code == 403, self_review_response.text
         capa_approval_response = client.post(
             f"/api/capa-actions/{capa_id}/review",
             headers=admin,
