@@ -333,7 +333,8 @@ def _validate_opto_equipment_for_test(*, status: str, calibration_due_at: dateti
     current = as_utc(now)
     due = as_utc(calibration_due_at)
     maintenance = as_utc(maintenance_due_at)
-    allowed_statuses = {"available", "in_use"} if allow_active_task_use else {"available"}\n    if status not in allowed_statuses or due is None or due <= current or (maintenance is not None and maintenance <= current):
+    allowed_statuses = {"available", "in_use"} if allow_active_task_use else {"available"}
+    if status not in allowed_statuses or due is None or due <= current or (maintenance is not None and maintenance <= current):
         raise HTTPException(409, "Equipment must be available, calibrated and within its maintenance interval")
 
 
