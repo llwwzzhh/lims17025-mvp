@@ -644,6 +644,26 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
         assert pdf_response.status_code == 200, pdf_response.text
         assert pdf_response.content.startswith(b"%PDF-")
 
+        recall_response = client.post(
+            f"/api/laboratory/optocoupler-tests/reports/{report_id}/recall",
+            headers=admin,
+            json={"reason": "Post-delivery review identified a material traceability discrepancy requiring controlled withdrawal."},
+        )
+        assert recall_response.status_code == 200, recall_response.text
+        assert recall_response.json()["status"] == "recalled"
+        recall_notice_response = client.post(
+            f"/api/laboratory/optocoupler-tests/reports/{report_id}/recall-notices",
+            headers=admin,
+            json={
+                "original_delivery_id": delivery_id,
+                "channel": "portal",
+                "evidence_reference": f"PORTAL-RECALL-E2E-{suffix}",
+                "notes": "Customer notification of recalled report recorded against the original delivery.",
+            },
+        )
+        assert recall_notice_response.status_code == 201, recall_notice_response.text
+        assert recall_notice_response.json()["notice_type"] == "recalled"
+
         report_audit_response = client.get(
             "/api/audit-logs",
             headers=admin,
@@ -657,6 +677,8 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
             "laboratory.optocoupler_report.technical_review",
             "laboratory.optocoupler_report.approve",
             "laboratory.optocoupler_report.deliver",
+            "laboratory.optocoupler_report.recall",
+            "laboratory.optocoupler_report.recall_notice",
         } <= report_audit_actions
 
         assert client.get("/api/contracts", headers=admin).status_code == 200
