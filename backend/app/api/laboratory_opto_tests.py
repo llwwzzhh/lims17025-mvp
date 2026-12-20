@@ -16,7 +16,7 @@ from app.models.core import Contract, ControlledDocument, DocumentVersion, Equip
 from app.models.identity import AuditLog, User
 from app.models.optocoupler import ICOptocouplerSpecification, LaboratoryOptocouplerRetest, LaboratoryOptocouplerTestRecord
 from app.models.personnel import PersonnelCompetenceAssessment
-from app.models.quality import Nonconformity
+from app.models.quality import Nonconformity, NonconformityEvent
 from app.models.semiconductor import ICProduct
 
 router = APIRouter(prefix="/api/laboratory/optocoupler-tests", tags=["independent laboratory optocoupler testing"])
@@ -507,6 +507,8 @@ async def create_laboratory_optocoupler_test(
             created_by=actor.id,
         )
         db.add(nc)
+        await db.flush()
+        db.add(NonconformityEvent(nonconformity_id=nc.id, event_type="created", actor_id=actor.id, details={"nc_code": nc.nc_code}))
         await db.flush()
         await write_audit(db, actor_user_id=actor.id, action="laboratory.optocoupler_test.nonconformity.create", entity_type="nonconformity", entity_id=str(nc.id), details={"record_id": item.id, "sample_id": sample.id, "nc_code": nc.nc_code})
     if sample.status == "accepted_for_testing":
