@@ -23,7 +23,7 @@ _NEW = """(equipment_row.status <> 'available' AND NOT (
                ))"""
 
 
-def _replace_guard_fragment(old: str, new: str) -> None:
+def _replace_guard_fragment(function_name: str, old: str, new: str) -> None:
     statement = """
         DO $migration$
         DECLARE
@@ -31,7 +31,7 @@ def _replace_guard_fragment(old: str, new: str) -> None:
             old_fragment text := $old$OLD_FRAGMENT$old$;
             new_fragment text := $new$NEW_FRAGMENT$new$;
         BEGIN
-            SELECT pg_get_functiondef('guard_lab_opto_test_record_insert()'::regprocedure)
+            SELECT pg_get_functiondef((function_name || '()')::regprocedure)
               INTO function_definition;
             IF position(old_fragment IN function_definition) = 0 THEN
                 RAISE EXCEPTION 'Expected laboratory optocoupler equipment guard fragment was not found';
@@ -41,12 +41,12 @@ def _replace_guard_fragment(old: str, new: str) -> None:
         END
         $migration$;
     """
-    op.execute(statement.replace("OLD_FRAGMENT", old).replace("NEW_FRAGMENT", new))
+    op.execute(statement.replace("OLD_FRAGMENT", old).replace("NEW_FRAGMENT", new).replace("guard_lab_opto_test_record_insert", function_name))
 
 
 def upgrade() -> None:
-    _replace_guard_fragment(_OLD, _NEW)
+    _replace_guard_fragment("guard_lab_opto_test_record_insert", _OLD, _NEW)\n    _replace_guard_fragment("guard_task_measurement_link", _OLD, _NEW)
 
 
 def downgrade() -> None:
-    _replace_guard_fragment(_NEW, _OLD)
+    _replace_guard_fragment("guard_task_measurement_link", _NEW, _OLD)\n    _replace_guard_fragment("guard_lab_opto_test_record_insert", _NEW, _OLD)
