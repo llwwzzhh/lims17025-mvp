@@ -205,7 +205,7 @@ def test_0001_snapshot_constraints_foreign_keys_and_indexes_are_complete():
             sql,
             re.I,
         )
-        if match.group(1) in snapshot_tables
+        if match.group(2) in snapshot_tables
     }
     migration_indexes = {
         call.args[0].value
