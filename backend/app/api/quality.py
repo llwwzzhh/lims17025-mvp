@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi.responses import FileResponse
 
@@ -2321,7 +2321,16 @@ async def upload_nonconformity_evidence(
         )
         db.add(event)
         await db.flush()
-        item.event_id = event.id
+        linked = await db.execute(
+            update(NonconformityEvidence)
+            .where(
+                NonconformityEvidence.id == item.id,
+                NonconformityEvidence.event_id.is_(None),
+            )
+            .values(event_id=event.id)
+        )
+        if linked.rowcount != 1:
+            raise HTTPException(409, "The uploaded evidence could not be linked to its immutable timeline event")
         await write_audit(db, actor_user_id=actor.id, action="nonconformity.evidence.upload",
             entity_type="nonconformity_evidence", entity_id=str(item.id),
             details={"nonconformity_id": nc.id, "sha256": item.sha256, "size_bytes": size})
