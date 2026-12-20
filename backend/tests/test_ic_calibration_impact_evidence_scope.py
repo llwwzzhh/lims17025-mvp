@@ -72,7 +72,7 @@ class ICCalibrationImpactEvidenceTests(unittest.TestCase):
         sql = str(query.compile(dialect=postgresql.dialect()))
         self.assertIn("ic_reliability_reports.study_id", sql)
         self.assertIn("ORDER BY ic_reliability_reports.report_code", sql)
-        self.assertEqual(set(query.compile(dialect=postgresql.dialect()).params.values()), {31, 32})
+        self.assertIn([31, 32], query.compile(dialect=postgresql.dialect()).params.values())
         self.assertIsNotNone(query._for_update_arg)
 
     def test_ic_reliability_report_query_is_empty_when_no_candidate_studies(self):
