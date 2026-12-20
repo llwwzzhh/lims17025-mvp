@@ -2185,6 +2185,20 @@ async def create_package_inspection_report(
         )
         for key in sorted(equipment_ids)
     }
+    # Match the review/approval/export quality gate at report creation too:
+    # a draft must not be frozen while calibration impact is unresolved.
+    calibration_assessments = list((await db.scalars(
+        select(EquipmentCalibrationImpactAssessment)
+        .where(
+            EquipmentCalibrationImpactAssessment.equipment_id.in_(sorted(equipment_ids)),
+            EquipmentCalibrationImpactAssessment.status.in_(["pending", "reviewed"]),
+        )
+        .order_by(EquipmentCalibrationImpactAssessment.id)
+        .with_for_update()
+    )).all()) if equipment_ids else []
+    _validate_package_report_calibration_impact_scope(
+        equipment_ids=sorted(equipment_ids), assessments=calibration_assessments,
+    )
     _validate_package_report_sources(
         product=product, profiles=profiles, methods=methods,
         equipment=equipment, inspections=inspections,
