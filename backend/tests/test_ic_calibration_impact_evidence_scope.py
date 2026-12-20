@@ -10,6 +10,7 @@ from app.api.equipment import (
     _locked_calibration_impact_ic_electrical_query,
     _locked_calibration_impact_ic_package_query,
     _locked_calibration_impact_ic_reliability_study_query,
+    _locked_calibration_impact_ic_reliability_reports_query,
     _validate_calibration_impact_snapshot,
 )
 from app.models.semiconductor_quality import ICElectricalMeasurement, ICPackageInspection, ICReliabilityStudy
@@ -64,6 +65,20 @@ class ICCalibrationImpactEvidenceTests(unittest.TestCase):
         query = _locked_calibration_impact_ic_reliability_study_query(
             equipment_id=9, start_at=self.start, end_at=self.end
         )
+        self.assertIsNotNone(query._for_update_arg)
+
+    def test_ic_reliability_report_query_is_study_scoped_and_ordered(self):
+        query = _locked_calibration_impact_ic_reliability_reports_query({31, 32})
+        sql = str(query.compile(dialect=postgresql.dialect()))
+        self.assertIn("ic_reliability_reports.study_id", sql)
+        self.assertIn("ORDER BY ic_reliability_reports.report_code", sql)
+        self.assertIsNotNone(query._for_update_arg)
+
+    def test_ic_reliability_report_query_is_empty_when_no_candidate_studies(self):
+        query = _locked_calibration_impact_ic_reliability_reports_query(set())
+        sql = str(query.compile(dialect=postgresql.dialect()))
+        self.assertIn("ic_reliability_reports.id", sql)
+        self.assertIn("-1", sql)
         self.assertIsNotNone(query._for_update_arg)
 
     def test_snapshot_detects_ic_reliability_evidence_changes(self):
