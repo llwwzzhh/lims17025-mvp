@@ -7,7 +7,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response, StreamingResponse
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -219,6 +219,13 @@ class OptocouplerTestCreate(BaseModel):
     method_document_id: int
     method_version: str
     specification_revision: str = Field(min_length=1, max_length=40)
+
+    @field_validator("measured_value", mode="before")
+    @classmethod
+    def reject_boolean_measurement(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("Measured value must be numeric, not boolean")
+        return value
 
     @model_validator(mode="after")
     def validate_parameter_conditions(self):
