@@ -36,7 +36,7 @@ from app.models.optocoupler import (
     LaboratoryOptocouplerRetest,
     LaboratoryOptocouplerTestRecord,
 )
-from app.models.quality import Nonconformity
+from app.models.quality import Nonconformity, NonconformityEvent
 from app.models.semiconductor import ICProduct
 
 router = APIRouter(prefix="/api/laboratory/optocoupler-tests/imports", tags=["independent laboratory test-system file imports"])
@@ -1226,6 +1226,8 @@ async def commit_import_batch(
                 laboratory_optocoupler_test_record_id=item.id, created_by=actor.id,
             )
             db.add(nc)
+            await db.flush()
+            db.add(NonconformityEvent(nonconformity_id=nc.id, event_type="created", actor_id=actor.id, details={"nc_code": nc.nc_code}))
             await db.flush()
             await write_audit(db, actor_user_id=actor.id, action="laboratory.opto_import.nonconformity.create", entity_type="nonconformity", entity_id=str(nc.id), details=_build_import_nonconformity_source_details(batch=batch, record=item, sample=sample))
     if sample.status == "accepted_for_testing":
