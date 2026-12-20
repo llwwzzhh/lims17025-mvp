@@ -643,6 +643,31 @@ def _validate_ic_equipment_calibration_impact(
         )
 
 
+async def _lock_ic_report_calibration_impact_context(
+    db: AsyncSession, equipment_id: int | None,
+) -> None:
+    """Serialize IC report review and approval against calibration-impact decisions."""
+    if equipment_id is None:
+        return
+    equipment = await db.scalar(
+        select(Equipment).where(Equipment.id == equipment_id).with_for_update()
+    )
+    if equipment is None:
+        raise HTTPException(409, "Reliability report equipment no longer exists")
+    assessments = list((await db.scalars(
+        select(EquipmentCalibrationImpactAssessment)
+        .where(
+            EquipmentCalibrationImpactAssessment.equipment_id == equipment_id,
+            EquipmentCalibrationImpactAssessment.status.in_(["pending", "reviewed"]),
+        )
+        .order_by(EquipmentCalibrationImpactAssessment.id)
+        .with_for_update()
+    )).all())
+    _validate_ic_equipment_calibration_impact(
+        equipment_id=equipment_id, assessments=assessments,
+    )
+
+
 async def _check_equipment(db: AsyncSession, equipment_id: int | None) -> Equipment | None:
     if equipment_id is None:
         return None
@@ -891,6 +916,8 @@ async def create_reliability_report(
         .where(Equipment.id == study.equipment_id)
         .with_for_update()
     ) if study.equipment_id else None
+    if equipment is not None:
+        await _lock_ic_report_calibration_impact_context(db, equipment.id)
     observations = list((await db.scalars(
         select(ICReliabilityObservation)
         .where(ICReliabilityObservation.study_id == study.id)
@@ -977,6 +1004,13 @@ async def technical_review_reliability_report(
     actor: Annotated[User, Depends(require_permission("reports.review"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
+    candidate = await db.get(ICReliabilityReport, report_id)
+    if candidate is None:
+        raise HTTPException(404, "Reliability report not found")
+    study = await db.get(ICReliabilityStudy, candidate.study_id)
+    if study is None:
+        raise HTTPException(409, "Reliability report study no longer exists")
+    await _lock_ic_report_calibration_impact_context(db, study.equipment_id)
     item = await db.scalar(_locked_quality_report_query(ICReliabilityReport, report_id))
     if item is None:
         raise HTTPException(404, "Reliability report not found")
@@ -997,6 +1031,13 @@ async def approve_reliability_report(
     actor: Annotated[User, Depends(require_permission("reports.approve"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
+    candidate = await db.get(ICReliabilityReport, report_id)
+    if candidate is None:
+        raise HTTPException(404, "Reliability report not found")
+    study = await db.get(ICReliabilityStudy, candidate.study_id)
+    if study is None:
+        raise HTTPException(409, "Reliability report study no longer exists")
+    await _lock_ic_report_calibration_impact_context(db, study.equipment_id)
     item = await db.scalar(_locked_quality_report_query(ICReliabilityReport, report_id))
     if item is None:
         raise HTTPException(404, "Reliability report not found")
