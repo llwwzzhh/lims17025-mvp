@@ -272,7 +272,7 @@ jobs:
       - name: Build application containers
         run: docker compose build
       - name: Validate Nginx ingress configuration
-        run: docker compose run --rm --no-deps --add-host api:127.0.0.1 web nginx -t
+        run: docker run --rm --add-host api:127.0.0.1 lims17025-mvp-web nginx -t
       - name: Exercise coordinated database and attachment backup
         shell: bash
         run: |
