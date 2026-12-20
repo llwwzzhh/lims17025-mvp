@@ -2262,15 +2262,20 @@ async def create_package_inspection_report_revision(
     snapshot = await db.get(ICPackageInspectionReport, report_id)
     if snapshot is None:
         raise HTTPException(404, "Package inspection report not found")
-    # Match package inspection/report creation: parent lot before child report.
+    # Match package inspection/report creation: parent lot -> equipment and
+    # calibration assessments -> child report. Do not create a new report
+    # revision while the source equipment has unresolved calibration impact.
     lot = await db.scalar(select(ICLot).where(ICLot.id == snapshot.lot_id).with_for_update())
     if lot is None:
         raise HTTPException(404, "Package inspection report lot not found")
+    equipment_ids = await _lock_package_report_calibration_context(db, snapshot)
     source = await db.scalar(_locked_package_report_for_lot_query(
         lot_id=lot.id, report_id=report_id
     ))
     if source is None:
         raise HTTPException(404, "Package inspection report not found")
+    if _package_report_equipment_ids(source.content) != equipment_ids:
+        raise HTTPException(409, "Package report equipment scope changed during calibration quality review")
     latest_version = await db.scalar(select(func.max(ICPackageInspectionReport.version)).where(
         ICPackageInspectionReport.report_code == source.report_code
     ))
