@@ -168,7 +168,7 @@ def generate(snapshot: pathlib.Path, migration: pathlib.Path) -> None:
         if table != "user_roles":
             sequence = table + "_id_seq"
             lines.append(
-                f"    op.execute(sa.schema.CreateSequence(sa.Sequence({sequence!r}, schema='public')))"
+                f"    op.execute(sa.schema.CreateSequence(sa.Sequence({sequence!r}, schema='public', data_type=sa.Integer())))"
             )
         lines.append("    op.create_table(")
         lines.append(f"        {table!r},")
