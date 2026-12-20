@@ -247,6 +247,8 @@ jobs:
           docker compose exec -T db sh -ec 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "CREATE TABLE ci_backup_restore_probe (probe_key text PRIMARY KEY, probe_value text NOT NULL)"'
           docker compose exec -T db sh -ec 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "INSERT INTO ci_backup_restore_probe (probe_key, probe_value) VALUES (\$q\$roundtrip\$q\$, \$q\$database-restore-ok\$q\$)"'
           docker compose exec -T api sh -ec 'mkdir -p /app/var/lims-attachments/ci-backup-check && printf "backup-check" > /app/var/lims-attachments/ci-backup-check/probe.txt'
+          ATTACHMENT_PROBE_SHA="$(docker compose exec -T api python -c 'import hashlib; print(hashlib.sha256(open("/app/var/lims-attachments/ci-backup-check/probe.txt", "rb").read()).hexdigest())')"
+          [[ "$ATTACHMENT_PROBE_SHA" =~ ^[a-f0-9]{64}$ ]]
           bash scripts/backup-lims.sh
           MANIFEST="$(find backups -maxdepth 1 -type f -name 'lims-backup-*.manifest' -print -quit)"
           [[ -n "$MANIFEST" ]]
@@ -257,12 +259,14 @@ jobs:
           docker compose exec -T db sh -ec 'createdb -U "$POSTGRES_USER" lims_restore_check'
           docker compose exec -T db sh -ec 'pg_restore --exit-on-error --no-owner --no-acl --username="$POSTGRES_USER" --dbname=lims_restore_check' < "backups/$DB_NAME"
           RESTORED_REVISION="$(docker compose exec -T db sh -ec 'psql -U "$POSTGRES_USER" -d lims_restore_check -Atc "SELECT version_num FROM alembic_version"')"
-          [[ -n "$RESTORED_REVISION" ]]
+          [[ "$RESTORED_REVISION" == "$MIGRATION_REVISION" ]]
           RESTORED_PROBE="$(docker compose exec -T db sh -ec 'psql -U "$POSTGRES_USER" -d lims_restore_check -Atc "SELECT probe_value FROM ci_backup_restore_probe WHERE probe_key = \$q\$roundtrip\$q\$"')"
           [[ "$RESTORED_PROBE" == "database-restore-ok" ]]
           RESTORE_VOLUME="lims-ci-restore-attachments"
           docker volume create "$RESTORE_VOLUME" >/dev/null
           docker run --rm -i -v "$RESTORE_VOLUME:/restore" alpine:3.21 tar -xzf - -C /restore < "backups/$ATTACH_NAME"
           docker run --rm -v "$RESTORE_VOLUME:/restore" alpine:3.21 sh -ec 'test "$(cat /restore/ci-backup-check/probe.txt)" = backup-check'
+          RESTORED_ATTACHMENT_SHA="$(docker run --rm -v "$RESTORE_VOLUME:/restore" alpine:3.21 sha256sum /restore/ci-backup-check/probe.txt | awk '{print $1}')"
+          [[ "$RESTORED_ATTACHMENT_SHA" == "$ATTACHMENT_PROBE_SHA" ]]
           docker volume rm "$RESTORE_VOLUME" >/dev/null
           [[ -n "$(docker compose ps --status running -q api)" ]]
