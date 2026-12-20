@@ -473,6 +473,16 @@ def _locked_report_deliveries_for_closure_query(report_id: int):
     )
 
 
+def _locked_replacement_deliveries_for_closure_query(delivery_ids: list[int]):
+    """Lock exact replacement deliveries referenced by supersession notices."""
+    return (
+        select(LaboratoryOptocouplerReportDelivery)
+        .where(LaboratoryOptocouplerReportDelivery.id.in_(delivery_ids))
+        .order_by(LaboratoryOptocouplerReportDelivery.id)
+        .with_for_update()
+    )
+
+
 def _locked_report_notices_for_closure_query(report_id: int, delivery_ids: list[int]):
     """Lock all notices for the original deliveries in stable order during closure."""
     return (
@@ -573,9 +583,10 @@ def _check_recalled_report_closure(
 
 def _check_superseded_report_closure(
     *, report_status: str, deliveries: list, notices: list,
+    replacement_deliveries: list,
     follow_up_events: list | None = None,
 ) -> None:
-    """Require exact replacement notice and a recorded customer response per recipient."""
+    """Require an exact replacement-delivery lineage, notice and customer response per recipient."""
     if report_status != "superseded":
         return
     if not deliveries:
@@ -588,20 +599,24 @@ def _check_superseded_report_closure(
     missing = delivery_ids - notified_ids
     if missing:
         raise HTTPException(409, f"Customer supersession notice is missing for {len(missing)} original delivery record(s)")
+    replacement_by_id = {item.id: item for item in replacement_deliveries}
     events_by_notice: dict[int, list[Any]] = {}
     for event in follow_up_events or []:
         events_by_notice.setdefault(event.notice_id, []).append(event)
     for delivery in deliveries:
-        if delivery.replaces_delivery_id is None:
-            raise HTTPException(409, "Every original delivery must be linked to a replacement report delivery before complaint closure")
         notice = next((
             item for item in notices
             if item.notice_type == "superseded"
             and item.original_delivery_id == delivery.id
-            and item.replacement_delivery_id == delivery.replaces_delivery_id
         ), None)
-        if notice is None:
-            raise HTTPException(409, "Supersession notice must reference the exact replacement delivery for every original recipient")
+        replacement = replacement_by_id.get(notice.replacement_delivery_id) if notice is not None else None
+        if (
+            notice is None
+            or notice.replacement_delivery_id is None
+            or replacement is None
+            or replacement.replaces_delivery_id != delivery.id
+        ):
+            raise HTTPException(409, "Every original delivery must be linked to its exact replacement report delivery before complaint closure")
         events = events_by_notice.get(notice.id, [])
         event_types = [event.event_type for event in events]
         if not event_types or event_types[0] != "opened":
@@ -1035,9 +1050,20 @@ async def close_complaint(
                     supersession_follow_up_events = list((await db.scalars(
                         _locked_notice_follow_up_events_query(notice_ids)
                     )).all())
+                replacement_delivery_ids = [
+                    notice.replacement_delivery_id for notice in notices
+                    if notice.notice_type == "superseded"
+                    and notice.replacement_delivery_id is not None
+                ]
+                replacement_deliveries = []
+                if replacement_delivery_ids:
+                    replacement_deliveries = list((await db.scalars(
+                        _locked_replacement_deliveries_for_closure_query(replacement_delivery_ids)
+                    )).all())
                 _check_superseded_report_closure(
                     report_status=linked_report.status, deliveries=deliveries,
-                    notices=notices, follow_up_events=supersession_follow_up_events,
+                    notices=notices, replacement_deliveries=replacement_deliveries,
+                    follow_up_events=supersession_follow_up_events,
                 )
             else:
                 notice_ids = [notice.id for notice in notices if notice.notice_type == "recalled"]
