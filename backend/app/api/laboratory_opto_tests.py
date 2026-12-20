@@ -12,7 +12,7 @@ from app.api.personnel import require_current_authorization
 from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
-from app.models.core import Contract, ControlledDocument, DocumentVersion, Equipment, Sample, TestTask, TestTemplate
+from app.models.core import Contract, ControlledDocument, DocumentVersion, Equipment, EquipmentUsageRecord, Sample, TestTask, TestTemplate
 from app.models.identity import AuditLog, User
 from app.models.optocoupler import ICOptocouplerSpecification, LaboratoryOptocouplerRetest, LaboratoryOptocouplerTestRecord
 from app.models.personnel import PersonnelCompetenceAssessment
@@ -323,7 +323,7 @@ def _validate_laboratory_test_task_link(*, task, template, actor_id: int, sample
         raise HTTPException(422, "The test result category does not match the linked task template")
 
 
-def _validate_opto_equipment_for_test(*, status: str, calibration_due_at: datetime | None, maintenance_due_at: datetime | None, now: datetime) -> None:
+def _validate_opto_equipment_for_test(*, status: str, calibration_due_at: datetime | None, maintenance_due_at: datetime | None, now: datetime, allow_active_task_use: bool = False) -> None:
     """Require equipment calibration and maintenance to remain valid beyond the test instant."""
     def as_utc(value: datetime | None) -> datetime | None:
         if value is None:
@@ -333,7 +333,7 @@ def _validate_opto_equipment_for_test(*, status: str, calibration_due_at: dateti
     current = as_utc(now)
     due = as_utc(calibration_due_at)
     maintenance = as_utc(maintenance_due_at)
-    if status != "available" or due is None or due <= current or (maintenance is not None and maintenance <= current):
+    allowed_statuses = {"available", "in_use"} if allow_active_task_use else {"available"}\n    if status not in allowed_statuses or due is None or due <= current or (maintenance is not None and maintenance <= current):
         raise HTTPException(409, "Equipment must be available, calibrated and within its maintenance interval")
 
 
@@ -435,9 +435,22 @@ async def create_laboratory_optocoupler_test(
     now = datetime.now(timezone.utc)
     if equipment is None:
         raise HTTPException(409, "Equipment must be available, calibrated and within its maintenance interval")
+    active_task_usage = None
+    if task is not None:
+        active_task_usage = await db.scalar(
+            select(EquipmentUsageRecord).where(
+                EquipmentUsageRecord.equipment_id == equipment.id,
+                EquipmentUsageRecord.task_id == task.id,
+                EquipmentUsageRecord.operator_user_id == actor.id,
+                EquipmentUsageRecord.ended_at.is_(None),
+            ).with_for_update()
+        )
+        if active_task_usage is None:
+            raise HTTPException(409, "Equipment is not actively reserved by this assigned test task")
     _validate_opto_equipment_for_test(
         status=equipment.status, calibration_due_at=equipment.calibration_due_at,
         maintenance_due_at=equipment.maintenance_due_at, now=now,
+        allow_active_task_use=active_task_usage is not None,
     )
     if task is not None:
         _validate_laboratory_test_task_link(
