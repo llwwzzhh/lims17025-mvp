@@ -572,6 +572,15 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
             event["event_type"] for event in final_nc_events.json()
         }
 
+        nc_audit_response = client.get(
+            "/api/audit-logs",
+            headers=admin,
+            params={"entity_type": "nonconformity", "entity_id": str(nc_id), "limit": 500},
+        )
+        assert nc_audit_response.status_code == 200, nc_audit_response.text
+        nc_audit_actions = {entry["action"] for entry in nc_audit_response.json()}
+        assert {"nonconformity.update", "nonconformity.effectiveness_verify"} <= nc_audit_actions
+
         report_creator = {"Authorization": f"Bearer {tokens['report_creator']}"}
         report_response = client.post(
             "/api/laboratory/optocoupler-tests/reports",
