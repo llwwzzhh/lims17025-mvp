@@ -34,7 +34,7 @@ from app.db import get_db
 from app.models.core import Contract, ControlledDocument, Equipment, Sample, SampleAliquot, SampleRetentionPlan, SampleCustodyTransfer, SampleDisposition, TestTask, EquipmentCalibrationImpactAssessment
 from app.models.identity import User
 from app.models.optocoupler import ICOptocouplerSpecification
-from app.models.quality import Nonconformity
+from app.models.quality import Nonconformity, NonconformityEvent
 from app.models.semiconductor import ICProduct
 from app.models.laboratory_reliability import (
     LaboratoryReliabilityImportBatch,
@@ -1354,6 +1354,8 @@ async def _get_or_create_reliability_observation_nonconformity(
         created_by=actor.id,
     )
     db.add(nc)
+    await db.flush()
+    db.add(NonconformityEvent(nonconformity_id=nc.id, event_type="created", actor_id=actor.id, details={"nc_code": nc.nc_code}))
     await db.flush()
     await write_audit(
         db, actor_user_id=actor.id, action="laboratory.reliability.nonconformity.create",
