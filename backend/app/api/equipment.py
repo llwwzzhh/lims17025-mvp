@@ -20,7 +20,7 @@ from app.models.optocoupler import LaboratoryOptocouplerReport, LaboratoryOptoco
 from app.models.identity import User
 from app.models.quality import Nonconformity, NonconformityEvent
 from app.models.laboratory_reliability import LaboratoryReliabilityStudy, LaboratoryReliabilityReport
-from app.models.semiconductor_quality import ICElectricalMeasurement, ICPackageInspection
+from app.models.semiconductor_quality import ICElectricalMeasurement, ICPackageInspection, ICReliabilityStudy, ICReliabilityReport
 
 router = APIRouter(prefix="/api/equipment", tags=["equipment lifecycle"])
 
@@ -350,6 +350,8 @@ def _calibration_impact_assessment_audit_details(item, *, certificate_evidence: 
         "candidate_test_record_ids": list(item.candidate_test_record_ids or []),
         "candidate_ic_electrical_measurement_ids": list(getattr(item, "candidate_ic_electrical_measurement_ids", None) or []),
         "candidate_ic_package_inspection_ids": list(getattr(item, "candidate_ic_package_inspection_ids", None) or []),
+        "candidate_ic_reliability_study_ids": list(getattr(item, "candidate_ic_reliability_study_ids", None) or []),
+        "affected_ic_reliability_report_ids": list(getattr(item, "affected_ic_reliability_report_ids", None) or []),
         "candidate_usage_record_ids": list(item.candidate_usage_record_ids or []),
         "candidate_task_ids": list(item.candidate_task_ids or []),
         "candidate_reliability_study_ids": list(item.candidate_reliability_study_ids or []),
@@ -367,12 +369,14 @@ def _calibration_impact_assessment_audit_details(item, *, certificate_evidence: 
 
 
 
-def _validate_calibration_impact_snapshot(*, recorded_test_ids: list[int], current_test_ids: set[int], recorded_usage_ids: list[int], current_usage_ids: set[int], recorded_task_ids: list[int], current_task_ids: set[int], recorded_report_ids: list[int], current_report_ids: set[int], recorded_ic_electrical_ids: list[int] | None = None, current_ic_electrical_ids: set[int] | None = None, recorded_ic_package_ids: list[int] | None = None, current_ic_package_ids: set[int] | None = None, recorded_reliability_study_ids: list[int] | None = None, current_reliability_study_ids: set[int] | None = None, recorded_reliability_report_ids: list[int] | None = None, current_reliability_report_ids: set[int] | None = None) -> None:
+def _validate_calibration_impact_snapshot(*, recorded_test_ids: list[int], current_test_ids: set[int], recorded_usage_ids: list[int], current_usage_ids: set[int], recorded_task_ids: list[int], current_task_ids: set[int], recorded_report_ids: list[int], current_report_ids: set[int], recorded_ic_electrical_ids: list[int] | None = None, current_ic_electrical_ids: set[int] | None = None, recorded_ic_package_ids: list[int] | None = None, current_ic_package_ids: set[int] | None = None, recorded_ic_reliability_study_ids: list[int] | None = None, current_ic_reliability_study_ids: set[int] | None = None, recorded_ic_reliability_report_ids: list[int] | None = None, current_ic_reliability_report_ids: set[int] | None = None, recorded_reliability_study_ids: list[int] | None = None, current_reliability_study_ids: set[int] | None = None, recorded_reliability_report_ids: list[int] | None = None, current_reliability_report_ids: set[int] | None = None) -> None:
     """Require the independently reviewed scope to match the live locked evidence."""
     raw_snapshots = (
         (recorded_test_ids, current_test_ids, "test records"),
         (recorded_ic_electrical_ids or [], current_ic_electrical_ids or set(), "IC electrical measurements"),
         (recorded_ic_package_ids or [], current_ic_package_ids or set(), "IC package inspections"),
+        (recorded_ic_reliability_study_ids or [], current_ic_reliability_study_ids or set(), "IC reliability studies"),
+        (recorded_ic_reliability_report_ids or [], current_ic_reliability_report_ids or set(), "IC reliability reports"),
         (recorded_usage_ids, current_usage_ids, "equipment usage records"),
         (recorded_task_ids, current_task_ids, "test tasks"),
         (recorded_report_ids, current_report_ids, "issued reports"),
@@ -1493,6 +1497,32 @@ def _locked_calibration_impact_ic_electrical_query(*, equipment_id: int, start_a
     ).with_for_update()
 
 
+def _calibration_impact_ic_reliability_study_query(*, equipment_id: int, start_at: datetime | None, end_at: datetime):
+    query = select(ICReliabilityStudy).where(
+        ICReliabilityStudy.equipment_id == equipment_id,
+        ICReliabilityStudy.started_at.is_not(None),
+        ICReliabilityStudy.started_at <= end_at,
+    )
+    if start_at is not None:
+        query = query.where(or_(
+            ICReliabilityStudy.completed_at.is_(None),
+            ICReliabilityStudy.completed_at >= start_at,
+        ))
+    return query.order_by(ICReliabilityStudy.started_at, ICReliabilityStudy.id)
+
+
+def _locked_calibration_impact_ic_reliability_study_query(*, equipment_id: int, start_at: datetime | None, end_at: datetime):
+    return _calibration_impact_ic_reliability_study_query(
+        equipment_id=equipment_id, start_at=start_at, end_at=end_at
+    ).with_for_update()
+
+
+def _locked_calibration_impact_ic_reliability_reports_query(study_ids: set[int]):
+    return select(ICReliabilityReport).where(
+        ICReliabilityReport.study_id.in_(study_ids) if study_ids else ICReliabilityReport.id == -1
+    ).order_by(ICReliabilityReport.report_code, ICReliabilityReport.version, ICReliabilityReport.id).with_for_update()
+
+
 def _calibration_impact_ic_package_query(*, equipment_id: int, start_at: datetime | None, end_at: datetime):
     query = select(ICPackageInspection).where(
         ICPackageInspection.equipment_id == equipment_id,
@@ -1835,6 +1865,13 @@ async def create_calibration_impact_assessment(
     ic_package = list((await db.scalars(_locked_calibration_impact_ic_package_query(
         equipment_id=equipment_id, start_at=interval_start, end_at=calibration.calibrated_at,
     ))).all())
+    ic_reliability_studies = list((await db.scalars(_locked_calibration_impact_ic_reliability_study_query(
+        equipment_id=equipment_id, start_at=interval_start, end_at=calibration.calibrated_at,
+    ))).all())
+    ic_reliability_study_ids = {study.id for study in ic_reliability_studies}
+    ic_reliability_reports = list((await db.scalars(
+        _locked_calibration_impact_ic_reliability_reports_query(ic_reliability_study_ids)
+    )).all())
     test_record_ids = sorted({row.LaboratoryOptocouplerTestRecord.id for row in rows})
     sample_ids = {row.LaboratoryOptocouplerTestRecord.sample_id for row in rows}
     report_ids = []
@@ -1852,6 +1889,8 @@ async def create_calibration_impact_assessment(
         candidate_test_record_ids=test_record_ids,
         candidate_ic_electrical_measurement_ids=sorted(row.id for row in ic_electrical),
         candidate_ic_package_inspection_ids=sorted(row.id for row in ic_package),
+        candidate_ic_reliability_study_ids=sorted(ic_reliability_study_ids),
+        affected_ic_reliability_report_ids=sorted(report.id for report in ic_reliability_reports),
         candidate_usage_record_ids=sorted(item.id for item in usage_records),
         candidate_task_ids=sorted({item.task_id for item in usage_records}),
         candidate_reliability_study_ids=sorted(reliability_study_ids),
@@ -1926,6 +1965,13 @@ async def review_calibration_impact_assessment(
     current_ic_package = list((await db.scalars(_locked_calibration_impact_ic_package_query(
         equipment_id=equipment.id, start_at=start_at, end_at=calibration.calibrated_at,
     ))).all())
+    current_ic_reliability_studies = list((await db.scalars(_locked_calibration_impact_ic_reliability_study_query(
+        equipment_id=equipment.id, start_at=start_at, end_at=calibration.calibrated_at,
+    ))).all())
+    current_ic_reliability_study_ids = {study.id for study in current_ic_reliability_studies}
+    current_ic_reliability_reports = list((await db.scalars(
+        _locked_calibration_impact_ic_reliability_reports_query(current_ic_reliability_study_ids)
+    )).all())
     current_test_ids = {row.LaboratoryOptocouplerTestRecord.id for row in current_rows}
     current_sample_ids = {row.LaboratoryOptocouplerTestRecord.sample_id for row in current_rows}
     current_report_ids = set()
@@ -1941,6 +1987,10 @@ async def review_calibration_impact_assessment(
         current_ic_electrical_ids={row.id for row in current_ic_electrical},
         recorded_ic_package_ids=item.candidate_ic_package_inspection_ids or [],
         current_ic_package_ids={row.id for row in current_ic_package},
+        recorded_ic_reliability_study_ids=getattr(item, "candidate_ic_reliability_study_ids", None) or [],
+        current_ic_reliability_study_ids=current_ic_reliability_study_ids,
+        recorded_ic_reliability_report_ids=getattr(item, "affected_ic_reliability_report_ids", None) or [],
+        current_ic_reliability_report_ids={report.id for report in current_ic_reliability_reports},
         recorded_usage_ids=item.candidate_usage_record_ids or [],
         current_usage_ids={usage.id for usage in current_usage},
         recorded_task_ids=item.candidate_task_ids or [],
