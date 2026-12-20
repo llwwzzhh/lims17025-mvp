@@ -27,6 +27,7 @@ def _replace_guard_fragment(function_name: str, old: str, new: str) -> None:
     statement = """
         DO $migration$
         DECLARE
+            function_name text := 'guard_lab_opto_test_record_insert';
             function_definition text;
             old_fragment text := $old$OLD_FRAGMENT$old$;
             new_fragment text := $new$NEW_FRAGMENT$new$;
@@ -45,7 +46,8 @@ def _replace_guard_fragment(function_name: str, old: str, new: str) -> None:
 
 
 def upgrade() -> None:
-    _replace_guard_fragment("guard_lab_opto_test_record_insert", _OLD, _NEW)\n    _replace_guard_fragment("guard_task_measurement_link", _OLD, _NEW)
+    _replace_guard_fragment("guard_lab_opto_test_record_insert", _OLD, _NEW)
+    _replace_guard_fragment("guard_task_measurement_link", _OLD, _NEW)
 
 
 def downgrade() -> None:
