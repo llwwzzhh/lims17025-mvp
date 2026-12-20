@@ -434,6 +434,88 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
         assert complete_response.status_code == 200, complete_response.text
         assert complete_response.json()["status"] == "completed"
 
+        # Verify the three supported test-system export formats through the real
+        # preview/commit/source-retention API, not only isolated parser helpers.
+        import csv
+        import hashlib
+        import io
+        import json
+        import xlwt
+        from openpyxl import Workbook
+
+        import_rows = [
+            ["unit_identifier", "parameter_code", "measured_value", "unit", "raw_readings", "test_conditions"],
+            ["U3", "CTR", 120.0, "%", "[119,120,121]", json.dumps({
+                "led_forward_current_ma": 10.0,
+                "collector_emitter_voltage_v": 5.0,
+                "ambient_temperature_c": 25.0,
+            })],
+        ]
+        csv_buffer = io.StringIO(newline="")
+        csv.writer(csv_buffer).writerows(import_rows)
+        xlsx_buffer = io.BytesIO()
+        xlsx_workbook = Workbook()
+        xlsx_sheet = xlsx_workbook.active
+        for row in import_rows:
+            xlsx_sheet.append(row)
+        xlsx_workbook.save(xlsx_buffer)
+        xls_buffer = io.BytesIO()
+        xls_workbook = xlwt.Workbook()
+        xls_sheet = xls_workbook.add_sheet("Results")
+        for row_index, row in enumerate(import_rows):
+            for column_index, value in enumerate(row):
+                xls_sheet.write(row_index, column_index, value)
+        xls_workbook.save(xls_buffer)
+        import_exports = [
+            ("csv", "tester-export.csv", csv_buffer.getvalue().encode("utf-8"), "text/csv", "U3"),
+            ("xlsx", "tester-export.xlsx", xlsx_buffer.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "U4"),
+            ("xls", "tester-export.xls", xls_buffer.getvalue(), "application/vnd.ms-excel", "U5"),
+        ]
+        for export_format, filename, source_bytes, content_type, unit_identifier in import_exports:
+            # Each format has a unique source row identity and the same semantic data.
+            if unit_identifier != "U3":
+                if export_format == "xlsx":
+                    xlsx_sheet.cell(row=2, column=1, value=unit_identifier)
+                    xlsx_buffer = io.BytesIO()
+                    xlsx_workbook.save(xlsx_buffer)
+                    source_bytes = xlsx_buffer.getvalue()
+                else:
+                    xls_sheet.write(1, 0, unit_identifier)
+                    xls_buffer = io.BytesIO()
+                    xls_workbook.save(xls_buffer)
+                    source_bytes = xls_buffer.getvalue()
+            preview_import = client.post(
+                "/api/laboratory/optocoupler-tests/imports/preview",
+                headers=technician,
+                data={
+                    "sample_id": str(sample_id),
+                    "product_id": str(product_id),
+                    "equipment_id": str(equipment_id),
+                    "method_document_id": str(document_id),
+                    "method_version": "1.0",
+                    "specification_revision": "A",
+                },
+                files={"file": (filename, source_bytes, content_type)},
+            )
+            assert preview_import.status_code == 201, preview_import.text
+            preview_body = preview_import.json()
+            assert preview_body["valid_count"] == 1, preview_body
+            assert preview_body["invalid_count"] == 0, preview_body
+            import_batch_id = preview_body["id"]
+            commit_import = client.post(
+                f"/api/laboratory/optocoupler-tests/imports/{import_batch_id}/commit",
+                headers=technician,
+            )
+            assert commit_import.status_code == 200, commit_import.text
+            assert commit_import.json()["status"] == "committed"
+            imported_source = client.get(
+                f"/api/laboratory/optocoupler-tests/imports/{import_batch_id}/source",
+                headers=admin,
+            )
+            assert imported_source.status_code == 200, imported_source.text
+            assert imported_source.content == source_bytes
+            assert hashlib.sha256(imported_source.content).hexdigest() == preview_body["sha256"]
+
         # Exercise the complete semiconductor laboratory NC/FA/CAPA closure path.
         nonconformities_response = client.get("/api/nonconformities", headers=admin)
         assert nonconformities_response.status_code == 200, nonconformities_response.text
