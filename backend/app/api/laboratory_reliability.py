@@ -1350,6 +1350,7 @@ async def _get_or_create_reliability_observation_nonconformity(
         source=source,
         sample_id=study.sample_id,
         laboratory_reliability_observation_id=observation.id,
+        risk_level="medium",
         created_by=actor.id,
     )
     db.add(nc)
