@@ -209,10 +209,23 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.drop_table("nonconformities")
     tables = [
-        table for table in reversed(Base.metadata.sorted_tables)
+        table for table in Base.metadata.sorted_tables
         if table.name not in POST_BASELINE_TABLES and table.name != "test_tasks"
     ]
-    Base.metadata.drop_all(bind=op.get_bind(), tables=tables)
-    # Drop the explicitly frozen task table only after its dependent baseline
-    # tables (including the transitive closure) have been removed.
+    deferred_names = {"test_tasks"}
+    changed = True
+    while changed:
+        changed = False
+        for table in tables:
+            if table.name in deferred_names:
+                continue
+            if any(foreign_key.column.table.name in deferred_names for foreign_key in table.foreign_keys):
+                deferred_names.add(table.name)
+                changed = True
+    task_dependents = [table for table in tables if table.name in deferred_names]
+    task_independent = [table for table in tables if table.name not in deferred_names]
+    # Remove the full transitive dependency closure before dropping test_tasks;
+    # then remove its parent tables after the task foreign keys are gone.
+    Base.metadata.drop_all(bind=op.get_bind(), tables=task_dependents)
     op.drop_table("test_tasks")
+    Base.metadata.drop_all(bind=op.get_bind(), tables=task_independent)
