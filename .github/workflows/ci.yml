@@ -186,6 +186,25 @@ jobs:
           }
           trap cleanup EXIT
           alembic upgrade head
+          # This database is disposable and exists only to verify schema round-tripping.
+          # A standalone recall notice cannot be represented by the pre-0083 schema;
+          # retain the production downgrade guard and remove only such test rows here.
+          PGPASSWORD=ci-password psql -v ON_ERROR_STOP=1 -h localhost -U lims -d lims_migration_roundtrip <<'SQL'
+          DO $roundtrip$
+          DECLARE
+            standalone_notice_count integer;
+          BEGIN
+            IF current_database() <> 'lims_migration_roundtrip' THEN
+              RAISE EXCEPTION 'Refusing test-data cleanup outside the disposable migration round-trip database';
+            END IF;
+            SELECT COUNT(*) INTO standalone_notice_count
+              FROM laboratory_optocoupler_report_notices
+             WHERE replacement_report_id IS NULL OR replacement_delivery_id IS NULL;
+            RAISE NOTICE 'Removing % standalone recall-notice rows from disposable downgrade fixture only', standalone_notice_count;
+            DELETE FROM laboratory_optocoupler_report_notices
+             WHERE replacement_report_id IS NULL OR replacement_delivery_id IS NULL;
+          END $roundtrip$;
+          SQL
           alembic downgrade base
           alembic upgrade head
 
