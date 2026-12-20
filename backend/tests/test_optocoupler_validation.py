@@ -386,6 +386,20 @@ class OptocouplerAcceptanceDecisionBoundaryTests(unittest.TestCase):
         self.assertEqual(_classify_measurement(measured_value=20.0, lower_limit=None, upper_limit=20.0), "pass")
         self.assertEqual(_classify_measurement(measured_value=20.01, lower_limit=None, upper_limit=20.0), "fail")
 
+    def test_classification_rejects_non_finite_or_boolean_numeric_values(self):
+        for value in (True, float("nan"), float("inf"), float("-inf")):
+            with self.subTest(value=value):
+                with self.assertRaises(HTTPException):
+                    _classify_measurement(measured_value=value, lower_limit=0.0, upper_limit=10.0)
+                with self.assertRaises(HTTPException):
+                    _classify_measurement(measured_value=5.0, lower_limit=value, upper_limit=10.0)
+
+    def test_classification_requires_a_valid_nonempty_range(self):
+        with self.assertRaises(HTTPException):
+            _classify_measurement(measured_value=5.0, lower_limit=None, upper_limit=None)
+        with self.assertRaises(HTTPException):
+            _classify_measurement(measured_value=5.0, lower_limit=10.0, upper_limit=1.0)
+
 
     def test_non_finite_measurement_or_invalid_bounds_fail_closed(self):
         for kwargs in (
