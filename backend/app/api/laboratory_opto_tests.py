@@ -280,6 +280,7 @@ class LaboratoryOptocouplerTestView(BaseModel):
     task_id: int | None = None
     unit_identifier: str
     parameter_code: str
+    test_stage: str
     measured_value: float
     raw_readings: list[float]
     import_batch_id: int | None = None
