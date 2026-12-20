@@ -97,6 +97,14 @@ class PackageReportCalibrationImpactGateTests(unittest.IsolatedAsyncioTestCase):
             self.assertLess(quality_context, report_lock, function_name)
             self.assertLess(report_lock, scope_revalidation, function_name)
 
+    def test_report_revision_locks_calibration_context_before_source_report(self):
+        route = _route_source(_source(), "create_package_inspection_report_revision")
+        quality_context = route.index("_lock_package_report_calibration_context(db, snapshot)")
+        source_lock = route.index("_locked_package_report_for_lot_query(")
+        scope_revalidation = route.index("_package_report_equipment_ids(source.content)")
+        self.assertLess(quality_context, source_lock)
+        self.assertLess(source_lock, scope_revalidation)
+
 
 if __name__ == "__main__":
     unittest.main()
