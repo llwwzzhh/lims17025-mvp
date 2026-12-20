@@ -2099,7 +2099,8 @@ async def approve_document_version(document_id: int, version_id: int, actor: Ann
     item.status = "approved"
     item.approved_by = actor.id
     # Use the database clock because the immutable PostgreSQL guard rejects future approval timestamps.
-    item.approved_at = await db.scalar(select(func.now()))\n    document.status = "active"
+    item.approved_at = await db.scalar(select(func.now()))
+    document.status = "active"
     await write_audit(db, actor_user_id=actor.id, action="document.version.approve", entity_type="document_version", entity_id=str(item.id))
     await db.commit()
     await db.refresh(item)
