@@ -13,7 +13,7 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.execute(sa.schema.CreateSequence(sa.Sequence('customers_id_seq', schema='public')))
+    op.execute(sa.schema.CreateSequence(sa.Sequence('customers_id_seq', schema='public', data_type=sa.Integer())))
     op.create_table(
         'customers',
         sa.Column('id', sa.Integer(), server_default=sa.text("nextval('public.customers_id_seq'::regclass)"), nullable=False),
@@ -27,7 +27,7 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint('id', name='customers_pkey'),
     )
     op.execute(sa.text('ALTER SEQUENCE public.customers_id_seq OWNED BY public.customers.id'))
-    op.execute(sa.schema.CreateSequence(sa.Sequence('roles_id_seq', schema='public')))
+    op.execute(sa.schema.CreateSequence(sa.Sequence('roles_id_seq', schema='public', data_type=sa.Integer())))
     op.create_table(
         'roles',
         sa.Column('id', sa.Integer(), server_default=sa.text("nextval('public.roles_id_seq'::regclass)"), nullable=False),
@@ -37,7 +37,7 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint('id', name='roles_pkey'),
     )
     op.execute(sa.text('ALTER SEQUENCE public.roles_id_seq OWNED BY public.roles.id'))
-    op.execute(sa.schema.CreateSequence(sa.Sequence('users_id_seq', schema='public')))
+    op.execute(sa.schema.CreateSequence(sa.Sequence('users_id_seq', schema='public', data_type=sa.Integer())))
     op.create_table(
         'users',
         sa.Column('id', sa.Integer(), server_default=sa.text("nextval('public.users_id_seq'::regclass)"), nullable=False),
@@ -49,7 +49,7 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint('id', name='users_pkey'),
     )
     op.execute(sa.text('ALTER SEQUENCE public.users_id_seq OWNED BY public.users.id'))
-    op.execute(sa.schema.CreateSequence(sa.Sequence('audit_logs_id_seq', schema='public')))
+    op.execute(sa.schema.CreateSequence(sa.Sequence('audit_logs_id_seq', schema='public', data_type=sa.Integer())))
     op.create_table(
         'audit_logs',
         sa.Column('id', sa.Integer(), server_default=sa.text("nextval('public.audit_logs_id_seq'::regclass)"), nullable=False),
@@ -63,7 +63,7 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(['actor_user_id'], ['users.id'], name='audit_logs_actor_user_id_fkey', ondelete='RESTRICT'),
     )
     op.execute(sa.text('ALTER SEQUENCE public.audit_logs_id_seq OWNED BY public.audit_logs.id'))
-    op.execute(sa.schema.CreateSequence(sa.Sequence('contracts_id_seq', schema='public')))
+    op.execute(sa.schema.CreateSequence(sa.Sequence('contracts_id_seq', schema='public', data_type=sa.Integer())))
     op.create_table(
         'contracts',
         sa.Column('id', sa.Integer(), server_default=sa.text("nextval('public.contracts_id_seq'::regclass)"), nullable=False),
@@ -84,7 +84,7 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(['reviewed_by'], ['users.id'], name='contracts_reviewed_by_fkey'),
     )
     op.execute(sa.text('ALTER SEQUENCE public.contracts_id_seq OWNED BY public.contracts.id'))
-    op.execute(sa.schema.CreateSequence(sa.Sequence('controlled_documents_id_seq', schema='public')))
+    op.execute(sa.schema.CreateSequence(sa.Sequence('controlled_documents_id_seq', schema='public', data_type=sa.Integer())))
     op.create_table(
         'controlled_documents',
         sa.Column('id', sa.Integer(), server_default=sa.text("nextval('public.controlled_documents_id_seq'::regclass)"), nullable=False),
@@ -99,7 +99,7 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(['created_by'], ['users.id'], name='controlled_documents_created_by_fkey'),
     )
     op.execute(sa.text('ALTER SEQUENCE public.controlled_documents_id_seq OWNED BY public.controlled_documents.id'))
-    op.execute(sa.schema.CreateSequence(sa.Sequence('equipment_id_seq', schema='public')))
+    op.execute(sa.schema.CreateSequence(sa.Sequence('equipment_id_seq', schema='public', data_type=sa.Integer())))
     op.create_table(
         'equipment',
         sa.Column('id', sa.Integer(), server_default=sa.text("nextval('public.equipment_id_seq'::regclass)"), nullable=False),
@@ -118,7 +118,7 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(['created_by'], ['users.id'], name='equipment_created_by_fkey'),
     )
     op.execute(sa.text('ALTER SEQUENCE public.equipment_id_seq OWNED BY public.equipment.id'))
-    op.execute(sa.schema.CreateSequence(sa.Sequence('system_validation_records_id_seq', schema='public')))
+    op.execute(sa.schema.CreateSequence(sa.Sequence('system_validation_records_id_seq', schema='public', data_type=sa.Integer())))
     op.create_table(
         'system_validation_records',
         sa.Column('id', sa.Integer(), server_default=sa.text("nextval('public.system_validation_records_id_seq'::regclass)"), nullable=False),
@@ -145,7 +145,7 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(['role_id'], ['roles.id'], name='user_roles_role_id_fkey', ondelete='CASCADE'),
         sa.ForeignKeyConstraint(['user_id'], ['users.id'], name='user_roles_user_id_fkey', ondelete='CASCADE'),
     )
-    op.execute(sa.schema.CreateSequence(sa.Sequence('document_retirement_requests_id_seq', schema='public')))
+    op.execute(sa.schema.CreateSequence(sa.Sequence('document_retirement_requests_id_seq', schema='public', data_type=sa.Integer())))
     op.create_table(
         'document_retirement_requests',
         sa.Column('id', sa.Integer(), server_default=sa.text("nextval('public.document_retirement_requests_id_seq'::regclass)"), nullable=False),
@@ -169,7 +169,7 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(['requested_by'], ['users.id'], name='document_retirement_requests_requested_by_fkey', ondelete='RESTRICT'),
     )
     op.execute(sa.text('ALTER SEQUENCE public.document_retirement_requests_id_seq OWNED BY public.document_retirement_requests.id'))
-    op.execute(sa.schema.CreateSequence(sa.Sequence('document_versions_id_seq', schema='public')))
+    op.execute(sa.schema.CreateSequence(sa.Sequence('document_versions_id_seq', schema='public', data_type=sa.Integer())))
     op.create_table(
         'document_versions',
         sa.Column('id', sa.Integer(), server_default=sa.text("nextval('public.document_versions_id_seq'::regclass)"), nullable=False),
@@ -189,7 +189,7 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(['document_id'], ['controlled_documents.id'], name='document_versions_document_id_fkey', ondelete='RESTRICT'),
     )
     op.execute(sa.text('ALTER SEQUENCE public.document_versions_id_seq OWNED BY public.document_versions.id'))
-    op.execute(sa.schema.CreateSequence(sa.Sequence('samples_id_seq', schema='public')))
+    op.execute(sa.schema.CreateSequence(sa.Sequence('samples_id_seq', schema='public', data_type=sa.Integer())))
     op.create_table(
         'samples',
         sa.Column('id', sa.Integer(), server_default=sa.text("nextval('public.samples_id_seq'::regclass)"), nullable=False),
@@ -213,7 +213,7 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(['customer_id'], ['customers.id'], name='samples_customer_id_fkey'),
     )
     op.execute(sa.text('ALTER SEQUENCE public.samples_id_seq OWNED BY public.samples.id'))
-    op.execute(sa.schema.CreateSequence(sa.Sequence('test_templates_id_seq', schema='public')))
+    op.execute(sa.schema.CreateSequence(sa.Sequence('test_templates_id_seq', schema='public', data_type=sa.Integer())))
     op.create_table(
         'test_templates',
         sa.Column('id', sa.Integer(), server_default=sa.text("nextval('public.test_templates_id_seq'::regclass)"), nullable=False),
@@ -232,7 +232,7 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(['method_document_id'], ['controlled_documents.id'], name='test_templates_method_document_id_fkey'),
     )
     op.execute(sa.text('ALTER SEQUENCE public.test_templates_id_seq OWNED BY public.test_templates.id'))
-    op.execute(sa.schema.CreateSequence(sa.Sequence('sample_events_id_seq', schema='public')))
+    op.execute(sa.schema.CreateSequence(sa.Sequence('sample_events_id_seq', schema='public', data_type=sa.Integer())))
     op.create_table(
         'sample_events',
         sa.Column('id', sa.Integer(), server_default=sa.text("nextval('public.sample_events_id_seq'::regclass)"), nullable=False),
@@ -247,7 +247,7 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(['sample_id'], ['samples.id'], name='sample_events_sample_id_fkey', ondelete='RESTRICT'),
     )
     op.execute(sa.text('ALTER SEQUENCE public.sample_events_id_seq OWNED BY public.sample_events.id'))
-    op.execute(sa.schema.CreateSequence(sa.Sequence('test_tasks_id_seq', schema='public')))
+    op.execute(sa.schema.CreateSequence(sa.Sequence('test_tasks_id_seq', schema='public', data_type=sa.Integer())))
     op.create_table(
         'test_tasks',
         sa.Column('id', sa.Integer(), server_default=sa.text("nextval('public.test_tasks_id_seq'::regclass)"), nullable=False),
@@ -271,7 +271,7 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(['template_id'], ['test_templates.id'], name='test_tasks_template_id_fkey'),
     )
     op.execute(sa.text('ALTER SEQUENCE public.test_tasks_id_seq OWNED BY public.test_tasks.id'))
-    op.execute(sa.schema.CreateSequence(sa.Sequence('raw_data_records_id_seq', schema='public')))
+    op.execute(sa.schema.CreateSequence(sa.Sequence('raw_data_records_id_seq', schema='public', data_type=sa.Integer())))
     op.create_table(
         'raw_data_records',
         sa.Column('id', sa.Integer(), server_default=sa.text("nextval('public.raw_data_records_id_seq'::regclass)"), nullable=False),
@@ -290,7 +290,7 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(['task_id'], ['test_tasks.id'], name='raw_data_records_task_id_fkey'),
     )
     op.execute(sa.text('ALTER SEQUENCE public.raw_data_records_id_seq OWNED BY public.raw_data_records.id'))
-    op.execute(sa.schema.CreateSequence(sa.Sequence('reports_id_seq', schema='public')))
+    op.execute(sa.schema.CreateSequence(sa.Sequence('reports_id_seq', schema='public', data_type=sa.Integer())))
     op.create_table(
         'reports',
         sa.Column('id', sa.Integer(), server_default=sa.text("nextval('public.reports_id_seq'::regclass)"), nullable=False),
@@ -313,7 +313,7 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(['task_id'], ['test_tasks.id'], name='reports_task_id_fkey'),
     )
     op.execute(sa.text('ALTER SEQUENCE public.reports_id_seq OWNED BY public.reports.id'))
-    op.execute(sa.schema.CreateSequence(sa.Sequence('workflow_reviews_id_seq', schema='public')))
+    op.execute(sa.schema.CreateSequence(sa.Sequence('workflow_reviews_id_seq', schema='public', data_type=sa.Integer())))
     op.create_table(
         'workflow_reviews',
         sa.Column('id', sa.Integer(), server_default=sa.text("nextval('public.workflow_reviews_id_seq'::regclass)"), nullable=False),
@@ -328,7 +328,7 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(['task_id'], ['test_tasks.id'], name='workflow_reviews_task_id_fkey'),
     )
     op.execute(sa.text('ALTER SEQUENCE public.workflow_reviews_id_seq OWNED BY public.workflow_reviews.id'))
-    op.execute(sa.schema.CreateSequence(sa.Sequence('data_corrections_id_seq', schema='public')))
+    op.execute(sa.schema.CreateSequence(sa.Sequence('data_corrections_id_seq', schema='public', data_type=sa.Integer())))
     op.create_table(
         'data_corrections',
         sa.Column('id', sa.Integer(), server_default=sa.text("nextval('public.data_corrections_id_seq'::regclass)"), nullable=False),
@@ -350,7 +350,7 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(['reviewed_by'], ['users.id'], name='data_corrections_reviewed_by_fkey'),
     )
     op.execute(sa.text('ALTER SEQUENCE public.data_corrections_id_seq OWNED BY public.data_corrections.id'))
-    op.execute(sa.schema.CreateSequence(sa.Sequence('nonconformities_id_seq', schema='public')))
+    op.execute(sa.schema.CreateSequence(sa.Sequence('nonconformities_id_seq', schema='public', data_type=sa.Integer())))
     op.create_table(
         'nonconformities',
         sa.Column('id', sa.Integer(), server_default=sa.text("nextval('public.nonconformities_id_seq'::regclass)"), nullable=False),
