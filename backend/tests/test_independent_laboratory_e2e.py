@@ -543,7 +543,8 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
             json={"outcome": "effective", "evidence_reference": "LAB-CAPA-EFFECTIVE-U2", "notes": "Independent verification confirms the implemented corrective action is effective and its source evidence is intact."},
         )
         assert capa_verification_response.status_code == 200, capa_verification_response.text
-        assert capa_verification_response.json()["status"] == "effective"
+        assert capa_verification_response.json()["status"] == "verified"
+        assert capa_verification_response.json()["verification_outcome"] == "effective"
 
         nc_effectiveness_response = client.post(
             f"/api/nonconformities/{nc_id}/effectiveness-verification",
