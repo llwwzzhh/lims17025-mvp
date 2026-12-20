@@ -989,6 +989,52 @@ class OptocouplerHistoryProtectionTests(unittest.TestCase):
             _guard_laboratory_opto_report_update(None, None, report)
 
 
+    def test_draft_revision_allows_only_sealed_scope_reassessment(self):
+        from app.api.laboratory_opto_reports import _seal_report_content
+        from app.models.optocoupler import (
+            LaboratoryOptocouplerReport,
+            _guard_laboratory_opto_report_update,
+        )
+
+        previous = {
+            "observations": [{"record_id": 11, "measured_value": 42.0, "verdict": "fail"}],
+            "technical_scope_assessment": {
+                "assessment_status": "pending",
+                "observations": [{"record_id": 11, "reassessment_required": True}],
+            },
+        }
+        _seal_report_content(previous)
+        report = LaboratoryOptocouplerReport(created_by=1)
+        set_committed_value(report, "status", "draft")
+        set_committed_value(report, "supersedes_report_id", 9)
+        set_committed_value(report, "content", previous)
+        reassessed = {
+            "observations": [{"record_id": 11, "measured_value": 42.0, "verdict": "fail"}],
+            "technical_scope_assessment": {
+                "assessment_status": "reassessed",
+                "observations": [{
+                    "record_id": 11, "reassessment_required": False,
+                    "covered": True, "matched_scopes": [{"scope_code": "OPTO-CTR"}],
+                }],
+            },
+        }
+        _seal_report_content(reassessed)
+        report.content = reassessed
+        _guard_laboratory_opto_report_update(None, None, report)
+
+        tampered = {
+            "observations": [{"record_id": 11, "measured_value": 43.0, "verdict": "fail"}],
+            "technical_scope_assessment": {
+                "assessment_status": "reassessed",
+                "observations": [{"record_id": 11, "reassessment_required": False}],
+            },
+        }
+        _seal_report_content(tampered)
+        report.content = tampered
+        with self.assertRaisesRegex(ValueError, "only with a valid status transition"):
+            _guard_laboratory_opto_report_update(None, None, report)
+
+
 class OptocouplerImportBatchProtectionTests(unittest.TestCase):
     def test_import_batch_source_fields_are_immutable_but_commit_state_can_change(self):
         from app.models.optocoupler import (
