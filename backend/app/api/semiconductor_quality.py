@@ -811,6 +811,7 @@ async def add_reliability_observation(study_id: int, payload: ReliabilityObserva
             ),
             source="ic_reliability_observation",
             reliability_observation_id=item.id,
+            risk_level="medium",
             created_by=actor.id,
         )
         db.add(nc)
@@ -1150,6 +1151,7 @@ async def add_electrical_measurement(payload: ElectricalMeasurementCreate, actor
             ),
             source="ic_electrical_measurement",
             electrical_measurement_id=item.id,
+            risk_level="medium",
             created_by=actor.id,
         )
         db.add(nc)
@@ -1367,6 +1369,7 @@ async def add_package_inspection(payload: PackageInspectionCreate, actor: Annota
                          f"封装={item.package_type}，缺陷代码={item.defect_code or '未填写'}，"
                          f"检查数据={item.inspection_data}。请进行风险评估、遏制和原因分析。"),
             source="ic_package_inspection",
+            risk_level="medium",
             created_by=actor.id,
         )
         db.add(nc)
