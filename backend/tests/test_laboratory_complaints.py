@@ -229,8 +229,12 @@ class IndependentLaboratoryComplaintTests(unittest.TestCase):
     def test_superseded_report_closure_requires_notice_and_customer_response_for_every_recipient(self):
         from types import SimpleNamespace
         deliveries = [
-            SimpleNamespace(id=10, replaces_delivery_id=20),
-            SimpleNamespace(id=11, replaces_delivery_id=21),
+            SimpleNamespace(id=10),
+            SimpleNamespace(id=11),
+        ]
+        replacement_deliveries = [
+            SimpleNamespace(id=20, replaces_delivery_id=10),
+            SimpleNamespace(id=21, replaces_delivery_id=11),
         ]
         notices = [
             SimpleNamespace(id=101, original_delivery_id=10, replacement_delivery_id=20, notice_type="superseded"),
@@ -239,7 +243,7 @@ class IndependentLaboratoryComplaintTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as ctx:
             _check_superseded_report_closure(
                 report_status="superseded", deliveries=deliveries, notices=notices,
-                follow_up_events=[],
+                replacement_deliveries=replacement_deliveries, follow_up_events=[],
             )
         self.assertEqual(ctx.exception.status_code, 409)
 
@@ -250,7 +254,7 @@ class IndependentLaboratoryComplaintTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as ctx:
             _check_superseded_report_closure(
                 report_status="superseded", deliveries=deliveries, notices=notices,
-                follow_up_events=opened,
+                replacement_deliveries=replacement_deliveries, follow_up_events=opened,
             )
         self.assertEqual(ctx.exception.status_code, 409)
 
@@ -260,24 +264,31 @@ class IndependentLaboratoryComplaintTests(unittest.TestCase):
         ]
         _check_superseded_report_closure(
             report_status="superseded", deliveries=deliveries, notices=notices,
-            follow_up_events=acknowledged,
+            replacement_deliveries=replacement_deliveries, follow_up_events=acknowledged,
         )
 
-    def test_superseded_report_closure_requires_exact_replacement_delivery(self):
+    def test_superseded_report_closure_requires_exact_replacement_delivery_lineage(self):
         from types import SimpleNamespace
-        deliveries = [SimpleNamespace(id=10, replaces_delivery_id=20)]
+        deliveries = [SimpleNamespace(id=10)]
         notices = [SimpleNamespace(id=101, original_delivery_id=10, replacement_delivery_id=99, notice_type="superseded")]
+        mismatched_replacement = [SimpleNamespace(id=99, replaces_delivery_id=11)]
         with self.assertRaises(HTTPException) as ctx:
-            _check_superseded_report_closure(report_status="superseded", deliveries=deliveries, notices=notices, follow_up_events=[])
+            _check_superseded_report_closure(
+                report_status="superseded", deliveries=deliveries, notices=notices,
+                replacement_deliveries=mismatched_replacement, follow_up_events=[],
+            )
         self.assertEqual(ctx.exception.status_code, 409)
-
 
     def test_superseded_report_closure_rejects_recall_notice_even_with_matching_delivery(self):
         from types import SimpleNamespace
-        deliveries = [SimpleNamespace(id=10, replaces_delivery_id=20)]
+        deliveries = [SimpleNamespace(id=10)]
+        replacement_deliveries = [SimpleNamespace(id=20, replaces_delivery_id=10)]
         notices = [SimpleNamespace(id=101, original_delivery_id=10, replacement_delivery_id=20, notice_type="recalled")]
         with self.assertRaises(HTTPException) as ctx:
-            _check_superseded_report_closure(report_status="superseded", deliveries=deliveries, notices=notices, follow_up_events=[])
+            _check_superseded_report_closure(
+                report_status="superseded", deliveries=deliveries, notices=notices,
+                replacement_deliveries=replacement_deliveries, follow_up_events=[],
+            )
         self.assertEqual(ctx.exception.status_code, 409)
 
 
