@@ -357,21 +357,6 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
         assert template_response.status_code == 201, template_response.text
         template_id = template_response.json()["id"]
 
-        task_response = client.post(
-            "/api/tasks",
-            headers=admin,
-            json={
-                "task_code": f"E2E-TASK-{suffix}",
-                "sample_id": sample_id,
-                "template_id": template_id,
-                "equipment_id": equipment_id,
-                "method_version": "1.0",
-                "assigned_to": user_ids["technician"],
-                "notes": "Manual optocoupler CTR measurement; no ATE or automation equipment.",
-            },
-        )
-        assert task_response.status_code == 201, task_response.text
-        task_id = task_response.json()["id"]
         technician = {"Authorization": f"Bearer {tokens['technician']}"}
         # Verify the three supported test-system export formats through the real
         # preview/commit/source-retention API, not only isolated parser helpers.
@@ -445,6 +430,22 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
             assert imported_source.content == source_bytes
             assert hashlib.sha256(imported_source.content).hexdigest() == preview_body["sha256"]
 
+        task_response = client.post(
+            "/api/tasks",
+            headers=admin,
+            json={
+                "task_code": f"E2E-TASK-{suffix}",
+                "sample_id": sample_id,
+                "template_id": template_id,
+                "equipment_id": equipment_id,
+                "method_version": "1.0",
+                "assigned_to": user_ids["technician"],
+                "notes": "Manual optocoupler CTR measurement; no ATE or automation equipment.",
+            },
+        )
+        assert task_response.status_code == 201, task_response.text
+        task_id = task_response.json()["id"]
+        technician = {"Authorization": f"Bearer {tokens['technician']}"}
         start_response = client.post(f"/api/tasks/{task_id}/start", headers=technician)
         assert start_response.status_code == 200, start_response.text
         assert start_response.json()["status"] == "in_progress"
