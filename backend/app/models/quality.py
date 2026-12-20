@@ -913,8 +913,6 @@ class CAPAAction(Base):
 def _block_append_only_update(mapper, connection, target) -> None:
     state = inspect(target)
     changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
-    event_row = None
-    evidence_id = filename = sha256 = None
     if isinstance(target, NonconformityEvidence) and changed == {"event_id"}:
         history = state.attrs.event_id.history
         if (
@@ -957,16 +955,7 @@ def _block_append_only_update(mapper, connection, target) -> None:
             ):
                 return
     if isinstance(target, NonconformityEvidence):
-        raise ValueError(
-            "NonconformityEvidence is append-only; create a correction or a new event instead "
-            f"(event_found={event_row is not None}, "
-            f"nc_match={event_row is not None and event_row.get('nonconformity_id') == target.nonconformity_id}, "
-            f"type_match={event_row is not None and event_row.get('event_type') == 'evidence_uploaded'}, "
-            f"actor_match={event_row is not None and event_row.get('actor_id') == target.uploaded_by}, "
-            f"id_match={event_row is not None and str(evidence_id) == str(target.id)}, "
-            f"filename_match={event_row is not None and filename == target.original_filename}, "
-            f"sha_match={event_row is not None and sha256 == target.sha256})"
-        )
+        raise ValueError("NonconformityEvidence is append-only; create a correction or a new event instead")
     raise ValueError(f"{type(target).__name__} is append-only; create a correction or a new event instead")
 
 
