@@ -985,3 +985,31 @@ class CalibrationRetestClosureIndependenceTests(unittest.TestCase):
                     _validate_calibration_retest_closure(status=status, verdict=verdict, **common)
                 self.assertEqual(caught.exception.status_code, 409)
 
+
+class CalibrationRestrictionCustomerNoticeCoverageTests(unittest.TestCase):
+    def test_release_requires_notice_for_each_original_delivery(self):
+        from app.api.equipment import _validate_restriction_release_customer_notices
+
+        _validate_restriction_release_customer_notices(
+            original_delivery_ids={11, 12, 13},
+            notified_delivery_ids={11, 12, 13, 99},
+        )
+
+    def test_release_rejects_any_original_delivery_without_notice(self):
+        from app.api.equipment import _validate_restriction_release_customer_notices
+
+        with self.assertRaises(HTTPException) as caught:
+            _validate_restriction_release_customer_notices(
+                original_delivery_ids={11, 12, 13},
+                notified_delivery_ids={11, 13},
+            )
+        self.assertEqual(caught.exception.status_code, 409)
+        self.assertIn("12", str(caught.exception.detail))
+
+    def test_release_without_original_deliveries_needs_no_customer_notice(self):
+        from app.api.equipment import _validate_restriction_release_customer_notices
+
+        _validate_restriction_release_customer_notices(
+            original_delivery_ids=set(),
+            notified_delivery_ids=set(),
+        )
