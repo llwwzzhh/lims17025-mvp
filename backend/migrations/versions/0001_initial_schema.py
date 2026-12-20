@@ -52,6 +52,8 @@ POST_BASELINE_TABLES = {
     "laboratory_impartiality_risks",
     "laboratory_confidentiality_records",
     "laboratory_technical_scopes",
+    "laboratory_external_providers",
+    "laboratory_external_provider_evaluations",
     "laboratory_external_assessments",
     "laboratory_external_assessment_events",
     "laboratory_external_assessment_finding_links",
