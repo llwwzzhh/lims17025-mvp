@@ -76,30 +76,40 @@ jobs:
         run: |
           set -Eeuo pipefail
           PGPASSWORD=ci-password psql -v ON_ERROR_STOP=1 -h localhost -U lims -d lims_baseline_snapshot <<'SQL'
-          INSERT INTO users (username, full_name, password_hash, is_active, created_at)
-          VALUES ('legacy-upgrade-user', 'Legacy Upgrade User', 'legacy-hash', TRUE, now())
-          RETURNING id AS legacy_user_id \gset
-          INSERT INTO customers (customer_code, name, created_at)
-          VALUES ('LEGACY-UPGRADE-CUSTOMER', 'Legacy Upgrade Customer', now())
-          RETURNING id AS legacy_customer_id \gset
-          INSERT INTO contracts (contract_code, customer_id, scope, method_requirements, review_status, review_checklist, created_by, created_at)
-          VALUES ('LEGACY-UPGRADE-CONTRACT', :legacy_customer_id, 'Optocoupler final and reliability testing', '{}'::json, 'accepted', '{}'::json, :legacy_user_id, now())
-          RETURNING id AS legacy_contract_id \gset
-          INSERT INTO test_templates (template_code, name, test_type, parameters, acceptance_criteria, is_active, created_by, created_at)
-          VALUES ('LEGACY-UPGRADE-TEMPLATE', 'Legacy Optocoupler Test', 'final', '{}'::json, '{}'::json, TRUE, :legacy_user_id, now())
-          RETURNING id AS legacy_template_id \gset
-          INSERT INTO samples (sample_code, customer_id, contract_id, model, quantity, receipt_status, status, received_at, created_by)
-          VALUES ('LEGACY-UPGRADE-SAMPLE', :legacy_customer_id, :legacy_contract_id, 'OC-LEGACY', 10, 'accepted', 'accepted_for_testing', now(), :legacy_user_id)
-          RETURNING id AS legacy_sample_id \gset
-          INSERT INTO test_tasks (task_code, sample_id, template_id, status, created_by, created_at)
-          VALUES ('LEGACY-UPGRADE-TASK', :legacy_sample_id, :legacy_template_id, 'planned', :legacy_user_id, now())
-          RETURNING id AS legacy_task_id \gset
-          INSERT INTO raw_data_records (task_id, sample_id, record_type, "values", recorded_by, recorded_at)
-          VALUES (:legacy_task_id, :legacy_sample_id, 'legacy_import', '{"Vf":1.2}'::json, :legacy_user_id, now())
-          INSERT INTO reports (report_code, task_id, version, status, content, created_by, created_at)
-          VALUES ('LEGACY-UPGRADE-REPORT', :legacy_task_id, 1, 'draft', '{"legacy":true}'::json, :legacy_user_id, now())
-          INSERT INTO audit_logs (actor_user_id, action, entity_type, entity_id, details, created_at)
-          VALUES (:legacy_user_id, 'legacy_upgrade_seed', 'sample', :legacy_sample_id::text, '{"source":"baseline"}'::json, now())
+          DO $legacy$
+          DECLARE
+            v_user_id integer;
+            v_customer_id integer;
+            v_contract_id integer;
+            v_template_id integer;
+            v_sample_id integer;
+            v_task_id integer;
+          BEGIN
+            INSERT INTO users (username, full_name, password_hash, is_active, created_at)
+            VALUES ('legacy-upgrade-user', 'Legacy Upgrade User', 'legacy-hash', TRUE, now())
+            RETURNING id INTO v_user_id;
+            INSERT INTO customers (customer_code, name, created_at)
+            VALUES ('LEGACY-UPGRADE-CUSTOMER', 'Legacy Upgrade Customer', now())
+            RETURNING id INTO v_customer_id;
+            INSERT INTO contracts (contract_code, customer_id, scope, method_requirements, review_status, review_checklist, created_by, created_at)
+            VALUES ('LEGACY-UPGRADE-CONTRACT', v_customer_id, 'Optocoupler final and reliability testing', '{}'::json, 'accepted', '{}'::json, v_user_id, now())
+            RETURNING id INTO v_contract_id;
+            INSERT INTO test_templates (template_code, name, test_type, parameters, acceptance_criteria, is_active, created_by, created_at)
+            VALUES ('LEGACY-UPGRADE-TEMPLATE', 'Legacy Optocoupler Test', 'final', '{}'::json, '{}'::json, TRUE, v_user_id, now())
+            RETURNING id INTO v_template_id;
+            INSERT INTO samples (sample_code, customer_id, contract_id, model, quantity, receipt_status, status, received_at, created_by)
+            VALUES ('LEGACY-UPGRADE-SAMPLE', v_customer_id, v_contract_id, 'OC-LEGACY', 10, 'accepted', 'accepted_for_testing', now(), v_user_id)
+            RETURNING id INTO v_sample_id;
+            INSERT INTO test_tasks (task_code, sample_id, template_id, status, created_by, created_at)
+            VALUES ('LEGACY-UPGRADE-TASK', v_sample_id, v_template_id, 'planned', v_user_id, now())
+            RETURNING id INTO v_task_id;
+            INSERT INTO raw_data_records (task_id, sample_id, record_type, "values", recorded_by, recorded_at)
+            VALUES (v_task_id, v_sample_id, 'legacy_import', '{"Vf":1.2}'::json, v_user_id, now());
+            INSERT INTO reports (report_code, task_id, version, status, content, created_by, created_at)
+            VALUES ('LEGACY-UPGRADE-REPORT', v_task_id, 1, 'draft', '{"legacy":true}'::json, v_user_id, now());
+            INSERT INTO audit_logs (actor_user_id, action, entity_type, entity_id, details, created_at)
+            VALUES (v_user_id, 'legacy_upgrade_seed', 'sample', v_sample_id::text, '{"source":"baseline"}'::json, now());
+          END $legacy$;
           SQL
           alembic upgrade head
           PGPASSWORD=ci-password psql -v ON_ERROR_STOP=1 -h localhost -U lims -d lims_baseline_snapshot <<'SQL'
