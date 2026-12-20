@@ -29,6 +29,12 @@ def test_production_rejects_short_jwt_secret():
         _production_settings(database_password="d" * 64, jwt_secret="too-short")
 
 
+@pytest.mark.parametrize("jwt_secret", ["replace-with-at-least-32-random-characters", "development-only-change-me"])
+def test_production_rejects_placeholder_jwt_secrets(jwt_secret: str):
+    with pytest.raises(ValidationError, match="JWT_SECRET"):
+        _production_settings(database_password="d" * 64, jwt_secret=jwt_secret)
+
+
 def test_development_keeps_local_defaults_for_developer_setup():
     settings = Settings(
         _env_file=None,
