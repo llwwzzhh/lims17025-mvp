@@ -446,7 +446,7 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
         def import_rows(unit_identifier: str):
             return [
                 ["unit_identifier", "parameter_code", "measured_value", "unit", "raw_readings", "test_conditions"],
-                [unit_identifier, "CTR", 120.0, "%", "[119,120,121]", json.dumps({
+                [unit_identifier, "CTR", 120.0, "%", "119;120;121", json.dumps({
                     "led_forward_current_ma": 10.0,
                     "collector_emitter_voltage_v": 5.0,
                     "ambient_temperature_c": 25.0,
