@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from app.api.core import _validate_sample_receipt_decision, add_sample_event
+from app.api.core import _validate_sample_receipt_decision, _validate_sample_contract_customer, add_sample_event
 from app.schemas_core import SampleReceiptInspectionCreate, SampleEventCreate
 
 
@@ -111,3 +111,24 @@ def test_sample_receipt_inspection_is_append_only():
         _block_sample_receipt_inspection_mutation(None, None, item)
     with unittest.TestCase().assertRaisesRegex(ValueError, "cannot be deleted"):
         _block_sample_workflow_delete(None, None, item)
+
+
+class CrossCustomerSampleContractIsolationTests(unittest.TestCase):
+    def test_sample_contract_must_belong_to_selected_customer(self):
+        _validate_sample_contract_customer(
+            contract_exists=True, contract_customer_id=101, selected_customer_id=101,
+        )
+
+    def test_contract_from_another_customer_is_rejected(self):
+        with self.assertRaises(HTTPException) as caught:
+            _validate_sample_contract_customer(
+                contract_exists=True, contract_customer_id=202, selected_customer_id=101,
+            )
+        self.assertEqual(caught.exception.status_code, 422)
+
+    def test_missing_contract_is_rejected(self):
+        with self.assertRaises(HTTPException) as caught:
+            _validate_sample_contract_customer(
+                contract_exists=False, contract_customer_id=None, selected_customer_id=101,
+            )
+        self.assertEqual(caught.exception.status_code, 422)
