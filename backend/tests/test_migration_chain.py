@@ -42,6 +42,29 @@ def test_post_baseline_tables_are_excluded_from_dynamic_bootstrap_creation():
         and any(isinstance(target, ast.Name) and target.id == "POST_BASELINE_TABLES" for target in node.targets)
     )
     excluded = set(ast.literal_eval(assignment.value))
+    assert "test_tasks" in excluded
+    task_table = next(
+        node for node in ast.walk(baseline_tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "op"
+        and node.func.attr == "create_table"
+        and node.args and isinstance(node.args[0], ast.Constant)
+        and node.args[0].value == "test_tasks"
+    )
+    task_columns = {
+        node.args[0].value for node in task_table.args[1:]
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "Column"
+        and node.args and isinstance(node.args[0], ast.Constant)
+        and isinstance(node.args[0].value, str)
+    }
+    assert not task_columns.intersection({
+        "external_provider_id", "external_due_at", "completion_evidence",
+        "cancelled_at", "cancellation_reason",
+    })
     created_by_later_revisions = set()
     for migration_path in migration_dir.glob("*.py"):
         if migration_path == baseline_path or migration_path.name == "__init__.py":
