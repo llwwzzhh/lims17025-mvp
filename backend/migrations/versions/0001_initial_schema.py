@@ -61,6 +61,7 @@ POST_BASELINE_TABLES = {
     "external_test_result_reviews",
     "document_version_files",
     "equipment_usage_records",
+    "test_tasks",
     "proficiency_testing_programs",
     "proficiency_testing_submissions",
     "proficiency_testing_evaluations",
@@ -132,11 +133,33 @@ POST_BASELINE_TABLES = {
 
 
 def upgrade() -> None:
+    # TestTask acquired external-provider and external-deadline foreign keys in
+    # later revisions. Freeze its original table here without those later fields
+    # so the bootstrap does not depend on tables that do not exist yet.
     tables = [
         table for table in Base.metadata.sorted_tables
         if table.name not in POST_BASELINE_TABLES
     ]
     Base.metadata.create_all(bind=op.get_bind(), tables=tables)
+    op.create_table(
+        "test_tasks",
+        sa.Column("id", sa.Integer(), primary_key=True),
+        sa.Column("task_code", sa.String(length=60), nullable=False),
+        sa.Column("sample_id", sa.Integer(), sa.ForeignKey("samples.id"), nullable=False),
+        sa.Column("template_id", sa.Integer(), sa.ForeignKey("test_templates.id"), nullable=False),
+        sa.Column("equipment_id", sa.Integer(), sa.ForeignKey("equipment.id")),
+        sa.Column("method_version", sa.String(length=40)),
+        sa.Column("status", sa.String(length=30), server_default="planned", nullable=False),
+        sa.Column("assigned_to", sa.Integer(), sa.ForeignKey("users.id")),
+        sa.Column("created_by", sa.Integer(), sa.ForeignKey("users.id"), nullable=False),
+        sa.Column("started_at", sa.DateTime(timezone=True)),
+        sa.Column("completed_at", sa.DateTime(timezone=True)),
+        sa.Column("notes", sa.Text()),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+    )
+    op.create_index("ix_test_tasks_task_code", "test_tasks", ["task_code"], unique=True)
+    op.create_index("ix_test_tasks_sample_id", "test_tasks", ["sample_id"])
+    op.create_index("ix_test_tasks_status", "test_tasks", ["status"])
     # Freeze the original nonconformity schema here. Later optocoupler links
     # belong in revision 0008, not in this baseline snapshot.
     op.create_table(
