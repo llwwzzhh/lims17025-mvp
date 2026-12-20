@@ -21,7 +21,9 @@ pytestmark = pytest.mark.skipif(
 
 def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
     from app.core.security import hash_password
-    from app.db import SessionLocal, engine
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from sqlalchemy.pool import NullPool
+    from app.core.config import settings
     from app.main import DEFAULT_ROLES, app
     from app.models.identity import Role, User
     from app.schemas_core import CONTRACT_REVIEW_CHECKS
@@ -34,8 +36,11 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
     }
     usernames = {key: f"e2e_{key}_{suffix}" for key in passwords}
 
+    seed_engine = create_async_engine(settings.database_url, poolclass=NullPool)
+    SeedSession = async_sessionmaker(seed_engine, expire_on_commit=False)
+
     async def seed_identities():
-        async with SessionLocal() as db:
+        async with SeedSession() as db:
             roles = {}
             for key, name, permissions in DEFAULT_ROLES:
                 role = await db.scalar(select(Role).where(Role.key == key))
@@ -60,8 +65,9 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
                 ))
             await db.commit()
 
+        await seed_engine.dispose()
+
     asyncio.run(seed_identities())
-    asyncio.run(engine.dispose())
 
     with TestClient(app) as client:
         tokens = {}
