@@ -192,6 +192,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_table("nonconformities")
+    op.drop_table("test_tasks")
     tables = [
         table for table in reversed(Base.metadata.sorted_tables)
         if table.name not in POST_BASELINE_TABLES
