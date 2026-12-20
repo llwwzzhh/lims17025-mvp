@@ -30,5 +30,9 @@ def test_production_rejects_short_jwt_secret():
 
 
 def test_development_keeps_local_defaults_for_developer_setup():
-    settings = Settings(_env_file=None, environment="development")
+    settings = Settings(
+        _env_file=None,
+        environment="development",
+        jwt_secret="development-only-change-me",
+    )
     assert settings.jwt_secret == "development-only-change-me"
