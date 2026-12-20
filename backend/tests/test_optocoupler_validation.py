@@ -385,3 +385,19 @@ class OptocouplerAcceptanceDecisionBoundaryTests(unittest.TestCase):
         self.assertEqual(_classify_measurement(measured_value=9.99, lower_limit=10.0, upper_limit=None), "fail")
         self.assertEqual(_classify_measurement(measured_value=20.0, lower_limit=None, upper_limit=20.0), "pass")
         self.assertEqual(_classify_measurement(measured_value=20.01, lower_limit=None, upper_limit=20.0), "fail")
+
+
+    def test_non_finite_measurement_or_invalid_bounds_fail_closed(self):
+        for kwargs in (
+            {"measured_value": float("nan"), "lower_limit": 0.0, "upper_limit": 1.0},
+            {"measured_value": float("inf"), "lower_limit": 0.0, "upper_limit": 1.0},
+            {"measured_value": 0.5, "lower_limit": float("-inf"), "upper_limit": 1.0},
+            {"measured_value": 0.5, "lower_limit": 0.0, "upper_limit": float("nan")},
+            {"measured_value": 0.5, "lower_limit": None, "upper_limit": None},
+            {"measured_value": 0.5, "lower_limit": 1.0, "upper_limit": 0.0},
+            {"measured_value": True, "lower_limit": 0.0, "upper_limit": 1.0},
+        ):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(HTTPException) as caught:
+                    _classify_measurement(**kwargs)
+                self.assertEqual(caught.exception.status_code, 422)
