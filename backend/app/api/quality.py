@@ -1583,6 +1583,8 @@ async def update_nonconformity(nc_id: int, payload: NonconformityUpdate, actor: 
         )
     for key, value in changes.items():
         setattr(item, key, value)
+    if item.status == "closed":
+        # Set closure provenance before any subsequent query can autoflush the status transition.
     closure_effectiveness_evidence = []
     closure_calibration_task_id = None
     closure_calibration_impact_evidence = []
