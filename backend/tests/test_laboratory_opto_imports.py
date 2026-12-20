@@ -364,6 +364,12 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
         parsed = _map_export_rows(headers, rows, {})
         self.assertEqual([item["source_row"] for item in parsed], [2, 4])
 
+    def test_csv_gb18030_chinese_headers_and_tab_delimiter(self):
+        source = "序列号\t测试项目\t测量值\t单位\nU009\tCTR\t120\t%\n".encode("gb18030")
+        headers, rows = _read_export_file("legacy-chinese-export.csv", source)
+        self.assertEqual(headers, ["序列号", "测试项目", "测量值", "单位"])
+        self.assertEqual(rows, [["U009", "CTR", "120", "%"]])
+
     def test_semicolon_csv_supports_decimal_comma(self):
         source = 'unit_identifier;parameter_code;measured_value;unit;raw_readings\nU003;VCE;1,42;V;"1,40;1,42;1,43"\n'.encode("utf-8")
         headers, rows = _read_export_file("locale.csv", source)
