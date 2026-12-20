@@ -867,6 +867,123 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
             },
         )
         assert complaint_review.status_code == 200, complaint_review.text
+
+        # Apply an independently approved source-data correction to a new report
+        # version; preserve the predecessor and notify/obtain customer acknowledgement.
+        original_report_id = report_id
+        original_delivery_id = delivery_id
+        correction_request = client.post(
+            "/api/laboratory/optocoupler-tests/corrections",
+            headers=report_creator,
+            json={
+                "report_id": original_report_id,
+                "complaint_id": complaint_id,
+                "test_record_id": failed_result_response.json()["id"],
+                "corrected_measured_value": 42.0,
+                "reason": "Customer source-record reconciliation identified a transcription correction for the reported CTR observation.",
+                "evidence_reference": f"CONTROLLED-SOURCE-RECONCILIATION-{suffix}",
+            },
+        )
+        assert correction_request.status_code == 201, correction_request.text
+        correction_id = correction_request.json()["id"]
+        correction_review = client.post(
+            f"/api/laboratory/optocoupler-tests/corrections/{correction_id}/review",
+            headers=admin,
+            json={
+                "decision": "approved",
+                "notes": "Independent reviewer verified the source evidence, before/after values and continued nonconforming verdict.",
+            },
+        )
+        assert correction_review.status_code == 200, correction_review.text
+        assert correction_review.json()["status"] == "approved"
+        revision_response = client.post(
+            f"/api/laboratory/optocoupler-tests/reports/{original_report_id}/revisions",
+            headers=report_creator,
+            json={
+                "correction_request_id": correction_id,
+                "reason": "Issue a controlled replacement report after independent approval of the customer-linked data correction.",
+            },
+        )
+        assert revision_response.status_code == 201, revision_response.text
+        revision_id = revision_response.json()["id"]
+        assert revision_response.json()["version"] == 2
+        assert revision_response.json()["supersedes_report_id"] == original_report_id
+        scope_reassessment = client.post(
+            f"/api/laboratory/optocoupler-tests/reports/{revision_id}/reassess-technical-scope",
+            headers=report_creator,
+        )
+        assert scope_reassessment.status_code == 200, scope_reassessment.text
+        revision_submit = client.post(
+            f"/api/laboratory/optocoupler-tests/reports/{revision_id}/submit-technical-review",
+            headers=report_creator,
+        )
+        assert revision_submit.status_code == 200, revision_submit.text
+        revision_technical_review = client.post(
+            f"/api/laboratory/optocoupler-tests/reports/{revision_id}/technical-review",
+            headers=technical_reviewer,
+            json={"decision": "accepted", "notes": "Independent review verified correction lineage and reassessed technical scope."},
+        )
+        assert revision_technical_review.status_code == 200, revision_technical_review.text
+        revision_approval = client.post(
+            f"/api/laboratory/optocoupler-tests/reports/{revision_id}/approve",
+            headers=report_approver,
+        )
+        assert revision_approval.status_code == 200, revision_approval.text
+        assert revision_approval.json()["status"] == "approved"
+        original_report_after_revision = client.get(
+            f"/api/laboratory/optocoupler-tests/reports/{original_report_id}",
+            headers=admin,
+        )
+        assert original_report_after_revision.status_code == 200, original_report_after_revision.text
+        assert original_report_after_revision.json()["status"] == "superseded"
+        revision_delivery = client.post(
+            f"/api/laboratory/optocoupler-tests/reports/{revision_id}/deliveries",
+            headers=report_creator,
+            json={
+                "channel": "portal",
+                "recipient_name": "Customer QA",
+                "recipient_email": "qa@example.invalid",
+                "evidence_reference": f"PORTAL-REVISION-ACK-{suffix}",
+                "notes": "Approved replacement report delivered to the original customer recipient.",
+                "replaces_delivery_id": original_delivery_id,
+            },
+        )
+        assert revision_delivery.status_code == 201, revision_delivery.text
+        revision_delivery_id = revision_delivery.json()["id"]
+        supersession_notice = client.post(
+            f"/api/laboratory/optocoupler-tests/reports/{original_report_id}/supersession-notices",
+            headers=report_creator,
+            json={
+                "replacement_report_id": revision_id,
+                "original_delivery_id": original_delivery_id,
+                "replacement_delivery_id": revision_delivery_id,
+                "notice_type": "superseded",
+                "channel": "portal",
+                "evidence_reference": f"PORTAL-SUPERSESSION-NOTICE-{suffix}",
+                "notes": "Customer notified that the earlier report is superseded by the approved corrected revision.",
+            },
+        )
+        assert supersession_notice.status_code == 201, supersession_notice.text
+        supersession_notice_id = supersession_notice.json()["id"]
+        supersession_opened = client.post(
+            f"/api/laboratory/optocoupler-tests/notices/{supersession_notice_id}/follow-up-events",
+            headers=report_creator,
+            json={"event_type": "opened", "notes": "Customer portal delivery of the supersession notice was opened."},
+        )
+        assert supersession_opened.status_code == 201, supersession_opened.text
+        supersession_acknowledged = client.post(
+            f"/api/laboratory/optocoupler-tests/notices/{supersession_notice_id}/follow-up-events",
+            headers=report_creator,
+            json={
+                "event_type": "acknowledged",
+                "evidence_reference": f"CUSTOMER-ACK-SUPERSESSION-{suffix}",
+                "notes": "Customer QA acknowledged receipt of the corrected replacement report and supersession notice.",
+            },
+        )
+        assert supersession_acknowledged.status_code == 201, supersession_acknowledged.text
+        report_id = revision_id
+        delivery_id = revision_delivery_id
+
         complaint_dispatch = client.post(
             f"/api/laboratory/complaints/{complaint_id}/send-response",
             headers=sample_manager,
