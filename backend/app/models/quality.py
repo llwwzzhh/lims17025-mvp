@@ -1,6 +1,7 @@
 """Raw data, review, report, nonconformity and validation records."""
 
 from datetime import datetime, timezone
+import json
 from typing import Any
 
 from sqlalchemy import DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, event, inspect, text
@@ -931,7 +932,6 @@ def _block_append_only_update(mapper, connection, target) -> None:
                 and event_row["evidence_id"] == str(target.id)
                 and event_row["filename"] == target.original_filename
                 and event_row["sha256"] == target.sha256
-                
             ):
                 return
     raise ValueError(f"{type(target).__name__} is append-only; create a correction or a new event instead")
