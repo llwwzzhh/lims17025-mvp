@@ -2495,6 +2495,22 @@ def _report_lineage_integrity(reports: list[Any]) -> dict[str, Any]:
     }
 
 
+@router.get("/{report_id}")
+async def get_report(
+    report_id: int,
+    _: Annotated[User, Depends(require_permission("reports.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    """Return one report version, including superseded historical versions.
+
+    Supersession changes a report's lifecycle status; it must not erase the
+    predecessor record or make its immutable snapshot inaccessible. Access is
+    guarded by the same reports.read permission as the report register and
+    traceability endpoints.
+    """
+    return await _report_or_404(db, report_id)
+
+
 @router.get("/{report_id}/lineage-integrity")
 async def get_report_lineage_integrity(
     report_id: int,
