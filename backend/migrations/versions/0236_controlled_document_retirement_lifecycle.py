@@ -306,9 +306,9 @@ def downgrade() -> None:
     op.execute("DROP FUNCTION IF EXISTS apply_document_retirement_approval()")
     op.execute("DROP TRIGGER IF EXISTS trg_document_retirement_request_guard ON document_retirement_requests")
     op.execute("DROP FUNCTION IF EXISTS guard_document_retirement_request()")
-    op.execute("DROP INDEX IF EXISTS uq_document_retirement_one_pending")
-    op.execute("DROP INDEX IF EXISTS ix_document_retirement_requests_document")
-    op.execute("DROP TABLE IF EXISTS document_retirement_requests")
+    # document_retirement_requests and its indexes are part of the 0001
+    # baseline schema. This revision only adds lifecycle guards; its downgrade
+    # must not delete baseline data or schema owned by the initial revision.
     op.execute("""
         CREATE OR REPLACE FUNCTION guard_controlled_document_update()
         RETURNS trigger LANGUAGE plpgsql AS $$
