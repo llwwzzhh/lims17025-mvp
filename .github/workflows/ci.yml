@@ -175,9 +175,17 @@ jobs:
       - name: Verify migration downgrade and re-upgrade on disposable database
         working-directory: backend
         env:
-          DATABASE_URL: postgresql+asyncpg://lims:ci-password@localhost:5432/lims
+          DATABASE_URL: postgresql+asyncpg://lims:ci-password@localhost:5432/lims_migration_roundtrip
           JWT_SECRET: ci-only-secret-not-for-production
+          PGPASSWORD: ci-password
         run: |
+          set -Eeuo pipefail
+          createdb -h localhost -U lims lims_migration_roundtrip
+          cleanup() {
+            dropdb -h localhost -U lims --if-exists lims_migration_roundtrip
+          }
+          trap cleanup EXIT
+          alembic upgrade head
           alembic downgrade base
           alembic upgrade head
 
