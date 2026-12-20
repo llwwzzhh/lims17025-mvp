@@ -1222,7 +1222,7 @@ async def commit_import_batch(
                 nc_code=f"LAB-OPTO-NC-{item.id:08d}",
                 title=f"客户送检光耦检测不符合：{sample.sample_code} / {item.unit_identifier} / {item.parameter_code}",
                 description=f"由测试系统文件导入的独立实验室检测记录 #{item.id} 触发。样品={sample.sample_code}，单颗={item.unit_identifier}，参数={item.parameter_code}，失效分类={item.failure_category}，实测值={item.measured_value} {item.unit}，批准限值={item.lower_limit}～{item.upper_limit} {item.unit}。该结果不自动代表客户整批报废或制造端隔离。",
-                source="laboratory_optocoupler_test", sample_id=sample.id,
+                source="laboratory_optocoupler_test", sample_id=sample.id, risk_level="medium",
                 laboratory_optocoupler_test_record_id=item.id, created_by=actor.id,
             )
             db.add(nc)
