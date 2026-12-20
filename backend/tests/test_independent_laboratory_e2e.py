@@ -373,59 +373,6 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
         assert task_response.status_code == 201, task_response.text
         task_id = task_response.json()["id"]
         technician = {"Authorization": f"Bearer {tokens['technician']}"}
-        start_response = client.post(f"/api/tasks/{task_id}/start", headers=technician)
-        assert start_response.status_code == 200, start_response.text
-        assert start_response.json()["status"] == "in_progress"
-
-        result_response = client.post(
-            "/api/laboratory/optocoupler-tests",
-            headers=technician,
-            json={
-                "sample_id": sample_id,
-                "product_id": product_id,
-                "task_id": task_id,
-                "unit_identifier": "U1",
-                "parameter_code": "CTR",
-                "test_type": "electrical",
-                "measured_value": 120.0,
-                "raw_readings": [119.0, 120.0, 121.0],
-                "unit": "%",
-                "test_conditions": {"led_forward_current_ma": 10.0, "collector_emitter_voltage_v": 5.0, "ambient_temperature_c": 25.0},
-                "equipment_id": equipment_id,
-                "method_document_id": document_id,
-                "method_version": "1.0",
-                "specification_revision": "A",
-            },
-        )
-        assert result_response.status_code == 201, result_response.text
-        assert result_response.json()["verdict"] == "pass"
-        assert result_response.json()["test_stage"] == "electrical"
-
-        # A second unit fails its approved CTR limit and must create a linked laboratory NC.
-        failed_result_response = client.post(
-            "/api/laboratory/optocoupler-tests",
-            headers=technician,
-            json={
-                "sample_id": sample_id,
-                "product_id": product_id,
-                "task_id": task_id,
-                "unit_identifier": "U2",
-                "parameter_code": "CTR",
-                "test_type": "electrical",
-                "measured_value": 40.0,
-                "raw_readings": [39.0, 40.0, 41.0],
-                "unit": "%",
-                "test_conditions": {"led_forward_current_ma": 10.0, "collector_emitter_voltage_v": 5.0, "ambient_temperature_c": 25.0},
-                "equipment_id": equipment_id,
-                "method_document_id": document_id,
-                "method_version": "1.0",
-                "specification_revision": "A",
-            },
-        )
-        assert failed_result_response.status_code == 201, failed_result_response.text
-        assert failed_result_response.json()["verdict"] == "fail"
-        assert failed_result_response.json()["test_stage"] == "electrical"
-
         # Verify the three supported test-system export formats through the real
         # preview/commit/source-retention API, not only isolated parser helpers.
         import csv
@@ -497,6 +444,59 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
             assert imported_source.status_code == 200, imported_source.text
             assert imported_source.content == source_bytes
             assert hashlib.sha256(imported_source.content).hexdigest() == preview_body["sha256"]
+
+        start_response = client.post(f"/api/tasks/{task_id}/start", headers=technician)
+        assert start_response.status_code == 200, start_response.text
+        assert start_response.json()["status"] == "in_progress"
+
+        result_response = client.post(
+            "/api/laboratory/optocoupler-tests",
+            headers=technician,
+            json={
+                "sample_id": sample_id,
+                "product_id": product_id,
+                "task_id": task_id,
+                "unit_identifier": "U1",
+                "parameter_code": "CTR",
+                "test_type": "electrical",
+                "measured_value": 120.0,
+                "raw_readings": [119.0, 120.0, 121.0],
+                "unit": "%",
+                "test_conditions": {"led_forward_current_ma": 10.0, "collector_emitter_voltage_v": 5.0, "ambient_temperature_c": 25.0},
+                "equipment_id": equipment_id,
+                "method_document_id": document_id,
+                "method_version": "1.0",
+                "specification_revision": "A",
+            },
+        )
+        assert result_response.status_code == 201, result_response.text
+        assert result_response.json()["verdict"] == "pass"
+        assert result_response.json()["test_stage"] == "electrical"
+
+        # A second unit fails its approved CTR limit and must create a linked laboratory NC.
+        failed_result_response = client.post(
+            "/api/laboratory/optocoupler-tests",
+            headers=technician,
+            json={
+                "sample_id": sample_id,
+                "product_id": product_id,
+                "task_id": task_id,
+                "unit_identifier": "U2",
+                "parameter_code": "CTR",
+                "test_type": "electrical",
+                "measured_value": 40.0,
+                "raw_readings": [39.0, 40.0, 41.0],
+                "unit": "%",
+                "test_conditions": {"led_forward_current_ma": 10.0, "collector_emitter_voltage_v": 5.0, "ambient_temperature_c": 25.0},
+                "equipment_id": equipment_id,
+                "method_document_id": document_id,
+                "method_version": "1.0",
+                "specification_revision": "A",
+            },
+        )
+        assert failed_result_response.status_code == 201, failed_result_response.text
+        assert failed_result_response.json()["verdict"] == "fail"
+        assert failed_result_response.json()["test_stage"] == "electrical"
 
         complete_response = client.post(
             f"/api/tasks/{task_id}/complete",
