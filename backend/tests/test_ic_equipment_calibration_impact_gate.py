@@ -71,6 +71,14 @@ class ICEquipmentCalibrationImpactGateTests(unittest.TestCase):
                 route.index("_locked_quality_report_query(ICReliabilityReport, report_id)"),
             )
 
+    def test_reliability_pdf_export_rechecks_calibration_impact_before_report_lock(self):
+        content = _source()
+        route = _route(content, "download_reliability_report_pdf")
+        quality_gate = route.index("_lock_ic_report_calibration_impact_context(db, study.equipment_id)")
+        report_lock = route.index("_locked_quality_report_query(ICReliabilityReport, report_id)")
+        self.assertLess(quality_gate, report_lock)
+        self.assertIn("item.study_id != study.id", route)
+
     def test_equipment_is_locked_before_calibration_assessment_rows(self):
         content = _source()
         start = content.index("async def _check_equipment(")
