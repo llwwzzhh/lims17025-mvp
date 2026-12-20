@@ -37,6 +37,15 @@ class OptocouplerSpecificationValidationTests(unittest.TestCase):
                 specification_revision="A",
                 acceptance_limits={"CTR": {"unit": "%", "lower": "high"}},
             )
+ 
+    def test_acceptance_limits_reject_boolean_and_non_finite_bounds(self):
+        for value in (True, float("nan"), float("inf"), float("-inf")):
+            with self.subTest(value=value):
+                with self.assertRaises(ValidationError):
+                    OptocouplerSpecificationCreate(
+                        specification_revision="A",
+                        acceptance_limits={"CTR": {"unit": "%", "lower": value}},
+                    )
 
     def test_required_test_parameters_must_have_acceptance_limits(self):
         with self.assertRaises(ValidationError):
