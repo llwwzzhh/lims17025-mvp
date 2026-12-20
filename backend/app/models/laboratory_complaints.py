@@ -265,6 +265,21 @@ def _validate_complaint_closure_evidence(connection, target):
     notices_by_delivery = {}
     for notice in notices:
         notices_by_delivery.setdefault(notice["original_delivery_id"], []).append(notice)
+    replacement_ids = sorted({
+        notice["replacement_delivery_id"]
+        for notice in notices
+        if report["status"] == "superseded" and notice["replacement_delivery_id"] is not None
+    })
+    replacement_deliveries = []
+    if replacement_ids:
+        replacement_deliveries = connection.execute(
+            text(
+                "SELECT id, replaces_delivery_id FROM laboratory_optocoupler_report_deliveries "
+                "WHERE id IN :delivery_ids ORDER BY id FOR UPDATE"
+            ).bindparams(bindparam("delivery_ids", expanding=True)),
+            {"delivery_ids": replacement_ids},
+        ).mappings().all()
+    replacements_by_id = {item["id"]: item for item in replacement_deliveries}
     notice_ids = []
     for delivery in deliveries:
         matches = [
@@ -274,11 +289,14 @@ def _validate_complaint_closure_evidence(connection, target):
         if len(matches) != 1:
             raise ValueError("Every original customer delivery requires exactly one matching report notice")
         notice = matches[0]
-        if report["status"] == "superseded" and (
-            delivery["replaces_delivery_id"] is None
-            or notice["replacement_delivery_id"] != delivery["replaces_delivery_id"]
-        ):
-            raise ValueError("Supersession notice must reference the exact replacement delivery")
+        if report["status"] == "superseded":
+            replacement = replacements_by_id.get(notice["replacement_delivery_id"])
+            if (
+                notice["replacement_delivery_id"] is None
+                or replacement is None
+                or replacement["replaces_delivery_id"] != delivery["id"]
+            ):
+                raise ValueError("Supersession notice must reference the exact replacement delivery")
         if report["status"] == "recalled" and notice["replacement_delivery_id"] is not None:
             raise ValueError("Recall notice cannot contain a replacement delivery")
         notice_ids.append(notice["id"])
