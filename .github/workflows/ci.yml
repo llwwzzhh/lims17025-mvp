@@ -113,7 +113,7 @@ jobs:
           [[ -n "$API_CID" ]]
           [[ -n "$MIGRATION_REVISION" ]] || { echo "API did not finish database migrations before backup exercise." >&2; docker compose logs api; exit 1; }
           docker compose exec -T api python -c 'from urllib.request import urlopen; assert urlopen("http://127.0.0.1:8000/health/live", timeout=5).status == 200; assert urlopen("http://127.0.0.1:8000/health/ready", timeout=5).status == 200'
-          docker compose exec -T db sh -ec 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "CREATE TABLE ci_backup_restore_probe (probe_key text PRIMARY KEY, probe_value text NOT NULL)" -c "INSERT INTO ci_backup_restore_probe (probe_key, probe_value) VALUES ('"'"'roundtrip'"'"', '"'"'database-restore-ok'"')"'
+          docker compose exec -T db sh -ec 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "INSERT INTO ci_backup_restore_probe (probe_key, probe_value) VALUES (\$q\$roundtrip\$q\$, \$q\$database-restore-ok\$q\$)"'
           docker compose exec -T api sh -ec 'mkdir -p /app/var/lims-attachments/ci-backup-check && printf "backup-check" > /app/var/lims-attachments/ci-backup-check/probe.txt'
           bash scripts/backup-lims.sh
           MANIFEST="$(find backups -maxdepth 1 -type f -name 'lims-backup-*.manifest' -print -quit)"
@@ -126,7 +126,7 @@ jobs:
           docker compose exec -T db sh -ec 'pg_restore --exit-on-error --no-owner --no-acl --username="$POSTGRES_USER" --dbname=lims_restore_check' < "backups/$DB_NAME"
           RESTORED_REVISION="$(docker compose exec -T db sh -ec 'psql -U "$POSTGRES_USER" -d lims_restore_check -Atc "SELECT version_num FROM alembic_version"')"
           [[ -n "$RESTORED_REVISION" ]]
-          RESTORED_PROBE="$(docker compose exec -T db sh -ec 'psql -U "$POSTGRES_USER" -d lims_restore_check -Atc "SELECT probe_value FROM ci_backup_restore_probe WHERE probe_key = '"'"'\''roundtrip'"'"'\''"')"
+          RESTORED_PROBE="$(docker compose exec -T db sh -ec 'psql -U "$POSTGRES_USER" -d lims_restore_check -Atc "SELECT probe_value FROM ci_backup_restore_probe WHERE probe_key = \$q\$roundtrip\$q\$"')"
           [[ "$RESTORED_PROBE" == "database-restore-ok" ]]
           RESTORE_VOLUME="lims-ci-restore-attachments"
           docker volume create "$RESTORE_VOLUME" >/dev/null
