@@ -49,6 +49,25 @@ jobs:
           DATABASE_URL: postgresql+asyncpg://lims:ci-password@localhost:5432/lims
           JWT_SECRET: ci-only-secret-not-for-production
         run: alembic upgrade head
+      - name: Capture the actual 0001 baseline PostgreSQL schema
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql+asyncpg://lims:ci-password@localhost:5432/lims_baseline_snapshot
+          JWT_SECRET: ci-only-secret-not-for-production
+        run: |
+          set -Eeuo pipefail
+          PGPASSWORD=ci-password createdb -h localhost -U lims lims_baseline_snapshot
+          alembic upgrade 0001_initial_schema
+          mkdir -p ../artifacts
+          pg_dump --schema-only --no-owner --no-privileges -h localhost -U lims -d lims_baseline_snapshot > ../artifacts/0001_initial_schema.sql
+          test -s ../artifacts/0001_initial_schema.sql
+      - name: Upload actual 0001 baseline schema snapshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: migration-0001-postgresql-schema
+          path: artifacts/0001_initial_schema.sql
+          if-no-files-found: error
+          retention-days: 14
       - name: Verify migration downgrade and re-upgrade on disposable database
         working-directory: backend
         env:
