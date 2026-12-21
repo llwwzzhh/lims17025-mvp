@@ -28,3 +28,41 @@ def test_bootstrap_admin_does_not_create_or_mutate_schema():
         and node.func.attr in {"create_all", "create_table"}
     ]
     assert schema_creation_calls == []
+
+
+def test_bootstrap_creates_first_admin_and_refuses_second(monkeypatch):
+    import asyncio
+    import os
+    import uuid
+
+    if os.getenv("LIMS_RUN_E2E") != "1":
+        pytest.skip("requires a migrated disposable PostgreSQL database")
+
+    from sqlalchemy import select
+    from app import bootstrap_admin
+    from app.core.security import verify_password
+    from app.db import SessionLocal
+    from app.models.identity import Role, User
+
+    username = "bootstrap_" + uuid.uuid4().hex[:12]
+    password = "Trial-Admin-Password-2026!"
+    answers = iter([username, "试用环境首位管理员"])
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+    monkeypatch.setattr(bootstrap_admin.getpass, "getpass", lambda _prompt: password)
+
+    asyncio.run(bootstrap_admin.main())
+
+    async def verify_created_admin():
+        async with SessionLocal() as session:
+            user = await session.scalar(select(User).where(User.username == username))
+            assert user is not None
+            assert user.full_name == "试用环境首位管理员"
+            assert user.is_active is True
+            assert verify_password(password, user.password_hash)
+            assert {role.key for role in user.roles} == {"admin"}
+            assert await session.scalar(select(Role.id).where(Role.key == "admin")) is not None
+
+    asyncio.run(verify_created_admin())
+
+    with pytest.raises(SystemExit, match="An administrator already exists"):
+        asyncio.run(bootstrap_admin.main())
