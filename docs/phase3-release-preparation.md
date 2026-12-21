@@ -1,11 +1,11 @@
-# 第三阶段·发布准备审查（仅准备，不合并）
+# 第三阶段·合并与发布准备核验（合并已完成）
 
 ## 当前基线
-- 目标分支：`feature/enterprise-lims-iso17025`
-- 本轮审查证据基线：`f0d20a2f80de0dcb20e9f1694c5f94895c27f7f5`
-- main 基线：`2edc1237cd5a78ff61d0373a5a7ba987fa85ce90`
-- GitHub compare（本轮审查时）：`diverged`；feature ahead 5,231、behind 6；merge base `7cc71524f894cf49c010bb8f48f0ce830409f6ea`。
-- 此比较结果不是可合并证明。main 独有提交和冲突必须在用户批准合并后另行审查/解决；本阶段禁止 merge、rebase main、push main 或改写 main。
+- 已合并来源分支：`feature/enterprise-lims-iso17025`
+- 合并前 feature HEAD：`e095672815f9fa5164934c4d1739b40bec10eddf`
+- 合并前 main HEAD：`2edc1237cd5a78ff61d0373a5a7ba987fa85ce90`；merge commit：`3a9fead26fa7f74e4db179de61987c32ab203123`
+- 合并前 merge base：`7cc71524f894cf49c010bb8f48f0ce830409f6ea`；当前 main 已包含 feature 历史。
+- 用户已批准合并；使用双父 merge commit，未 force push、未 rebase、未改写历史。四个冲突均保留 feature 版本。
 
 ## 决策建议（非最终发布授权）
 - 建议候选版本：`0.2.0-rc.1`。当前前端 package manifest 仍为 `0.1.0`；候选版本只用于发布准备记录，不在本次改变运行时版本，待组织批准发布编号及版本策略后再统一打 tag。
@@ -29,25 +29,28 @@ feat(lims): deliver independent semiconductor laboratory LIMS and ISO/IEC 17025 
 - Real production host/TLS/firewall, off-site provider and witnessed restore, real method-validation data, equipment certificates, field acceptance, training/authorization and quality approval remain organization-owned gates.
 
 ### Merge safety
-- This PR is for review only. Do not merge until the owner explicitly approves.
-- The feature branch and main have diverged (feature ahead 5,191 / behind 6 at baseline). Resolve and test main-only changes in a dedicated approved integration activity. Do not force-push or modify main as part of this preparation.
+- 合并已完成，详见双父 merge commit `3a9fead26fa7f74e4db179de61987c32ab203123`。
+- 四个 add/add 冲突保留 feature 版本；main CI 已增加 push 触发并在合并后的 main 上通过。
 
-## 合并前检查清单
-- [ ] Owner approves merge and release candidate/version policy.
-- [x] Re-fetch main and feature refs; recalculate merge base and ahead/behind. GitHub Draft PR #3 read-only simulation returned `mergeable=false`, `mergeable_state=dirty`; PR closed unmerged. Recalculate immediately before any future integration.
-- [x] Review all six main-only commits and every overlapping file; see `docs/phase3-main-only-commit-merge-audit.md`. Four add/add conflicts are confirmed by GitHub mergeability simulation.
-- [ ] Preserve main baseline and protect audit history; no force push.
-- [ ] Recheck final feature SHA and all required Backend/Frontend/Containers jobs success on that exact SHA (the current evidence baseline a2bd64e0... passed CI 50719119570).
-- [ ] Confirm migrations from baseline, upgrade/rollback and backup/restore evidence.
-- [ ] Confirm no secrets, production data, real customer records or synthetic demonstration records are mixed.
-- [ ] Approve version/tag, changelog, deployment and rollback plan.
-- [ ] Complete real-site TLS/firewall/secrets/backup restore and quality sign-off gates.
-- [ ] Review PR diff, required reviewers, branch protection and license/security findings.
-- [ ] Only merge after explicit owner approval.
+## 合并后核对清单
 
-## 冲突风险结论
-Risk: HIGH / unresolved. GitHub server-side read-only mergeability simulation (Draft PR #3) returned `mergeable=false`, `mergeable_state=dirty`. Four add/add conflicts are identified in `backend/app/api/semiconductor_quality.py`, `backend/tests/test_semiconductor_quality_validation.py`, `frontend/src/ExternalProvidersWorkspace.tsx`, and `backend/migrations/versions/0234_quality_objective_approval_lifecycle.py`. The exact six main-only commits, path-level review and resolution guidance are recorded in `docs/phase3-main-only-commit-merge-audit.md`. No merge was performed.
+- [x] 用户明确批准合并。
+- [x] 核对 main/feature HEAD、六个 main 独有提交及四个冲突路径。
+- [x] 以非 force 双父 merge commit 合并；保留 feature 版本解决四个 add/add 冲突。
+- [x] main push 触发完整 CI；Backend / Frontend / Containers 全部 success。
+- [x] 合并后完整合成试用验收 13/13、8/8 PASS；132 张表、5 个附件 SHA-256 比较通过。
+- [x] 合并及证据映射写入 `docs/phase3-main-only-commit-merge-audit.md`。
+- [ ] 真实生产主机/TLS/防火墙/密钥、真实实验室数据/方法确认/人员授权、现场恢复演练及质量批准仍需线下完成。
 
+## 合并冲突结论
+
+四个 add/add 冲突均已解决，最终树采用 feature 版本：
+- `backend/app/api/semiconductor_quality.py`
+- `backend/tests/test_semiconductor_quality_validation.py`
+- `frontend/src/ExternalProvidersWorkspace.tsx`
+- `backend/migrations/versions/0234_quality_objective_approval_lifecycle.py`
+
+main 独有的 `external_test_results.py` 添加/撤销成对提交最终净变化为无，feature 原有文件保留。完整逐项审查见 `docs/phase3-main-only-commit-merge-audit.md`。
 ## 变更日志（候选）
 - Added independent laboratory workflows for sample intake, optocoupler test lifecycle, reliability/FA/electrical/package evidence, report revision/delivery/appeals, equipment/personnel, nonconformity/CAPA and management review.
 - Added import validation and original-file traceability for test-system exports.
@@ -82,3 +85,10 @@ Risk: HIGH / unresolved. GitHub server-side read-only mergeability simulation (D
 - 合并后完整试用验收：13/13 tests PASS、8/8 业务阶段 PASS、132 张表恢复比较 PASS、5 个附件 SHA-256 一致；Artifact `17405460800`，证据 ZIP SHA-256 `dd1b872505f6aa971e2d4b57d3e2b846453120dbc3d81a0d6ca0b00d81bef419`。
 - Frontend 当前 package version 为 `0.1.0`。未发现统一发布标签/变更日志策略，故本轮不擅自改版本号或创建 release tag；本文件和 main-only audit 已记录合并与验证说明。
 - 真实生产主机/TLS/防火墙/密钥、真实实验室主数据/方法确认/设备校准/人员能力授权、现场见证恢复和质量负责人批准仍需线下完成。
+
+## 发布版本与说明
+
+- 当前 frontend package manifest 版本：`0.1.0`。
+- 候选版本建议仍为 `0.2.0-rc.1`（内部试用候选），但本轮未擅自修改运行时版本或创建 release tag；仓库尚无统一版本策略/正式 CHANGELOG 约定。
+- 本次合并说明：合并独立半导体实验室 LIMS 与 ISO/IEC 17025 工作流；纳入 main 的封装检验安全约束、对应测试、外部服务商控制工作区及质量目标数据库批准生命周期，冲突处保留 feature 更完整版本。
+- 验证说明：main CI run `50722192056` 全绿；13 项自动化验收测试、8 个业务阶段、数据库 132 张表及附件 5 项 SHA-256 比较通过。所有 E2E 记录均为合成数据，不是实际实验室验证记录。
