@@ -484,7 +484,7 @@ jobs:
           cp "$OLD_ROOT/.env" "$GITHUB_WORKSPACE/.env"
           cleanup() {
             (cd "$GITHUB_WORKSPACE" && docker compose down --volumes --remove-orphans >/dev/null 2>&1) || true
-            rm -f "$GITHUB_WORKSPACE/.env"
+            cp "$GITHUB_WORKSPACE/.env.example" "$GITHUB_WORKSPACE/.env"
             rm -rf "$OLD_ROOT" "$BACKUP_DIR"
           }
           trap cleanup EXIT
