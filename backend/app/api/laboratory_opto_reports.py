@@ -30,6 +30,7 @@ from app.core.audit import write_audit
 from app.core.config import settings
 from app.core.security import require_permission
 from app.db import get_db
+from app.report_templates import load_report_template, report_identity_flowables, report_page_callback
 from app.models.core import Contract, Customer, Equipment, EquipmentCalibration, EquipmentCalibrationCertificateFile, EquipmentCalibrationImpactAssessment, Sample, SampleDisposition, ControlledDocument, DocumentVersion, EquipmentCalibrationReportRestriction, TestTask, TestTemplate
 from app.models.identity import AuditLog, User
 from app.models.optocoupler import ICOptocouplerSpecification, LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportArtifact, LaboratoryOptocouplerLegacyDeliveryArtifact, LaboratoryOptocouplerLegacySnapshotVerification, LaboratoryOptocouplerDataCorrection, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerReportNoticeFollowUpEvent, LaboratoryOptocouplerReportDisputeQualityLink, LaboratoryOptocouplerImportBatch, LaboratoryOptocouplerRetest
@@ -1013,11 +1014,12 @@ def _report_pdf_import_provenance_rows(content: dict[str, Any]) -> list[list[str
     return rows
 
 
-def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
+def build_report_pdf(report: LaboratoryOptocouplerReport, report_template: dict[str, Any] | None = None) -> bytes:
     """Render an approved, immutable report snapshot as a Chinese-capable PDF."""
     if report.status not in {"approved", "superseded"}:
         raise HTTPException(409, "Only approved or superseded historical reports can be exported as a formal PDF")
     _verify_report_snapshot(report)
+    report_template = report_template or {}
     pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
     buffer = BytesIO()
     doc = SimpleDocTemplate(
@@ -1072,7 +1074,7 @@ def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
         ("VALIGN", (0,0), (-1,-1), "MIDDLE"),
     ]))
     scope_disclaimer = Paragraph(escape("内部能力范围匹配核查，不构成 CNAS 或其他认可资格声明；未匹配不等于禁止开展非认可检测。"), body_style)
-    content_flow = [
+    content_flow = report_identity_flowables(report_template, body_style) + [
         Paragraph("光电耦合器客户样品检测报告", title_style), Spacer(1, 5*mm),
         info_table, Spacer(1, 3*mm), Paragraph("检测能力范围核查（内部参考）", heading_style),
         scope_table, Spacer(1, 1*mm), scope_disclaimer, Spacer(1, 4*mm),
@@ -1257,7 +1259,8 @@ def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
             ("BOTTOMPADDING", (0,0), (-1,-1), 4),
         ]))
         content_flow.append(correction_table)
-    doc.build(content_flow)
+    page_callback = report_page_callback(report_template)
+    doc.build(content_flow, onFirstPage=page_callback, onLaterPages=page_callback)
     return buffer.getvalue()
 
 
@@ -1330,7 +1333,7 @@ async def export_approved_report_pdf(
     ).order_by(LaboratoryOptocouplerReportDelivery.delivered_at.desc(),
                LaboratoryOptocouplerReportDelivery.id.desc()).limit(1))
     artifact = await _verified_delivery_artifact(db, latest_delivery, item) if latest_delivery else None
-    pdf = artifact.pdf_content if artifact is not None else build_report_pdf(item)
+    pdf = artifact.pdf_content if artifact is not None else build_report_pdf(item, await load_report_template(db))
     pdf_digest = hashlib.sha256(pdf).hexdigest()
     await write_audit(db, actor_user_id=_.id, action="laboratory.optocoupler_report.pdf.export", entity_type="laboratory_optocoupler_report", entity_id=str(item.id), details={"report_code": item.report_code, "version": item.version, "snapshot_sha256": snapshot_digest, "pdf_sha256": pdf_digest, "delivery_artifact_id": artifact.id if artifact else None})
     await db.commit()
@@ -3925,7 +3928,7 @@ async def record_report_delivery(
     await _assert_no_pending_report_revision(db, report.id)
     await _assert_report_not_restricted(db, report.id, getattr(report, "content", None) or {})
     snapshot_digest = _verify_report_snapshot(report)
-    pdf_content = build_report_pdf(report)
+    pdf_content = build_report_pdf(report, await load_report_template(db))
     pdf_digest = hashlib.sha256(pdf_content).hexdigest()
     if payload.channel == "email" and not payload.recipient_email:
         raise HTTPException(422, "An email address is required for email delivery")

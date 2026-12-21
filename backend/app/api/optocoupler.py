@@ -17,6 +17,7 @@ from app.api.personnel import require_current_authorization
 from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
+from app.report_templates import load_report_template, report_identity_flowables, report_page_callback
 from app.models.core import ControlledDocument, Equipment
 from app.models.identity import User
 from app.models.quality import Nonconformity, NonconformityEvent
@@ -1212,6 +1213,7 @@ async def download_optocoupler_report_pdf(
     if item is None:
         raise HTTPException(404, "Optocoupler report not found")
     _validate_opto_report_pdf_export(status=item.status)
+    report_template = await load_report_template(db)
     pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
     styles = getSampleStyleSheet()
     title_style = ParagraphStyle("CJKTitle", parent=styles["Title"], fontName="STSong-Light", fontSize=17, leading=22)
@@ -1299,7 +1301,9 @@ async def download_optocoupler_report_pdf(
         body_style,
     ))
     story.append(Paragraph("说明：本报告为 LIMS 记录快照；检测方法、抽样方案和判定标准应以受控文件及客户要求为准。", body_style))
-    doc.build(story)
+    story = report_identity_flowables(report_template, body_style) + story
+    page_callback = report_page_callback(report_template)
+    doc.build(story, onFirstPage=page_callback, onLaterPages=page_callback)
     pdf = buffer.getvalue()
     await write_audit(
         db, actor_user_id=actor.id, action="ic.optocoupler.report.pdf_export",

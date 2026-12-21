@@ -21,6 +21,7 @@ from app.core.audit import write_audit
 from app.core.config import settings
 from app.core.security import require_permission
 from app.db import get_db
+from app.report_templates import load_report_template, report_identity_flowables, report_page_callback
 from app.models.core import ControlledDocument, DocumentVersion, Equipment, EquipmentCalibrationImpactAssessment, Sample
 from app.models.identity import User
 from app.models.semiconductor import ICProduct, ICLot, ICTestRun
@@ -1935,6 +1936,7 @@ async def download_reliability_report_pdf(
     if item.status != "approved":
         raise HTTPException(409, "Only finally approved reliability reports may be exported")
     _verify_ic_report_snapshot(item.content)
+    report_template = await load_report_template(db)
     pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
     styles = getSampleStyleSheet()
     title_style = ParagraphStyle("ReliabilityTitle", parent=styles["Title"], fontName="STSong-Light", fontSize=17, leading=22)
@@ -1945,7 +1947,7 @@ async def download_reliability_report_pdf(
     summary = data.get("summary", {})
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(buffer, pagesize=landscape(A4), rightMargin=12*mm, leftMargin=12*mm, topMargin=12*mm, bottomMargin=12*mm)
-    story = [
+    story = report_identity_flowables(report_template, body_style) + [
         Paragraph("半导体产品可靠性试验报告", title_style),
         Paragraph(f"报告编号：{escape(item.report_code)}　版本：v{item.version}　状态：已批准", body_style),
         Paragraph(f"快照 SHA-256：{escape(item.content['snapshot_sha256'])}", body_style),
@@ -1981,7 +1983,8 @@ async def download_reliability_report_pdf(
     story.append(Paragraph(
         f"编制人 ID：{item.created_by}　技术审核人 ID：{item.technical_reviewed_by}　最终批准人 ID：{item.approved_by}",
         body_style))
-    doc.build(story)
+    page_callback = report_page_callback(report_template)
+    doc.build(story, onFirstPage=page_callback, onLaterPages=page_callback)
     filename = f"{item.report_code}-v{item.version}.pdf"
     await write_audit(db, actor_user_id=actor.id, action="ic.reliability.report.export_pdf",
                       entity_type="ic_reliability_report", entity_id=str(item.id),
@@ -2411,6 +2414,7 @@ async def download_package_inspection_report_pdf(
     if item.status != "approved":
         raise HTTPException(409, "Only finally approved package reports may be exported")
     _verify_ic_report_snapshot(item.content)
+    report_template = await load_report_template(db)
     pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
     styles = getSampleStyleSheet()
     title = ParagraphStyle("PackageTitle", parent=styles["Title"], fontName="STSong-Light", fontSize=16, leading=21)
@@ -2419,7 +2423,7 @@ async def download_package_inspection_report_pdf(
     data = item.content
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(buffer, pagesize=landscape(A4), rightMargin=10*mm, leftMargin=10*mm, topMargin=10*mm, bottomMargin=10*mm)
-    story = [Paragraph("集成电路封装检查报告", title),
+    story = report_identity_flowables(report_template, body) + [Paragraph("集成电路封装检查报告", title),
         Paragraph(f"报告编号：{escape(item.report_code)}　版本：v{item.version}　批次：{escape(str(data.get('lot', {}).get('lot_number', '')))}", body),
         Paragraph(f"快照 SHA-256：{escape(item.content['snapshot_sha256'])}", body),
         Paragraph(f"快照采集时间：{escape(str(data.get('captured_at', '')))}", body),
@@ -2455,7 +2459,8 @@ async def download_package_inspection_report_pdf(
     detail.setStyle(TableStyle([("GRID",(0,0),(-1,-1),0.25,colors.grey),("BACKGROUND",(0,0),(-1,0),colors.lightgrey),("VALIGN",(0,0),(-1,-1),"TOP")]))
     story += [detail, Spacer(1, 3*mm), Paragraph("四、审批记录", heading),
         Paragraph(f"编制人 ID：{item.created_by}　技术审核人 ID：{item.technical_reviewed_by}　最终批准人 ID：{item.approved_by}", body)]
-    doc.build(story)
+    page_callback = report_page_callback(report_template)
+    doc.build(story, onFirstPage=page_callback, onLaterPages=page_callback)
     await write_audit(db, actor_user_id=actor.id, action="ic.package.report.pdf_export",
         entity_type="ic_package_inspection_report", entity_id=str(item.id),
         details={"report_code": item.report_code, "version": item.version,

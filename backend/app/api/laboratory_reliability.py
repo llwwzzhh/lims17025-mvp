@@ -31,6 +31,7 @@ from app.api.personnel import require_current_authorization
 from app.core.audit import write_audit
 from app.core.security import require_permission
 from app.db import get_db
+from app.report_templates import load_report_template, report_identity_flowables, report_page_callback
 from app.models.core import Contract, ControlledDocument, Equipment, Sample, SampleAliquot, SampleRetentionPlan, SampleCustodyTransfer, SampleDisposition, TestTask, EquipmentCalibrationImpactAssessment
 from app.models.identity import User
 from app.models.optocoupler import ICOptocouplerSpecification
@@ -2268,10 +2269,11 @@ async def _validate_reliability_report_predecessor_snapshot(
     _validate_reliability_revision_link(report, predecessor)
 
 
-def _build_reliability_report_pdf(report: LaboratoryReliabilityReport) -> bytes:
+def _build_reliability_report_pdf(report: LaboratoryReliabilityReport, report_template: dict | None = None) -> bytes:
     if report.status not in {"approved", "superseded"}:
         raise HTTPException(409, "只有已批准的可靠性报告可以导出正式 PDF")
     _validate_reliability_report_snapshot(report)
+    report_template = report_template or {}
     pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
     buffer = BytesIO()
     doc = SimpleDocTemplate(buffer, pagesize=landscape(A4), rightMargin=12*mm, leftMargin=12*mm, topMargin=12*mm, bottomMargin=12*mm, title=report.report_code, author="Independent Laboratory LIMS")
@@ -2291,7 +2293,7 @@ def _build_reliability_report_pdf(report: LaboratoryReliabilityReport) -> bytes:
     ]
     table = Table([[Paragraph(escape(str(v)), body) for v in row] for row in summary], colWidths=[25*mm, 90*mm, 25*mm, 105*mm])
     table.setStyle(TableStyle([("FONTNAME",(0,0),(-1,-1),"STSong-Light"),("BACKGROUND",(0,0),(0,-1),colors.whitesmoke),("BACKGROUND",(2,0),(2,-1),colors.whitesmoke),("GRID",(0,0),(-1,-1),0.4,colors.grey),("VALIGN",(0,0),(-1,-1),"MIDDLE")]))
-    story = [Paragraph("独立实验室可靠性试验报告", title_style), Spacer(1,5*mm), table]
+    story = report_identity_flowables(report_template, body) + [Paragraph("独立实验室可靠性试验报告", title_style), Spacer(1,5*mm), table]
     revision_info = c.get("revision")
     if report.status == "superseded":
         story.extend([Paragraph("历史版本提示：本报告已被后续批准版本替代，请勿作为当前有效报告使用。", heading), Spacer(1,3*mm)])
@@ -2331,7 +2333,8 @@ def _build_reliability_report_pdf(report: LaboratoryReliabilityReport) -> bytes:
     event_table = Table(event_rows, repeatRows=1, colWidths=[42*mm,35*mm,145*mm,20*mm])
     event_table.setStyle(TableStyle([("FONTNAME",(0,0),(-1,-1),"STSong-Light"),("BACKGROUND",(0,0),(-1,0),colors.lightgrey),("GRID",(0,0),(-1,-1),0.35,colors.grey),("VALIGN",(0,0),(-1,-1),"TOP")]))
     story.extend([event_table, Spacer(1,4*mm), Paragraph("本报告仅对本次委托接收并实际测试的客户样品及所列单元负责，不自动代表未测试样品或整个生产批次。", body)])
-    doc.build(story)
+    page_callback = report_page_callback(report_template)
+    doc.build(story, onFirstPage=page_callback, onLaterPages=page_callback)
     return buffer.getvalue()
 
 
@@ -2920,7 +2923,7 @@ async def export_reliability_report_pdf(
         raise HTTPException(409, "可靠性报告关联的试验在质量门禁期间发生变化")
     _validate_reliability_report_snapshot(report)
     await _validate_reliability_report_predecessor_snapshot(db, report)
-    pdf = _build_reliability_report_pdf(report)
+    pdf = _build_reliability_report_pdf(report, await load_report_template(db))
     await write_audit(db, actor_user_id=actor.id, action="laboratory.reliability.report.pdf.export", entity_type="laboratory_reliability_report", entity_id=str(report.id), details={"report_code": report.report_code, "version": report.version, "snapshot_sha256": report.snapshot_sha256})
     await db.commit()
     return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{report.report_code}-v{report.version}.pdf"'})
