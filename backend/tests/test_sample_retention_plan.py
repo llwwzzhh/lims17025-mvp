@@ -5,7 +5,7 @@ from pydantic import ValidationError
 from fastapi import HTTPException
 from sqlalchemy.dialects import postgresql
 
-from app.schemas_core import SampleRetentionPlanCreate
+from app.schemas_core import SampleRetentionPlanCreate, _sample_retention_deadline_state
 from app.models.core import SampleRetentionPlan, _guard_sample_retention_plan_update
 from sqlalchemy.orm.attributes import set_committed_value
 from app.api.core import (
@@ -62,6 +62,34 @@ class SampleRetentionPlanSchemaTests(unittest.TestCase):
         data.update(overrides)
         return data
 
+
+
+    def test_retention_deadline_state_is_visible_without_automatically_releasing_sample(self):
+        now = datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
+        self.assertEqual(
+            _sample_retention_deadline_state(
+                status="active",
+                retention_until=datetime(2026, 12, 21, 11, 59, tzinfo=timezone.utc),
+                now=now,
+            ),
+            "overdue",
+        )
+        self.assertEqual(
+            _sample_retention_deadline_state(
+                status="active",
+                retention_until=datetime(2026, 12, 21, 12, 1, tzinfo=timezone(timedelta(hours=8))),
+                now=now,
+            ),
+            "not_due",
+        )
+        self.assertEqual(
+            _sample_retention_deadline_state(
+                status="released",
+                retention_until=datetime(2026, 12, 1, tzinfo=timezone.utc),
+                now=now,
+            ),
+            "not_active",
+        )
 
     def test_retention_deadline_comparison_normalizes_naive_database_utc(self):
         now = datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc)

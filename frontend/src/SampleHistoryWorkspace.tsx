@@ -63,12 +63,13 @@ export default function SampleHistoryWorkspace({ token, samples }: { token: stri
       {kinds.map(item => <button key={item.key} type="button" className={kind === item.key ? 'primary' : 'secondary'} onClick={() => setKind(item.key)} disabled={!sampleId}>{item.label}</button>)}
     </div>
     {sampleId && <p>已加载 {rows.length} / {total} 条</p>}
+    {kind === 'retention-plans' && <p className="muted">期限状态仅提示是否到期；到期不会自动退样或销毁，必须通过留样解除申请及独立审批完成处置。</p>}
     {error && <p className="error-banner" role="status">{error}</p>}
     {!sampleId ? <p className="muted">选择样品后查看其生命周期历史。</p> : loading ? <p>正在加载记录…</p> : rows.length === 0 ? <p className="muted">暂无记录。</p> :
       <div className="history-list">
         {rows.map(row => <details key={row.id} className="history-item">
           <summary>记录 #{row.id} · {valueText(row.occurred_at ?? row.created_at ?? row.prepared_at ?? row.requested_at ?? row.retention_until)}</summary>
-          <dl>{Object.entries(row).map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{valueText(value)}</dd></div>)}</dl>
+          <dl>{Object.entries(row).map(([key, value]) => <div key={key}><dt>{key === 'deadline_state' ? '期限状态' : key}</dt><dd>{key === 'deadline_state' ? (value === 'overdue' ? '已到期' : value === 'not_due' ? '未到期' : '非生效计划') : valueText(value)}</dd></div>)}</dl>
         </details>)}
       </div>}
     {hasMore && <button type="button" className="secondary" disabled={loadingMore || loading} onClick={() => void loadMore()}>{loadingMore ? '正在加载…' : '加载更多历史记录'}</button>}

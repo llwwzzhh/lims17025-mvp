@@ -1250,10 +1250,11 @@ async def list_sample_retention_due_paged(
         SampleRetentionPlan.retention_until <= cutoff,
     )
     total = int(await db.scalar(select(func.count()).select_from(filtered.subquery())) or 0)
-    items = list((await db.scalars(
+    rows = list((await db.scalars(
         filtered.order_by(SampleRetentionPlan.retention_until, SampleRetentionPlan.id)
         .offset(offset).limit(limit)
     )).all())
+    items = [SampleRetentionPlanView.model_validate(row) for row in rows]
     return {
         "items": items, "total": total, "limit": limit, "offset": offset,
         "has_more": offset + len(items) < total,

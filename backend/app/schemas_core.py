@@ -1,9 +1,9 @@
 """Core LIMS API request and response schemas."""
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
 
 def _reject_boolean_integer(value):
@@ -311,6 +311,20 @@ class SampleRetentionPlanCreate(BaseModel):
         return value
 
 
+def _sample_retention_deadline_state(*, status: str, retention_until: datetime, now: datetime | None = None) -> str:
+    """Expose deadline state without mutating the approved retention lifecycle."""
+    if status != "active":
+        return "not_active"
+
+    def as_utc(value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
+
+    current = as_utc(now or datetime.now(timezone.utc))
+    return "overdue" if as_utc(retention_until) <= current else "not_due"
+
+
 class SampleRetentionPlanView(ORMModel):
     id: int
     sample_id: int
@@ -324,6 +338,14 @@ class SampleRetentionPlanView(ORMModel):
     status: str
     created_by: int
     created_at: datetime
+
+    @computed_field
+    @property
+    def deadline_state(self) -> str:
+        return _sample_retention_deadline_state(
+            status=self.status, retention_until=self.retention_until,
+        )
+
     approved_by: int | None
     approved_at: datetime | None
     release_requested_by: int | None
