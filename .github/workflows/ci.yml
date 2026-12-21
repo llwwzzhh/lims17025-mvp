@@ -336,6 +336,25 @@ jobs:
           docker compose config --quiet
       - name: Build application containers
         run: docker compose build
+      - name: Exercise the one-click trial launcher against real Compose services
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          cleanup() {
+            if [[ -f .env ]]; then
+              docker compose --project-name lims-trial --env-file .env down --volumes --remove-orphans >/dev/null 2>&1 || true
+            fi
+            cp .env.example .env
+          }
+          trap cleanup EXIT
+          rm -f .env
+          pwsh -NoProfile -File ./scripts/start-lims-windows.ps1
+          SERVICES="$(docker compose --project-name lims-trial --env-file .env ps --status running --services)"
+          for service in db api web; do
+            grep -Fxq "$service" <<<"$SERVICES" || { echo "One-click launcher did not leave $service running." >&2; docker compose --project-name lims-trial --env-file .env logs "$service"; exit 1; }
+          done
+          docker compose --project-name lims-trial --env-file .env exec -T api python -c 'from urllib.request import urlopen; assert urlopen("http://127.0.0.1:8000/health/ready", timeout=3).status == 200'
+          echo "PASS: one-click launcher generated secrets, started isolated trial Compose services, and passed API/Web readiness checks."
       - name: Validate Nginx ingress configuration
         run: docker run --rm --add-host api:127.0.0.1 lims17025-mvp-web nginx -t
       - name: Exercise Nginx authentication rate limiting
