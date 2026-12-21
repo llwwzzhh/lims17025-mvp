@@ -63,7 +63,7 @@ try {
 
     $unsafeRoot = Join-Path $ProjectRoot 'unsafe-bind'
     New-Item -ItemType Directory -Path $unsafeRoot -Force | Out-Null
-    Copy-Item (Join-Path $PSScriptRoot '..\\.env.example') (Join-Path $unsafeRoot '.env.example')
+    Copy-Item (Join-Path $PSScriptRoot '..\.env.example') (Join-Path $unsafeRoot '.env.example')
     Copy-Item $trialEnv (Join-Path $unsafeRoot '.env')
     Add-Content -LiteralPath (Join-Path $unsafeRoot '.env') 'API_BIND=0.0.0.0'
     $unsafeRejected = $false
@@ -75,13 +75,9 @@ try {
 
     $wrongModeRoot = Join-Path $ProjectRoot 'wrong-demo-mode'
     New-Item -ItemType Directory -Path $wrongModeRoot -Force | Out-Null
-    Copy-Item (Join-Path $PSScriptRoot '..\\.env.example') (Join-Path $wrongModeRoot '.env.example')
+    Copy-Item (Join-Path $PSScriptRoot '..\.env.example') (Join-Path $wrongModeRoot '.env.example')
     $wrongMode = Get-Content -LiteralPath $demoEnv -Raw
-    $wrongMode = $wrongMode -replace '(?m)^LIMS_DEMO_MODE=1\\s*
-} finally {
-    Remove-Item -LiteralPath $ProjectRoot -Recurse -Force -ErrorAction SilentlyContinue
-}
-, 'LIMS_DEMO_MODE=0'
+    $wrongMode = $wrongMode -replace 'LIMS_DEMO_MODE=1', 'LIMS_DEMO_MODE=0'
     [System.IO.File]::WriteAllText((Join-Path $wrongModeRoot '.env.demo'), $wrongMode, [System.Text.UTF8Encoding]::new($false))
     $wrongModeRejected = $false
     try { & $script -Demo -ValidateOnly -ProjectRoot $wrongModeRoot } catch {
