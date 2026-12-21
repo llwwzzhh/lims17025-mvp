@@ -57,8 +57,34 @@ function Ensure-TrialEnvironment {
             throw "$key in $EnvName is missing, weak, or still a placeholder. Replace it with a unique secret of at least 32 characters."
         }
     }
-    if ($Demo -and $envText -notmatch '(?m)^LIMS_DEMO_MODE=1\s*$') {
-        throw "$EnvName is not marked LIMS_DEMO_MODE=1; refusing to seed demo records."
+    $expectedSettings = if ($Demo) {
+        @{
+            POSTGRES_DB = 'lims_demo'
+            POSTGRES_PORT = '55432'
+            API_PORT = '58000'
+            WEB_PORT = '55173'
+            LIMS_DEMO_MODE = '1'
+        }
+    } else {
+        @{
+            POSTGRES_DB = 'lims'
+            POSTGRES_PORT = '5432'
+            API_PORT = '8000'
+            WEB_PORT = '5173'
+            LIMS_DEMO_MODE = '0'
+        }
+    }
+    foreach ($setting in $expectedSettings.Keys) {
+        $matches = [regex]::Matches($envText, "(?m)^$setting=(.*)$")
+        if ($matches.Count -ne 1 -or $matches[0].Groups[1].Value -ne $expectedSettings[$setting]) {
+            throw "$setting in $EnvName must be exactly '$($expectedSettings[$setting])' for project '$ProjectName'."
+        }
+    }
+    foreach ($bindSetting in @('POSTGRES_BIND','API_BIND','WEB_BIND')) {
+        $matches = [regex]::Matches($envText, "(?m)^$bindSetting=(.*)$")
+        if ($matches.Count -gt 1 -or ($matches.Count -eq 1 -and $matches[0].Groups[1].Value -ne '127.0.0.1')) {
+            throw "$bindSetting in $EnvName must be 127.0.0.1 to prevent LAN exposure."
+        }
     }
 }
 
