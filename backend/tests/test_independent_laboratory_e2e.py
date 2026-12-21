@@ -86,14 +86,10 @@ def _run_customer_contract_sample_receipt_workflow(tracker: _AcceptanceStepRecor
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
     from sqlalchemy.pool import NullPool
     from app.core.config import settings
-    from sqlalchemy.engine import make_url
+    from app.trial_acceptance_safety import validate_disposable_database_url
     from app.main import DEFAULT_ROLES, app
 
-    database_url = make_url(settings.database_url)
-    if database_url.host not in {"localhost", "127.0.0.1", "::1"}:
-        raise RuntimeError("Refusing synthetic E2E data outside a loopback PostgreSQL database.")
-    if not database_url.database or not any(token in database_url.database.lower() for token in ("trial", "e2e", "test")):
-        raise RuntimeError("Refusing synthetic E2E data: database name must contain trial, e2e or test.")
+    database_url = validate_disposable_database_url(settings.database_url)
     from app.models.identity import Role, User
     from app.schemas_core import CONTRACT_REVIEW_CHECKS
 
