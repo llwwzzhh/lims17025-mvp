@@ -78,3 +78,33 @@ async def test_report_lineage_integrity_endpoint_returns_404_for_unknown_report(
     with pytest.raises(HTTPException) as exc:
         await get_report_lineage_integrity(999, None, db)
     assert exc.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_report_lineage_integrity_endpoint_walks_multiple_predecessor_generations():
+    current = row(2, "R-001", 3, "issued", 99)
+    predecessor = row(99, "R-LEGACY", 2, "superseded", 98)
+    root = row(98, "R-OLDER", 1, "superseded")
+    db = Database(current, [[current], [predecessor], [root]])
+
+    result = await get_report_lineage_integrity(2, None, db)
+
+    codes = {item["code"] for item in result["warnings"]}
+    assert "cross_series_predecessor" in codes
+    assert [item["report_id"] for item in result["reports"]] == [98, 99, 2]
+    assert db.query_count == 3
+
+
+@pytest.mark.asyncio
+async def test_report_lineage_integrity_endpoint_detects_cycle_across_legacy_predecessors():
+    current = row(2, "R-001", 2, "issued", 99)
+    predecessor = row(99, "R-LEGACY", 1, "superseded", 2)
+    db = Database(current, [[current], [predecessor]])
+
+    result = await get_report_lineage_integrity(2, None, db)
+
+    codes = {item["code"] for item in result["warnings"]}
+    assert "cross_series_predecessor" in codes
+    assert "replacement_cycle" in codes
+    assert result["integrity_status"] == "attention_required"
+    assert db.query_count == 2
