@@ -19,3 +19,23 @@ def test_demo_seed_rejects_non_demo_database(monkeypatch):
     monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://lims:secret@db:5432/lims")
     with pytest.raises(SystemExit, match="isolated lims_demo database"):
         asyncio.run(seed_demo_data())
+
+
+def test_demo_seed_contains_only_marked_master_data_and_no_lab_evidence():
+    import inspect
+
+    source = inspect.getsource(seed_demo_data)
+    assert "【演示】" in source
+    assert "demo_only" in source
+    assert "acceptance_limits" in source
+    assert "is_active=False" in source
+    for forbidden in (
+        "Sample(",
+        "OptocouplerTestRecord(",
+        "LaboratoryOptocouplerTestRecord(",
+        "Report(",
+        "Calibration(",
+        "MethodValidation(",
+        "PersonnelAuthorization(",
+    ):
+        assert forbidden not in source
