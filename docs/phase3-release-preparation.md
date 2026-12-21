@@ -2,9 +2,9 @@
 
 ## 当前基线
 - 目标分支：`feature/enterprise-lims-iso17025`
-- 审查基线：`40fd23ec45fe6c4b7d54ee1717e19274e52d3ae6`
+- 审查基线：`f5d527a07c87b5a6d271dce6e40fc6405d68adbc`
 - main 基线：`2edc1237cd5a78ff61d0373a5a7ba987fa85ce90`
-- GitHub compare：`diverged`；feature ahead 5,165、behind 6；merge base `7cc71524f894cf49c010bb8f48f0ce830409f6ea`。
+- GitHub compare：`diverged`；feature ahead 5,186、behind 6；merge base `7cc71524f894cf49c010bb8f48f0ce830409f6ea`。
 - 此比较结果不是可合并证明。main 独有提交和冲突必须在用户批准合并后另行审查/解决；本阶段禁止 merge、rebase main、push main 或改写 main。
 
 ## 决策建议（非最终发布授权）
@@ -23,14 +23,14 @@ feat(lims): deliver independent semiconductor laboratory LIMS and ISO/IEC 17025 
 - Lock frontend dependencies with committed package-lock.json; CI and frontend container use npm ci.
 
 ### Validation
-- Latest feature-branch CI at review baseline: Backend, Frontend and Containers success (run 50714692940).
+- Latest feature-branch CI at review baseline: Backend, Frontend and Containers success (run 50715729070).
 - Frontend npm ci, npm audit (0 vulnerabilities), tests and production build passed.
-- Container image build and one-click trial startup passed; full synthetic E2E acceptance passed (8 passed, 0 skipped); full business database and attachment restore passed (132 tables and 5 files SHA-256 checked).
+- Container image build and one-click trial startup passed; full synthetic E2E acceptance passed (8 passed, 0 skipped); step-by-step workflow evidence passed; full business database and attachment restore passed (132 tables and 5 files SHA-256 checked); frontend keyboard-row accessibility tests passed.
 - Real production host/TLS/firewall, off-site provider and witnessed restore, real method-validation data, equipment certificates, field acceptance, training/authorization and quality approval remain organization-owned gates.
 
 ### Merge safety
 - This PR is for review only. Do not merge until the owner explicitly approves.
-- The feature branch and main have diverged (feature ahead 5,165 / behind 6 at baseline). Resolve and test main-only changes in a dedicated approved integration activity. Do not force-push or modify main as part of this preparation.
+- The feature branch and main have diverged (feature ahead 5,186 / behind 6 at baseline). Resolve and test main-only changes in a dedicated approved integration activity. Do not force-push or modify main as part of this preparation.
 
 ## 合并前检查清单
 - [ ] Owner approves merge and release candidate/version policy.
