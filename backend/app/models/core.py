@@ -1271,6 +1271,21 @@ def _validate_sample_aliquot_insert(mapper, connection, target):
 
 
 def _guard_sample_aliquot_update(mapper, connection, target):
+    state = inspect(target)
+    status_history = state.attrs.status.history
+    previous_status = status_history.deleted[0] if status_history.deleted else None
+    if previous_status == "draft" and target.status == "available":
+        approved_at = target.approved_at
+        if (
+            type(target.approved_by) is not int
+            or target.approved_by <= 0
+            or target.approved_by == target.prepared_by
+            or not isinstance(approved_at, datetime)
+            or approved_at.tzinfo is None
+            or approved_at.utcoffset() is None
+            or approved_at.astimezone(timezone.utc) > utcnow()
+        ):
+            raise ValueError("Sample aliquot approval requires an independent positive approver and non-future timezone-aware approval time")
     _guard_sample_workflow_transition(
         target,
         transition_fields={
