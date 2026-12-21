@@ -93,9 +93,7 @@ jobs:
         with:
           name: phase3-trial-acceptance-evidence
           path: |
-            artifacts/trial-acceptance/junit.xml
-            artifacts/trial-acceptance/summary.json
-            artifacts/trial-acceptance/business-steps.json
+            artifacts/trial-acceptance/
           if-no-files-found: error
           retention-days: 30
       - name: Capture the actual 0001 baseline PostgreSQL schema
