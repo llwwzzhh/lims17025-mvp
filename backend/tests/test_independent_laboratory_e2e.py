@@ -1,7 +1,11 @@
-"""Real PostgreSQL/API smoke test for the independent-laboratory intake workflow.
+"""Synthetic-only PostgreSQL/API lifecycle acceptance test.
 
-Run explicitly after Alembic upgrade with LIMS_RUN_E2E=1. The ordinary unit-test
-job intentionally skips this because it runs before the CI migration step.
+Every user, customer, sample, measurement, report, calibration and review in this
+test is disposable E2E fixture data. Simulated approvals are software workflow
+assertions, never real laboratory signatures, certificates or validation evidence.
+
+Run only after Alembic upgrade with LIMS_RUN_E2E=1 against a loopback database
+whose name explicitly contains trial, e2e or test.
 """
 from __future__ import annotations
 
@@ -25,7 +29,14 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
     from sqlalchemy.pool import NullPool
     from app.core.config import settings
+    from sqlalchemy.engine import make_url
     from app.main import DEFAULT_ROLES, app
+
+    database_url = make_url(settings.database_url)
+    if database_url.host not in {"localhost", "127.0.0.1", "::1"}:
+        raise RuntimeError("Refusing synthetic E2E data outside a loopback PostgreSQL database.")
+    if not database_url.database or not any(token in database_url.database.lower() for token in ("trial", "e2e", "test")):
+        raise RuntimeError("Refusing synthetic E2E data: database name must contain trial, e2e or test.")
     from app.models.identity import Role, User
     from app.schemas_core import CONTRACT_REVIEW_CHECKS
 
@@ -106,8 +117,8 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
             headers=admin,
             json={
                 "customer_code": f"E2E-CUST-{suffix}",
-                "name": "Independent IC Customer",
-                "contact_name": "Lab Contact",
+                "name": "【E2E合成测试】Independent IC Customer",
+                "contact_name": "E2E Synthetic Lab Contact",
                 "email": "lab-contact@example.invalid",
             },
         )
@@ -131,7 +142,7 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
             json={
                 "contract_code": f"E2E-CONTRACT-{suffix}",
                 "customer_id": customer_id,
-                "scope": "Optocoupler final electrical and reliability testing",
+                "scope": "【E2E合成测试】Optocoupler final electrical and reliability testing",
                 "method_requirements": {
                     "product_family": "Optocoupler",
                     "test_stages": ["final", "electrical", "reliability"],
@@ -159,7 +170,7 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
             "sample_code": f"E2E-SAMPLE-{suffix}",
             "customer_id": customer_id,
             "contract_id": contract_id,
-            "manufacturer": "IC Customer",
+            "manufacturer": "【E2E合成测试】IC Customer",
             "model": "OC-E2E-01",
             "lot_number": f"LOT-{suffix}",
             "quantity": 10,
@@ -215,7 +226,7 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
             headers=admin,
             json={
                 "document_code": method_code,
-                "title": "Optocoupler electrical test method",
+                "title": "【E2E合成测试】Optocoupler electrical test method",
                 "document_type": "test_method",
                 "current_version": "1.0",
             },
@@ -278,10 +289,10 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
             headers=admin,
             json={
                 "equipment_code": f"E2E-METER-{suffix}",
-                "name": "Manual CTR measurement instrument",
+                "name": "【E2E合成测试】Manual CTR measurement instrument",
                 "model": "E2E-METER",
                 "serial_number": f"SN-{suffix}",
-                "location": "Independent semiconductor laboratory",
+                "location": "【E2E合成测试】Independent semiconductor laboratory",
                 "calibration_due_at": future,
                 "maintenance_due_at": future,
             },
@@ -648,7 +659,7 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
         implementation_response = client.post(
             f"/api/capa-actions/{capa_id}/implementation",
             headers=report_creator,
-            json={"summary": "The affected unit was re-characterized under the controlled method and the test setup was independently checked.", "evidence_reference": "LAB-RETEST-EVIDENCE-U2"},
+            json={"summary": "The affected unit was re-characterized under the controlled method and the test setup was independently checked.", "evidence_reference": "E2E-SYNTHETIC-LAB-RETEST-EVIDENCE-U2"},
         )
         assert implementation_response.status_code == 200, implementation_response.text
 
@@ -726,7 +737,7 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
         capa_verification_response = client.post(
             f"/api/capa-actions/{capa_id}/verification",
             headers=capa_verifier,
-            json={"outcome": "effective", "evidence_reference": "LAB-CAPA-EFFECTIVE-U2", "notes": "Independent verification confirms the implemented corrective action is effective and its source evidence is intact."},
+            json={"outcome": "effective", "evidence_reference": "E2E-SYNTHETIC-LAB-CAPA-EFFECTIVE-U2", "notes": "Independent verification confirms the implemented corrective action is effective and its source evidence is intact."},
         )
         assert capa_verification_response.status_code == 200, capa_verification_response.text
         assert capa_verification_response.json()["status"] == "verified"
@@ -735,7 +746,7 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
         nc_effectiveness_response = client.post(
             f"/api/nonconformities/{nc_id}/effectiveness-verification",
             headers=capa_verifier,
-            json={"outcome": "passed", "evidence_reference": "LAB-NC-EFFECTIVE-U2", "notes": "The corrective action and independent evidence demonstrate effective containment and control."},
+            json={"outcome": "passed", "evidence_reference": "E2E-SYNTHETIC-LAB-NC-EFFECTIVE-U2", "notes": "The corrective action and independent evidence demonstrate effective containment and control."},
         )
         assert nc_effectiveness_response.status_code == 200, nc_effectiveness_response.text
         assert nc_effectiveness_response.json()["status"] == "effectiveness_check"
@@ -809,7 +820,7 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
             headers=report_creator,
             json={
                 "channel": "portal",
-                "recipient_name": "Customer QA",
+                "recipient_name": "E2E Synthetic Customer QA",
                 "recipient_email": "qa@example.invalid",
                 "evidence_reference": f"PORTAL-ACK-E2E-{suffix}",
                 "notes": "Customer portal delivery recorded by the independent laboratory.",
@@ -909,7 +920,7 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
                 "test_record_id": failed_result_response.json()["id"],
                 "corrected_measured_value": 42.0,
                 "reason": "Customer source-record reconciliation identified a transcription correction for the reported CTR observation.",
-                "evidence_reference": f"CONTROLLED-SOURCE-RECONCILIATION-{suffix}",
+                "evidence_reference": f"E2E-SYNTHETIC-SOURCE-RECONCILIATION-{suffix}",
             },
         )
         assert correction_request.status_code == 201, correction_request.text
@@ -969,9 +980,9 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
             headers=report_creator,
             json={
                 "channel": "portal",
-                "recipient_name": "Customer QA",
+                "recipient_name": "E2E Synthetic Customer QA",
                 "recipient_email": "qa@example.invalid",
-                "evidence_reference": f"PORTAL-REVISION-ACK-{suffix}",
+                "evidence_reference": f"E2E-SYNTHETIC-PORTAL-REVISION-ACK-{suffix}",
                 "notes": "Approved replacement report delivered to the original customer recipient.",
                 "replaces_delivery_id": original_delivery_id,
             },
@@ -987,7 +998,7 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
                 "replacement_delivery_id": revision_delivery_id,
                 "notice_type": "superseded",
                 "channel": "portal",
-                "evidence_reference": f"PORTAL-SUPERSESSION-NOTICE-{suffix}",
+                "evidence_reference": f"E2E-SYNTHETIC-PORTAL-SUPERSESSION-NOTICE-{suffix}",
                 "notes": "Customer notified that the earlier report is superseded by the approved corrected revision.",
             },
         )
@@ -1008,7 +1019,7 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
             headers=report_creator,
             json={
                 "event_type": "acknowledged",
-                "evidence_reference": f"CUSTOMER-ACK-SUPERSESSION-{suffix}",
+                "evidence_reference": f"E2E-SYNTHETIC-CUSTOMER-ACK-SUPERSESSION-{suffix}",
                 "notes": "Customer QA acknowledged receipt of the corrected replacement report and supersession notice.",
             },
         )
@@ -1021,7 +1032,7 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
             headers=sample_manager,
             json={
                 "delivery_method": "customer_portal",
-                "evidence_reference": f"CUSTOMER-PORTAL-RESPONSE-{suffix}",
+                "evidence_reference": f"E2E-SYNTHETIC-CUSTOMER-PORTAL-RESPONSE-{suffix}",
                 "dispatch_notes": "Approved customer response issued through the customer portal.",
             },
         )
@@ -1091,7 +1102,7 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
             json={
                 "original_delivery_id": delivery_id,
                 "channel": "portal",
-                "evidence_reference": f"PORTAL-RECALL-E2E-{suffix}",
+                "evidence_reference": f"E2E-SYNTHETIC-PORTAL-RECALL-{suffix}",
                 "notes": "Customer notification of recalled report recorded against the original delivery.",
             },
         )
@@ -1103,7 +1114,7 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
             json={
                 "original_delivery_id": delivery_id,
                 "channel": "portal",
-                "evidence_reference": f"PORTAL-RECALL-DUPLICATE-{suffix}",
+                "evidence_reference": f"E2E-SYNTHETIC-PORTAL-RECALL-DUPLICATE-{suffix}",
             },
         )
         assert duplicate_recall_notice.status_code == 409, duplicate_recall_notice.text
@@ -1115,7 +1126,7 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
         assert any(
             notice["notice_type"] == "recalled"
             and notice["original_delivery_id"] == delivery_id
-            and notice["recipient_name"] == "Customer QA"
+            and notice["recipient_name"] == "E2E Synthetic Customer QA"
             for notice in recall_notices.json()
         )
 
