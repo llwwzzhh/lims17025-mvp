@@ -19,7 +19,7 @@ main HEAD：`2edc1237cd5a78ff61d0373a5a7ba987fa85ce90`
 | `50a3ebcffab02d567c0bd087351c9557afd2a3c1` | Revert unintended file addition on main | `backend/app/api/external_test_results.py` | 撤销上一个提交新增文件；与 4f5c55c 配对后 main 最终树对此路径无变更。不要把中间提交误当作 main 最终应删除该功能。 |
 | `2edc1237cd5a78ff61d0373a5a7ba987fa85ce90` | fix: enforce draft-only quality objective inserts in database | `backend/migrations/versions/0234_quality_objective_approval_lifecycle.py` | 新增质量目标独立批准生命周期数据库迁移。feature 同路径存在同 revision 的迁移，内容不同；必须保留并人工核对 feature 的增强条件（包括批准时间不得晚于当前时间），不能把两个同 revision 文件重复串接。 |
 
-## 2. 正式只读合并冲突模拟
+## 2. 正式只读合并冲突模拟（合并前记录）
 
 - 使用 GitHub 创建临时 Draft PR #3 仅触发 GitHub 对当前两个分支计算 mergeability；未执行 merge、未生成 merge commit、未改写或推送 main。
 - PR 比较基线：base main `2edc1237cd5a78ff61d0373a5a7ba987fa85ce90`；head feature `f0d20a2f80de0dcb20e9f1694c5f94895c27f7f5`。
@@ -63,3 +63,17 @@ SHA-256：`8eebd1b1d3038af22dbdd2ef15357e2b079ab1c4d529f5847fe854839c530779`
 - main HEAD 在本次审查前后均为 `2edc1237cd5a78ff61d0373a5a7ba987fa85ce90`；没有 merge、rebase、force-push 或 main 写操作。
 - feature 的试用数据仍标注为合成数据并隔离；证据包不应被用作真实实验室验证、人员能力授权、设备校准或 CNAS 认可证明。
 - 本审查提交只更新发布准备文档；代码冲突解决和正式合并继续等待所有者明确批准。
+
+
+## 5. 2026-12-21 已批准合并与最终验证
+
+- 用户已明确批准将 `feature/enterprise-lims-iso17025` 合并到 `main`，并指定四个 add/add 冲突保留 feature 版本。
+- 合并前再次核对 refs：main `2edc1237cd5a78ff61d0373a5a7ba987fa85ce90`；feature `e095672815f9fa5164934c4d1739b40bec10eddf`；merge base `7cc71524f894cf49c010bb8f48f0ce830409f6ea`；main 独有提交仍为本文第 1 节所列六项，净改动仅涉及四个冲突路径。未发现审查结论变化或其他未审查文件改动。
+- 通过 GitHub Git database 创建双父 merge commit `3a9fead26fa7f74e4db179de61987c32ab203123`，父节点依次为原 main 与 feature HEAD，tree SHA `897e6ae0fdfe82bfcc37813934aeefa3730b9b63`（等于 feature HEAD tree）。随后以 expected_sha 保护、force=false 更新 main；没有 force push、rebase、squash 或历史改写。
+- 四个冲突解决：`backend/app/api/semiconductor_quality.py`、`backend/tests/test_semiconductor_quality_validation.py`、`frontend/src/ExternalProvidersWorkspace.tsx`、`backend/migrations/versions/0234_quality_objective_approval_lifecycle.py` 均保留 feature 版本。main 的失败封装检验拒绝接收意图由 feature 更强的失败处置/缺陷代码/证据约束及回归测试覆盖；外部服务商工作区保留绩效、复发分析、分页预警；质量目标迁移保留同 revision 唯一迁移和更强约束。main 独有提交 4f5c55c 与 50a3ebc 对 external_test_results.py 的添加/撤销成对，最终 main 树净变化为无；feature 文件保留。
+- 为确保 main push 会运行完整 CI，更新 `.github/workflows/ci.yml`：push 分支由仅 `feature/**` 扩展为 `feature/**` 和 `main`。该工作流修正提交 `0aa9feb66ccf09277de159ffe7e0aa430e43ec04` 触发完整 main CI run `50722192056`。
+- CI run `50722192056` 对 main SHA `0aa9feb66ccf09277de159ffe7e0aa430e43ec04`：Backend success、Frontend success、Containers success。Backend job 实际执行完整单测、trial acceptance、基线升级保留验证、migration downgrade/re-upgrade 与性能基准；Containers job实际执行 compose 构建、Windows 试用初始化、备份与 Nginx 验证。
+- 验收 artifact `17405460800`（`phase3-trial-acceptance-evidence`）已下载检查：13/13 tests PASS，0 failures/errors/skipped；8/8 业务阶段 PASS；数据库 132 张表、附件 5 个文件逐项 SHA-256 比较通过；源与恢复附件哈希清单一致。证据类型仍为 `SYNTHETIC_TRIAL_ACCEPTANCE_NOT_REAL_LAB_VALIDATION`。
+- 验收证据 ZIP SHA-256：`dd1b872505f6aa971e2d4b57d3e2b846453120dbc3d81a0d6ca0b00d81bef419`。
+- 当前版本元数据仍为 frontend `0.1.0`；仓库未见统一 release tag/changelog 约定。本轮不擅自 bump 版本或发布 tag；建议由发布负责人确定正式版本策略后再打 tag。发布说明内容已在 release preparation 文档中补充。
+- 合成试用数据与真实实验室记录继续严格区分；本次通过不等于真实现场验收、方法确认或 CNAS 认可。
