@@ -1142,7 +1142,7 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
         assert client.get("/api/contracts", headers=admin).status_code == 200
         assert client.get("/api/samples", headers={"Authorization": f"Bearer {tokens['reviewer']}"}).status_code == 200
         # Adverse calibration: assess the prior measurement window and require independent review.
-        impact_calibrated_at = datetime.now(timezone.utc) + timedelta(seconds=1)
+        impact_calibrated_at = datetime.now(timezone.utc)
         adverse_calibration = client.post(
             f"/api/equipment/{equipment_id}/calibrations",
             headers=admin,
