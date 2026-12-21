@@ -19,6 +19,22 @@ MANIFESTS=("$BACKUP_DIR"/lims-backup-*.manifest)
 [[ ${#MANIFESTS[@]} -eq 1 && -s "${MANIFESTS[0]}" ]] || { echo "未找到唯一的升级前备份清单，停止升级。" >&2; exit 1; }
 MANIFEST="${MANIFESTS[0]}"
 bash scripts/verify-lims-backup.sh "$MANIFEST"
+echo "保存旧版 API/Web 镜像，以便数据库回滚后恢复兼容的应用版本……"
+docker save "$OLD_API_IMAGE_REF" -o "$BACKUP_DIR/old-api-image.tar"
+docker save "$OLD_WEB_IMAGE_REF" -o "$BACKUP_DIR/old-web-image.tar"
+chmod 600 "$BACKUP_DIR/old-api-image.tar" "$BACKUP_DIR/old-web-image.tar"
+(cd "$BACKUP_DIR" && sha256sum old-api-image.tar > old-api-image.tar.sha256 && sha256sum old-web-image.tar > old-web-image.tar.sha256)
+OLD_API_IMAGE_SHA="$(sha256sum "$BACKUP_DIR/old-api-image.tar" | awk '{print $1}')"
+OLD_WEB_IMAGE_SHA="$(sha256sum "$BACKUP_DIR/old-web-image.tar" | awk '{print $1}')"
+cat > "$BACKUP_DIR/upgrade-images.manifest" <<EOF
+api_image_ref=$OLD_API_IMAGE_REF
+api_image_file=old-api-image.tar
+api_image_sha256=$OLD_API_IMAGE_SHA
+web_image_ref=$OLD_WEB_IMAGE_REF
+web_image_file=old-web-image.tar
+web_image_sha256=$OLD_WEB_IMAGE_SHA
+EOF
+chmod 600 "$BACKUP_DIR/upgrade-images.manifest"
 rollback() {
   echo "升级失败：开始从升级前备份回滚数据库与附件……" >&2
   set +e
@@ -29,12 +45,12 @@ rollback() {
     echo "严重错误：备份恢复失败。API/Web 保持停止；不要继续写入数据库。备份清单：$MANIFEST" >&2
     return 1
   fi
-  docker image tag "$OLD_API_IMAGE_ID" "$OLD_API_IMAGE_REF"
-  local api_tag_status=$?
-  docker image tag "$OLD_WEB_IMAGE_ID" "$OLD_WEB_IMAGE_REF"
-  local web_tag_status=$?
-  if [[ $api_tag_status -ne 0 || $web_tag_status -ne 0 ]]; then
-    echo "严重错误：旧版镜像标签恢复失败。请保留备份并人工恢复旧镜像。" >&2
+  if ! (cd "$BACKUP_DIR" && sha256sum --check old-api-image.tar.sha256 old-web-image.tar.sha256); then
+    echo "严重错误：旧版应用镜像归档校验失败。" >&2
+    return 1
+  fi
+  if ! docker load -i "$BACKUP_DIR/old-api-image.tar" || ! docker load -i "$BACKUP_DIR/old-web-image.tar"; then
+    echo "严重错误：旧版应用镜像恢复失败。请保留备份并人工恢复镜像。" >&2
     return 1
   fi
   docker compose up -d --no-build api web

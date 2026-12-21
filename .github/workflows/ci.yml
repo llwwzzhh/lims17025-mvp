@@ -499,10 +499,8 @@ jobs:
           [[ -n "$API_CID" ]]
           docker inspect "$API_CID" --format '{{.State.Health.Status}}' | grep -qx healthy
           OLD_API_REF="$(docker inspect "$API_CID" --format '{{.Config.Image}}')"
-          OLD_API_ID="$(docker inspect "$API_CID" --format '{{.Image}}')"
           OLD_WEB_CID="$(docker compose ps -q web)"
           OLD_WEB_REF="$(docker inspect "$OLD_WEB_CID" --format '{{.Config.Image}}')"
-          OLD_WEB_ID="$(docker inspect "$OLD_WEB_CID" --format '{{.Image}}')"
           OLD_REV="$(docker compose exec -T db sh -ec 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT version_num FROM alembic_version"')"
           test "$OLD_REV" = "0245_opto_report_scope_reassessment_guard"
           docker compose exec -T db sh -ec 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -c "CREATE TABLE v100_upgrade_sentinel (id integer PRIMARY KEY, marker text NOT NULL); INSERT INTO v100_upgrade_sentinel VALUES (1, \$tag\$preserve-through-upgrade-and-rollback\$tag\$);"'
@@ -524,8 +522,9 @@ jobs:
           MANIFEST="$(find "$BACKUP_DIR" -maxdepth 1 -type f -name 'lims-backup-*.manifest' -print -quit)"
           test -n "$MANIFEST"
           RESTORE_START_API=0 bash scripts/restore-lims.sh "$MANIFEST"
-          docker image tag "$OLD_API_ID" "$OLD_API_REF"
-          docker image tag "$OLD_WEB_ID" "$OLD_WEB_REF"
+          (cd "$BACKUP_DIR" && sha256sum --check old-api-image.tar.sha256 old-web-image.tar.sha256)
+          docker load -i "$BACKUP_DIR/old-api-image.tar"
+          docker load -i "$BACKUP_DIR/old-web-image.tar"
           docker compose up -d --no-build api web
           for attempt in {1..60}; do
             API_CID="$(docker compose ps --status running -q api 2>/dev/null || true)"
