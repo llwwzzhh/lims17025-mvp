@@ -95,6 +95,7 @@ jobs:
           path: |
             artifacts/trial-acceptance/junit.xml
             artifacts/trial-acceptance/summary.json
+            artifacts/trial-acceptance/business-steps.json
           if-no-files-found: error
           retention-days: 30
       - name: Capture the actual 0001 baseline PostgreSQL schema
