@@ -79,11 +79,14 @@ jobs:
             cd "$CLEAN_ROOT"
             bash scripts/run-trial-acceptance.sh
           )
-          python - "$CLEAN_ROOT/artifacts/trial-acceptance/summary.json" <<'PY'
+          mkdir -p artifacts/trial-acceptance-v1.0.0
+          cp -a "$CLEAN_ROOT/artifacts/trial-acceptance/." artifacts/trial-acceptance-v1.0.0/
+          python - "artifacts/trial-acceptance-v1.0.0/summary.json" <<'PY'
           import json, sys
           from pathlib import Path
           report = json.loads(Path(sys.argv[1]).read_text())
-          assert report.get("exit_code") == 0, report
+          assert report.get("runner_exit_code") == 0, report
+          assert report.get("result") == "PASS", report
           assert report.get("passed", 0) > 0, report
           print(json.dumps(report, ensure_ascii=False, indent=2))
           PY
@@ -135,6 +138,7 @@ jobs:
           name: phase3-trial-acceptance-evidence
           path: |
             artifacts/trial-acceptance/
+            artifacts/trial-acceptance-v1.0.0/
           if-no-files-found: error
           retention-days: 30
       - name: Capture the actual 0001 baseline PostgreSQL schema
