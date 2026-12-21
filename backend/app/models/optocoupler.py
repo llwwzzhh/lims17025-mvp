@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 
-from sqlalchemy import event, inspect, text
+from sqlalchemy import event, inspect, text, Boolean
 from sqlalchemy import CheckConstraint, DateTime, Float, ForeignKey, ForeignKeyConstraint, Index, Integer, JSON, LargeBinary, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 from app.models.mutable_json import NestedMutableDict, NestedMutableList
@@ -161,6 +161,140 @@ class LaboratoryOptocouplerTestRecord(Base):
     specification_revision: Mapped[str] = mapped_column(String(40))
     recorded_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     measured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class LaboratoryOptocouplerReportTemplate(Base):
+    """Versioned report presentation configuration; never stores an accreditation logo."""
+    __tablename__ = "laboratory_optocoupler_report_templates"
+    __table_args__ = (
+        UniqueConstraint("template_code", "version", name="uq_lab_opto_report_template_version"),
+        Index(
+            "uq_lab_opto_report_template_active",
+            "template_code",
+            unique=True,
+            postgresql_where=text("status = 'active'"),
+        ),
+        CheckConstraint("version > 0", name="ck_lab_opto_report_template_version_positive"),
+        CheckConstraint("status IN ('draft', 'active', 'retired')", name="ck_lab_opto_report_template_status"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    template_code: Mapped[str] = mapped_column(String(80), index=True)
+    version: Mapped[int] = mapped_column(Integer)
+    name: Mapped[str] = mapped_column(String(120))
+    status: Mapped[str] = mapped_column(String(20), default="draft", index=True)
+    config: Mapped[dict] = mapped_column(JSON, nullable=False)
+    include_accreditation_mark_placeholder: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    activated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
+    activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    retired_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
+    retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+def _validate_report_template_config(config: Any) -> None:
+    if not isinstance(config, dict):
+        raise ValueError("Report template config must be an object")
+    allowed = {
+        "title", "subtitle", "page_size", "orientation",
+        "show_scope_assessment", "show_quality_checklist", "show_import_traceability",
+        "footer_text",
+    }
+    if set(config) - allowed:
+        raise ValueError("Report template config contains unsupported presentation fields")
+    for field in ("title", "subtitle", "footer_text"):
+        value = config.get(field)
+        if value is not None and (
+            not isinstance(value, str) or len(value.strip()) > (160 if field == "title" else 500)
+            or any(ord(char) < 32 and char not in "\t\n" for char in value)
+        ):
+            raise ValueError(f"Report template {field} must be bounded plain text")
+    if config.get("page_size", "A4") != "A4":
+        raise ValueError("Only A4 report templates are currently supported")
+    if config.get("orientation", "landscape") not in {"portrait", "landscape"}:
+        raise ValueError("Report template orientation must be portrait or landscape")
+    for field in ("show_scope_assessment", "show_quality_checklist", "show_import_traceability"):
+        if field in config and type(config[field]) is not bool:
+            raise ValueError(f"Report template {field} must be boolean")
+
+
+def _validate_report_template_insert(mapper, connection, target) -> None:
+    if (
+        not isinstance(target.template_code, str)
+        or not target.template_code.strip()
+        or len(target.template_code.strip()) > 80
+        or any(char not in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for char in target.template_code.strip().upper())
+    ):
+        raise ValueError("Report template code must be a bounded uppercase identifier")
+    target.template_code = target.template_code.strip().upper()
+    if type(target.version) is not int or target.version <= 0:
+        raise ValueError("Report template version must be a positive integer")
+    if not isinstance(target.name, str) or not target.name.strip() or len(target.name.strip()) > 120:
+        raise ValueError("Report template name is required")
+    target.name = target.name.strip()
+    _validate_report_template_config(target.config)
+    if type(target.include_accreditation_mark_placeholder) is not bool:
+        raise ValueError("Accreditation mark placeholder control must be boolean")
+    if target.status not in (None, "draft"):
+        raise ValueError("New report templates must enter as drafts")
+    target.status = "draft"
+    if target.created_by is not None and (type(target.created_by) is not int or target.created_by <= 0):
+        raise ValueError("Report template creator must be a positive user identifier")
+    if target.activated_by is not None or target.activated_at is not None or target.retired_by is not None or target.retired_at is not None:
+        raise ValueError("New report templates cannot contain activation or retirement provenance")
+    target.created_at = target.created_at or utcnow()
+    if target.created_at.tzinfo is None or target.created_at.utcoffset() is None:
+        raise ValueError("Report template creation time must be timezone-aware")
+
+
+def _guard_report_template_update(mapper, connection, target) -> None:
+    state = inspect(target)
+    changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
+    status_history = state.attrs.status.history
+    if not status_history.has_changes():
+        if target.status != "draft" or changed - {"name", "config", "include_accreditation_mark_placeholder"}:
+            raise ValueError("Only draft report template presentation settings can be edited")
+        _validate_report_template_config(target.config)
+        return
+    old_status = status_history.deleted[0] if status_history.deleted else None
+    if old_status == "draft" and target.status == "active":
+        if (
+            not changed.issubset({"status", "activated_by", "activated_at"})
+            or not {"status", "activated_by", "activated_at"}.issubset(changed)
+            or type(target.activated_by) is not int
+            or target.activated_by <= 0
+            or target.activated_by == target.created_by
+            or not isinstance(target.activated_at, datetime)
+            or target.activated_at.tzinfo is None
+            or target.activated_at.utcoffset() is None
+            or target.activated_at.astimezone(timezone.utc) > utcnow()
+        ):
+            raise ValueError("Report template activation requires independent, timezone-aware provenance")
+        return
+    if old_status == "active" and target.status == "retired":
+        if (
+            not changed.issubset({"status", "retired_by", "retired_at"})
+            or not {"status", "retired_by", "retired_at"}.issubset(changed)
+            or type(target.retired_by) is not int
+            or target.retired_by <= 0
+            or not isinstance(target.retired_at, datetime)
+            or target.retired_at.tzinfo is None
+            or target.retired_at.utcoffset() is None
+            or target.retired_at.astimezone(timezone.utc) > utcnow()
+        ):
+            raise ValueError("Report template retirement requires a positive actor and timezone-aware provenance")
+        return
+    raise ValueError("Report template lifecycle permits only draft edit, activation and retirement")
+
+
+def _block_report_template_delete(mapper, connection, target) -> None:
+    raise ValueError("Report template versions are controlled records and cannot be deleted")
+
+
+event.listen(LaboratoryOptocouplerReportTemplate, "before_insert", _validate_report_template_insert)
+event.listen(LaboratoryOptocouplerReportTemplate, "before_update", _guard_report_template_update)
+event.listen(LaboratoryOptocouplerReportTemplate, "before_delete", _block_report_template_delete)
 
 
 class LaboratoryOptocouplerReport(Base):
