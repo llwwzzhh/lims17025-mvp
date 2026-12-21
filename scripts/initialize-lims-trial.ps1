@@ -2,6 +2,7 @@
 param(
     [switch]$Demo,
     [switch]$SkipAdminCreation,
+    [switch]$ValidateOnly,
     [string]$ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path,
     [string]$OutputDirectory = (Join-Path (Resolve-Path (Join-Path $PSScriptRoot '..')).Path 'templates\master-data')
 )
@@ -22,6 +23,11 @@ function Invoke-Compose {
     if ($LASTEXITCODE -ne 0) {
         throw "Docker Compose command failed: $($ComposeArgs -join ' ')"
     }
+}
+
+if ($ValidateOnly) {
+    Write-Host "Initialization preflight passed for '$ProjectName' ($EnvName)."
+    exit 0
 }
 
 if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
