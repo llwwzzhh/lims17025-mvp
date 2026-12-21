@@ -517,6 +517,15 @@ def test_internal_audit_approval_model_guard_rejects_self_and_invalid_reviewers(
     with pytest.raises(ValueError, match="timezone-aware"):
         _protect_completed_internal_audit(None, None, audit)
 
+    audit = InternalAudit(created_by=10, lead_auditor_id=11, auditor_ids=[12])
+    set_committed_value(audit, "status", "completed")
+    set_committed_value(audit, "completed_at", datetime(2026, 12, 10, 9, tzinfo=None))
+    audit.status = "approved"
+    audit.approved_by = 13
+    audit.approved_at = datetime.now(timezone.utc)
+    with pytest.raises(ValueError, match="timezone-aware"):
+        _protect_completed_internal_audit(None, None, audit)
+
 
 def test_management_review_insert_requires_draft_and_complete_inputs():
     from types import SimpleNamespace
