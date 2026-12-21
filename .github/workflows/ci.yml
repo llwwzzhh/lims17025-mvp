@@ -354,6 +354,22 @@ jobs:
           done
           docker compose --project-name lims-trial --env-file .env exec -T api python -c 'from urllib.request import urlopen; assert urlopen("http://127.0.0.1:8000/health/ready", timeout=3).status == 200'
           echo "PASS: one-click launcher generated secrets, started isolated trial Compose services, and passed API/Web readiness checks."
+      - name: Exercise the first-run initialization wizard against the running trial container
+        shell: pwsh
+        run: |
+          ./scripts/initialize-lims-trial.ps1 -SkipAdminCreation
+          $expected = @(
+            'customers-master-data-template.xlsx',
+            'equipment-master-data-template.xlsx',
+            'personnel-master-data-template.xlsx',
+            'test_templates-master-data-template.xlsx'
+          )
+          foreach ($name in $expected) {
+            if (-not (Test-Path (Join-Path 'templates/master-data' $name))) {
+              throw "Initialization wizard did not produce $name"
+            }
+          }
+          Write-Output 'PASS: initialization wizard generated all four master-data workbooks from the running API container.'
       - name: Validate Nginx ingress configuration
         run: docker run --rm --add-host api:127.0.0.1 lims17025-mvp-web nginx -t
       - name: Exercise Nginx authentication rate limiting
