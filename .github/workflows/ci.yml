@@ -63,6 +63,30 @@ jobs:
           JWT_SECRET: ci-only-secret-not-for-production
           PYTHONPATH: .
         run: python -m pytest -q
+      - name: Clean-clone v1.0.0 tag and run the complete guarded acceptance tool
+        env:
+          DATABASE_URL: postgresql+asyncpg://lims:ci-password@localhost:5432/lims_trial_acceptance_v1_0_0
+          JWT_SECRET: ci-only-secret-not-for-production
+          PGPASSWORD: ci-password
+          LIMS_TRIAL_ACCEPTANCE_ALLOW_DB_WRITE: "1"
+        run: |
+          set -Eeuo pipefail
+          CLEAN_ROOT="$RUNNER_TEMP/lims-v1.0.0-clean"
+          git clone --quiet --depth 1 --branch v1.0.0 "https://github.com/${GITHUB_REPOSITORY}.git" "$CLEAN_ROOT"
+          test "$(git -C "$CLEAN_ROOT" rev-parse HEAD)" = "2dace59c1aecac4436e2604c0d2c366fa4d7a2ca"
+          createdb -h localhost -U lims lims_trial_acceptance_v1_0_0
+          (
+            cd "$CLEAN_ROOT"
+            bash scripts/run-trial-acceptance.sh
+          )
+          python - "$CLEAN_ROOT/artifacts/trial-acceptance/summary.json" <<'PY'
+          import json, sys
+          from pathlib import Path
+          report = json.loads(Path(sys.argv[1]).read_text())
+          assert report.get("exit_code") == 0, report
+          assert report.get("passed", 0) > 0, report
+          print(json.dumps(report, ensure_ascii=False, indent=2))
+          PY
       - name: Generate and validate master-data Excel templates
         run: |
           set -Eeuo pipefail
@@ -376,6 +400,63 @@ jobs:
             test -s "templates/master-data/$name" || { echo "Initialization wizard did not produce $name" >&2; exit 1; }
           done
           echo "PASS: one-click launcher, API/Web readiness and first-run master-data initialization completed in one isolated Compose lifecycle."
+      - name: Clean-clone v1.0.0 and exercise trial initialization plus isolated demo seed
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          CLEAN_ROOT="$RUNNER_TEMP/lims-v1.0.0-compose-clean"
+          git clone --quiet --depth 1 --branch v1.0.0 "https://github.com/${GITHUB_REPOSITORY}.git" "$CLEAN_ROOT"
+          test "$(git -C "$CLEAN_ROOT" rev-parse HEAD)" = "2dace59c1aecac4436e2604c0d2c366fa4d7a2ca"
+          cleanup() {
+            if [[ -f "$CLEAN_ROOT/.env" ]]; then
+              docker compose --project-name lims-trial --env-file "$CLEAN_ROOT/.env" down --volumes --remove-orphans >/dev/null 2>&1 || true
+            fi
+            if [[ -f "$CLEAN_ROOT/.env.demo" ]]; then
+              docker compose --project-name lims-demo --env-file "$CLEAN_ROOT/.env.demo" down --volumes --remove-orphans >/dev/null 2>&1 || true
+            fi
+          }
+          trap cleanup EXIT
+          pwsh -NoProfile -File "$CLEAN_ROOT/scripts/start-lims-windows.ps1" -ProjectRoot "$CLEAN_ROOT"
+          pwsh -NoProfile -File "$CLEAN_ROOT/scripts/initialize-lims-trial.ps1" -ProjectRoot "$CLEAN_ROOT" -SkipAdminCreation
+          for name in customers-master-data-template.xlsx equipment-master-data-template.xlsx personnel-master-data-template.xlsx test_templates-master-data-template.xlsx; do
+            test -s "$CLEAN_ROOT/templates/master-data/$name"
+          done
+          echo "PASS: v1.0.0 clean clone one-click trial start, API/Web readiness and first-run master-data initialization."
+          pwsh -NoProfile -File "$CLEAN_ROOT/scripts/start-lims-windows.ps1" -ProjectRoot "$CLEAN_ROOT" -Demo
+          docker compose --project-name lims-demo --env-file "$CLEAN_ROOT/.env.demo" exec -T api python - <<'PY'
+          import asyncio
+          from sqlalchemy import select
+          from app.core.security import hash_password
+          from app.db import SessionLocal
+          from app.models.identity import Role, User
+          async def main():
+              async with SessionLocal() as session:
+                  role = await session.scalar(select(Role).where(Role.key == "admin"))
+                  if role is None:
+                      role = Role(key="admin", name="CI demo administrator", permissions=["*"])
+                      session.add(role)
+                      await session.flush()
+                  session.add(User(username="demo-ci-admin", full_name="CI Demo Administrator",
+                                   password_hash=hash_password("CI-only-Demo-Password-2026!"), roles=[role]))
+                  await session.commit()
+          asyncio.run(main())
+          PY
+          docker compose --project-name lims-demo --env-file "$CLEAN_ROOT/.env.demo" exec -T api python -m app.demo_seed
+          docker compose --project-name lims-demo --env-file "$CLEAN_ROOT/.env.demo" exec -T api python - <<'PY'
+          import asyncio
+          from sqlalchemy import func, select
+          from app.db import SessionLocal
+          from app.models.core import Customer, Contract, Sample, TestTemplate
+          async def main():
+              async with SessionLocal() as session:
+                  assert await session.scalar(select(func.count()).select_from(Customer).where(Customer.customer_code == "DEMO-OPTO-001")) == 1
+                  assert await session.scalar(select(func.count()).select_from(Contract).where(Contract.contract_code == "DEMO-CONTRACT-001")) == 1
+                  template = await session.scalar(select(TestTemplate).where(TestTemplate.template_code == "DEMO-CTR-FINAL-001"))
+                  assert template is not None and template.is_active is False
+                  assert await session.scalar(select(func.count()).select_from(Sample)) == 0
+                  print("PASS: isolated demo customer, pending contract and inactive no-limit template verified; no sample or measured result seeded.")
+          asyncio.run(main())
+          PY
       - name: Validate Nginx ingress configuration
         run: docker run --rm --add-host api:127.0.0.1 lims17025-mvp-web nginx -t
       - name: Exercise Nginx authentication rate limiting
