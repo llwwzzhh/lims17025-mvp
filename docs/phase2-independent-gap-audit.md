@@ -24,7 +24,7 @@ A module is marked implemented only where repository artifacts and/or automated 
 | P1 | Internal audit and management review (8.8, 8.9) | Audit finding links, management review actions and oversight documentation | Software support exists. Actual audit programme, auditor competence/independence, management inputs/outputs, minutes and tracked action effectiveness require controlled records. |
 | P1 | External providers and proficiency testing / ILC (6.6, 7.7) | External provider and proficiency-testing modules and runbook | Workflow support exists. Provider approval, scope suitability, performance monitoring, PT/ILC selection, result interpretation and corrective actions require real provider/round data. |
 | P1 | Production security and disaster recovery | Production operations and backup/restore runbooks, systemd timer, CI coordinated restore probe | CI validates syntax and an isolated test restore. Still requires TLS deployment, firewall review, secrets custody, encrypted off-site replication, retention, monitoring and a witnessed restore at the real site. |
-| P1 | Dependency and application security assurance | Pinned backend dependencies, frontend package manifest, CI workflow | A dedicated recurring dependency advisory/SBOM gate and explicit security regression coverage should be confirmed and strengthened. Audit API upload, authentication/session, injection and object-level authorization surfaces before release. |
+| P1 | Dependency and application security assurance | Backend dependency audit, frontend npm audit, committed frontend/package-lock.json, npm ci in CI and frontend container build, authentication/upload/object-authorization regression tests | Dependency resolution is now lockfile-controlled for the frontend and CI checks advisories on the resolved tree. Final post-change CI must pass npm ci, npm audit, frontend tests/build and container build. Independent security testing, full-surface review and any organization-required SBOM/sign-off remain external assurance items. |
 | P2 | Mobile/browser/printer/PDF acceptance | Responsive CSS regression test and report/PDF automation | Automated responsive checks exist but do not represent physical Android devices, supported browsers, printer drivers, paper sizes, PDF viewers or actual signed report output. Add a field acceptance protocol and retain actual evidence. |
 | P2 | Training, release approval and controlled operating instructions | Existing runbooks and technical documentation | Create role-based training, a controlled release/quality approval package and end-user operating manual. Training attendance and approval signatures must be completed by the organization, not prefilled. |
 
@@ -51,7 +51,7 @@ The presence of an API/module is not equivalent to complete clause conformity or
 3. Add a documented encrypted off-site backup template with explicit key-management and restore responsibilities; do not embed credentials or encryption keys.
 4. Add a representative optocoupler calculation/method validation template with blank raw-data and independent-review sections; no synthetic result may be represented as real evidence.
 5. Add role-based training, quality release approval and end-user handbook materials.
-6. Perform dependency and security review; add CI gates and regression tests for any identified code weakness.
+6. Maintain dependency/security review and regression gates; frontend lockfile provenance is now committed and the final npm ci pipeline must pass on the release commit.
 
 ## Limits and sign-off
 
