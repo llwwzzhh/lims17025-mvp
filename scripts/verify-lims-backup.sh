@@ -34,7 +34,18 @@ ACTUAL_ATTACH_SHA="$(sha256sum "$ATTACH_FILE" | awk '{print $1}')"
 
 echo "校验 PostgreSQL custom archive……"
 docker run --rm -i postgres:16-alpine pg_restore --list < "$DB_FILE" >/dev/null
-echo "校验附件 tar.gz 目录……"
-docker run --rm -i alpine:3.21 tar -tzf - < "$ATTACH_FILE" >/dev/null
-echo "完整 LIMS 备份的 SHA-256、数据库归档目录和附件归档目录均通过。"
+echo "校验附件 tar.gz 目录与路径安全……"
+ATTACH_ENTRIES="$(docker run --rm -i alpine:3.21 tar -tzf - < "$ATTACH_FILE")"
+while IFS= read -r entry; do
+  entry="\${entry#./}"
+  [[ -n "$entry" || "$entry" == "." ]] && {
+    case "$entry" in
+      /*|..|../*|*/../*|*/..)
+        echo "附件归档包含不安全路径，拒绝恢复：$entry" >&2
+        exit 1
+        ;;
+    esac
+  }
+done <<< "$ATTACH_ENTRIES"
+echo "完整 LIMS 备份的 SHA-256、数据库归档目录和附件路径安全校验均通过。"
 echo "注意：结构校验不等同于隔离环境实际恢复演练。"
