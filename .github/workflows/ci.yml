@@ -248,7 +248,7 @@ jobs:
       - name: Benchmark critical list APIs and concurrency with synthetic data
         working-directory: backend
         env:
-          DATABASE_URL: postgresql+asyncpg://lims:ci-password@localhost:5432/lims
+          DATABASE_URL: postgresql+asyncpg://lims:ci-password@localhost:5432/lims_trial_acceptance
           JWT_SECRET: ci-only-secret-not-for-production
           LIMS_PERF_ALLOW_DB_WRITE: "1"
           PYTHONPATH: .
