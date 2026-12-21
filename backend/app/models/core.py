@@ -1849,8 +1849,12 @@ def _validate_sample_receipt_inspection_insert(mapper, connection, target):
     if target.decision in {"conditional", "rejected"} and not target.discrepancy_notes:
         raise ValueError("Conditional or rejected sample receipt requires discrepancy notes")
     if target.decision == "accepted":
-        if target.packaging_condition != "intact" or target.seal_condition == "broken" or not target.identification_match:
-            raise ValueError("Sample receipt cannot be accepted with unresolved packaging, seal or identification issues")
+        if (
+            target.packaging_condition != "intact"
+            or target.seal_condition not in {"intact", "not_applicable"}
+            or not target.identification_match
+        ):
+            raise ValueError("Sample receipt cannot be accepted with unresolved packaging, seal or identification issues; record an intact or explicitly not-applicable seal")
         if target.discrepancy_notes:
             raise ValueError("Accepted sample receipt cannot contain unresolved discrepancy notes")
     target.reviewed_at = target.reviewed_at or utcnow()
