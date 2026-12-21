@@ -1,0 +1,45 @@
+name: Freeze initial schema from verified PostgreSQL artifact
+
+on:
+  push:
+    branches:
+      - "feature/**"
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  freeze-initial-schema:
+    if: github.event.head_commit.message == 'Generate frozen 0001 baseline DDL'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feature/enterprise-lims-iso17025
+      - uses: actions/download-artifact@v4
+        with:
+          name: migration-0001-postgresql-schema
+          path: artifacts
+          run-id: 50650335610
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Generate frozen explicit Alembic baseline
+        run: |
+          set -Eeuo pipefail
+          test -s artifacts/0001_initial_schema.sql
+          mkdir -p backend/tests/fixtures
+          cp artifacts/0001_initial_schema.sql backend/tests/fixtures/0001_initial_schema.sql
+          python backend/scripts/freeze_initial_schema.py artifacts/0001_initial_schema.sql backend/migrations/versions/0001_initial_schema.py
+          python -m py_compile backend/migrations/versions/0001_initial_schema.py
+      - name: Commit frozen baseline and source snapshot
+        run: |
+          set -Eeuo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add backend/migrations/versions/0001_initial_schema.py backend/tests/fixtures/0001_initial_schema.sql
+          git diff --cached --quiet && exit 0
+          git commit -m "Freeze 0001 baseline as explicit PostgreSQL DDL"
+          git push origin HEAD:feature/enterprise-lims-iso17025

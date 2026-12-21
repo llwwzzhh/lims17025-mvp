@@ -1,0 +1,21 @@
+[Unit]
+Description=Coordinated LIMS PostgreSQL and attachment backup
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory=/opt/lims17025-mvp
+Environment=BACKUP_DIR=/srv/lims-backups
+UMask=0077
+ExecStartPre=/usr/bin/env docker info
+ExecStart=/usr/bin/bash /opt/lims17025-mvp/scripts/backup-lims.sh
+TimeoutStartSec=2h
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true

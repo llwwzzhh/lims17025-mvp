@@ -1,0 +1,435 @@
+name: CI
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "feature/**"
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: lims
+          POSTGRES_USER: lims
+          POSTGRES_PASSWORD: ci-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U lims -d lims"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install backend dependencies
+        run: pip install -r backend/requirements-dev.txt
+      - name: Audit backend dependencies for known vulnerabilities
+        run: |
+          python -m pip install --upgrade pip-audit
+          pip-audit -r backend/requirements-dev.txt
+      - name: Compile backend
+        working-directory: backend
+        run: python -m compileall -q app migrations
+      - name: Run backend unit tests
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql+asyncpg://lims:ci-password@localhost:5432/lims
+          JWT_SECRET: ci-only-secret-not-for-production
+          PYTHONPATH: .
+        run: python -m pytest -q
+      - name: Generate and validate master-data Excel templates
+        run: |
+          set -Eeuo pipefail
+          python scripts/generate-master-data-templates.py --output-dir artifacts/master-data-templates
+          python - <<'PY'
+          from pathlib import Path
+          import openpyxl
+
+          root = Path("artifacts/master-data-templates")
+          expected = {
+              "customers-master-data-template.xlsx",
+              "equipment-master-data-template.xlsx",
+              "personnel-master-data-template.xlsx",
+              "test_templates-master-data-template.xlsx",
+          }
+          assert {path.name for path in root.glob("*.xlsx")} == expected
+          for path in root.glob("*.xlsx"):
+              workbook = openpyxl.load_workbook(path, read_only=True, data_only=True)
+              assert "导入数据" in workbook.sheetnames
+              assert "填写说明" in workbook.sheetnames
+              assert "演示样例（非真实）" in workbook.sheetnames
+              workbook.close()
+          print("Four Excel master-data templates generated and validated.")
+          PY
+      - name: Upload master-data migration templates
+        uses: actions/upload-artifact@v4
+        with:
+          name: master-data-migration-templates
+          path: artifacts/master-data-templates/*.xlsx
+          if-no-files-found: error
+          retention-days: 30
+      - name: Run guarded trial acceptance on a dedicated disposable PostgreSQL database
+        env:
+          DATABASE_URL: postgresql+asyncpg://lims:ci-password@localhost:5432/lims_trial_acceptance
+          JWT_SECRET: ci-only-secret-not-for-production
+          PGPASSWORD: ci-password
+          LIMS_TRIAL_ACCEPTANCE_ALLOW_DB_WRITE: "1"
+        run: |
+          set -Eeuo pipefail
+          createdb -h localhost -U lims lims_trial_acceptance
+          bash scripts/run-trial-acceptance.sh
+      - name: Upload end-to-end trial acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase3-trial-acceptance-evidence
+          path: |
+            artifacts/trial-acceptance/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Capture the actual 0001 baseline PostgreSQL schema
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql+asyncpg://lims:ci-password@localhost:5432/lims_baseline_snapshot
+          JWT_SECRET: ci-only-secret-not-for-production
+        run: |
+          set -Eeuo pipefail
+          PGPASSWORD=ci-password createdb -h localhost -U lims lims_baseline_snapshot
+          alembic upgrade 0001_initial_schema
+          mkdir -p ../artifacts
+          PGPASSWORD=ci-password pg_dump --schema-only --no-owner --no-privileges -h localhost -U lims -d lims_baseline_snapshot > ../artifacts/0001_initial_schema.sql
+          test -s ../artifacts/0001_initial_schema.sql
+          python - <<'PY'
+          from pathlib import Path
+          import difflib
+          import sys
+
+          def normalized(path):
+              lines = Path(path).read_text(encoding="utf-8").splitlines()
+              return "\n".join(
+                  line for line in lines
+                  if line and not line.startswith("--")
+                  and not line.startswith("\\restrict ")
+                  and not line.startswith("\\unrestrict ")
+                  and not ("CONSTRAINT ck_document_retirement_" in line and " CHECK " in line)
+              ) + "\n"
+
+          expected = normalized("tests/fixtures/0001_initial_schema.sql")
+          actual = normalized("../artifacts/0001_initial_schema.sql")
+          if expected != actual:
+              sys.stdout.writelines(difflib.unified_diff(
+                  expected.splitlines(keepends=True),
+                  actual.splitlines(keepends=True),
+                  fromfile="committed-0001-snapshot",
+                  tofile="fresh-0001-postgresql-schema",
+              ))
+              raise SystemExit("Frozen 0001 migration does not reproduce the captured PostgreSQL schema")
+          print("Frozen 0001 migration exactly matches the committed PostgreSQL schema snapshot.")
+          PY
+      - name: Upload actual 0001 baseline schema snapshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: migration-0001-postgresql-schema
+          path: artifacts/0001_initial_schema.sql
+          if-no-files-found: error
+          retention-days: 14
+      - name: Verify legacy MVP baseline data survives upgrade to current head
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql+asyncpg://lims:ci-password@localhost:5432/lims_baseline_snapshot
+          JWT_SECRET: ci-only-secret-not-for-production
+        run: |
+          set -Eeuo pipefail
+          PGPASSWORD=ci-password psql -v ON_ERROR_STOP=1 -h localhost -U lims -d lims_baseline_snapshot <<'SQL'
+          DO $legacy$
+          DECLARE
+            v_user_id integer;
+            v_customer_id integer;
+            v_contract_id integer;
+            v_template_id integer;
+            v_sample_id integer;
+            v_task_id integer;
+          BEGIN
+            INSERT INTO users (username, full_name, password_hash, is_active, created_at)
+            VALUES ('legacy-upgrade-user', 'Legacy Upgrade User', 'legacy-hash', TRUE, now())
+            RETURNING id INTO v_user_id;
+            INSERT INTO customers (customer_code, name, created_at)
+            VALUES ('LEGACY-UPGRADE-CUSTOMER', 'Legacy Upgrade Customer', now())
+            RETURNING id INTO v_customer_id;
+            INSERT INTO contracts (contract_code, customer_id, scope, method_requirements, review_status, review_checklist, created_by, created_at)
+            VALUES ('LEGACY-UPGRADE-CONTRACT', v_customer_id, 'Optocoupler final and reliability testing', '{}'::json, 'accepted', '{}'::json, v_user_id, now())
+            RETURNING id INTO v_contract_id;
+            INSERT INTO test_templates (template_code, name, test_type, parameters, acceptance_criteria, is_active, created_by, created_at)
+            VALUES ('LEGACY-UPGRADE-TEMPLATE', 'Legacy Optocoupler Test', 'final', '{}'::json, '{}'::json, TRUE, v_user_id, now())
+            RETURNING id INTO v_template_id;
+            INSERT INTO samples (sample_code, customer_id, contract_id, model, quantity, receipt_status, status, received_at, created_by)
+            VALUES ('LEGACY-UPGRADE-SAMPLE', v_customer_id, v_contract_id, 'OC-LEGACY', 10, 'accepted', 'accepted_for_testing', now(), v_user_id)
+            RETURNING id INTO v_sample_id;
+            INSERT INTO test_tasks (task_code, sample_id, template_id, status, created_by, created_at)
+            VALUES ('LEGACY-UPGRADE-TASK', v_sample_id, v_template_id, 'planned', v_user_id, now())
+            RETURNING id INTO v_task_id;
+            INSERT INTO raw_data_records (task_id, sample_id, record_type, "values", recorded_by, recorded_at)
+            VALUES (v_task_id, v_sample_id, 'legacy_import', '{"Vf":1.2}'::json, v_user_id, now());
+            INSERT INTO reports (report_code, task_id, version, status, content, created_by, created_at)
+            VALUES ('LEGACY-UPGRADE-REPORT', v_task_id, 1, 'draft', '{"legacy":true}'::json, v_user_id, now());
+            INSERT INTO audit_logs (actor_user_id, action, entity_type, entity_id, details, created_at)
+            VALUES (v_user_id, 'legacy_upgrade_seed', 'sample', v_sample_id::text, '{"source":"baseline"}'::json, now());
+          END $legacy$;
+          SQL
+          alembic upgrade head
+          PGPASSWORD=ci-password psql -v ON_ERROR_STOP=1 -h localhost -U lims -d lims_baseline_snapshot <<'SQL'
+          DO $legacy$
+          BEGIN
+            IF NOT EXISTS (SELECT 1 FROM customers WHERE customer_code = 'LEGACY-UPGRADE-CUSTOMER') THEN
+              RAISE EXCEPTION 'Legacy customer row was lost during upgrade';
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM samples WHERE sample_code = 'LEGACY-UPGRADE-SAMPLE' AND status = 'accepted_for_testing') THEN
+              RAISE EXCEPTION 'Legacy sample row was lost or altered during upgrade';
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM test_tasks WHERE task_code = 'LEGACY-UPGRADE-TASK') THEN
+              RAISE EXCEPTION 'Legacy test task row was lost during upgrade';
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM raw_data_records WHERE record_type = 'legacy_import') THEN
+              RAISE EXCEPTION 'Legacy raw test data was lost during upgrade';
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM reports WHERE report_code = 'LEGACY-UPGRADE-REPORT') THEN
+              RAISE EXCEPTION 'Legacy report row was lost during upgrade';
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM audit_logs WHERE action = 'legacy_upgrade_seed') THEN
+              RAISE EXCEPTION 'Legacy audit row was lost during upgrade';
+            END IF;
+          END $legacy$;
+          SQL
+      - name: Verify migration downgrade and re-upgrade on disposable database
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql+asyncpg://lims:ci-password@localhost:5432/lims_migration_roundtrip
+          JWT_SECRET: ci-only-secret-not-for-production
+          PGPASSWORD: ci-password
+        run: |
+          set -Eeuo pipefail
+          createdb -h localhost -U lims lims_migration_roundtrip
+          cleanup() {
+            dropdb -h localhost -U lims --if-exists lims_migration_roundtrip
+          }
+          trap cleanup EXIT
+          alembic upgrade head
+          # This database is disposable and exists only to verify schema round-tripping.
+          # A standalone recall notice cannot be represented by the pre-0083 schema;
+          # retain the production downgrade guard and remove only such test rows here.
+          PGPASSWORD=ci-password psql -v ON_ERROR_STOP=1 -h localhost -U lims -d lims_migration_roundtrip <<'SQL'
+          DO $roundtrip$
+          DECLARE
+            standalone_notice_count integer;
+          BEGIN
+            IF current_database() <> 'lims_migration_roundtrip' THEN
+              RAISE EXCEPTION 'Refusing test-data cleanup outside the disposable migration round-trip database';
+            END IF;
+            SELECT COUNT(*) INTO standalone_notice_count
+              FROM laboratory_optocoupler_report_notices
+             WHERE replacement_report_id IS NULL OR replacement_delivery_id IS NULL;
+            RAISE NOTICE 'Removing % standalone recall-notice rows from disposable downgrade fixture only', standalone_notice_count;
+            DELETE FROM laboratory_optocoupler_report_notices
+             WHERE replacement_report_id IS NULL OR replacement_delivery_id IS NULL;
+          END $roundtrip$;
+          SQL
+          alembic downgrade base
+          alembic upgrade head
+      - name: Benchmark critical list APIs and concurrency with synthetic data
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql+asyncpg://lims:ci-password@localhost:5432/lims_trial_acceptance
+          JWT_SECRET: ci-only-secret-not-for-production
+          LIMS_PERF_ALLOW_DB_WRITE: "1"
+          PYTHONPATH: .
+        run: |
+          set -Eeuo pipefail
+          python ../scripts/benchmark-lims-performance.py --rows 500 --requests 40 --concurrency 10 --output ../artifacts/performance-baseline.json
+      - name: Upload synthetic performance baseline
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase3-performance-baseline
+          path: artifacts/performance-baseline.json
+          if-no-files-found: error
+          retention-days: 30
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Capture resolved frontend lockfile for reproducible dependency review
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-package-lock
+          path: frontend/package-lock.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Audit frontend dependencies for known vulnerabilities
+        working-directory: frontend
+        run: npm audit --audit-level=high
+      - name: Run frontend tests
+        working-directory: frontend
+        run: npm test
+      - name: Build frontend
+        working-directory: frontend
+        run: npm run build
+
+  containers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate scheduled backup systemd units
+        run: |
+          sudo install -d /opt/lims17025-mvp/scripts
+          sudo install -m 0755 scripts/backup-lims.sh /opt/lims17025-mvp/scripts/backup-lims.sh
+          sudo systemd-analyze verify ops/systemd/lims-backup.service ops/systemd/lims-backup.timer
+      - name: Validate backup scripts syntax
+        run: bash -n scripts/backup-postgres.sh scripts/verify-postgres-backup.sh scripts/backup-lims.sh scripts/verify-lims-backup.sh scripts/backup-lims-offsite-restic.sh scripts/preflight-production.sh scripts/test-preflight-production.sh scripts/test-offsite-restic-backup.sh scripts/test-nginx-auth-rate-limit.sh scripts/run-lims-offsite-restic.sh scripts/run-trial-acceptance.sh scripts/verify-trial-acceptance-backup-restore.sh
+      - name: Exercise encrypted off-site backup safeguards without provider credentials
+        run: bash scripts/test-offsite-restic-backup.sh
+      - name: Exercise production preflight behavior without real credentials
+        run: bash scripts/test-preflight-production.sh
+      - name: Verify concurrent LIMS backups are serialized
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          command -v flock >/dev/null
+          grep -Fq 'flock -n 9' scripts/backup-lims.sh
+          lock_dir="$(mktemp -d)"
+          trap 'rm -rf "$lock_dir"' EXIT
+          lock_file="$lock_dir/.lims-backup.lock"
+          flock "$lock_file" -c 'sleep 3' &
+          holder_pid=$!
+          acquired=0
+          for attempt in {1..30}; do
+            if ! flock -n "$lock_file" -c true; then
+              acquired=1
+              break
+            fi
+            sleep 0.1
+          done
+          [[ "$acquired" -eq 1 ]] || { echo "Second backup process unexpectedly acquired the active lock." >&2; kill "$holder_pid" 2>/dev/null || true; exit 1; }
+          wait "$holder_pid"
+          flock -n "$lock_file" -c true
+      - name: Validate Windows trial launcher and demo isolation
+        shell: pwsh
+        run: ./scripts/test-windows-trial-launcher.ps1
+      - name: Validate Compose configuration
+        run: |
+          cp .env.example .env
+          docker compose config --quiet
+      - name: Build application containers
+        run: docker compose build
+      - name: Exercise the one-click trial launcher and first-run initialization against real Compose services
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          cleanup() {
+            if [[ -f .env ]]; then
+              docker compose --project-name lims-trial --env-file .env down --volumes --remove-orphans >/dev/null 2>&1 || true
+            fi
+            cp .env.example .env
+            rm -rf templates/master-data
+          }
+          trap cleanup EXIT
+          rm -f .env
+          pwsh -NoProfile -File ./scripts/start-lims-windows.ps1
+          SERVICES="$(docker compose --project-name lims-trial --env-file .env ps --status running --services)"
+          for service in db api web; do
+            grep -Fxq "$service" <<<"$SERVICES" || { echo "One-click launcher did not leave $service running." >&2; docker compose --project-name lims-trial --env-file .env logs "$service"; exit 1; }
+          done
+          docker compose --project-name lims-trial --env-file .env exec -T api python -c 'from urllib.request import urlopen; assert urlopen("http://127.0.0.1:8000/health/ready", timeout=3).status == 200'
+          pwsh -NoProfile -File ./scripts/initialize-lims-trial.ps1 -SkipAdminCreation
+          for name in customers-master-data-template.xlsx equipment-master-data-template.xlsx personnel-master-data-template.xlsx test_templates-master-data-template.xlsx; do
+            test -s "templates/master-data/$name" || { echo "Initialization wizard did not produce $name" >&2; exit 1; }
+          done
+          echo "PASS: one-click launcher, API/Web readiness and first-run master-data initialization completed in one isolated Compose lifecycle."
+      - name: Validate Nginx ingress configuration
+        run: docker run --rm --add-host api:127.0.0.1 lims17025-mvp-web nginx -t
+      - name: Exercise Nginx authentication rate limiting
+        run: bash scripts/test-nginx-auth-rate-limit.sh
+      - name: Exercise coordinated database and attachment backup
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          cleanup() {
+            docker compose down --volumes --remove-orphans >/dev/null 2>&1 || true
+            docker volume rm lims-ci-restore-attachments >/dev/null 2>&1 || true
+            rm -rf backups
+          }
+          trap cleanup EXIT
+          docker compose up -d db attachments-init api web
+          API_CID=""
+          MIGRATION_REVISION=""
+          for attempt in {1..90}; do
+            API_CID="$(docker compose ps --status running -q api 2>/dev/null || true)"
+            if [[ -n "$API_CID" ]]; then
+              MIGRATION_REVISION="$(docker compose exec -T db sh -ec 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT version_num FROM alembic_version" 2>/dev/null' 2>/dev/null || true)"
+              if [[ -n "$MIGRATION_REVISION" ]]; then
+                break
+              fi
+            fi
+            sleep 2
+          done
+          [[ -n "$API_CID" ]]
+          [[ -n "$MIGRATION_REVISION" ]] || { echo "API did not finish database migrations before backup exercise." >&2; docker compose logs api; exit 1; }
+          API_READY=0
+          for attempt in {1..30}; do
+            if docker compose exec -T api python -c 'from urllib.request import urlopen; assert urlopen("http://127.0.0.1:8000/health/live", timeout=3).status == 200; assert urlopen("http://127.0.0.1:8000/health/ready", timeout=3).status == 200' >/dev/null 2>&1; then
+              API_READY=1
+              break
+            fi
+            sleep 2
+          done
+          [[ "$API_READY" -eq 1 ]] || { echo "API liveness/readiness did not become healthy." >&2; docker compose logs api; exit 1; }
+          WEB_READY=0
+          for attempt in {1..30}; do
+            if docker compose exec -T web wget -q -O /dev/null http://127.0.0.1:8080/health && docker compose exec -T web wget -q -O /dev/null http://127.0.0.1:8080/; then
+              WEB_READY=1
+              break
+            fi
+            sleep 2
+          done
+          [[ "$WEB_READY" -eq 1 ]] || { echo "Nginx frontend health or SPA root did not become available." >&2; docker compose logs web; exit 1; }
+          docker compose exec -T db sh -ec 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "CREATE TABLE ci_backup_restore_probe (probe_key text PRIMARY KEY, probe_value text NOT NULL)"'
+          docker compose exec -T db sh -ec 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "INSERT INTO ci_backup_restore_probe (probe_key, probe_value) VALUES (\$q\$roundtrip\$q\$, \$q\$database-restore-ok\$q\$)"'
+          docker compose exec -T api sh -ec 'mkdir -p /app/var/lims-attachments/ci-backup-check && printf "backup-check" > /app/var/lims-attachments/ci-backup-check/probe.txt'
+          ATTACHMENT_PROBE_SHA="$(docker compose exec -T api python -c 'import hashlib; print(hashlib.sha256(open("/app/var/lims-attachments/ci-backup-check/probe.txt", "rb").read()).hexdigest())')"
+          [[ "$ATTACHMENT_PROBE_SHA" =~ ^[a-f0-9]{64}$ ]]
+          bash scripts/backup-lims.sh
+          MANIFEST="$(find backups -maxdepth 1 -type f -name 'lims-backup-*.manifest' -print -quit)"
+          [[ -n "$MANIFEST" ]]
+          bash scripts/verify-lims-backup.sh "$MANIFEST"
+          DB_NAME="$(awk -F= '$1 == "database_file" {print $2}' "$MANIFEST")"
+          ATTACH_NAME="$(awk -F= '$1 == "attachments_file" {print $2}' "$MANIFEST")"
+          RESTORE_DB="lims_restore_check"
+          docker compose exec -T db sh -ec 'createdb -U "$POSTGRES_USER" lims_restore_check'
+          docker compose exec -T db sh -ec 'pg_restore --exit-on-error --no-owner --no-acl --username="$POSTGRES_USER" --dbname=lims_restore_check' < "backups/$DB_NAME"
+          RESTORED_REVISION="$(docker compose exec -T db sh -ec 'psql -U "$POSTGRES_USER" -d lims_restore_check -Atc "SELECT version_num FROM alembic_version"')"
+          [[ "$RESTORED_REVISION" == "$MIGRATION_REVISION" ]]
+          RESTORED_PROBE="$(docker compose exec -T db sh -ec 'psql -U "$POSTGRES_USER" -d lims_restore_check -Atc "SELECT probe_value FROM ci_backup_restore_probe WHERE probe_key = \$q\$roundtrip\$q\$"')"
+          [[ "$RESTORED_PROBE" == "database-restore-ok" ]]
+          RESTORE_VOLUME="lims-ci-restore-attachments"
+          docker volume create "$RESTORE_VOLUME" >/dev/null
+          docker run --rm -i -v "$RESTORE_VOLUME:/restore" alpine:3.21 tar -xzf - -C /restore < "backups/$ATTACH_NAME"
+          docker run --rm -v "$RESTORE_VOLUME:/restore" alpine:3.21 sh -ec 'test "$(cat /restore/ci-backup-check/probe.txt)" = backup-check'
+          RESTORED_ATTACHMENT_SHA="$(docker run --rm -v "$RESTORE_VOLUME:/restore" alpine:3.21 sha256sum /restore/ci-backup-check/probe.txt | awk '{print $1}')"
+          [[ "$RESTORED_ATTACHMENT_SHA" == "$ATTACHMENT_PROBE_SHA" ]]
+          docker volume rm "$RESTORE_VOLUME" >/dev/null
+          [[ -n "$(docker compose ps --status running -q api)" ]]

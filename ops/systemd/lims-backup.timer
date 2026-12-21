@@ -1,0 +1,12 @@
+[Unit]
+Description=Daily coordinated LIMS database and attachment backup
+
+[Timer]
+OnCalendar=*-*-* 02:00:00
+Persistent=true
+RandomizedDelaySec=15m
+AccuracySec=1m
+Unit=lims-backup.service
+
+[Install]
+WantedBy=timers.target
