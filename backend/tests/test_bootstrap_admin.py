@@ -41,7 +41,7 @@ def test_bootstrap_creates_first_admin_and_refuses_second(monkeypatch):
     from sqlalchemy import select
     from app import bootstrap_admin
     from app.core.security import verify_password
-    from app.db import SessionLocal
+    from app.db import SessionLocal, engine
     from app.models.identity import Role, User
 
     username = "bootstrap_" + uuid.uuid4().hex[:12]
@@ -63,5 +63,8 @@ def test_bootstrap_creates_first_admin_and_refuses_second(monkeypatch):
 
         with pytest.raises(SystemExit, match="An administrator already exists"):
             await bootstrap_admin.main()
+        # Do not leave an asyncpg pooled connection bound to this test loop;
+        # the following TestClient E2E test runs its app lifespan on another loop.
+        await engine.dispose()
 
     asyncio.run(exercise_bootstrap())
