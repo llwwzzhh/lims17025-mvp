@@ -51,8 +51,12 @@ export RESTIC_REPOSITORY="s3:https://backup.example.invalid/lims"
 export RESTIC_PASSWORD_FILE="$TEMP_DIR/restic-password"
 export RESTIC_CACHE_DIR="$TEMP_DIR/cache"
 
-OUTPUT="$(bash "$ROOT_DIR/scripts/backup-lims-offsite-restic.sh" "$TEMP_DIR/backups/lims-backup-20261221T000000Z.manifest" 2>&1)"
-grep -Fq 'Encrypted off-site snapshot created' <<<"$OUTPUT"
+if ! OUTPUT="$(bash -x "$ROOT_DIR/scripts/backup-lims-offsite-restic.sh" "$TEMP_DIR/backups/lims-backup-20261221T000000Z.manifest" 2>&1)"; then
+  printf '%s\\n' "$OUTPUT" >&2
+  echo "Off-site backup test setup failed before its success assertions." >&2
+  exit 1
+fi
+grep -Fq 'Encrypted off-site snapshot created' <<<"$OUTPUT" || { printf '%s\\n' "$OUTPUT" >&2; echo "Expected successful encrypted snapshot confirmation was missing." >&2; exit 1; }
 [[ "$(wc -l < "$RESTIC_CALLS")" -eq 3 ]]
 sed -n '1p' "$RESTIC_CALLS" | grep -Fq 'snapshots --json'
 sed -n '2p' "$RESTIC_CALLS" | grep -Fq 'backup --host'
