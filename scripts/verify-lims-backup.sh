@@ -37,7 +37,7 @@ docker run --rm -i postgres:16-alpine pg_restore --list < "$DB_FILE" >/dev/null
 echo "校验附件 tar.gz 目录与路径安全……"
 ATTACH_ENTRIES="$(docker run --rm -i alpine:3.21 tar -tzf - < "$ATTACH_FILE")"
 while IFS= read -r entry; do
-  entry="\${entry#./}"
+  entry="${entry#./}"
   [[ -n "$entry" || "$entry" == "." ]] && {
     case "$entry" in
       /*|..|../*|*/../*|*/..)
