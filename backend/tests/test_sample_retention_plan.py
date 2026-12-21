@@ -77,7 +77,7 @@ class SampleRetentionPlanSchemaTests(unittest.TestCase):
         self.assertEqual(
             _sample_retention_deadline_state(
                 status="active",
-                retention_until=datetime(2026, 12, 21, 12, 1, tzinfo=timezone(timedelta(hours=8))),
+                retention_until=datetime(2026, 12, 21, 20, 1, tzinfo=timezone(timedelta(hours=8))),
                 now=now,
             ),
             "not_due",
