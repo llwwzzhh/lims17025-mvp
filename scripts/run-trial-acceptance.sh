@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+export PYTHONPATH="${PYTHONPATH:-}:backend"
 
 # Non-destructive acceptance runner for a disposable PostgreSQL test database.
 # It never creates or drops a database and refuses production/remote DB targets.
@@ -13,12 +14,8 @@ fi
 
 python - <<'PY'
 import os
-from sqlalchemy.engine import make_url
-url = make_url(os.environ["DATABASE_URL"])
-if url.host not in {"localhost", "127.0.0.1", "::1"}:
-    raise SystemExit("Refusing acceptance run: PostgreSQL must be local/loopback.")
-if not url.database or not any(token in url.database.lower() for token in ("trial", "e2e", "test")):
-    raise SystemExit("Refusing acceptance run: database name must clearly identify a trial/e2e/test database.")
+from app.trial_acceptance_safety import validate_disposable_database_url
+url = validate_disposable_database_url(os.environ["DATABASE_URL"])
 print(f"Accepted disposable target: {url.host}/{url.database}")
 PY
 
