@@ -23,7 +23,7 @@ jobs:
           path: artifacts
           run-id: 50650335610
           github-token: ${{ secrets.GITHUB_TOKEN }}
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Generate frozen explicit Alembic baseline

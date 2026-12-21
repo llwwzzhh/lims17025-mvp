@@ -44,7 +44,7 @@ jobs:
           assert "version=__version__" in Path("backend/app/main.py").read_text()
           assert "API v1.0.0" in Path("frontend/src/App.tsx").read_text()
           PY
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Install backend dependencies
