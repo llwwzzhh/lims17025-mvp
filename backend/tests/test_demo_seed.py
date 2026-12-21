@@ -1,0 +1,21 @@
+"""Safety gates for synthetic demo seeding."""
+
+import asyncio
+
+import pytest
+
+from app.demo_seed import seed_demo_data
+
+
+def test_demo_seed_requires_explicit_demo_mode(monkeypatch):
+    monkeypatch.delenv("LIMS_DEMO_MODE", raising=False)
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://lims:secret@db:5432/lims_demo")
+    with pytest.raises(SystemExit, match="LIMS_DEMO_MODE=1"):
+        asyncio.run(seed_demo_data())
+
+
+def test_demo_seed_rejects_non_demo_database(monkeypatch):
+    monkeypatch.setenv("LIMS_DEMO_MODE", "1")
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://lims:secret@db:5432/lims")
+    with pytest.raises(SystemExit, match="isolated lims_demo database"):
+        asyncio.run(seed_demo_data())
