@@ -70,3 +70,26 @@ def test_bootstrap_creates_first_admin_and_refuses_second(monkeypatch):
             await engine.dispose()
 
     asyncio.run(exercise_bootstrap())
+
+
+@pytest.mark.parametrize(
+    "password,username",
+    [
+        ("short1!", "administrator"),
+        ("abcdefghijkl", "administrator"),
+        ("ABCDEFGHIJKL1!", "administrator"),
+        ("Administrator-2026!", "Administrator"),
+    ],
+)
+def test_initial_admin_password_rejects_weak_or_username_bound_values(password, username):
+    from app.bootstrap_admin import validate_initial_admin_password
+
+    with pytest.raises(ValueError):
+        validate_initial_admin_password(password, username)
+
+
+def test_initial_admin_password_accepts_long_mixed_password():
+    from app.bootstrap_admin import validate_initial_admin_password
+
+    validate_initial_admin_password("Trial-Admin-Password-2026!", "first.admin")
+
