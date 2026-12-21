@@ -3,3 +3,26 @@
 .opto-workspace{display:grid;gap:14px}.opto-tabs{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 2px}.opto-tabs button{border:1px solid #e2e7f0;background:#fff;color:#66748b;border-radius:8px;padding:9px 13px;font-size:11px}.opto-tabs button.active{background:#edf2ff;border-color:#cbd6fa;color:#3d5fc1;font-weight:700}.opto-stats{margin:0;grid-template-columns:repeat(4,minmax(110px,1fr))}.opto-panel{margin-top:0}.opto-form{padding:22px}.opto-form h2{font-size:15px;margin:0 0 8px}.opto-form>.muted{margin:0 0 14px}.opto-form .primary{margin-top:12px}@media(max-width:680px){.opto-stats{grid-template-columns:repeat(2,1fr)}.opto-tabs{overflow:auto;flex-wrap:nowrap}.opto-tabs button{white-space:nowrap}}
 
 .fa-attachments{border-top:1px solid #edf0f5;margin-top:18px;padding-top:16px}.fa-attachments h3{font-size:13px;margin:0 0 7px}.fa-upload-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:12px 0}.fa-upload-row input[type=file]{max-width:100%;font-size:11px;color:#64728a}.fa-attachments .table-wrap{max-width:100%}@media(max-width:680px){.fa-upload-row{align-items:stretch;flex-direction:column}.fa-upload-row input[type=file]{width:100%}}
+
+
+/* Accessible keyboard focus, motion preferences and readable print output. */
+:where(a,button,input,select,textarea,[tabindex]):focus-visible{outline:3px solid #2457c5!important;outline-offset:3px!important;box-shadow:0 0 0 2px #fff!important}
+:where(input,select,textarea):disabled{cursor:not-allowed;opacity:.65}
+:where(input,select,textarea)[aria-invalid="true"]{border-color:#b42318}
+.empty-state{color:#536176;text-align:center;padding:18px;line-height:1.6}
+.error-banner{line-height:1.5}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
+@media print{
+  @page{size:A4;margin:12mm}
+  html,body,#root,.app-shell,.main-area,.page-content{background:#fff!important;color:#111!important;margin:0!important;padding:0!important;min-width:0!important;width:auto!important;box-shadow:none!important}
+  .sidebar,.topbar,.heading-actions,.primary,.secondary,.logout,.modal-backdrop,.fa-upload-row,.opto-tabs,.nav-item,button,.error-banner{display:none!important}
+  .main-area{margin:0!important}
+  .page-content{max-width:none!important}
+  .panel,.stat-card{box-shadow:none!important;border:1px solid #888!important;break-inside:avoid;page-break-inside:avoid}
+  .table-wrap{overflow:visible!important}
+  table{width:100%!important;white-space:normal!important;page-break-inside:auto}
+  tr{break-inside:avoid;page-break-inside:avoid}
+  th,td{font-size:9pt!important;color:#111!important;border-color:#aaa!important;overflow-wrap:anywhere;padding:5px!important}
+  h1,h2,h3{color:#111!important;break-after:avoid;page-break-after:avoid}
+  a{color:inherit!important;text-decoration:none!important}
+}
