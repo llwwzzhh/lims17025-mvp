@@ -24,6 +24,7 @@ PY
 
 mkdir -p artifacts/trial-acceptance
 export LIMS_RUN_E2E=1
+export LIMS_TRIAL_ACCEPTANCE_STEPS_PATH="$PWD/artifacts/trial-acceptance/business-steps.json"
 export PYTHONPATH="${PYTHONPATH:-}:backend"
 (
   cd backend
