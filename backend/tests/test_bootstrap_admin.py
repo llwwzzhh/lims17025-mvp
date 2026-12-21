@@ -50,9 +50,8 @@ def test_bootstrap_creates_first_admin_and_refuses_second(monkeypatch):
     monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
     monkeypatch.setattr(bootstrap_admin.getpass, "getpass", lambda _prompt: password)
 
-    asyncio.run(bootstrap_admin.main())
-
-    async def verify_created_admin():
+    async def exercise_bootstrap():
+        await bootstrap_admin.main()
         async with SessionLocal() as session:
             user = await session.scalar(select(User).where(User.username == username))
             assert user is not None
@@ -62,7 +61,7 @@ def test_bootstrap_creates_first_admin_and_refuses_second(monkeypatch):
             assert {role.key for role in user.roles} == {"admin"}
             assert await session.scalar(select(Role.id).where(Role.key == "admin")) is not None
 
-    asyncio.run(verify_created_admin())
+        with pytest.raises(SystemExit, match="An administrator already exists"):
+            await bootstrap_admin.main()
 
-    with pytest.raises(SystemExit, match="An administrator already exists"):
-        asyncio.run(bootstrap_admin.main())
+    asyncio.run(exercise_bootstrap())
