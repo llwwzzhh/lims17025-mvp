@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-ROOT_DIR="$(cd "$(dirname "\${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VERIFY="$ROOT_DIR/scripts/verify-lims-backup.sh"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
@@ -14,7 +14,7 @@ case "$*" in
     cat >/dev/null
     ;;
   *"tar -tzf -"*)
-    if [[ -n "\${FAKE_TAR_LIST:-}" ]]; then
+    if [[ -n "${FAKE_TAR_LIST:-}" ]]; then
       printf '%s\n' "$FAKE_TAR_LIST"
     else
       tar -tzf -
