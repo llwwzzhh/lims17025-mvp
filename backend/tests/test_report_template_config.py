@@ -104,6 +104,8 @@ def test_report_template_api_payload_defaults_accreditation_placeholder_off():
     report = ReportCreate(report_code="R-2026-001", sample_id=1)
     assert report.template_code == "DEFAULT"
     assert report.template_version is None
+    with pytest.raises(Exception):
+        ReportCreate(report_code="R-2026-002", sample_id=1, template_version=True)
     template = ReportTemplateCreate(template_code="opto_custom", name="Opto custom")
     assert template.template_code == "OPTO_CUSTOM"
     assert template.include_accreditation_mark_placeholder is False
