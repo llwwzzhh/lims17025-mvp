@@ -1,0 +1,36 @@
+name: Generate frontend dependency lockfile
+
+on:
+  push:
+    branches:
+      - feature/enterprise-lims-iso17025
+
+permissions:
+  contents: write
+
+jobs:
+  generate-lockfile:
+    if: github.event.head_commit.message == 'chore: generate frontend lockfile'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feature/enterprise-lims-iso17025
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Resolve frontend dependency tree and generate lockfile
+        working-directory: frontend
+        run: npm install
+      - name: Commit generated lockfile to feature branch only
+        run: |
+          set -Eeuo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add frontend/package-lock.json
+          if git diff --cached --quiet; then
+            echo "No lockfile change to commit."
+            exit 0
+          fi
+          git commit -m "chore: commit generated frontend dependency lockfile"
+          git push origin HEAD:refs/heads/feature/enterprise-lims-iso17025
