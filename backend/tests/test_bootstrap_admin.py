@@ -51,20 +51,22 @@ def test_bootstrap_creates_first_admin_and_refuses_second(monkeypatch):
     monkeypatch.setattr(bootstrap_admin.getpass, "getpass", lambda _prompt: password)
 
     async def exercise_bootstrap():
-        await bootstrap_admin.main()
-        async with SessionLocal() as session:
-            user = await session.scalar(select(User).where(User.username == username))
-            assert user is not None
-            assert user.full_name == "试用环境首位管理员"
-            assert user.is_active is True
-            assert verify_password(password, user.password_hash)
-            assert {role.key for role in user.roles} == {"admin"}
-            assert await session.scalar(select(Role.id).where(Role.key == "admin")) is not None
-
-        with pytest.raises(SystemExit, match="An administrator already exists"):
+        try:
             await bootstrap_admin.main()
-        # Do not leave an asyncpg pooled connection bound to this test loop;
-        # the following TestClient E2E test runs its app lifespan on another loop.
-        await engine.dispose()
+            async with SessionLocal() as session:
+                user = await session.scalar(select(User).where(User.username == username))
+                assert user is not None
+                assert user.full_name == "试用环境首位管理员"
+                assert user.is_active is True
+                assert verify_password(password, user.password_hash)
+                assert {role.key for role in user.roles} == {"admin"}
+                assert await session.scalar(select(Role.id).where(Role.key == "admin")) is not None
+
+            with pytest.raises(SystemExit, match="An administrator already exists"):
+                await bootstrap_admin.main()
+        finally:
+            # The following TestClient E2E test uses a different event loop.
+            # Always clear asyncpg connections, including when the second run is refused.
+            await engine.dispose()
 
     asyncio.run(exercise_bootstrap())
