@@ -78,22 +78,25 @@ jobs:
           path: artifacts/master-data-templates/*.xlsx
           if-no-files-found: error
           retention-days: 30
-      - name: Apply database migrations
-        working-directory: backend
+      - name: Run guarded trial acceptance on a dedicated disposable PostgreSQL database
         env:
-          DATABASE_URL: postgresql+asyncpg://lims:ci-password@localhost:5432/lims
+          DATABASE_URL: postgresql+asyncpg://lims:ci-password@localhost:5432/lims_trial_acceptance
           JWT_SECRET: ci-only-secret-not-for-production
-        run: alembic upgrade head
-      - name: Exercise independent laboratory intake API workflow on PostgreSQL
-        working-directory: backend
-        env:
-          DATABASE_URL: postgresql+asyncpg://lims:ci-password@localhost:5432/lims
-          JWT_SECRET: ci-only-secret-not-for-production
-          LIMS_RUN_E2E: "1"
-          PYTHONPATH: .
+          PGPASSWORD: ci-password
+          LIMS_TRIAL_ACCEPTANCE_ALLOW_DB_WRITE: "1"
         run: |
           set -Eeuo pipefail
-          pytest -q tests/test_independent_laboratory_e2e.py
+          createdb -h localhost -U lims lims_trial_acceptance
+          bash scripts/run-trial-acceptance.sh
+      - name: Upload end-to-end trial acceptance evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase3-trial-acceptance-evidence
+          path: |
+            artifacts/trial-acceptance/junit.xml
+            artifacts/trial-acceptance/summary.json
+          if-no-files-found: error
+          retention-days: 30
       - name: Capture the actual 0001 baseline PostgreSQL schema
         working-directory: backend
         env:
