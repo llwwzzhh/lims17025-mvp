@@ -80,6 +80,20 @@ grep -Fq 'permissions must not grant group/other access' "$TEMP_DIR/unsafe-passw
 [[ ! -s "$RESTIC_CALLS" ]]
 chmod 600 "$TEMP_DIR/restic-password"
 
+: > "$RESTIC_CALLS"
+export RESTIC_MODE=uninitialized
+if bash "$ROOT_DIR/scripts/backup-lims-offsite-restic.sh" "$TEMP_DIR/backups/lims-backup-20261221T000000Z.manifest" >"$TEMP_DIR/uninitialized.log" 2>&1; then
+  echo "Off-site backup unexpectedly initialized or accepted a missing remote repository." >&2
+  exit 1
+fi
+[[ "$(wc -l < "$RESTIC_CALLS")" -eq 1 ]]
+grep -Fq 'snapshots --json' "$RESTIC_CALLS"
+if grep -Eiq '(^| )(init|backup|forget|prune)( |$)' "$RESTIC_CALLS"; then
+  echo "Off-site backup attempted a write against an uninitialized remote repository." >&2
+  exit 1
+fi
+unset RESTIC_MODE
+
 printf 'tampered' >> "$TEMP_DIR/backups/lims-attachments-20261221T000000Z.tar.gz"
 if bash "$ROOT_DIR/scripts/backup-lims-offsite-restic.sh" "$TEMP_DIR/backups/lims-backup-20261221T000000Z.manifest" >"$TEMP_DIR/tamper.log" 2>&1; then
   echo "Off-site backup accepted a payload whose checksum no longer matches." >&2
