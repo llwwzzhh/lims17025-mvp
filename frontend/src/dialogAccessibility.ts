@@ -1,14 +1,16 @@
-export function dialogFocusableElements(dialog: HTMLElement): HTMLElement[] {
+export function dialogFocusableElements(dialog: HTMLElement | null): HTMLElement[] {
+  if (!dialog) return [];
   return Array.from(dialog.querySelectorAll<HTMLElement>(
     'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])',
   ));
 }
 
 export function handleDialogKeydown(
-  dialog: HTMLElement,
+  dialog: HTMLElement | null,
   event: KeyboardEvent,
   onClose: () => void,
 ): void {
+  if (!dialog) return;
   if (event.key === 'Escape') {
     event.preventDefault();
     onClose();
