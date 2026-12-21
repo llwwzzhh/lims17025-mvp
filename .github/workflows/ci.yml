@@ -335,7 +335,7 @@ jobs:
           docker compose config --quiet
       - name: Build application containers
         run: docker compose build
-      - name: Exercise the one-click trial launcher against real Compose services
+      - name: Exercise the one-click trial launcher and first-run initialization against real Compose services
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -344,6 +344,7 @@ jobs:
               docker compose --project-name lims-trial --env-file .env down --volumes --remove-orphans >/dev/null 2>&1 || true
             fi
             cp .env.example .env
+            rm -rf templates/master-data
           }
           trap cleanup EXIT
           rm -f .env
@@ -353,23 +354,11 @@ jobs:
             grep -Fxq "$service" <<<"$SERVICES" || { echo "One-click launcher did not leave $service running." >&2; docker compose --project-name lims-trial --env-file .env logs "$service"; exit 1; }
           done
           docker compose --project-name lims-trial --env-file .env exec -T api python -c 'from urllib.request import urlopen; assert urlopen("http://127.0.0.1:8000/health/ready", timeout=3).status == 200'
-          echo "PASS: one-click launcher generated secrets, started isolated trial Compose services, and passed API/Web readiness checks."
-      - name: Exercise the first-run initialization wizard against the running trial container
-        shell: pwsh
-        run: |
-          ./scripts/initialize-lims-trial.ps1 -SkipAdminCreation
-          $expected = @(
-            'customers-master-data-template.xlsx',
-            'equipment-master-data-template.xlsx',
-            'personnel-master-data-template.xlsx',
-            'test_templates-master-data-template.xlsx'
-          )
-          foreach ($name in $expected) {
-            if (-not (Test-Path (Join-Path 'templates/master-data' $name))) {
-              throw "Initialization wizard did not produce $name"
-            }
-          }
-          Write-Output 'PASS: initialization wizard generated all four master-data workbooks from the running API container.'
+          pwsh -NoProfile -File ./scripts/initialize-lims-trial.ps1 -SkipAdminCreation
+          for name in customers-master-data-template.xlsx equipment-master-data-template.xlsx personnel-master-data-template.xlsx test_templates-master-data-template.xlsx; do
+            test -s "templates/master-data/$name" || { echo "Initialization wizard did not produce $name" >&2; exit 1; }
+          done
+          echo "PASS: one-click launcher, API/Web readiness and first-run master-data initialization completed in one isolated Compose lifecycle."
       - name: Validate Nginx ingress configuration
         run: docker run --rm --add-host api:127.0.0.1 lims17025-mvp-web nginx -t
       - name: Exercise Nginx authentication rate limiting
