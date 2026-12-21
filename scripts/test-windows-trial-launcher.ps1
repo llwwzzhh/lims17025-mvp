@@ -86,6 +86,12 @@ try {
     }
     if (-not $wrongModeRejected) { throw 'Launcher accepted a demo project without demo mode enabled.' }
 
+    $initializer = Join-Path $PSScriptRoot 'initialize-lims-trial.ps1'
+    & $initializer -ValidateOnly -ProjectRoot $ProjectRoot
+    if ($LASTEXITCODE -ne 0) { throw 'Trial initialization preflight failed.' }
+    & $initializer -Demo -ValidateOnly -ProjectRoot $ProjectRoot
+    if ($LASTEXITCODE -ne 0) { throw 'Demo initialization preflight failed.' }
+
     Write-Output 'Windows launcher tests passed: trial/demo separation, independent strong secrets, idempotent rerun, and preservation of operator-owned configuration.'
 } finally {
     Remove-Item -LiteralPath $ProjectRoot -Recurse -Force -ErrorAction SilentlyContinue
