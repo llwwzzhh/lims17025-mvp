@@ -316,8 +316,7 @@ jobs:
           sudo install -m 0755 scripts/backup-lims.sh /opt/lims17025-mvp/scripts/backup-lims.sh
           sudo systemd-analyze verify ops/systemd/lims-backup.service ops/systemd/lims-backup.timer
       - name: Validate backup scripts syntax
-        run: bash -n scripts/verify-v100-clean-deployment.sh
-        run: bash -n scripts/backup-postgres.sh scripts/verify-postgres-backup.sh scripts/backup-lims.sh scripts/verify-lims-backup.sh scripts/backup-lims-offsite-restic.sh scripts/preflight-production.sh scripts/test-preflight-production.sh scripts/test-offsite-restic-backup.sh scripts/test-nginx-auth-rate-limit.sh scripts/run-lims-offsite-restic.sh scripts/run-trial-acceptance.sh scripts/verify-trial-acceptance-backup-restore.sh
+        run: bash -n scripts/verify-v100-clean-deployment.sh scripts/backup-postgres.sh scripts/verify-postgres-backup.sh scripts/backup-lims.sh scripts/verify-lims-backup.sh scripts/backup-lims-offsite-restic.sh scripts/preflight-production.sh scripts/test-preflight-production.sh scripts/test-offsite-restic-backup.sh scripts/test-nginx-auth-rate-limit.sh scripts/run-lims-offsite-restic.sh scripts/run-trial-acceptance.sh scripts/verify-trial-acceptance-backup-restore.sh
       - name: Exercise encrypted off-site backup safeguards without provider credentials
         run: bash scripts/test-offsite-restic-backup.sh
       - name: Exercise production preflight behavior without real credentials
