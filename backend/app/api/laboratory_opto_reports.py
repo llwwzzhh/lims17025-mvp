@@ -81,6 +81,13 @@ class ReportCreate(BaseModel):
     template_code: str = Field(default="DEFAULT", min_length=2, max_length=80)
     template_version: int | None = Field(default=None, gt=0)
 
+    @field_validator("template_version", mode="before")
+    @classmethod
+    def reject_boolean_template_version(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("template_version must be an integer, not a boolean")
+        return value
+
     @field_validator("template_code")
     @classmethod
     def normalize_template_code(cls, value: str) -> str:
