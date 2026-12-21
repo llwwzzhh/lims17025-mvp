@@ -285,7 +285,7 @@ async def list_change_impact_events_paged(
         "total": total,
         "limit": limit,
         "offset": offset,
-        "has_more": offset + len(rows) < total,
+        "has_more": offset + limit < total,
     }
 
 
