@@ -86,6 +86,30 @@ def _validate_internal_audit_insert(mapper, connection, target) -> None:
         raise ValueError("A new internal audit cannot contain completion or approval provenance")
 
 
+def _valid_internal_audit_findings(findings: list[Any]) -> bool:
+    """Enforce structured, uniquely coded objective findings at the persistence boundary."""
+    if not isinstance(findings, list):
+        return False
+    allowed = {"conformity", "observation", "minor_nc", "major_nc"}
+    required = ("finding_code", "classification", "requirement", "objective_evidence", "description")
+    codes: set[str] = set()
+    for finding in findings:
+        if not isinstance(finding, dict):
+            return False
+        if any(
+            not isinstance(finding.get(field), str) or not finding[field].strip()
+            for field in required
+        ):
+            return False
+        if finding["classification"] not in allowed:
+            return False
+        code = finding["finding_code"].strip().casefold()
+        if code in codes:
+            return False
+        codes.add(code)
+    return True
+
+
 def _protect_completed_internal_audit(mapper, connection, target) -> None:
     state = inspect(target)
     changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
@@ -102,6 +126,7 @@ def _protect_completed_internal_audit(mapper, connection, target) -> None:
             changed.issubset(allowed)
             and {"status", "conclusion", "completed_at"}.issubset(changed)
             and isinstance(target.findings, list)
+            and _valid_internal_audit_findings(target.findings)
             and isinstance(target.conclusion, str)
             and bool(target.conclusion.strip())
             and _aware_timestamp(target.completed_at)
