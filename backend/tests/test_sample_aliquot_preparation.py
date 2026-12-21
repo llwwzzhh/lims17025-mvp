@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import unittest
 import pytest
 from pydantic import ValidationError
@@ -98,3 +99,37 @@ def test_open_ordinary_test_tasks_block_aliquot_preparation_and_approval():
     with pytest.raises(HTTPException) as exc:
         _validate_no_open_test_tasks(1)
     assert exc.value.status_code == 409
+
+
+
+def test_sample_aliquot_model_guard_requires_independent_approval_provenance():
+    from app.models.core import SampleAliquot, _guard_sample_aliquot_update
+    from sqlalchemy.orm.attributes import set_committed_value
+
+    def draft():
+        item = SampleAliquot(prepared_by=10)
+        set_committed_value(item, "status", "draft")
+        set_committed_value(item, "prepared_by", 10)
+        set_committed_value(item, "approved_by", None)
+        set_committed_value(item, "approved_at", None)
+        return item
+
+    valid = draft()
+    valid.status = "available"
+    valid.approved_by = 11
+    valid.approved_at = datetime.now(timezone.utc)
+    _guard_sample_aliquot_update(None, None, valid)
+
+    invalid = (
+        {"approved_by": 10, "approved_at": datetime.now(timezone.utc)},
+        {"approved_by": 11, "approved_at": None},
+        {"approved_by": 11, "approved_at": datetime(2026, 12, 21, 12, 0)},
+        {"approved_by": 11, "approved_at": datetime(2026, 12, 22, 12, 0, tzinfo=timezone.utc)},
+    )
+    for changes in invalid:
+        item = draft()
+        item.status = "available"
+        item.approved_by = changes["approved_by"]
+        item.approved_at = changes["approved_at"]
+        with pytest.raises(ValueError, match="independent positive approver"):
+            _guard_sample_aliquot_update(None, None, item)
