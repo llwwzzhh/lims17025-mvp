@@ -1,19 +1,65 @@
-export type ApiError = { detail?: string };
+export type ApiError = { detail?: unknown };
+
+const apiFieldLabels: Record<string, string> = {
+  customer_code: '客户编号', name: '名称', contract_code: '合同编号', customer_id: '客户',
+  scope: '检测范围', sample_code: '样品编号', contract_id: '合同', model: '产品型号',
+  quantity: '数量', username: '用户名', password: '密码', role_keys: '角色',
+};
+
+function formatApiError(detail: unknown, status: number): string {
+  if (typeof detail === 'string' && /[\\u3400-\\u9fff]/.test(detail)) return detail;
+  if (typeof detail === 'string') {
+    const translations: Record<string, string> = {
+      'Incorrect username or password': '用户名或密码不正确，请检查后重试。',
+      'Contract must be accepted before sample registration': '合同通过评审后才能登记样品。',
+      'The contract creator cannot review their own contract': '合同创建人不能审核自己创建的合同，请由其他授权人员审核。',
+      'Username already exists': '该用户名已存在，请使用其他用户名。',
+      'One or more role keys are unknown': '所选角色不存在或已失效，请重新选择。',
+      'Not authenticated': '登录状态已失效，请重新登录。',
+      'Not enough permissions': '当前账号没有执行此操作的权限。',
+    };
+    if (translations[detail]) return translations[detail];
+  }
+  if (Array.isArray(detail)) {
+    const fields = detail.map((item) => {
+      if (!item || typeof item !== 'object') return '';
+      const location = (item as { loc?: unknown }).loc;
+      const key = Array.isArray(location) ? String(location[location.length - 1] ?? '') : '';
+      return apiFieldLabels[key] ?? key;
+    }).filter(Boolean);
+    return fields.length ? '提交信息不完整或格式不正确，请检查：' + [...new Set(fields)].join('、') + '。' : '提交信息不符合要求，请检查必填项和输入格式。';
+  }
+  const statusMessages: Record<number, string> = {
+    400: '请求内容不正确，请检查输入后重试。',
+    401: '登录信息无效或已过期，请重新登录。',
+    403: '当前账号没有执行此操作的权限。',
+    404: '未找到对应记录，请刷新页面后重试。',
+    409: '当前记录状态不允许此操作，请检查业务流程状态。',
+    422: '提交信息不符合要求，请检查必填项、编号和数据格式。',
+    500: '服务器暂时无法完成操作，请联系管理员并提供发生时间。',
+  };
+  return statusMessages[status] ?? '操作未成功（HTTP ' + status + '），请联系管理员并提供发生时间。';
+}
 
 const API_BASE = import.meta.env.VITE_API_BASE ?? '';
 
 export async function api<T>(path: string, token: string, init: RequestInit = {}): Promise<T> {
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...init,
-    headers: {
-      ...(init.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...init.headers,
-    },
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      ...init,
+      headers: {
+        ...(init.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...init.headers,
+      },
+    });
+  } catch {
+    throw new Error('无法连接 LIMS 服务，请确认服务已启动并检查网络连接。');
+  }
   if (!response.ok) {
     const body = await response.json().catch(() => ({})) as ApiError;
-    throw new Error(body.detail ?? `请求失败 (${response.status})`);
+    throw new Error(formatApiError(body.detail, response.status));
   }
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
