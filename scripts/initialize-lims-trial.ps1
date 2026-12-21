@@ -34,6 +34,7 @@ foreach ($line in [System.IO.File]::ReadAllLines($EnvPath)) {
 if (-not $settings.ContainsKey('POSTGRES_DB') -or $settings['POSTGRES_DB'] -ne $ExpectedDatabase) {
     throw "Refusing initialization: $EnvName must target database '$ExpectedDatabase'."
 }
+Write-Host "Initialization settings: database=[$($settings['POSTGRES_DB'])], demo-mode=[$($settings['LIMS_DEMO_MODE'])], expected=[$ExpectedDemoMode]."
 if (-not $settings.ContainsKey('LIMS_DEMO_MODE') -or $settings['LIMS_DEMO_MODE'] -ne $ExpectedDemoMode) {
     throw "Refusing initialization: $EnvName has the wrong demo-mode setting."
 }
