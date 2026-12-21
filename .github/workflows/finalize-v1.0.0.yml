@@ -1,0 +1,105 @@
+name: Finalize v1.0.0 release
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/finalize-v1.0.0.yml
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: finalize-v1.0.0
+  cancel-in-progress: false
+
+jobs:
+  finalize:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify the approved version commit and successful CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_COMMIT: 2dace59c1aecac4436e2604c0d2c366fa4d7a2ca
+          APPROVED_CI_RUN: '50727246126'
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "${GITHUB_REF}" = "refs/heads/main"
+          git cat-file -e "${TARGET_COMMIT}^{commit}"
+          git merge-base --is-ancestor "${TARGET_COMMIT}" "${GITHUB_SHA}"
+
+          run_json="$(gh api "repos/${REPOSITORY}/actions/runs/${APPROVED_CI_RUN}")"
+          test "$(jq -r '.head_sha' <<<"${run_json}")" = "${TARGET_COMMIT}"
+          test "$(jq -r '.head_branch' <<<"${run_json}")" = "main"
+          test "$(jq -r '.status' <<<"${run_json}")" = "completed"
+          test "$(jq -r '.conclusion' <<<"${run_json}")" = "success"
+
+          jobs_json="$(gh api --paginate "repos/${REPOSITORY}/actions/runs/${APPROVED_CI_RUN}/jobs?per_page=100")"
+          for job in backend frontend containers; do
+            result="$(jq -r --arg name "${job}" '[.jobs[] | select(.name == $name) | .conclusion] | if length == 1 then .[0] else "missing-or-duplicate" end' <<<"${jobs_json}")"
+            test "${result}" = "success"
+          done
+
+      - name: Create or verify the annotated v1.0.0 tag
+        env:
+          TARGET_COMMIT: 2dace59c1aecac4436e2604c0d2c366fa4d7a2ca
+        run: |
+          set -euo pipefail
+          git fetch origin --tags
+          remote_ref="$(git ls-remote --refs origin refs/tags/v1.0.0 | awk 'NR==1 {print $1}')"
+          if [ -n "${remote_ref}" ]; then
+            git fetch origin refs/tags/v1.0.0:refs/tags/v1.0.0
+            test "$(git cat-file -t refs/tags/v1.0.0)" = "tag"
+            peeled="$(git rev-parse 'refs/tags/v1.0.0^{commit}')"
+            test "${peeled}" = "${TARGET_COMMIT}"
+            echo "Existing annotated tag verified; no write performed."
+          else
+            git tag -a v1.0.0 "${TARGET_COMMIT}" -m "LIMS 17025 v1.0.0"
+            test "$(git cat-file -t refs/tags/v1.0.0)" = "tag"
+            test "$(git rev-parse 'refs/tags/v1.0.0^{commit}')" = "${TARGET_COMMIT}"
+            git push origin refs/tags/v1.0.0
+          fi
+
+          git ls-remote --tags origin refs/tags/v1.0.0 'refs/tags/v1.0.0^{}' | tee /tmp/v1.0.0-remote-refs.txt
+          tag_object="$(awk '$2 == "refs/tags/v1.0.0" {print $1}' /tmp/v1.0.0-remote-refs.txt)"
+          peeled_commit="$(awk '$2 == "refs/tags/v1.0.0^{}" {print $1}' /tmp/v1.0.0-remote-refs.txt)"
+          test -n "${tag_object}"
+          test "${peeled_commit}" = "${TARGET_COMMIT}"
+
+      - name: Create or verify the v1.0.0 GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_COMMIT: 2dace59c1aecac4436e2604c0d2c366fa4d7a2ca
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          awk '
+            /^## \[1\.0\.0\]/ { capture=1; print; next }
+            capture && /^## \[/ { exit }
+            capture { print }
+          ' CHANGELOG.md > /tmp/v1.0.0-release-notes.md
+          test -s /tmp/v1.0.0-release-notes.md
+          grep -q "does not mean production deployment is complete" /tmp/v1.0.0-release-notes.md
+          grep -q "ISO/IEC 17025 intended-use validation is complete" /tmp/v1.0.0-release-notes.md
+
+          if gh api "repos/${REPOSITORY}/releases/tags/v1.0.0" > /tmp/existing-release.json 2>/dev/null; then
+            test "$(jq -r '.tag_name' /tmp/existing-release.json)" = "v1.0.0"
+            test "$(jq -r '.name' /tmp/existing-release.json)" = "LIMS 17025 v1.0.0"
+            existing_body="$(jq -r '.body' /tmp/existing-release.json)"
+            diff -u /tmp/v1.0.0-release-notes.md <(printf '%s\n' "${existing_body}")
+            echo "Existing Release verified; no write performed."
+          else
+            gh release create v1.0.0               --repo "${REPOSITORY}"               --target "${TARGET_COMMIT}"               --title "LIMS 17025 v1.0.0"               --notes-file /tmp/v1.0.0-release-notes.md
+          fi
+
+          gh api "repos/${REPOSITORY}/releases/tags/v1.0.0"             --jq 'select(.tag_name == "v1.0.0" and .name == "LIMS 17025 v1.0.0") | .html_url'             | tee /tmp/v1.0.0-release-url.txt
+          test -s /tmp/v1.0.0-release-url.txt
