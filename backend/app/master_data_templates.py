@@ -77,7 +77,7 @@ def create_workbook(name: str, config: dict, destination: Path) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="生成客户、设备、人员和检测模板 Excel 主数据导入工作簿。")
-    parser.add_argument("--output-dir", type=Path, default=Path("/tmp/lims-master-data-templates"))
+    parser.add_argument("--output-dir", type=Path, default=Path("templates/master-data"))
     args = parser.parse_args()
     for name, config in TEMPLATES.items():
         path = args.output_dir / f"{name}-master-data-template.xlsx"
