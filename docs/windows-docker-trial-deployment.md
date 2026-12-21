@@ -51,7 +51,7 @@ docker compose --project-name lims-demo --env-file .env.demo exec api python -m 
 
 ## 可重复的端到端验收
 
-完整 API 流程由 PostgreSQL E2E 测试驱动，覆盖合同评审、收样、受控方法与产品规格、设备与校准、人员能力授权、CSV/XLS/XLSX 导入与原始文件追溯、检测记录、失败结果关联 NC、FA/CAPA、复测、报告审核批准交付、修订/替代交付、投诉/召回、权限与审计，以及不合格校准的影响候选识别、影响评估和第三人独立审核。CI 在专用 PostgreSQL 测试数据库中执行该流程，并归档 JUnit 与 JSON PASS/FAIL 证据。
+完整 API 流程由 PostgreSQL E2E 测试驱动，覆盖合同评审、收样、受控方法与产品规格、设备与校准、人员能力授权、CSV/XLS/XLSX 导入与原始文件追溯、检测记录、失败结果关联 NC、FA/CAPA、复测、报告审核批准交付、修订/替代交付、投诉/召回、权限与审计，以及不合格校准的影响候选识别、影响评估和第三人独立审核。CI 在专用 PostgreSQL 测试数据库中执行该流程，并归档 JUnit、逐阶段 PASS/FAIL JSON，以及对完整验收数据库和附件目录进行备份、隔离恢复、逐表行数比较和逐文件 SHA-256 核对的证据。
 
 在本机运行验收脚本前，必须先创建专用空测试数据库（名称中包含 trial、e2e 或 test），并将 `DATABASE_URL` 指向 loopback PostgreSQL；脚本不会创建或删除数据库：
 
