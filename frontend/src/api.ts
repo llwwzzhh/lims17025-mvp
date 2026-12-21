@@ -122,7 +122,7 @@ export type LaboratoryTechnicalScope = {
 
 export type SampleRetentionPlan = {
   id: number; sample_id: number; aliquot_id?: number | null; revision: number;
-  retention_until: string; storage_location: string; storage_conditions: string;
+  retention_until: string; deadline_state: 'overdue' | 'not_due' | 'not_active'; storage_location: string; storage_conditions: string;
   responsible_user_id: number; change_reason: string; status: string;
   created_by: number; created_at: string; approved_by?: number | null; approved_at?: string | null;
   release_requested_by?: number | null; release_requested_at?: string | null;
