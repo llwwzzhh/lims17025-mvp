@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { dialogFocusableElements, handleDialogKeydown } from './dialogAccessibility';
 import LaboratoryReliabilityWorkspace from './LaboratoryReliabilityWorkspace';
 import PersonnelWorkspace from './PersonnelWorkspace';
 import QualityManagementWorkspace from './QualityManagementWorkspace';
@@ -500,17 +501,9 @@ function CreateModal({ section, token, customers, contracts, samples, templates,
   useEffect(() => {
     const dialog = modalRef.current;
     if (!dialog) return;
-    const focusable = () => Array.from(dialog.querySelectorAll<HTMLElement>('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])'));
-    focusable()[0]?.focus();
+    dialogFocusableElements(dialog)[0]?.focus();
     function handleDialogKeys(event: KeyboardEvent) {
-      if (event.key === 'Escape') { event.preventDefault(); onClose(); return; }
-      if (event.key !== 'Tab') return;
-      const items = focusable();
-      if (!items.length) { event.preventDefault(); return; }
-      const first = items[0];
-      const last = items[items.length - 1];
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+      handleDialogKeydown(dialog, event, onClose);
     }
     document.addEventListener('keydown', handleDialogKeys);
     return () => document.removeEventListener('keydown', handleDialogKeys);
