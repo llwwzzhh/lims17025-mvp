@@ -51,9 +51,10 @@ class FeedbackView(BaseModel):
     verified_by:int|None; verification_result:str|None; verification_evidence:str|None
 
 async def _event(db,item,actor,action,to_status,notes):
-    db.add(TrialFeedbackEvent(feedback_id=item.id,action=action,from_status=item.status,to_status=to_status,notes=notes,actor_user_id=actor.id))
+    from_status=item.status
+    db.add(TrialFeedbackEvent(feedback_id=item.id,action=action,from_status=from_status,to_status=to_status,notes=notes,actor_user_id=actor.id))
     item.status=to_status
-    await write_audit(db,actor.id,"laboratory.trial_feedback."+action,"laboratory_trial_feedback",str(item.id),{"from":item.status,"to":to_status})
+    await write_audit(db,actor.id,"laboratory.trial_feedback."+action,"laboratory_trial_feedback",str(item.id),{"from":from_status,"to":to_status})
 async def _get(db,id):
     item=await db.get(TrialFeedback,id)
     if item is None: raise HTTPException(404,"Trial feedback not found")
@@ -79,6 +80,7 @@ async def triage(feedback_id:int,payload:Triage,actor:Annotated[User,Depends(req
     if item.status!="submitted": raise HTTPException(409,"Only submitted feedback can be triaged")
     if actor.id==item.created_by: raise HTTPException(403,"Submitter cannot triage own feedback")
     if payload.decision=="defect" and not payload.assigned_to: raise HTTPException(422,"Defect triage requires an assignee")
+    await _event(db,item,actor,"triage","triaged",payload.notes)
     if payload.decision=="defect":
         item.assigned_to=payload.assigned_to; item.defect_reference=payload.defect_reference
         await _event(db,item,actor,"defect_opened","defect_open",payload.notes)
@@ -88,8 +90,9 @@ async def triage(feedback_id:int,payload:Triage,actor:Annotated[User,Depends(req
 @router.post("/{feedback_id}/start",response_model=FeedbackView)
 async def start_work(feedback_id:int,actor:Annotated[User,Depends(require_permission("laboratory.trial_feedback.resolve"))],db:Annotated[AsyncSession,Depends(get_db)]):
     item=await _get(db,feedback_id)
-    if item.status!="defect_open" or item.assigned_to!=actor.id: raise HTTPException(403,"Only assigned defect owner can start work")
-    await _event(db,item,actor,"work_started","in_progress","Assigned defect owner started remediation")
+    if item.status not in {"defect_open","reopened"} or item.assigned_to!=actor.id: raise HTTPException(403,"Only assigned defect owner can start or resume work")
+    action="work_started" if item.status=="defect_open" else "rework_started"
+    await _event(db,item,actor,action,"in_progress","Assigned defect owner started or resumed remediation")
     await db.commit(); await db.refresh(item); return item
 
 @router.post("/{feedback_id}/resolve",response_model=FeedbackView)
@@ -105,7 +108,7 @@ async def verify(feedback_id:int,payload:Verification,actor:Annotated[User,Depen
     item=await _get(db,feedback_id)
     if item.status not in {"ready_for_verification","reopened"}: raise HTTPException(409,"Feedback is not awaiting verification")
     if actor.id in {item.created_by,item.assigned_to}: raise HTTPException(403,"Verification must be independent of submitter and implementer")
-    item.verified_by=actor.id; item.verification_result=payload.result; item.verification_evidence=payload.evidence
+    item.verified_by=actor.id; item.verified_at=__import__("datetime").datetime.now(__import__("datetime").timezone.utc); item.verification_result=payload.result; item.verification_evidence=payload.evidence
     if payload.result=="passed":
         await _event(db,item,actor,"verified","verified",payload.evidence)
         item.verified_by=actor.id

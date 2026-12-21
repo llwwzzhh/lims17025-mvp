@@ -59,10 +59,11 @@ def _validate_feedback_insert(mapper, connection, target):
 
 def _validate_feedback_event(mapper, connection, target):
     transitions = {
-        "triaged": ("submitted", "triaged"),
+        "triage": ("submitted", "triaged"),
         "defect_opened": ("triaged", "defect_open"),
         "not_a_defect": ("triaged", "not_a_defect"),
         "work_started": ("defect_open", "in_progress"),
+        "rework_started": ("reopened", "in_progress"),
         "ready_for_verification": ("in_progress", "ready_for_verification"),
         "verified": ("ready_for_verification", "verified"),
         "reopened": ("ready_for_verification", "reopened"),
