@@ -465,6 +465,77 @@ jobs:
         run: docker run --rm --add-host api:127.0.0.1 lims17025-mvp-web nginx -t
       - name: Exercise Nginx authentication rate limiting
         run: bash scripts/test-nginx-auth-rate-limit.sh
+      - name: Rehearse v1.0.0 to v1.1 database upgrade and backup rollback
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          OLD_ROOT="$RUNNER_TEMP/lims-v1.0.0-upgrade-source"
+          PROJECT="lims-v1-1-upgrade-ci"
+          BACKUP_DIR="$RUNNER_TEMP/lims-v1.1-upgrade-backups"
+          git clone --quiet --depth 1 --branch v1.0.0 "https://github.com/${GITHUB_REPOSITORY}.git" "$OLD_ROOT"
+          cat > "$OLD_ROOT/.env" <<EOF
+          COMPOSE_PROJECT_NAME=$PROJECT
+          POSTGRES_DB=lims_upgrade
+          POSTGRES_USER=lims
+          POSTGRES_PASSWORD=ci-upgrade-password
+          JWT_SECRET=ci-upgrade-jwt-secret-not-for-production
+          ENVIRONMENT=development
+          EOF
+          cp "$OLD_ROOT/.env" "$GITHUB_WORKSPACE/.env"
+          cleanup() {
+            (cd "$GITHUB_WORKSPACE" && docker compose down --volumes --remove-orphans >/dev/null 2>&1) || true
+            rm -f "$GITHUB_WORKSPACE/.env"
+            rm -rf "$OLD_ROOT" "$BACKUP_DIR"
+          }
+          trap cleanup EXIT
+          cd "$OLD_ROOT"
+          docker compose up -d --build
+          API_CID=""
+          for attempt in {1..90}; do
+            API_CID="$(docker compose ps --status running -q api 2>/dev/null || true)"
+            if [[ -n "$API_CID" ]] && docker inspect "$API_CID" --format '{{if .State.Health}}{{.State.Health.Status}}{{end}}' 2>/dev/null | grep -q healthy; then break; fi
+            sleep 2
+          done
+          [[ -n "$API_CID" ]]
+          docker inspect "$API_CID" --format '{{.State.Health.Status}}' | grep -qx healthy
+          OLD_API_REF="$(docker inspect "$API_CID" --format '{{.Config.Image}}')"
+          OLD_API_ID="$(docker inspect "$API_CID" --format '{{.Image}}')"
+          OLD_WEB_CID="$(docker compose ps -q web)"
+          OLD_WEB_REF="$(docker inspect "$OLD_WEB_CID" --format '{{.Config.Image}}')"
+          OLD_WEB_ID="$(docker inspect "$OLD_WEB_CID" --format '{{.Image}}')"
+          OLD_REV="$(docker compose exec -T db sh -ec 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT version_num FROM alembic_version"')"
+          test "$OLD_REV" = "0245_opto_report_scope_reassessment_guard"
+          docker compose exec -T db sh -ec 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -c "CREATE TABLE v100_upgrade_sentinel (id integer PRIMARY KEY, marker text NOT NULL); INSERT INTO v100_upgrade_sentinel VALUES (1, '''preserve-through-upgrade-and-rollback''');"'
+          docker exec "$API_CID" sh -ec 'mkdir -p /app/var/lims-attachments/upgrade-evidence && printf "v1.0.0 attachment sentinel" > /app/var/lims-attachments/upgrade-evidence/sentinel.txt'
+          cd "$GITHUB_WORKSPACE"
+          export BACKUP_DIR
+          bash scripts/upgrade-lims.sh
+          NEW_REV="$(docker compose exec -T db sh -ec 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT version_num FROM alembic_version"')"
+          test "$NEW_REV" = "0246_laboratory_report_settings"
+          SENTINEL="$(docker compose exec -T db sh -ec 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT marker FROM v100_upgrade_sentinel WHERE id=1"')"
+          test "$SENTINEL" = "preserve-through-upgrade-and-rollback"
+          docker compose exec -T api sh -ec 'test "$(cat /app/var/lims-attachments/upgrade-evidence/sentinel.txt)" = "v1.0.0 attachment sentinel"'
+          echo "PASS: v1.0.0 database and attachment data survived the v1.1 migration."
+          docker compose stop web >/dev/null
+          MANIFEST="$(find "$BACKUP_DIR" -maxdepth 1 -type f -name 'lims-backup-*.manifest' -print -quit)"
+          test -n "$MANIFEST"
+          RESTORE_START_API=0 bash scripts/restore-lims.sh "$MANIFEST"
+          docker image tag "$OLD_API_ID" "$OLD_API_REF"
+          docker image tag "$OLD_WEB_ID" "$OLD_WEB_REF"
+          docker compose up -d --no-build api web
+          for attempt in {1..60}; do
+            API_CID="$(docker compose ps --status running -q api 2>/dev/null || true)"
+            if [[ -n "$API_CID" ]] && docker inspect "$API_CID" --format '{{if .State.Health}}{{.State.Health.Status}}{{end}}' 2>/dev/null | grep -q healthy; then break; fi
+            sleep 2
+          done
+          [[ -n "$API_CID" ]]
+          docker inspect "$API_CID" --format '{{.State.Health.Status}}' | grep -qx healthy
+          ROLLED_BACK_REV="$(docker compose exec -T db sh -ec 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT version_num FROM alembic_version"')"
+          test "$ROLLED_BACK_REV" = "0245_opto_report_scope_reassessment_guard"
+          ROLLED_BACK_SENTINEL="$(docker compose exec -T db sh -ec 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT marker FROM v100_upgrade_sentinel WHERE id=1"')"
+          test "$ROLLED_BACK_SENTINEL" = "preserve-through-upgrade-and-rollback"
+          docker compose exec -T api sh -ec 'test "$(cat /app/var/lims-attachments/upgrade-evidence/sentinel.txt)" = "v1.0.0 attachment sentinel"'
+          echo "PASS: backup rollback restored v1.0.0 schema, sentinel row and attachment; old API/Web images are healthy."
       - name: Exercise coordinated database and attachment backup
         shell: bash
         run: |
