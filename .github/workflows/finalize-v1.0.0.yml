@@ -55,6 +55,8 @@ jobs:
         run: |
           set -euo pipefail
           git fetch origin --tags
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           remote_ref="$(git ls-remote --refs origin refs/tags/v1.0.0 | awk 'NR==1 {print $1}')"
           if [ -n "${remote_ref}" ]; then
             git fetch origin refs/tags/v1.0.0:refs/tags/v1.0.0
