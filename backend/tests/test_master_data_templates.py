@@ -22,7 +22,7 @@ def test_generator_creates_all_four_workbooks_with_isolated_demo_sheet(tmp_path,
         workbook = openpyxl.load_workbook(tmp_path / filename, read_only=True)
         assert workbook.sheetnames == ["导入数据", "填写说明", "演示样例（非真实）"]
         assert workbook["导入数据"].max_row == 1
-        assert "【演示】" in str(workbook["演示样例（非真实）"]["A2"].value) or filename == "personnel-master-data-template.xlsx"
+        assert "【演示】" in str(workbook["演示样例（非真实）"]["B2"].value)
         workbook.close()
 
 
