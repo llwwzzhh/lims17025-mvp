@@ -1,6 +1,7 @@
 """Database model imports for SQLAlchemy metadata registration."""
 
 from app.models.base import Base
+from app.models.laboratory_report_settings import LaboratoryReportSettings, LaboratoryReportCodeCounter
 from app.models.laboratory_external_providers import LaboratoryExternalProvider, LaboratoryExternalProviderEvaluation
 from app.models.laboratory_external_assessments import LaboratoryExternalAssessment, LaboratoryExternalAssessmentEvent, LaboratoryExternalAssessmentFindingLink
 from app.models.laboratory_proficiency_testing import ProficiencyTestingProgram, ProficiencyTestingSubmission, ProficiencyTestingEvaluation, ProficiencyTestingReview, ProficiencyTestingEvent, ProficiencyTestingNCLink, ProficiencyTestingEvidenceFile, ProficiencyTestingItem, ProficiencyTestingSample
