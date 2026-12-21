@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-set -x
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TEMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TEMP_DIR"' EXIT
@@ -94,6 +93,7 @@ if grep -Eiq '(^| )(init|backup|forget|prune)( |$)' "$RESTIC_CALLS"; then
   exit 1
 fi
 unset RESTIC_MODE
+: > "$RESTIC_CALLS"
 
 printf 'tampered' >> "$TEMP_DIR/backups/lims-attachments-20261221T000000Z.tar.gz"
 if bash "$ROOT_DIR/scripts/backup-lims-offsite-restic.sh" "$TEMP_DIR/backups/lims-backup-20261221T000000Z.manifest" >"$TEMP_DIR/tamper.log" 2>&1; then
