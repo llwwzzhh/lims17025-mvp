@@ -10,8 +10,9 @@ import json
 import secrets
 import shutil
 import sys
+import zipfile
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -102,8 +103,16 @@ def read_source(path: Path) -> list[dict[str, Any]]:
             raise ValueError("XLS 缺少表头。")
         rows = []
         for row_index in range(1, sheet.nrows):
-            values = [sheet.cell_value(row_index, col) for col in range(sheet.ncols)]
-            if not any(str(value).strip() for value in values if value != ""):
+            values = []
+            for col in range(sheet.ncols):
+                cell = sheet.cell(row_index, col)
+                if cell.ctype == xlrd.XL_CELL_DATE:
+                    values.append(xlrd.xldate_as_datetime(cell.value, workbook.datemode))
+                elif cell.ctype in (xlrd.XL_CELL_EMPTY, xlrd.XL_CELL_BLANK):
+                    values.append(None)
+                else:
+                    values.append(cell.value)
+            if not any(value is not None and str(value).strip() for value in values):
                 continue
             rows.append({header: value for header, value in zip(headers, values) if header})
         workbook.release_resources()
@@ -139,7 +148,7 @@ def validate_rows(data_type: str, rows: list[dict[str, Any]]) -> tuple[list[dict
             if field.kind == "datetime":
                 try:
                     parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
-                    item[field.key] = parsed
+                    item[field.key] = parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
                 except ValueError:
                     errors.append({"row": row_number, "field": field.key, "code": "invalid_datetime", "message": "日期时间须为 ISO 格式，例如 2026-12-31 或 2026-12-31T10:00:00+08:00。"})
                     row_invalid = True
@@ -180,6 +189,25 @@ def write_error_report(path: Path, errors: list[dict[str, Any]]) -> None:
         writer = csv.DictWriter(handle, fieldnames=["row", "field", "code", "message"])
         writer.writeheader()
         writer.writerows(errors)
+
+
+def build_model_values(data_type: str, row: dict[str, Any], actor_id: int) -> dict[str, Any]:
+    values = {key: value for key, value in row.items() if key != "source_row"}
+    if data_type == "personnel":
+        values.update(password_hash=hash_password(secrets.token_urlsafe(48)), is_active=False)
+    elif data_type == "test_templates":
+        values = {
+            "template_code": values["template_code"],
+            "name": values["name"],
+            "test_type": values["test_type"],
+            "parameters": values.get("parameters_json", {}),
+            "acceptance_criteria": values.get("acceptance_criteria_json", {}),
+            "is_active": False,
+            "created_by": actor_id,
+        }
+    elif data_type == "equipment":
+        values.update(created_by=actor_id, status="out_of_service")
+    return values
 
 
 def sha256_file(path: Path) -> str:
@@ -232,27 +260,13 @@ async def import_master_data(data_type: str, source: Path, report: Path, apply: 
         storage_root = Path(settings.attachment_storage_root).resolve()
         archive_dir = storage_root / "master-data-imports"
         archive_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        archived_name = f"{datetime.now().strftime('%Y%m%dT%H%M%SZ')}-{source_hash[:16]}-{source.name}"
+        archived_name = f"{datetime.now().strftime('%Y%m%dT%H%M%SZ')}-{source_hash[:16]}-{secrets.token_hex(4)}-{source.name}"
         archived_path = archive_dir / archived_name
         shutil.copyfile(source, archived_path)
         archived_path.chmod(0o600)
 
         for row in valid:
-            values = {key: value for key, value in row.items() if key != "source_row"}
-            if data_type == "personnel":
-                values.update(password_hash=hash_password(secrets.token_urlsafe(48)), is_active=False)
-            elif data_type == "test_templates":
-                values = {
-                    "template_code": values["template_code"],
-                    "name": values["name"],
-                    "test_type": values["test_type"],
-                    "parameters": values.get("parameters_json", {}),
-                    "acceptance_criteria": values.get("acceptance_criteria_json", {}),
-                    "is_active": False,
-                    "created_by": actor.id,
-                }
-            elif data_type == "equipment":
-                values["created_by"] = actor.id
+            values = build_model_values(data_type, row, actor.id)
             session.add(model(**values))
             session.add(AuditLog(
                 actor_user_id=actor.id,
@@ -297,7 +311,7 @@ def main() -> int:
 
     try:
         return asyncio.run(run())
-    except (OSError, ValueError, openpyxl.utils.exceptions.InvalidFileException, xlrd.biffh.XLRDError) as exc:
+    except (OSError, ValueError, UnicodeDecodeError, zipfile.BadZipFile, openpyxl.utils.exceptions.InvalidFileException, xlrd.biffh.XLRDError) as exc:
         write_error_report(report, [{"row": 0, "field": "", "code": "file_error", "message": str(exc)}])
         print(f"文件读取失败；错误报告：{report}", file=sys.stderr)
         return 2
