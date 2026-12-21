@@ -1,7 +1,7 @@
 fastapi==0.168.3
 python-multipart==0.0.31
 uvicorn[standard]==0.34.2
-SQLAlchemy[asyncio]==2.0.40
+SQLAlchemy[asyncio]==2.1.10
 asyncpg==0.30.0
 pydantic-settings==2.9.1
 PyJWT[crypto]==2.15.0
