@@ -76,13 +76,13 @@ function Ensure-TrialEnvironment {
     }
     foreach ($setting in $expectedSettings.Keys) {
         $matches = [regex]::Matches($envText, "(?m)^$setting=(.*)$")
-        if ($matches.Count -ne 1 -or $matches[0].Groups[1].Value -ne $expectedSettings[$setting]) {
+        if ($matches.Count -ne 1 -or $matches[0].Groups[1].Value.Trim() -ne $expectedSettings[$setting]) {
             throw "$setting in $EnvName must be exactly '$($expectedSettings[$setting])' for project '$ProjectName'."
         }
     }
     foreach ($bindSetting in @('POSTGRES_BIND','API_BIND','WEB_BIND')) {
         $matches = [regex]::Matches($envText, "(?m)^$bindSetting=(.*)$")
-        if ($matches.Count -gt 1 -or ($matches.Count -eq 1 -and $matches[0].Groups[1].Value -ne '127.0.0.1')) {
+        if ($matches.Count -gt 1 -or ($matches.Count -eq 1 -and $matches[0].Groups[1].Value.Trim() -ne '127.0.0.1')) {
             throw "$bindSetting in $EnvName must be 127.0.0.1 to prevent LAN exposure."
         }
     }
