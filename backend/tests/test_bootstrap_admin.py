@@ -77,7 +77,7 @@ def test_bootstrap_creates_first_admin_and_refuses_second(monkeypatch):
     [
         ("short1!", "administrator"),
         ("abcdefghijkl", "administrator"),
-        ("ABCDEFGHIJKL1!", "administrator"),
+        ("ABCDEFGHIJKL!", "administrator"),
         ("Administrator-2026!", "Administrator"),
     ],
 )
