@@ -68,13 +68,63 @@ def _validate_nonconformity_event_insert(mapper, connection, target) -> None:
     target.created_at = target.created_at or utcnow()
     _quality_aware(target.created_at, "created_at")
     nc = connection.execute(
-        text("SELECT created_by FROM nonconformities WHERE id = :id"),
+        text("SELECT created_by, owner_id FROM nonconformities WHERE id = :id"),
         {"id": target.nonconformity_id},
     ).mappings().first()
     if nc is None:
         raise ValueError("Nonconformity event requires an existing parent record")
     if target.event_type == "created" and target.actor_id != nc["created_by"]:
         raise ValueError("Nonconformity creation event actor must match its creator")
+    if target.event_type == "structured_failure_analysis_submitted":
+        required = (
+            "failure_mode", "observed_evidence", "root_cause_hypothesis",
+            "hypothesis_verification", "conclusion",
+        )
+        if (
+            target.details.get("analysis_method") not in {
+                "visual_inspection", "electrical_characterization", "curve_tracing",
+                "thermal_analysis", "xray", "decapsulation", "microscopy",
+                "cross_section", "material_analysis", "other",
+            }
+            or any(
+                not isinstance(target.details.get(field), str)
+                or len(target.details[field].strip()) < 5
+                for field in required
+            )
+        ):
+            raise ValueError("Structured failure analysis event requires complete method, findings, evidence and conclusion")
+        evidence_ids = target.details.get("evidence_ids")
+        if (
+            not isinstance(evidence_ids, list)
+            or len(evidence_ids) > 50
+            or any(type(value) is not int or value <= 0 for value in evidence_ids)
+            or len(evidence_ids) != len(set(evidence_ids))
+        ):
+            raise ValueError("Structured failure analysis evidence IDs must be unique positive integers")
+        for evidence_id in evidence_ids:
+            evidence = connection.execute(
+                text("SELECT nonconformity_id FROM nonconformity_evidence WHERE id = :id"),
+                {"id": evidence_id},
+            ).mappings().first()
+            if evidence is None or evidence["nonconformity_id"] != target.nonconformity_id:
+                raise ValueError("Structured failure analysis evidence must belong to the same nonconformity")
+    if target.event_type == "structured_failure_analysis_reviewed":
+        source_event_id = target.details.get("source_event_id")
+        _quality_positive_id(source_event_id, "source_event_id")
+        if (
+            target.details.get("decision") not in {"accepted", "rejected", "needs_more_evidence"}
+            or not isinstance(target.details.get("notes"), str)
+            or len(target.details["notes"].strip()) < 10
+        ):
+            raise ValueError("Structured failure analysis review requires a supported decision and substantive notes")
+        source = connection.execute(
+            text("SELECT actor_id, details FROM nonconformity_events WHERE id = :id AND nonconformity_id = :nc_id AND event_type = 'structured_failure_analysis_submitted'"),
+            {"id": source_event_id, "nc_id": target.nonconformity_id},
+        ).mappings().first()
+        if source is None:
+            raise ValueError("Structured failure analysis review must reference a submitted analysis from the same nonconformity")
+        if target.actor_id in {source["actor_id"], nc["created_by"], nc["owner_id"]}:
+            raise ValueError("Structured failure analysis reviewer must be independent of its author, NC creator and owner")
     if target.event_type == "evidence_uploaded":
         evidence_id = target.details.get("evidence_id")
         _quality_positive_id(evidence_id, "evidence_id")
