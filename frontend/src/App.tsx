@@ -235,7 +235,7 @@ function App() {
     const actionPlan = window.prompt('立即处置计划（至少10字，需明确措施和责任跟进）');
     if (!actionPlan || actionPlan.trim().length < 10) return;
     const riskLevel = window.prompt('风险等级：low / medium / high / critical', 'high');
-    if (!riskLevel || !['low','medium','high','critical'].includes(riskLevel.trim())) { setError('风险等级只能是 low / medium / high / critical'); return; }
+    if (!riskLevel || !['low','medium','high','critical'].includes(riskLevel.trim())) { setError('风险等级请选择：低、中、高或严重'); return; }
     setBusy(true); setError('');
     try {
       await api('/api/capa-actions/'+actionId+'/escalation-review', token, {method:'POST', body:JSON.stringify({risk_level:riskLevel.trim(),assessment:assessment.trim(),action_plan:actionPlan.trim()})});
@@ -519,8 +519,8 @@ function CreateModal({ section, token, customers, contracts, samples, templates,
     catch (e) { setError(e instanceof Error ? e.message : '创建失败'); }
     finally { setBusy(false); }
   }
-  return <div className="modal-backdrop" role="presentation" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}><form className="modal" onSubmit={submit}>
-    <div className="modal-head"><div><p className="eyebrow">NEW RECORD</p><h2>新建{sections.find(x => x.key === section)?.title}</h2></div><button type="button" className="icon-button" onClick={onClose} aria-label="关闭">×</button></div>
+  return <div className="modal-backdrop" role="presentation" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}><form className="modal" role="dialog" aria-modal="true" aria-labelledby="create-modal-title" onSubmit={submit}>
+    <div className="modal-head"><div><p className="eyebrow">新建记录</p><h2 id="create-modal-title">新建{sections.find(x => x.key === section)?.title}</h2></div><button type="button" className="icon-button" onClick={onClose} aria-label="关闭">×</button></div>
     <div className="form-grid">{schema.map(field => <label key={field.key} className={field.type === 'textarea' ? 'wide' : ''}>{field.label}{field.type === 'select' ? <select required={field.required} value={values[field.key] ?? ''} onChange={e => setValues({ ...values, [field.key]: e.target.value })}><option value="">请选择</option>{field.options?.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select> : field.type === 'textarea' ? <textarea required={field.required} value={values[field.key] ?? ''} onChange={e => setValues({ ...values, [field.key]: e.target.value })} /> : <input required={field.required} type={field.type ?? 'text'} min={field.type === 'number' ? '1' : undefined} value={values[field.key] ?? ''} onChange={e => setValues({ ...values, [field.key]: e.target.value })} />}</label>)}</div>
     {error && <p className="error" role="alert">{error}</p>}<div className="modal-actions"><button type="button" className="secondary" onClick={onClose}>取消</button><button className="primary" disabled={busy}>{busy ? '提交中…' : '创建记录'}</button></div>
   </form></div>;
