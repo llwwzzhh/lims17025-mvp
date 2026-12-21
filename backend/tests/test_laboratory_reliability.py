@@ -1388,6 +1388,20 @@ class ReliabilityImportPreviewIntegrityTests(unittest.TestCase):
         batch = self._batch()
         _validate_reliability_import_preview_integrity(batch, [0.0, 24.0])
 
+    def test_empty_reliability_export_cannot_be_committed_as_a_successful_batch(self):
+        import hashlib
+        raw = b"unit_identifier,observation_time_hours,result\n"
+        headers = ["unit_identifier", "observation_time_hours", "result"]
+        batch = SimpleNamespace(
+            raw_file_data=raw, file_size=len(raw), sha256=hashlib.sha256(raw).hexdigest(),
+            original_filename="reliability.csv", source_headers=headers,
+            column_mapping={}, parsed_rows=[], row_count=0,
+            valid_count=0, invalid_count=0,
+        )
+        with self.assertRaises(HTTPException) as context:
+            _validate_reliability_import_preview_integrity(batch, [0.0, 24.0])
+        self.assertEqual(context.exception.status_code, 409)
+
     def test_modified_preview_measurement_is_rejected(self):
         batch = self._batch()
         batch.parsed_rows[0]["result"] = "fail"
