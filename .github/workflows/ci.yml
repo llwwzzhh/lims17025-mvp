@@ -513,7 +513,7 @@ jobs:
           export BACKUP_DIR
           bash scripts/upgrade-lims.sh
           NEW_REV="$(docker compose exec -T db sh -ec 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT version_num FROM alembic_version"')"
-          test "$NEW_REV" = "0246_laboratory_report_settings"
+          test "$NEW_REV" = "0247_laboratory_feedback"
           SENTINEL="$(docker compose exec -T db sh -ec 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT marker FROM v100_upgrade_sentinel WHERE id=1"')"
           test "$SENTINEL" = "preserve-through-upgrade-and-rollback"
           docker compose exec -T api sh -ec 'test "$(cat /app/var/lims-attachments/upgrade-evidence/sentinel.txt)" = "v1.0.0 attachment sentinel"'
