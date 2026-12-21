@@ -54,7 +54,7 @@ async def _event(db,item,actor,action,to_status,notes):
     from_status=item.status
     db.add(TrialFeedbackEvent(feedback_id=item.id,action=action,from_status=from_status,to_status=to_status,notes=notes,actor_user_id=actor.id))
     item.status=to_status
-    await write_audit(db,actor.id,"laboratory.trial_feedback."+action,"laboratory_trial_feedback",str(item.id),{"from":from_status,"to":to_status})
+    await write_audit(db,actor_user_id=actor.id,action="laboratory.trial_feedback."+action,entity_type="laboratory_trial_feedback",entity_id=str(item.id),details={"from":from_status,"to":to_status})
 async def _get(db,id):
     item=await db.get(TrialFeedback,id)
     if item is None: raise HTTPException(404,"Trial feedback not found")
@@ -65,7 +65,7 @@ async def create_feedback(payload:FeedbackCreate,actor:Annotated[User,Depends(re
     if await db.scalar(select(TrialFeedback.id).where(TrialFeedback.feedback_code==payload.feedback_code)): raise HTTPException(409,"Feedback code already exists")
     item=TrialFeedback(**payload.model_dump(),created_by=actor.id,status="submitted")
     db.add(item); await db.flush()
-    await write_audit(db,actor.id,"laboratory.trial_feedback.submit","laboratory_trial_feedback",str(item.id),{"source":item.source,"category":item.category})
+    await write_audit(db,actor_user_id=actor.id,action="laboratory.trial_feedback.submit",entity_type="laboratory_trial_feedback",entity_id=str(item.id),details={"source":item.source,"category":item.category})
     await db.commit(); await db.refresh(item); return item
 
 @router.get("",response_model=list[FeedbackView])

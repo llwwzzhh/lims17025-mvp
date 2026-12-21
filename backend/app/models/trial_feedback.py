@@ -75,7 +75,7 @@ def _validate_feedback_event(mapper, connection, target):
         raise ValueError("Trial feedback event requires substantive notes")
     connection.execute(text("SELECT id FROM laboratory_trial_feedback WHERE id=:id FOR UPDATE"), {"id": target.feedback_id})
     latest = connection.execute(text("SELECT to_status FROM laboratory_trial_feedback_events WHERE feedback_id=:id ORDER BY id DESC LIMIT 1"), {"id": target.feedback_id}).scalar()
-    if latest is None and target.action != "triaged":
+    if latest is None and target.action != "triage":
         raise ValueError("Feedback event history must begin with triage")
     if latest is not None and latest != target.from_status:
         raise ValueError("Feedback event must continue from the latest status")
