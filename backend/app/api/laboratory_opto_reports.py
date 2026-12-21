@@ -475,7 +475,20 @@ def _report_pdf_approval_rows(report: LaboratoryOptocouplerReport) -> list[list[
         rows.append(["规格批准人", str(spec_approver), "规格批准时间", parsed_time.isoformat()])
     return rows
 
-def _build_report_quality_checklist(*, sample: dict[str, Any], specification_revision: str, observations: list[dict[str, Any]], technical_scope_assessment: dict[str, Any] | None) -> dict[str, Any]:
+def _is_package_inspection_parameter(parameter_code: str) -> bool:
+    code = parameter_code.strip().upper().replace("-", "_")
+    package_codes = {"DIMENSION", "LEAD_SPACING", "PACKAGE_DIMENSION", "SHEAR", "PULL"}
+    return code in package_codes or any(code.startswith(prefix + "_") for prefix in package_codes)
+
+
+def _build_report_quality_checklist(
+    *,
+    sample: dict[str, Any],
+    specification_revision: str,
+    observations: list[dict[str, Any]],
+    technical_scope_assessment: dict[str, Any] | None,
+    required_test_parameters: list[str] | None = None,
+) -> dict[str, Any]:
     """Build an evidence-based checklist; warnings never rewrite measurement verdicts."""
     checks: list[dict[str, Any]] = []
 
@@ -496,6 +509,51 @@ def _build_report_quality_checklist(*, sample: dict[str, Any], specification_rev
         "status": "pass" if specification_present else "warning",
         "message": f"报告采用规格版本 {specification_revision}" if specification_present else "缺少规格版本标识",
         "source_record_ids": [row.get("record_id") for row in observations if row.get("record_id") is not None],
+    })
+
+    required = {
+        value.strip() for value in (required_test_parameters or [])
+        if isinstance(value, str) and value.strip()
+    }
+    observed_parameters = {
+        row.get("parameter_code") for row in observations
+        if isinstance(row.get("parameter_code"), str) and row["parameter_code"].strip()
+    }
+    missing_required = sorted(required - observed_parameters)
+    checks.append({
+        "code": "required_test_parameter_coverage",
+        "status": "not_applicable" if not required else ("warning" if missing_required else "pass"),
+        "message": (
+            "批准规格未配置必检项目" if not required else
+            f"缺少批准规格要求的检测项目：{', '.join(missing_required)}" if missing_required else
+            "报告已覆盖批准规格配置的全部必检项目"
+        ),
+        "source_record_ids": [
+            row.get("record_id") for row in observations
+            if row.get("parameter_code") in required or row.get("record_id") is not None
+        ],
+    })
+    required_package = {code for code in required if _is_package_inspection_parameter(code)}
+    observed_package = {
+        row.get("parameter_code") for row in observations
+        if row.get("test_stage") == "package" and isinstance(row.get("parameter_code"), str)
+    }
+    missing_package = sorted(required_package - observed_package)
+    checks.append({
+        "code": "package_inspection_coverage",
+        "status": (
+            "not_applicable" if not required_package else
+            "warning" if missing_package else "pass"
+        ),
+        "message": (
+            "批准规格未配置封装检验项目" if not required_package else
+            f"最终报告缺少封装检验记录：{', '.join(missing_package)}" if missing_package else
+            "最终报告已关联批准规格要求的封装检验记录"
+        ),
+        "source_record_ids": [
+            row.get("record_id") for row in observations
+            if row.get("test_stage") == "package" and row.get("parameter_code") in required_package
+        ],
     })
 
     method_missing = [
@@ -2374,6 +2432,7 @@ async def create_report(
             specification_revision=records[0].specification_revision,
             observations=observations,
             technical_scope_assessment=scope_assessment,
+            required_test_parameters=list(getattr(specification, "required_test_parameters", None) or []),
         ),
         "disclaimer": "Results apply only to the customer-submitted sample and tested units described in this report; they do not automatically establish conformity of an entire production lot.",
     }
