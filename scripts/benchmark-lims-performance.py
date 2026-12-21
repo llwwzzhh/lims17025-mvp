@@ -132,7 +132,7 @@ async def benchmark(row_count: int, requests: int, concurrency: int, output: Pat
     database_url = make_url(settings.database_url)
     if database_url.host not in {"localhost", "127.0.0.1", "::1"}:
         raise SystemExit("Refusing performance seed: database host must be loopback.")
-    if database_url.database not in {"lims", "lims_perf"}:
+    if database_url.database not in {"lims", "lims_perf", "lims_trial_acceptance"}:
         raise SystemExit("Refusing performance seed: database name must be the disposable CI database 'lims' or 'lims_perf'.")
 
     started_at = datetime.now(timezone.utc).isoformat()
