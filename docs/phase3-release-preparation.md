@@ -62,13 +62,23 @@ Risk: HIGH / unresolved. GitHub server-side read-only mergeability simulation (D
 - 合成数据隔离：演示数据使用 DEMO- 标识、单独 demo 数据库/项目/卷；试用验收只允许 loopback 且数据库名明确为 trial/e2e/test。
 - 验收证据：runner 在成功或失败退出时均生成机器可读 summary；CI 上传步骤使用 always()，失败时保留 JUnit、业务步骤 JSON 和 summary。
 - 业务全流程证据：13 tests passed；8 个端到端业务阶段全部 PASS；数据库 132 张表及附件 5 个文件 SHA-256 对照恢复成功。所有记录均为合成试用数据，不能替代真实实验室方法验证、人员授权、现场验收或 CNAS 认可。
-- main 仍未改动、未合并。compare 为 diverged，behind 6；未做 merge conflict simulation，不能宣称可直接无冲突合并。
+- （历史记录，已由 2026-12-21 合并记录取代）当时 main 未合并；随后经只读模拟识别四个 add/add 冲突。
 
 
 ## 2026-12-21 最终 main 独有提交审查与只读模拟
 
 - 已逐个审查 main 独有的六个完整提交哈希、标题、文件及发布影响，详见 `docs/phase3-main-only-commit-merge-audit.md`。
-- GitHub Draft PR #3 仅用于服务端 mergeability 计算，返回 `mergeable=false` / `dirty`；随后关闭且 `merged=false`。没有合并 main。
-- 已识别四个 add/add 冲突；feature 对封装检验安全校验、测试、外部服务商工作区及质量目标迁移均包含更完整版本。建议未来在获批的独立集成分支保留 feature 版本并执行完整回归。
+- GitHub Draft PR #3 是合并前只读冲突模拟，返回 `mergeable=false` / `dirty` 并关闭未合并；用户随后明确批准正式合并，见下方合并结果。
+- 四个 add/add 冲突已按用户批准全部保留 feature 版本，并通过 main 合并后完整 CI。
 - 最终验收证据已从最终 CI run 50719594395 重新下载：artifact 17403048555，head SHA 与最终审查基线一致；13/13、8/8 阶段 PASS、132 张表和 5 个附件 SHA-256 比较通过。下载包 SHA-256：`8eebd1b1d3038af22dbdd2ef15357e2b079ab1c4d529f5847fe854839c530779`。
 - 所有试用数据均标记为合成数据，不代表真实实验室记录。
+
+
+## 2026-12-21 合并完成与 main 验证结果
+
+- 正式 merge commit：`3a9fead26fa7f74e4db179de61987c32ab203123`，双父节点为原 main `2edc1237cd5a78ff61d0373a5a7ba987fa85ce90` 和 feature `e095672815f9fa5164934c4d1739b40bec10eddf`。没有 force push 或历史改写。
+- 四个 add/add 冲突全部保留 feature 版本；其他 main 独有改动经六项提交逐个核查，无额外净改动文件被丢弃。
+- CI 工作流增加 main push 触发后，提交 `0aa9feb66ccf09277de159ffe7e0aa430e43ec04` 触发 CI run `50722192056`：Backend / Frontend / Containers 全部 success。
+- 合并后完整试用验收：13/13 tests PASS、8/8 业务阶段 PASS、132 张表恢复比较 PASS、5 个附件 SHA-256 一致；Artifact `17405460800`，证据 ZIP SHA-256 `dd1b872505f6aa971e2d4b57d3e2b846453120dbc3d81a0d6ca0b00d81bef419`。
+- Frontend 当前 package version 为 `0.1.0`。未发现统一发布标签/变更日志策略，故本轮不擅自改版本号或创建 release tag；本文件和 main-only audit 已记录合并与验证说明。
+- 真实生产主机/TLS/防火墙/密钥、真实实验室主数据/方法确认/设备校准/人员能力授权、现场见证恢复和质量负责人批准仍需线下完成。
