@@ -39,3 +39,14 @@ def test_demo_seed_contains_only_marked_master_data_and_no_lab_evidence():
         "PersonnelAuthorization(",
     ):
         assert forbidden not in source
+
+def test_demo_seed_identifiers_are_unambiguously_synthetic():
+    from app.demo_seed import (
+        DEMO_CONTRACT_CODE,
+        DEMO_CUSTOMER_CODE,
+        DEMO_TEMPLATE_CODE,
+    )
+
+    assert DEMO_CUSTOMER_CODE.startswith("DEMO-")
+    assert DEMO_CONTRACT_CODE.startswith("DEMO-")
+    assert DEMO_TEMPLATE_CODE.startswith("DEMO-")
