@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: feature/enterprise-lims-iso17025
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: migration-0001-postgresql-schema
           path: artifacts
