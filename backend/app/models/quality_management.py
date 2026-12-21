@@ -145,7 +145,7 @@ def _protect_completed_internal_audit(mapper, connection, target) -> None:
             and target.approved_by != target.lead_auditor_id
             and target.approved_by != target.created_by
             and _aware_timestamp(target.approved_at)
-            and target.completed_at is not None
+            and _aware_timestamp(target.completed_at)
         ):
             return
         raise ValueError("Internal audit approval requires a distinct positive reviewer and timezone-aware provenance")
