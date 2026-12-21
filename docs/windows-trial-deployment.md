@@ -26,11 +26,8 @@
 
 ## First-run initialization and baseline master data
 
-1. After the launcher reports API and Web healthy, run the printed `app.bootstrap_admin` command once. It requires the database to be at the current Alembic head, prompts for username/full name/password without echoing the password, and rejects passwords shorter than 12 characters. It does not create a default account or print the password.
-2. The API startup initializes the built-in role catalogue (administrator, quality manager, technical reviewer, report approver, technician and sample manager). Review role assignments and create separate named accounts through the authenticated user-management screen; do not share the initial administrator.
-3. Generate empty, clearly labelled migration workbooks on the host:
-   `python scripts/generate-master-data-templates.py --output-dir ./templates/master-data`
-   The workbooks cover customers, equipment, personnel and test templates. They contain field guidance and explicitly synthetic examples, not real laboratory records.
+1. After the launcher reports API and Web healthy, run `powershell -NoProfile -ExecutionPolicy Bypass -File .\\scripts\\initialize-lims-trial.ps1`. The guarded wizard checks the selected trial/demo database and API readiness, then prompts for the first administrator's username, full name and hidden password (minimum 12 characters). It refuses an existing administrator and does not create a default account.
+2. The wizard generates four Excel master-data workbooks inside the API container and copies them to `templates/master-data` on the Windows host. It does not import records. To regenerate templates after initial setup, use `-SkipAdminCreation` only when an administrator already exists.
 4. Populate the templates only from approved existing laboratory registers. Run the import preview first; resolve every validation error and duplicate; then submit the import. Import is all-or-nothing and does not overwrite existing records. Imported personnel are inactive, imported equipment is out of service, and imported test templates are inactive until separately reviewed/approved.
 5. Re-running the first-admin command after an administrator exists is refused; it does not create a second bootstrap administrator. Use authenticated user administration for later accounts.
 
