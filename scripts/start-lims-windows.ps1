@@ -16,8 +16,12 @@ $ExamplePath = Join-Path $ProjectRoot '.env.example'
 
 function New-Secret {
     param([int]$ByteCount = 48)
-    $bytes = [System.Security.Cryptography.RandomNumberGenerator]::GetBytes($ByteCount)
-    return [Convert]::ToBase64String($bytes).TrimEnd('=').Replace('+','-').Replace('/','_')
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try {
+        $bytes = New-Object byte[] $ByteCount
+        $rng.GetBytes($bytes)
+        return [Convert]::ToBase64String($bytes).TrimEnd('=').Replace('+','-').Replace('/','_')
+    } finally { $rng.Dispose() }
 }
 
 function Ensure-TrialEnvironment {
@@ -86,6 +90,8 @@ try {
     $webPort = if ($Demo) { 55173 } else { 5173 }
     $apiUrl = "http://localhost:$apiPort/health/ready"
     $webUrl = "http://localhost:$webPort/health"
+    $api = $null
+    $web = $null
     $deadline = (Get-Date).AddMinutes(5)
     do {
         try {
