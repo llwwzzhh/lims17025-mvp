@@ -19,6 +19,8 @@ def test_feedback_transition_requires_resolution_reason_and_enforces_flow():
 def test_feedback_screenshot_requires_matching_signature_type_and_filename():
     png = b"\x89PNG\r\n\x1a\n" + b"test-payload"
     assert _validate_screenshot("capture.png", "image/png", png) == ".png"
+    jpeg = b"\xff\xd8\xff" + b"test-payload"
+    assert _validate_screenshot("capture.jpeg", "image/jpeg", jpeg) == ".jpeg"
     with pytest.raises(HTTPException):
         _validate_screenshot("capture.png", "image/jpeg", png)
     with pytest.raises(HTTPException):

@@ -24,7 +24,7 @@ from app.schemas_laboratory_feedback import (
 router = APIRouter(prefix="/api/feedback", tags=["internal laboratory feedback"])
 MAX_SCREENSHOT_BYTES = 10 * 1024 * 1024
 _ALLOWED_MIME = {"image/png": (b"\x89PNG\r\n\x1a\n", ".png"),
-                 "image/jpeg": (b"\xff\xd8\xff", ".jpg"),
+                 "image/jpeg": (b"\xff\xd8\xff", (".jpg", ".jpeg")),
                  "image/webp": (b"RIFF", ".webp")}
 _TRANSITIONS = {
     "submitted": {"triaged", "rejected"},
@@ -59,12 +59,14 @@ def _validate_screenshot(file_name: str, content_type: str, data: bytes) -> str:
         raise HTTPException(422, "Screenshot filename is invalid")
     if content_type not in _ALLOWED_MIME or len(data) <= 0 or len(data) > MAX_SCREENSHOT_BYTES:
         raise HTTPException(413 if len(data) > MAX_SCREENSHOT_BYTES else 422, "Screenshot must be a PNG, JPEG or WebP image no larger than 10 MiB")
-    signature, extension = _ALLOWED_MIME[content_type]
+    signature, extensions = _ALLOWED_MIME[content_type]
     if content_type == "image/webp":
         valid = data.startswith(signature) and len(data) >= 12 and data[8:12] == b"WEBP"
     else:
         valid = data.startswith(signature)
-    if not valid or Path(file_name).suffix.lower() != extension:
+    extension = Path(file_name).suffix.lower()
+    allowed_extensions = extensions if isinstance(extensions, tuple) else (extensions,)
+    if not valid or extension not in allowed_extensions:
         raise HTTPException(422, "Screenshot content does not match its declared image type and filename")
     return extension
 
