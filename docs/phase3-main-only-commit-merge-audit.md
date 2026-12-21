@@ -75,5 +75,5 @@ SHA-256：`8eebd1b1d3038af22dbdd2ef15357e2b079ab1c4d529f5847fe854839c530779`
 - CI run `50722192056` 对 main SHA `0aa9feb66ccf09277de159ffe7e0aa430e43ec04`：Backend success、Frontend success、Containers success。Backend job 实际执行完整单测、trial acceptance、基线升级保留验证、migration downgrade/re-upgrade 与性能基准；Containers job实际执行 compose 构建、Windows 试用初始化、备份与 Nginx 验证。
 - 验收 artifact `17405460800`（`phase3-trial-acceptance-evidence`）已下载检查：13/13 tests PASS，0 failures/errors/skipped；8/8 业务阶段 PASS；数据库 132 张表、附件 5 个文件逐项 SHA-256 比较通过；源与恢复附件哈希清单一致。证据类型仍为 `SYNTHETIC_TRIAL_ACCEPTANCE_NOT_REAL_LAB_VALIDATION`。
 - 验收证据 ZIP SHA-256：`dd1b872505f6aa971e2d4b57d3e2b846453120dbc3d81a0d6ca0b00d81bef419`。
-- 当前版本元数据仍为 frontend `0.1.0`；仓库未见统一 release tag/changelog 约定。本轮不擅自 bump 版本或发布 tag；建议由发布负责人确定正式版本策略后再打 tag。发布说明内容已在 release preparation 文档中补充。
+- （历史状态，已由 v1.0.0 定版提交覆盖）合并审查时尚未统一软件版本号或建立正式变更日志；现已由定版提交 `2d16c936d0efb3df99d54c9153a6ff157d40f0b4` 统一为 `1.0.0`，并补齐 `VERSION`、前后端版本元数据、容器标签、正式变更日志及发布说明。
 - 合成试用数据与真实实验室记录继续严格区分；本次通过不等于真实现场验收、方法确认或 CNAS 认可。
