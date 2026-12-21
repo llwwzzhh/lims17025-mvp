@@ -650,18 +650,37 @@ def _guard_laboratory_opto_report_update(mapper, connection, target):
     def valid_actor(value):
         return isinstance(value, int) and not isinstance(value, bool) and value > 0
 
+    def valid_lifecycle_time(value, not_before=None):
+        if (
+            not isinstance(value, datetime)
+            or value.tzinfo is None
+            or value.utcoffset() is None
+        ):
+            return False
+        normalized = value.astimezone(timezone.utc)
+        if normalized > utcnow():
+            return False
+        if not_before is not None and (
+            not isinstance(not_before, datetime)
+            or not_before.tzinfo is None
+            or not_before.utcoffset() is None
+            or normalized < not_before.astimezone(timezone.utc)
+        ):
+            return False
+        return True
+
     if target.status == "technically_reviewed":
         if (not valid_actor(target.technical_reviewed_by)
                 or target.technical_reviewed_by == target.created_by
-                or target.technical_reviewed_at is None):
-            raise ValueError("Technical review acceptance requires an independent reviewer and timestamp")
+                or not valid_lifecycle_time(target.technical_reviewed_at, target.created_at)):
+            raise ValueError("Technical review acceptance requires an independent reviewer and chronological timezone-aware timestamp")
     if target.status == "approved":
         if (not valid_actor(target.approved_by)
                 or target.approved_by in {target.created_by, target.technical_reviewed_by}
                 or not valid_actor(target.technical_reviewed_by)
-                or target.technical_reviewed_at is None
-                or target.approved_at is None):
-            raise ValueError("Report approval requires independent reviewer and approver attribution with timestamps")
+                or not valid_lifecycle_time(target.technical_reviewed_at, target.created_at)
+                or not valid_lifecycle_time(target.approved_at, target.technical_reviewed_at)):
+            raise ValueError("Report approval requires independent reviewer and approver attribution with chronological timezone-aware timestamps")
     if target.status == "recalled" and (
         not isinstance(target.recall_reason, str) or len(target.recall_reason.strip()) < 10
     ):
