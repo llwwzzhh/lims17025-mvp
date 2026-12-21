@@ -133,6 +133,18 @@ The manifest records SHA-256 digests for both datasets and the Git revision. Ver
 
 Create a restricted custom-format database backup and SHA-256 manifest with `bash scripts/backup-postgres.sh`; verify it with `bash scripts/verify-postgres-backup.sh <backup-file>`. Database backups do not include the separate attachment volume. Review [the backup and recovery procedure](docs/backup-restore.md) for attachment protection, isolated restore drills, and destructive-operation safeguards. No automatic production restore command is provided.
 
+## Trial acceptance and evidence
+
+Run the complete synthetic-only acceptance workflow only against a disposable loopback PostgreSQL database whose name contains `trial`, `e2e` or `test`:
+
+```bash
+export DATABASE_URL=postgresql+asyncpg://lims:<test-password>@127.0.0.1:5432/lims_trial_acceptance
+export LIMS_TRIAL_ACCEPTANCE_ALLOW_DB_WRITE=1
+bash scripts/run-trial-acceptance.sh
+```
+
+The runner checks the initial-admin bootstrap and full API workflow, then backs up the same E2E database and attachment directory, restores to a separate database, compares all table row counts and attachment SHA-256 digests, and emits JUnit, summary and phase-by-phase PASS/FAIL evidence under `artifacts/trial-acceptance/`. It refuses remote or non-test database targets. Do not run it against production.
+
 ## Phase 3 trial and migration tools
 
 - [Windows Docker Desktop trial deployment and isolated demo data](docs/windows-trial-deployment.md)
