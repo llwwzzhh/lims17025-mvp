@@ -19,13 +19,13 @@ Set-ExecutionPolicy -Scope Process Bypass
 
 ## 首次管理员初始化
 
-普通试用实例服务就绪后，在仓库根目录执行：
+普通试用实例服务就绪后，在仓库根目录执行一体化初始化向导：
 
 ```powershell
-docker compose --project-name lims-trial --env-file .env exec api python -m app.bootstrap_admin
+.\\scripts\\initialize-lims-trial.ps1
 ```
 
-按交互提示创建首位管理员，密码至少 12 位。初始化命令要求数据库已升级到当前 Alembic head；密码只输入交互提示，不写入脚本、命令历史或仓库。创建后登录 `http://localhost:5173`。请立即验证登录，并按岗位建立独立账号和最小权限；不要多人共用管理员账号。
+向导核验试用数据库和演示模式、检查 API readiness，然后交互创建首位管理员（密码隐藏输入，至少 12 位，无默认账号或弱口令）。创建完成后，向导在 API 容器内生成并复制四份 Excel 主数据模板到 `templates/master-data`：客户、设备、人员和检测模板。它不会自动导入任何主数据。首次管理员创建只执行一次；需要重新生成模板时使用 `-SkipAdminCreation`，前提是已有管理员。创建后登录 `http://localhost:5173`，按岗位建立独立账号和最小权限；不要多人共用管理员账号。
 
 ## 完全隔离的演示实例
 
