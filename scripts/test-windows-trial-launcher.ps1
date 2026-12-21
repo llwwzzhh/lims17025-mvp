@@ -5,23 +5,63 @@ $script = Join-Path $PSScriptRoot 'start-lims-windows.ps1'
 New-Item -ItemType Directory -Path $ProjectRoot -Force | Out-Null
 try {
     Copy-Item (Join-Path $PSScriptRoot '..\.env.example') (Join-Path $ProjectRoot '.env.example')
+
+    & $script -ValidateOnly -ProjectRoot $ProjectRoot
+    if ($LASTEXITCODE -ne 0) { throw 'Trial environment validation did not exit successfully.' }
+    $trialEnv = Join-Path $ProjectRoot '.env'
+    $trial = Get-Content -LiteralPath $trialEnv -Raw
+    foreach ($required in @('POSTGRES_DB=lims','POSTGRES_PORT=5432','API_PORT=8000','WEB_PORT=5173','LIMS_DEMO_MODE=0')) {
+        if ($trial -notmatch "(?m)^$([regex]::Escape($required))\s*$") { throw "Missing trial setting: $required" }
+    }
+    $trialSecrets = @{}
+    foreach ($key in @('POSTGRES_PASSWORD','JWT_SECRET')) {
+        $value = [regex]::Match($trial, "(?m)^$key=(.*)$").Groups[1].Value
+        if ($value.Length -lt 32 -or $value -match 'replace-with|change-me') { throw "$key was not generated securely." }
+        $trialSecrets[$key] = $value
+    }
+    if ($trialSecrets.POSTGRES_PASSWORD -eq $trialSecrets.JWT_SECRET) { throw 'Database and JWT secrets must be independent.' }
+    $trialBefore = (Get-FileHash -Algorithm SHA256 -LiteralPath $trialEnv).Hash
+    & $script -ValidateOnly -ProjectRoot $ProjectRoot
+    if ($LASTEXITCODE -ne 0) { throw 'Second trial environment validation failed.' }
+    if ($trialBefore -ne (Get-FileHash -Algorithm SHA256 -LiteralPath $trialEnv).Hash) { throw 'Existing trial environment was overwritten.' }
+
     & $script -Demo -ValidateOnly -ProjectRoot $ProjectRoot
     if ($LASTEXITCODE -ne 0) { throw 'Demo environment validation did not exit successfully.' }
-    $envFile = Join-Path $ProjectRoot '.env.demo'
-    $content = Get-Content -LiteralPath $envFile -Raw
+    $demoEnv = Join-Path $ProjectRoot '.env.demo'
+    $demo = Get-Content -LiteralPath $demoEnv -Raw
     foreach ($required in @('POSTGRES_DB=lims_demo','POSTGRES_PORT=55432','API_PORT=58000','WEB_PORT=55173','LIMS_DEMO_MODE=1')) {
-        if ($content -notmatch [regex]::Escape($required)) { throw "Missing demo isolation setting: $required" }
+        if ($demo -notmatch "(?m)^$([regex]::Escape($required))\s*$") { throw "Missing demo isolation setting: $required" }
     }
     foreach ($key in @('POSTGRES_PASSWORD','JWT_SECRET')) {
-        $value = [regex]::Match($content, "(?m)^$key=(.*)$").Groups[1].Value
-        if ($value.Length -lt 32 -or $value -match 'replace-with|change-me') { throw "$key was not generated securely." }
+        $value = [regex]::Match($demo, "(?m)^$key=(.*)$").Groups[1].Value
+        if ($value.Length -lt 32 -or $value -match 'replace-with|change-me') { throw "$key was not generated securely for demo." }
+        if ($value -eq $trialSecrets[$key]) { throw "$key must not be reused between trial and demo." }
     }
-    $before = (Get-FileHash -Algorithm SHA256 -LiteralPath $envFile).Hash
+    $demoBefore = (Get-FileHash -Algorithm SHA256 -LiteralPath $demoEnv).Hash
     & $script -Demo -ValidateOnly -ProjectRoot $ProjectRoot
-    if ($LASTEXITCODE -ne 0) { throw 'Second environment validation failed.' }
-    $after = (Get-FileHash -Algorithm SHA256 -LiteralPath $envFile).Hash
-    if ($before -ne $after) { throw 'Existing demo environment was overwritten.' }
-    Write-Output 'Windows launcher environment generation and demo isolation tests passed.'
+    if ($LASTEXITCODE -ne 0) { throw 'Second demo environment validation failed.' }
+    if ($demoBefore -ne (Get-FileHash -Algorithm SHA256 -LiteralPath $demoEnv).Hash) { throw 'Existing demo environment was overwritten.' }
+
+    $preservedRoot = Join-Path $ProjectRoot 'preexisting'
+    New-Item -ItemType Directory -Path $preservedRoot -Force | Out-Null
+    Copy-Item (Join-Path $PSScriptRoot '..\.env.example') (Join-Path $preservedRoot '.env.example')
+    $custom = @(
+        'POSTGRES_DB=lims'
+        'POSTGRES_USER=lims'
+        ('POSTGRES_PASSWORD=' + ('P' * 48))
+        ('JWT_SECRET=' + ('J' * 48))
+        'POSTGRES_PORT=5432'
+        'API_PORT=8000'
+        'WEB_PORT=5173'
+        'LIMS_DEMO_MODE=0'
+    ) -join [Environment]::NewLine
+    [System.IO.File]::WriteAllText((Join-Path $preservedRoot '.env'), $custom, [System.Text.UTF8Encoding]::new($false))
+    $customBefore = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $preservedRoot '.env')).Hash
+    & $script -ValidateOnly -ProjectRoot $preservedRoot
+    if ($LASTEXITCODE -ne 0) { throw 'Pre-existing operator environment validation failed.' }
+    if ($customBefore -ne (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $preservedRoot '.env')).Hash) { throw 'Pre-existing operator environment was overwritten.' }
+
+    Write-Output 'Windows launcher tests passed: trial/demo separation, independent strong secrets, idempotent rerun, and preservation of operator-owned configuration.'
 } finally {
     Remove-Item -LiteralPath $ProjectRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
