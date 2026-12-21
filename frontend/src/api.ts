@@ -7,7 +7,7 @@ const apiFieldLabels: Record<string, string> = {
 };
 
 function formatApiError(detail: unknown, status: number): string {
-  if (typeof detail === 'string' && /[\\u3400-\\u9fff]/.test(detail)) return detail;
+  if (typeof detail === 'string' && /[\u3400-\u9fff]/.test(detail)) return detail;
   if (typeof detail === 'string') {
     const translations: Record<string, string> = {
       'Incorrect username or password': '用户名或密码不正确，请检查后重试。',
