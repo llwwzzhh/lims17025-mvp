@@ -36,6 +36,9 @@
 - Added CI syntax validation for the new shell scripts and Nginx configuration.
 
 ### Security hardening and audit
+
+- Committed the CI-generated `frontend/package-lock.json` (87,348 bytes; SHA-256 `51662c5793a23fa46e0b0bc68da3536d7ee0a33df9da459177674fcdf5ef6d62`) after confirming its provenance against the Node 22 CI resolution.
+- Switched the frontend CI install and production container build to `npm ci`; final CI evidence is recorded against the exact release commit.
 - Added backend pip-audit and frontend npm audit checks to CI.
 - Upgraded vulnerable Python dependencies including FastAPI, python-multipart, PyJWT, pytest and pytest-asyncio.
 - Upgraded Vitest to remediate vulnerable worker/mocker dependencies.
