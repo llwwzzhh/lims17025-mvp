@@ -32,3 +32,12 @@ export function handleDialogKeydown(
     first.focus();
   }
 }
+
+export function activateRowOnKeyDown(
+  event: Pick<KeyboardEvent, "key" | "preventDefault">,
+  activate: () => void,
+): void {
+  if (event.key !== "Enter" && event.key !== " ") return;
+  event.preventDefault();
+  activate();
+}
