@@ -505,7 +505,8 @@ jobs:
           OLD_WEB_ID="$(docker inspect "$OLD_WEB_CID" --format '{{.Image}}')"
           OLD_REV="$(docker compose exec -T db sh -ec 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT version_num FROM alembic_version"')"
           test "$OLD_REV" = "0245_opto_report_scope_reassessment_guard"
-          docker compose exec -T db sh -ec 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -c "CREATE TABLE v100_upgrade_sentinel (id integer PRIMARY KEY, marker text NOT NULL); INSERT INTO v100_upgrade_sentinel VALUES (1, '''preserve-through-upgrade-and-rollback''');"'
+          bash -n scripts/upgrade-lims.sh scripts/restore-lims.sh
+          docker compose exec -T db sh -ec 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -c "CREATE TABLE v100_upgrade_sentinel (id integer PRIMARY KEY, marker text NOT NULL); INSERT INTO v100_upgrade_sentinel VALUES (1, $tag$preserve-through-upgrade-and-rollback$tag$);"'
           docker exec "$API_CID" sh -ec 'mkdir -p /app/var/lims-attachments/upgrade-evidence && printf "v1.0.0 attachment sentinel" > /app/var/lims-attachments/upgrade-evidence/sentinel.txt'
           cd "$GITHUB_WORKSPACE"
           export BACKUP_DIR
