@@ -22,6 +22,23 @@ def require_current_migration_revision(current_revision: str | None, expected_re
         )
 
 
+def validate_initial_admin_password(password: str, username: str) -> None:
+    if len(password) < 12:
+        raise ValueError("Password must be at least 12 characters")
+    if username and username.casefold() in password.casefold():
+        raise ValueError("Password must not contain the administrator username")
+    character_classes = sum(
+        (
+            any(character.islower() for character in password),
+            any(character.isupper() for character in password),
+            any(character.isdigit() for character in password),
+            any(not character.isalnum() for character in password),
+        )
+    )
+    if character_classes < 3:
+        raise ValueError("Password must include at least three of: lowercase, uppercase, number and symbol")
+
+
 async def main() -> None:
     config_path = Path(__file__).resolve().parents[1] / "alembic.ini"
     expected_revision = ScriptDirectory.from_config(Config(str(config_path))).get_current_head()
@@ -55,8 +72,10 @@ async def main() -> None:
         password = getpass.getpass("Admin password (12+ characters): ")
         if not username or not full_name:
             raise SystemExit("Admin username and full name are required")
-        if len(password) < 12:
-            raise SystemExit("Password must be at least 12 characters")
+        try:
+            validate_initial_admin_password(password, username)
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from exc
         if await session.scalar(select(User).where(User.username == username)):
             raise SystemExit("Username already exists")
         role = await session.scalar(select(Role).where(Role.key == "admin"))
