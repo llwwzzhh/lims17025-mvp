@@ -496,6 +496,25 @@ function DataTable({ columns, rows, empty }: { columns: string[]; rows: (string 
 
 type CreateModalProps = { section: Section; token: string; customers: Customer[]; contracts: Contract[]; samples: Sample[]; templates: Template[]; externalProviders: ExternalProvider[]; onClose: () => void; onCreated: () => void };
 function CreateModal({ section, token, customers, contracts, samples, templates, externalProviders, onClose, onCreated }: CreateModalProps) {
+  const modalRef = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    const dialog = modalRef.current;
+    if (!dialog) return;
+    const focusable = () => Array.from(dialog.querySelectorAll<HTMLElement>('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])'));
+    focusable()[0]?.focus();
+    function handleDialogKeys(event: KeyboardEvent) {
+      if (event.key === 'Escape') { event.preventDefault(); onClose(); return; }
+      if (event.key !== 'Tab') return;
+      const items = focusable();
+      if (!items.length) { event.preventDefault(); return; }
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    }
+    document.addEventListener('keydown', handleDialogKeys);
+    return () => document.removeEventListener('keydown', handleDialogKeys);
+  }, [onClose]);
   const [values, setValues] = useState<Record<string, string>>({}); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
   const fields: Record<string, { key: string; label: string; type?: string; required?: boolean; options?: { value: string; label: string }[] }[]> = {
     customers: [{ key: 'customer_code', label: '客户编号', required: true }, { key: 'name', label: '客户名称', required: true }, { key: 'contact_name', label: '联系人' }, { key: 'email', label: '邮箱', type: 'email' }, { key: 'phone', label: '电话' }, { key: 'address', label: '地址' }],
@@ -519,7 +538,7 @@ function CreateModal({ section, token, customers, contracts, samples, templates,
     catch (e) { setError(e instanceof Error ? e.message : '创建失败'); }
     finally { setBusy(false); }
   }
-  return <div className="modal-backdrop" role="presentation" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}><form className="modal" role="dialog" aria-modal="true" aria-labelledby="create-modal-title" onSubmit={submit}>
+  return <div className="modal-backdrop" role="presentation" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}><form ref={modalRef} className="modal" role="dialog" aria-modal="true" aria-labelledby="create-modal-title" onSubmit={submit}>
     <div className="modal-head"><div><p className="eyebrow">新建记录</p><h2 id="create-modal-title">新建{sections.find(x => x.key === section)?.title}</h2></div><button type="button" className="icon-button" onClick={onClose} aria-label="关闭">×</button></div>
     <div className="form-grid">{schema.map(field => <label key={field.key} className={field.type === 'textarea' ? 'wide' : ''}>{field.label}{field.type === 'select' ? <select required={field.required} value={values[field.key] ?? ''} onChange={e => setValues({ ...values, [field.key]: e.target.value })}><option value="">请选择</option>{field.options?.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select> : field.type === 'textarea' ? <textarea required={field.required} value={values[field.key] ?? ''} onChange={e => setValues({ ...values, [field.key]: e.target.value })} /> : <input required={field.required} type={field.type ?? 'text'} min={field.type === 'number' ? '1' : undefined} value={values[field.key] ?? ''} onChange={e => setValues({ ...values, [field.key]: e.target.value })} />}</label>)}</div>
     {error && <p className="error" role="alert">{error}</p>}<div className="modal-actions"><button type="button" className="secondary" onClick={onClose}>取消</button><button className="primary" disabled={busy}>{busy ? '提交中…' : '创建记录'}</button></div>
