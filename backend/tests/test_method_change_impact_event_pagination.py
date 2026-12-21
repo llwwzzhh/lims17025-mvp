@@ -50,12 +50,19 @@ async def test_method_change_impact_event_paging_rejects_invalid_bounds(limit, o
 @pytest.mark.asyncio
 async def test_method_change_impact_event_page_returns_stable_audit_timeline():
     assessment = SimpleNamespace(id=7)
-    event = SimpleNamespace(
-        id=31, event_type="impact_assessment_reviewed",
-        details={"disposition": "revalidation_required"}, actor_id=9,
-        created_at=datetime(2026, 12, 21, tzinfo=timezone.utc),
-    )
-    db = Database(assessment, [event])
+    events = [
+        SimpleNamespace(
+            id=31, event_type="impact_assessment_reviewed",
+            details={"disposition": "revalidation_required"}, actor_id=9,
+            created_at=datetime(2026, 12, 21, tzinfo=timezone.utc),
+        ),
+        SimpleNamespace(
+            id=32, event_type="impact_assessment_applied",
+            details={"applied": True}, actor_id=10,
+            created_at=datetime(2026, 12, 21, 1, tzinfo=timezone.utc),
+        ),
+    ]
+    db = Database(assessment, events)
 
     result = await list_change_impact_events_paged(7, None, db, limit=2, offset=2)
 
