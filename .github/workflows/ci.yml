@@ -89,6 +89,7 @@ jobs:
           createdb -h localhost -U lims lims_trial_acceptance
           bash scripts/run-trial-acceptance.sh
       - name: Upload end-to-end trial acceptance evidence
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: phase3-trial-acceptance-evidence
