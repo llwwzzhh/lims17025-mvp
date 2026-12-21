@@ -46,12 +46,12 @@ attachments_file=$ATTACH_NAME
 attachments_sha256=$ATTACH_SHA
 EOF
 
-"$VERIFY" "$TMP_DIR/lims-backup-20261221T000000Z.manifest"
-if FAKE_TAR_LIST="../escape.txt" "$VERIFY" "$TMP_DIR/lims-backup-20261221T000000Z.manifest" >/dev/null 2>&1; then
+bash "$VERIFY" "$TMP_DIR/lims-backup-20261221T000000Z.manifest"
+if FAKE_TAR_LIST="../escape.txt" bash "$VERIFY" "$TMP_DIR/lims-backup-20261221T000000Z.manifest" >/dev/null 2>&1; then
   echo "Unsafe parent-directory archive entry was accepted." >&2
   exit 1
 fi
-if FAKE_TAR_LIST="/etc/passwd" "$VERIFY" "$TMP_DIR/lims-backup-20261221T000000Z.manifest" >/dev/null 2>&1; then
+if FAKE_TAR_LIST="/etc/passwd" bash "$VERIFY" "$TMP_DIR/lims-backup-20261221T000000Z.manifest" >/dev/null 2>&1; then
   echo "Unsafe absolute archive entry was accepted." >&2
   exit 1
 fi
