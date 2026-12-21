@@ -22,21 +22,24 @@ if (-not (Test-Path -LiteralPath $EnvPath)) {
 }
 
 $settings = @{}
-foreach ($line in [System.IO.File]::ReadAllLines($EnvPath)) {
-    $entry = [regex]::Match($line, '^\s*([^#=]+)=(.*)$')
-    if (-not $entry.Success) { continue }
-    $key = $entry.Groups[1].Value.Trim()
+foreach ($rawLine in [System.IO.File]::ReadAllLines($EnvPath)) {
+    $line = $rawLine.TrimStart([char]0xFEFF)
+    if ([string]::IsNullOrWhiteSpace($line) -or $line.TrimStart().StartsWith('#')) { continue }
+    $separator = $line.IndexOf('=')
+    if ($separator -le 0) { continue }
+    $key = $line.Substring(0, $separator).Trim()
+    $value = $line.Substring($separator + 1).Trim()
     if ($settings.ContainsKey($key)) {
         throw "Refusing initialization: $EnvName contains duplicate setting '$key'."
     }
-    $settings[$key] = $entry.Groups[2].Value.Trim()
+    $settings[$key] = $value
 }
 if (-not $settings.ContainsKey('POSTGRES_DB') -or $settings['POSTGRES_DB'] -ne $ExpectedDatabase) {
     throw "Refusing initialization: $EnvName must target database '$ExpectedDatabase'."
 }
-Write-Host "Initialization settings: database=[$($settings['POSTGRES_DB'])], demo-mode=[$($settings['LIMS_DEMO_MODE'])], expected=[$ExpectedDemoMode]."
 if (-not $settings.ContainsKey('LIMS_DEMO_MODE') -or $settings['LIMS_DEMO_MODE'] -ne $ExpectedDemoMode) {
-    throw "Refusing initialization: $EnvName has the wrong demo-mode setting."
+    $actualMode = if ($settings.ContainsKey('LIMS_DEMO_MODE')) { $settings['LIMS_DEMO_MODE'] } else { '<missing>' }
+    throw "Refusing initialization: $EnvName demo mode is '$actualMode'; expected '$ExpectedDemoMode'."
 }
 
 if ($ValidateOnly) {
