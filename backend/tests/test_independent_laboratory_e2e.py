@@ -10,8 +10,10 @@ whose name explicitly contains trial, e2e or test.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import uuid
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -24,7 +26,62 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+class _AcceptanceStepRecorder:
+    def __init__(self, path: Path):
+        self.path = path
+        self.steps: list[dict] = []
+        self.current: dict | None = None
+
+    def _write(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "evidence_type": "SYNTHETIC_TRIAL_ACCEPTANCE_NOT_REAL_LAB_VALIDATION",
+            "overall_status": "FAIL" if any(item["status"] == "FAIL" for item in self.steps) else ("RUNNING" if self.current else "PASS"),
+            "steps": self.steps + ([self.current] if self.current else []),
+        }
+        temporary = self.path.with_suffix(self.path.suffix + ".tmp")
+        temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\\n", encoding="utf-8")
+        temporary.replace(self.path)
+
+    def start(self, name: str):
+        if self.current is not None:
+            raise RuntimeError(f"Acceptance step was not closed before starting {name!r}")
+        self.current = {"step": name, "status": "RUNNING"}
+        self._write()
+
+    def passed(self, assertions: list[str]):
+        if self.current is None:
+            raise RuntimeError("No active acceptance step")
+        self.current["status"] = "PASS"
+        self.current["assertions"] = assertions
+        self.steps.append(self.current)
+        self.current = None
+        self._write()
+
+    def failed(self, exc: BaseException):
+        if self.current is None:
+            self.current = {"step": "Unexpected test failure", "status": "FAIL"}
+        else:
+            self.current["status"] = "FAIL"
+        self.current["error"] = f"{type(exc).__name__}: {exc}"[:2000]
+        self.steps.append(self.current)
+        self.current = None
+        self._write()
+
+
 def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
+    output = Path(os.getenv("LIMS_TRIAL_ACCEPTANCE_STEPS_PATH", "artifacts/trial-acceptance/business-steps.json"))
+    tracker = _AcceptanceStepRecorder(output)
+    try:
+        _run_customer_contract_sample_receipt_workflow(tracker)
+    except BaseException as exc:
+        tracker.failed(exc)
+        raise
+    finally:
+        tracker._write()
+
+
+def _run_customer_contract_sample_receipt_workflow(tracker: _AcceptanceStepRecorder):
     from app.core.security import hash_password
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
     from sqlalchemy.pool import NullPool
@@ -94,8 +151,10 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
 
         await seed_engine.dispose()
 
+    tracker.start("初始化：角色、测试用户与认证")
     asyncio.run(seed_identities())
-
+    tracker.passed(["8 个独立 E2E 用户按角色建立", "所有用户通过真实登录 API 取得 token"])
+    tracker.start("委托评审与收样")
     with TestClient(app) as client:
         tokens = {}
         for key in passwords:
@@ -218,6 +277,8 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
         assert events_response.status_code == 200, events_response.text
         event_types = {event["event_type"] for event in events_response.json()}
         assert {"received", "receipt_inspection"} <= event_types
+        tracker.passed(["客户与合同创建", "合同由另一质量角色独立评审", "样品收样检查通过", "跨客户样品关联被拒绝", "样品事件链可读取"])
+        tracker.start("受控方法、产品规格、设备与人员授权")
 
         # Controlled method: author, archive the original PDF, then obtain an independent approval.
         method_code = f"SOP-OPTO-E2E-{suffix}"
@@ -367,6 +428,8 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
         )
         assert template_response.status_code == 201, template_response.text
         template_id = template_response.json()["id"]
+        tracker.passed(["受控方法原始 PDF 归档并独立批准", "光耦规格与 CTR 限值批准", "设备与校准证书归档", "人员能力评价后签发方法授权", "检测模板关联受控方法"])
+        tracker.start("检测数据导入、任务执行与判定")
 
         technician = {"Authorization": f"Bearer {tokens['technician']}"}
         # Verify the three supported test-system export formats through the real
@@ -567,6 +630,8 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
         )
         assert complete_response.status_code == 200, complete_response.text
         assert complete_response.json()["status"] == "completed"
+        tracker.passed(["CSV/XLS/XLSX 预览与提交", "原始文件字节及 SHA-256 追溯", "并发提交返回 200/409", "手工检测任务执行", "CTR 合格/不合格判定"])
+        tracker.start("不合格、FA、CAPA 与复测闭环")
 
         # Exercise the complete semiconductor laboratory NC/FA/CAPA closure path.
         nonconformities_response = client.get("/api/nonconformities", headers=admin)
@@ -773,6 +838,8 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
         assert {"nonconformity.update", "nonconformity.effectiveness_verify"} <= nc_audit_actions
         technician_audit_denial = client.get("/api/audit-logs", headers=technician)
         assert technician_audit_denial.status_code == 403, technician_audit_denial.text
+        tracker.passed(["失败结果自动关联 NC", "FA 提交及独立审核", "CAPA 独立批准与实施证据", "原失败记录保留并关联复测", "CAPA/NC 独立有效性验证及关闭", "未授权人员读取审计日志被拒绝"])
+        tracker.start("报告编制、技术审核、批准与交付")
 
         report_creator = {"Authorization": f"Bearer {tokens['report_creator']}"}
         report_response = client.post(
@@ -834,6 +901,8 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
         )
         assert pdf_response.status_code == 200, pdf_response.text
         assert pdf_response.content.startswith(b"%PDF-")
+        tracker.passed(["报告由创建人编制", "技术审核人与批准人分离", "创建人和技术审核人不能批准", "批准报告交付", "交付 PDF 可生成"])
+        tracker.start("投诉、报告修订、替代交付与召回")
 
         # Customer complaint: reject cross-customer linkage, then complete the
         # independent investigation/response cycle with the already verified NC.
@@ -1209,3 +1278,4 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
         )
         assert impact_audit.status_code == 200, impact_audit.text
         assert {"equipment.calibration_impact.assessment.create", "equipment.calibration_impact.assessment.review"} <= {item["action"] for item in impact_audit.json()}
+        tracker.passed(["投诉跨客户关联拒绝并完成调查/响应/关闭", "源数据修正独立批准", "报告版本 2 保留 supersedes 关系", "替代交付与客户通知/确认留痕", "报告撤回与重复通知防护", "报告/投诉/校准影响审计事件可查询", "不合格校准识别历史影响候选并由第三人独立审核"])
