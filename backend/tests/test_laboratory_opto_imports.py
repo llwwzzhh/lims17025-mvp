@@ -688,6 +688,19 @@ class LaboratoryOptocouplerImportParserTests(unittest.TestCase):
             _verify_import_batch_integrity(batch)
         self.assertEqual(ctx.exception.status_code, 409)
 
+        empty_source = b"unit_identifier,parameter_code,measured_value,unit\n"
+        empty_batch = SimpleNamespace(
+            original_filename="source.csv", file_format="csv",
+            file_size=len(empty_source), raw_file_data=empty_source,
+            sha256=hashlib.sha256(empty_source).hexdigest(),
+            source_headers=["unit_identifier", "parameter_code", "measured_value", "unit"],
+            column_mapping={}, parsed_rows=[], row_count=0, valid_count=0,
+            invalid_count=0, template_id=None, template_snapshot={},
+        )
+        with self.assertRaises(HTTPException) as empty_rows:
+            _verify_import_batch_integrity(empty_batch)
+        self.assertEqual(empty_rows.exception.status_code, 409)
+
     def test_template_snapshot_binds_batch_to_exact_mapping_and_digest(self):
         import hashlib
         import json
