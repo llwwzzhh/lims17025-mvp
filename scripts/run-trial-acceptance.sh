@@ -14,8 +14,10 @@ export LIMS_TRIAL_ACCEPTANCE_STEPS_PATH="$STEPS_PATH"
 finalize() {
   local runner_exit_code=$?
   trap - EXIT
-  python scripts/summarize-trial-acceptance.py \
-    "$JUNIT_PATH" "$SUMMARY_PATH" "$STEPS_PATH" "$runner_exit_code" || true
+  if ! python scripts/summarize-trial-acceptance.py \
+    "$JUNIT_PATH" "$SUMMARY_PATH" "$STEPS_PATH" "$runner_exit_code"; then
+    if [[ "$runner_exit_code" -eq 0 ]]; then runner_exit_code=1; fi
+  fi
   echo "Acceptance evidence: $ARTIFACT_DIR/"
   exit "$runner_exit_code"
 }
