@@ -286,10 +286,21 @@ def main() -> int:
     parser.add_argument("--actor-username", help="实际写入时用于审计的已启用系统管理员用户名。")
     args = parser.parse_args()
     report = args.report or Path(str(args.file) + ".errors.csv")
+    if args.file.resolve() == report.resolve():
+        parser.error("--report must not overwrite the source file")
+
+    async def run() -> int:
+        try:
+            return await import_master_data(args.data_type, args.file, report, args.apply, args.actor_username)
+        finally:
+            await engine.dispose()
+
     try:
-        return asyncio.run(import_master_data(args.data_type, args.file, report, args.apply, args.actor_username))
-    finally:
-        asyncio.run(engine.dispose())
+        return asyncio.run(run())
+    except (OSError, ValueError, openpyxl.utils.exceptions.InvalidFileException, xlrd.biffh.XLRDError) as exc:
+        write_error_report(report, [{"row": 0, "field": "", "code": "file_error", "message": str(exc)}])
+        print(f"文件读取失败；错误报告：{report}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":
