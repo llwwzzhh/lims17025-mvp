@@ -55,6 +55,7 @@ async def _event(db,item,actor,action,to_status,notes):
     from_status=item.status
     db.add(TrialFeedbackEvent(feedback_id=item.id,action=action,from_status=from_status,to_status=to_status,notes=notes,actor_user_id=actor.id))
     item.status=to_status
+    await db.flush()
     await write_audit(db,actor_user_id=actor.id,action="laboratory.trial_feedback."+action,entity_type="laboratory_trial_feedback",entity_id=str(item.id),details={"from":from_status,"to":to_status})
 async def _get(db,id):
     item=await db.get(TrialFeedback,id)
