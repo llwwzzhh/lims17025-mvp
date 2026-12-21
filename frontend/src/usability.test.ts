@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { dialogFocusableElements, handleDialogKeydown } from './dialogAccessibility';
+import { activateRowOnKeyDown, dialogFocusableElements, handleDialogKeydown } from './dialogAccessibility';
 
 describe('dialog keyboard accessibility', () => {
   it('collects enabled controls and skips disabled controls', () => {
@@ -41,5 +41,23 @@ describe('dialog keyboard accessibility', () => {
     expect(document.activeElement).toBe(first);
     expect(event.defaultPrevented).toBe(true);
     dialog.remove();
+  });
+});
+
+describe('selectable table row keyboard access', () => {
+  it.each(['Enter', ' '])('activates a selected row with %s', key => {
+    const activate = vi.fn();
+    const event = new KeyboardEvent('keydown', { key, cancelable: true });
+    activateRowOnKeyDown(event, activate);
+    expect(activate).toHaveBeenCalledOnce();
+    expect(event.defaultPrevented).toBe(true);
+  });
+
+  it('does not activate a row for unrelated keys', () => {
+    const activate = vi.fn();
+    const event = new KeyboardEvent('keydown', { key: 'Tab', cancelable: true });
+    activateRowOnKeyDown(event, activate);
+    expect(activate).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(false);
   });
 });
