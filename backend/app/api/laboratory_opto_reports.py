@@ -1130,10 +1130,16 @@ def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
     if report.status not in {"approved", "superseded"}:
         raise HTTPException(409, "Only approved or superseded historical reports can be exported as a formal PDF")
     _verify_report_snapshot(report)
+    content = report.content or {}
+    presentation = content.get("presentation_template") or {}
+    template_config = presentation.get("config") if isinstance(presentation.get("config"), dict) else {}
+    orientation = template_config.get("orientation", "landscape")
+    pagesize = landscape(A4) if orientation == "landscape" else A4
+    template_title = template_config.get("title") or "光电耦合器客户样品检测报告"
     pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
     buffer = BytesIO()
     doc = SimpleDocTemplate(
-        buffer, pagesize=landscape(A4), rightMargin=12 * mm, leftMargin=12 * mm,
+        buffer, pagesize=pagesize, rightMargin=12 * mm, leftMargin=12 * mm,
         topMargin=12 * mm, bottomMargin=12 * mm, title=f"{report.report_code} v{report.version}",
         author="Independent Laboratory LIMS",
     )
@@ -1141,7 +1147,6 @@ def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
     title_style = ParagraphStyle("CJKTitle", parent=styles["Title"], fontName="STSong-Light", fontSize=17, leading=22, alignment=TA_CENTER)
     body_style = ParagraphStyle("CJKBody", parent=styles["BodyText"], fontName="STSong-Light", fontSize=8, leading=11, splitLongWords=1)
     heading_style = ParagraphStyle("CJKHeading", parent=styles["Heading2"], fontName="STSong-Light", fontSize=10, leading=14)
-    content = report.content or {}
     customer = content.get("customer") or {}
     contract = content.get("contract") or {}
     sample = content.get("sample") or {}
@@ -1185,15 +1190,45 @@ def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
     ]))
     scope_disclaimer = Paragraph(escape("内部能力范围匹配核查，不构成 CNAS 或其他认可资格声明；未匹配不等于禁止开展非认可检测。"), body_style)
     content_flow = [
-        Paragraph("光电耦合器客户样品检测报告", title_style), Spacer(1, 5*mm),
-        info_table, Spacer(1, 3*mm), Paragraph("检测能力范围核查（内部参考）", heading_style),
-        scope_table, Spacer(1, 1*mm), scope_disclaimer, Spacer(1, 4*mm),
-        Paragraph("检测结果明细", heading_style), Spacer(1, 2*mm),
+        Paragraph(escape(str(template_title)), title_style),
+        Spacer(1, 2*mm),
     ]
-    headers = ["单颗编号", "参数", "实测值", "原始读数", "单位", "下限", "上限", "判定", "方法版本", "设备", "测试条件", "测量时间", "时间依据", "测试系统判定", "导入批次", "源文件行"]
+    subtitle = template_config.get("subtitle")
+    if isinstance(subtitle, str) and subtitle.strip():
+        content_flow.extend([Paragraph(escape(subtitle.strip()), body_style), Spacer(1, 3*mm)])
+    if presentation.get("include_accreditation_mark_placeholder") is True:
+        placeholder = Table([[
+            Paragraph(
+                escape("认可标识占位（仅为空白占位框，不展示真实标识，不构成认可声明）"),
+                body_style,
+            )
+        ]], colWidths=[95*mm])
+        placeholder.setStyle(TableStyle([
+            ("BOX", (0,0), (-1,-1), 0.8, colors.grey),
+            ("ALIGN", (0,0), (-1,-1), "CENTER"),
+            ("VALIGN", (0,0), (-1,-1), "MIDDLE"),
+            ("LEFTPADDING", (0,0), (-1,-1), 8),
+            ("RIGHTPADDING", (0,0), (-1,-1), 8),
+            ("TOPPADDING", (0,0), (-1,-1), 8),
+            ("BOTTOMPADDING", (0,0), (-1,-1), 8),
+        ]))
+        content_flow.extend([placeholder, Spacer(1, 3*mm)])
+    content_flow.extend([info_table, Spacer(1, 3*mm)])
+    if template_config.get("show_scope_assessment", True):
+        content_flow.extend([
+            Paragraph("检测能力范围核查（内部参考）", heading_style),
+            scope_table, Spacer(1, 1*mm), scope_disclaimer, Spacer(1, 4*mm),
+        ])
+    content_flow.extend([
+        Paragraph("检测结果明细", heading_style), Spacer(1, 2*mm),
+    ])
+    show_import_traceability = template_config.get("show_import_traceability", True)
+    headers = ["单颗编号", "参数", "实测值", "原始读数", "单位", "下限", "上限", "判定", "方法版本", "设备", "测试条件", "测量时间", "时间依据", "测试系统判定"]
+    if show_import_traceability:
+        headers.extend(["导入批次", "源文件行"])
     rows = [[Paragraph(escape(h), body_style) for h in headers]]
     for row in content.get("observations", []):
-        rows.append([Paragraph(escape(str(value if value is not None else "—")), body_style) for value in [
+        values = [
             row.get("unit_identifier", ""), row.get("parameter_code", ""),
             row.get("measured_value", ""), ", ".join(str(value) for value in (row.get("raw_readings") or [])) or "—", row.get("unit", ""),
             row.get("lower_limit", "—"), row.get("upper_limit", "—"),
@@ -1202,8 +1237,11 @@ def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
             json.dumps(row.get("test_conditions") or {}, ensure_ascii=False, sort_keys=True),
             row.get("measured_at", ""),
             {"source_export": "测试系统导出时间", "import_time_fallback": "导入时间（源时间缺失）", "manual_entry": "人工录入时间"}.get(row.get("measurement_time_basis"), ""),
-            (row.get("source_verdict") or "—").upper(), row.get("import_batch_id") or "—", row.get("source_file_row") or "—",
-        ]])
+            (row.get("source_verdict") or "—").upper(),
+        ]
+        if show_import_traceability:
+            values.extend([row.get("import_batch_id") or "—", row.get("source_file_row") or "—"])
+        rows.append([Paragraph(escape(str(value if value is not None else "—")), body_style) for value in values])
     result_table = Table(rows, repeatRows=1, colWidths=[18*mm, 12*mm, 13*mm, 20*mm, 8*mm, 10*mm, 10*mm, 9*mm, 14*mm, 14*mm, 26*mm, 22*mm, 16*mm, 17*mm, 12*mm, 12*mm])
     result_table.setStyle(TableStyle([
         ("FONTNAME", (0,0), (-1,-1), "STSong-Light"), ("BACKGROUND", (0,0), (-1,0), colors.lightgrey),
@@ -1309,7 +1347,7 @@ def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
         content_flow.append(history_table)
     quality_checklist = content.get("quality_checklist") or {}
     quality_checks = quality_checklist.get("checks") or []
-    if quality_checks:
+    if quality_checks and template_config.get("show_quality_checklist", True):
         content_flow.extend([Spacer(1, 5*mm), Paragraph("报告质量自动核查清单", heading_style)])
         summary = quality_checklist.get("counts") or {}
         content_flow.append(Paragraph(
@@ -1342,6 +1380,9 @@ def build_report_pdf(report: LaboratoryOptocouplerReport) -> bytes:
         content_flow.extend([checklist_table, Spacer(1, 2*mm)])
         content_flow.append(Paragraph(escape(str(quality_checklist.get("disclaimer", ""))), body_style))
     content_flow.extend([Spacer(1, 5*mm), Paragraph(escape(str(content.get("disclaimer", ""))), body_style)])
+    footer_text = template_config.get("footer_text")
+    if isinstance(footer_text, str) and footer_text.strip():
+        content_flow.extend([Spacer(1, 2*mm), Paragraph(escape(footer_text.strip()), body_style)])
     correction_history = content.get("correction_history") or []
     if correction_history:
         content_flow.extend([Spacer(1, 5*mm), Paragraph("报告更正与版本追溯", heading_style)])
