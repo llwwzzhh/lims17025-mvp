@@ -40,7 +40,7 @@ class _AcceptanceStepRecorder:
             "steps": self.steps + ([self.current] if self.current else []),
         }
         temporary = self.path.with_suffix(self.path.suffix + ".tmp")
-        temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\\n", encoding="utf-8")
+        temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         temporary.replace(self.path)
 
     def start(self, name: str):
