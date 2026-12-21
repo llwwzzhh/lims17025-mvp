@@ -47,6 +47,37 @@ jobs:
           JWT_SECRET: ci-only-secret-not-for-production
           PYTHONPATH: .
         run: python -m pytest -q
+      - name: Generate and validate master-data Excel templates
+        run: |
+          set -Eeuo pipefail
+          python scripts/generate-master-data-templates.py --output-dir artifacts/master-data-templates
+          python - <<'PY'
+          from pathlib import Path
+          import openpyxl
+
+          root = Path("artifacts/master-data-templates")
+          expected = {
+              "customers-master-data-template.xlsx",
+              "equipment-master-data-template.xlsx",
+              "personnel-master-data-template.xlsx",
+              "test_templates-master-data-template.xlsx",
+          }
+          assert {path.name for path in root.glob("*.xlsx")} == expected
+          for path in root.glob("*.xlsx"):
+              workbook = openpyxl.load_workbook(path, read_only=True, data_only=True)
+              assert "导入数据" in workbook.sheetnames
+              assert "填写说明" in workbook.sheetnames
+              assert "演示样例（非真实）" in workbook.sheetnames
+              workbook.close()
+          print("Four Excel master-data templates generated and validated.")
+          PY
+      - name: Upload master-data migration templates
+        uses: actions/upload-artifact@v4
+        with:
+          name: master-data-migration-templates
+          path: artifacts/master-data-templates/*.xlsx
+          if-no-files-found: error
+          retention-days: 30
       - name: Apply database migrations
         working-directory: backend
         env:
