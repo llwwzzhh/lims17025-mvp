@@ -16,5 +16,5 @@ def test_trial_feedback_event_rejects_invalid_transition_and_requires_notes():
     with pytest.raises(ValueError,match="allowed transition"): _validate_feedback_event(None,None,event)
 
 def test_trial_feedback_event_rejects_empty_notes():
-    event=SimpleNamespace(action="triaged",from_status="submitted",to_status="triaged",notes=" ",feedback_id=1)
+    event=SimpleNamespace(action="triage",from_status="submitted",to_status="triaged",notes=" ",feedback_id=1)
     with pytest.raises(ValueError,match="substantive"): _validate_feedback_event(None,None,event)
