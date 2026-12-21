@@ -32,5 +32,6 @@ export PYTHONPATH="${PYTHONPATH:-}:backend"
   pytest -q tests/test_bootstrap_admin.py tests/test_independent_laboratory_e2e.py \
     --junitxml=../artifacts/trial-acceptance/junit.xml
 )
+bash scripts/verify-trial-acceptance-backup-restore.sh
 python scripts/summarize-trial-acceptance.py artifacts/trial-acceptance/junit.xml artifacts/trial-acceptance/summary.json
 echo "Acceptance evidence: artifacts/trial-acceptance/"
