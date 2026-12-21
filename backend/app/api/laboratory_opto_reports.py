@@ -702,6 +702,20 @@ def _build_report_quality_checklist(
     }
 
 
+def _report_template_snapshot(template: LaboratoryOptocouplerReportTemplate) -> dict[str, Any]:
+    placeholder = bool(template.include_accreditation_mark_placeholder)
+    return {
+        "id": template.id,
+        "template_code": template.template_code,
+        "version": template.version,
+        "name": template.name,
+        "config": dict(template.config or {}),
+        "include_accreditation_mark_placeholder": placeholder,
+        "accreditation_mark_policy": "placeholder_only_no_claim" if placeholder else "disabled",
+        "disclaimer": "此设置仅控制空白认可标识占位框；不代表实验室已获得任何认可，不生成或展示真实认可标识。",
+    }
+
+
 def _report_content_digest(content: dict[str, Any]) -> str:
     payload = {key: value for key, value in content.items() if key != "snapshot_sha256"}
     canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
@@ -2154,6 +2168,89 @@ def _validate_report_retest_link(*, retest_record, original_record, retest_link)
         raise HTTPException(409, "The retest measurement timestamp cannot precede the original failed observation")
 
 
+@router.get("/templates")
+async def list_report_templates(
+    actor: Annotated[User, Depends(require_permission("reports.create"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    rows = list((await db.scalars(
+        select(LaboratoryOptocouplerReportTemplate)
+        .order_by(LaboratoryOptocouplerReportTemplate.template_code, LaboratoryOptocouplerReportTemplate.version.desc())
+    )).all())
+    return [{
+        "id": row.id, "template_code": row.template_code, "version": row.version,
+        "name": row.name, "status": row.status, "config": row.config,
+        "include_accreditation_mark_placeholder": row.include_accreditation_mark_placeholder,
+        "accreditation_mark_policy": "placeholder_only_no_claim" if row.include_accreditation_mark_placeholder else "disabled",
+    } for row in rows]
+
+
+@router.post("/templates", status_code=201)
+async def create_report_template(
+    payload: ReportTemplateCreate,
+    actor: Annotated[User, Depends(require_permission("reports.approve"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    latest_version = await db.scalar(select(func.max(LaboratoryOptocouplerReportTemplate.version)).where(
+        LaboratoryOptocouplerReportTemplate.template_code == payload.template_code,
+    )) or 0
+    item = LaboratoryOptocouplerReportTemplate(
+        template_code=payload.template_code,
+        version=latest_version + 1,
+        name=payload.name,
+        status="draft",
+        config=payload.config,
+        include_accreditation_mark_placeholder=payload.include_accreditation_mark_placeholder,
+        created_by=actor.id,
+    )
+    db.add(item)
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(409, "Report template version changed concurrently; retry creation") from exc
+    await db.refresh(item)
+    return item
+
+
+@router.post("/templates/{template_id}/activate")
+async def activate_report_template(
+    template_id: int,
+    actor: Annotated[User, Depends(require_permission("reports.approve"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    item = await db.scalar(
+        select(LaboratoryOptocouplerReportTemplate)
+        .where(LaboratoryOptocouplerReportTemplate.id == template_id)
+        .with_for_update()
+    )
+    if item is None:
+        raise HTTPException(404, "Report template not found")
+    if item.status != "draft":
+        raise HTTPException(409, "Only a draft report template can be activated")
+    if item.created_by == actor.id:
+        raise HTTPException(403, "Report template activation must be independently approved by another user")
+    active = await db.scalar(
+        select(LaboratoryOptocouplerReportTemplate)
+        .where(
+            LaboratoryOptocouplerReportTemplate.template_code == item.template_code,
+            LaboratoryOptocouplerReportTemplate.status == "active",
+        )
+        .with_for_update()
+    )
+    now = datetime.now(timezone.utc)
+    if active is not None:
+        active.status = "retired"
+        active.retired_by = actor.id
+        active.retired_at = now
+    item.status = "active"
+    item.activated_by = actor.id
+    item.activated_at = now
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
 @router.post("", status_code=201)
 async def create_report(
     payload: ReportCreate,
@@ -2173,6 +2270,15 @@ async def create_report(
     customer = await db.scalar(_locked_report_snapshot_source_query(Customer, sample.customer_id))
     if contract is None or customer is None or contract.customer_id != customer.id or contract.review_status != "accepted":
         raise HTTPException(409, "An accepted customer contract is required before report preparation")
+    template_query = select(LaboratoryOptocouplerReportTemplate).where(
+        LaboratoryOptocouplerReportTemplate.template_code == payload.template_code,
+        LaboratoryOptocouplerReportTemplate.status == "active",
+    )
+    if payload.template_version is not None:
+        template_query = template_query.where(LaboratoryOptocouplerReportTemplate.version == payload.template_version)
+    report_template = await db.scalar(template_query.with_for_update())
+    if report_template is None:
+        raise HTTPException(409, "The requested report template version is not active")
 
     # The sample lock serializes manual and file-import result creation. Read the
     # current record set first so equipment can be locked before its test records,
@@ -2459,6 +2565,7 @@ async def create_report(
         "product": {"id": product.id, "code": product.product_code, "name": product.product_name},
         "specification_revision": records[0].specification_revision,
         "specification_snapshot": specification_snapshot,
+        "presentation_template": _report_template_snapshot(report_template),
         "observation_count": len(observations),
         "pass_count": sum(row["verdict"] == "pass" for row in observations),
         "fail_count": sum(row["verdict"] == "fail" for row in observations),
