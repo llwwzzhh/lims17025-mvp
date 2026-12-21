@@ -12,11 +12,20 @@ PROJECT="lims-v100-clean-$RANDOM-$$"
 WORKTREE_ADDED=0
 
 cleanup() {
-  docker compose --project-name "$PROJECT" --env-file "$ENV_FILE" -f "$WORKTREE/docker-compose.yml" down --volumes --remove-orphans >/dev/null 2>&1 || true
+  if docker compose --project-name "$PROJECT" --env-file "$ENV_FILE" -f "$WORKTREE/docker-compose.yml" down --volumes --remove-orphans >/dev/null 2>&1; then
+    echo "CLEANUP: isolated Compose project $PROJECT stopped and its disposable volumes removed."
+  else
+    echo "WARNING: isolated Compose cleanup reported an error for $PROJECT." >&2
+  fi
   if [[ "$WORKTREE_ADDED" == "1" ]]; then
-    git -C "$ROOT" worktree remove --force "$WORKTREE" >/dev/null 2>&1 || true
+    if git -C "$ROOT" worktree remove --force "$WORKTREE" >/dev/null 2>&1 && [[ ! -e "$WORKTREE" ]]; then
+      echo "CLEANUP: detached v1.0.0 worktree removed."
+    else
+      echo "WARNING: detached v1.0.0 worktree could not be fully removed." >&2
+    fi
   fi
   rm -rf "$WORKTREE"
+  [[ ! -e "$WORKTREE" ]] && echo "CLEANUP: temporary deployment directory removed."
 }
 trap cleanup EXIT
 
