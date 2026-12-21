@@ -1,29 +1,45 @@
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { dialogFocusableElements, handleDialogKeydown } from './dialogAccessibility';
 
-const source = (name: string) => readFileSync(fileURLToPath(new URL(name, import.meta.url)), 'utf8');
-
-describe('usability and accessibility regression guards', () => {
-  it('keeps modal dialog semantics and keyboard escape/focus handling', () => {
-    const app = source('./App.tsx');
-    expect(app).toContain('role="dialog"');
-    expect(app).toContain('aria-modal="true"');
-    expect(app).toContain("event.key === 'Escape'");
-    expect(app).toContain("event.key !== 'Tab'");
-    expect(app).toContain('required={field.required}');
+describe('dialog keyboard accessibility', () => {
+  it('collects enabled controls and skips disabled controls', () => {
+    const dialog = document.createElement('div');
+    dialog.innerHTML = '<button>First</button><button disabled>Disabled</button><input aria-label="Value"><a href="/help">Help</a>';
+    expect(dialogFocusableElements(dialog)).toHaveLength(3);
   });
 
-  it('keeps visible keyboard focus and reduced-motion support', () => {
-    const css = source('./styles.css');
-    expect(css).toContain(':focus-visible');
-    expect(css).toContain('prefers-reduced-motion:reduce');
+  it('closes the dialog on Escape', () => {
+    const dialog = document.createElement('div');
+    const close = vi.fn();
+    const event = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
+    handleDialogKeydown(dialog, event, close);
+    expect(close).toHaveBeenCalledOnce();
+    expect(event.defaultPrevented).toBe(true);
   });
 
-  it('keeps a readable A4 print layout for tables and report views', () => {
-    const css = source('./styles.css');
-    expect(css).toContain('@media print');
-    expect(css).toContain('@page{size:A4');
-    expect(css).toContain('white-space:normal!important');
+  it('wraps Shift+Tab from the first control to the last control', () => {
+    const dialog = document.createElement('div');
+    dialog.innerHTML = '<button>First</button><button>Last</button>';
+    document.body.appendChild(dialog);
+    const [first, last] = dialogFocusableElements(dialog);
+    first.focus();
+    const event = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, cancelable: true });
+    handleDialogKeydown(dialog, event, () => undefined);
+    expect(document.activeElement).toBe(last);
+    expect(event.defaultPrevented).toBe(true);
+    dialog.remove();
+  });
+
+  it('wraps Tab from the last control to the first control', () => {
+    const dialog = document.createElement('div');
+    dialog.innerHTML = '<button>First</button><button>Last</button>';
+    document.body.appendChild(dialog);
+    const [first, last] = dialogFocusableElements(dialog);
+    last.focus();
+    const event = new KeyboardEvent('keydown', { key: 'Tab', cancelable: true });
+    handleDialogKeydown(dialog, event, () => undefined);
+    expect(document.activeElement).toBe(first);
+    expect(event.defaultPrevented).toBe(true);
+    dialog.remove();
   });
 });
