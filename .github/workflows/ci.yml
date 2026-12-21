@@ -242,7 +242,9 @@ jobs:
           sudo install -m 0755 scripts/backup-lims.sh /opt/lims17025-mvp/scripts/backup-lims.sh
           sudo systemd-analyze verify ops/systemd/lims-backup.service ops/systemd/lims-backup.timer
       - name: Validate backup scripts syntax
-        run: bash -n scripts/backup-postgres.sh scripts/verify-postgres-backup.sh scripts/backup-lims.sh scripts/verify-lims-backup.sh scripts/backup-lims-offsite-restic.sh scripts/preflight-production.sh
+        run: bash -n scripts/backup-postgres.sh scripts/verify-postgres-backup.sh scripts/backup-lims.sh scripts/verify-lims-backup.sh scripts/backup-lims-offsite-restic.sh scripts/preflight-production.sh scripts/test-preflight-production.sh
+      - name: Exercise production preflight behavior without real credentials
+        run: bash scripts/test-preflight-production.sh
       - name: Verify concurrent LIMS backups are serialized
         shell: bash
         run: |
