@@ -2106,7 +2106,10 @@ def test_internal_audit_completion_rejects_plan_rewrite_and_missing_provenance()
 
 
 def test_internal_audit_model_guard_rejects_unstructured_or_duplicate_findings():
-    from app.models.quality_management import _valid_internal_audit_findings
+    from app.models.quality_management import (
+        InternalAudit, _protect_completed_internal_audit, _valid_internal_audit_findings,
+    )
+    from sqlalchemy.orm.attributes import set_committed_value
 
     valid = {
         "finding_code": "IA-001",
@@ -2122,6 +2125,19 @@ def test_internal_audit_model_guard_rejects_unstructured_or_duplicate_findings()
     assert not _valid_internal_audit_findings([{**valid, "objective_evidence": "  "}])
     assert not _valid_internal_audit_findings([{"finding_code": "IA-002"}])
     assert not _valid_internal_audit_findings(["not-an-object"])
+
+    audit = InternalAudit(
+        status="planned", findings=[], conclusion=None, completed_at=None,
+        approved_by=None, approved_at=None,
+    )
+    for column in audit.__table__.columns:
+        set_committed_value(audit, column.key, getattr(audit, column.key))
+    audit.findings = [{**valid, "classification": "critical"}]
+    audit.conclusion = "Audit completed with recorded objective evidence."
+    audit.status = "completed"
+    audit.completed_at = datetime(2026, 12, 2, 16, tzinfo=timezone.utc)
+    with pytest.raises(ValueError, match="completion requires findings"):
+        _protect_completed_internal_audit(None, None, audit)
 
 
 @pytest.mark.asyncio
