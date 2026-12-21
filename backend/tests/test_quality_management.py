@@ -2104,6 +2104,26 @@ def test_internal_audit_completion_rejects_plan_rewrite_and_missing_provenance()
     with pytest.raises(ValueError, match="completion requires findings"):
         _protect_completed_internal_audit(None, None, missing_timestamp)
 
+
+def test_internal_audit_model_guard_rejects_unstructured_or_duplicate_findings():
+    from app.models.quality_management import _valid_internal_audit_findings
+
+    valid = {
+        "finding_code": "IA-001",
+        "classification": "minor_nc",
+        "requirement": "ISO/IEC 17025 clause 7.5",
+        "objective_evidence": "Reviewed original test records",
+        "description": "A traceability gap was observed",
+    }
+    assert _valid_internal_audit_findings([])
+    assert _valid_internal_audit_findings([valid])
+    assert not _valid_internal_audit_findings([valid, valid])
+    assert not _valid_internal_audit_findings([{**valid, "classification": "critical"}])
+    assert not _valid_internal_audit_findings([{**valid, "objective_evidence": "  "}])
+    assert not _valid_internal_audit_findings([{"finding_code": "IA-002"}])
+    assert not _valid_internal_audit_findings(["not-an-object"])
+
+
 @pytest.mark.asyncio
 async def test_internal_audit_register_pagination_returns_stable_metadata_and_status_filter():
     from types import SimpleNamespace
