@@ -1,5 +1,6 @@
 """Optocoupler-specific product specifications and test observations."""
 from datetime import datetime, timezone
+from typing import Any
 import hashlib
 import json
 
