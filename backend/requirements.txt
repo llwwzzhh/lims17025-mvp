@@ -1,6 +1,6 @@
 fastapi==0.168.3
 python-multipart==0.0.31
-uvicorn[standard]==0.34.2
+uvicorn[standard]==0.58.0
 SQLAlchemy[asyncio]==2.0.40
 asyncpg==0.30.0
 pydantic-settings==2.9.1
