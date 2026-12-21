@@ -5,10 +5,11 @@ import os
 from datetime import datetime, timezone
 
 from sqlalchemy import select
+from sqlalchemy.engine import make_url
 
 from app.db import SessionLocal, engine
 from app.models.core import Contract, Customer, TestTemplate
-from app.models.identity import AuditLog, User
+from app.models.identity import AuditLog, Role, User
 
 
 DEMO_CUSTOMER_CODE = "DEMO-OPTO-001"
@@ -23,9 +24,15 @@ async def seed_demo_data() -> None:
             "Use the isolated .env.demo / lims-demo Compose project."
         )
 
+    database_name = make_url(os.getenv("DATABASE_URL", "")).database
+    if database_name != "lims_demo":
+        raise SystemExit(
+            "Refusing demo seed: DATABASE_URL must target the isolated lims_demo database."
+        )
+
     async with SessionLocal() as session:
         admin = await session.scalar(
-            select(User).where(User.is_active.is_(True)).order_by(User.id).limit(1)
+            select(User).where(User.is_active.is_(True), User.roles.any(Role.key == "admin")).order_by(User.id).limit(1)
         )
         if admin is None:
             raise SystemExit("Create the demo administrator first with app.bootstrap_admin.")
