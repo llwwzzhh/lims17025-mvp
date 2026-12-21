@@ -755,8 +755,8 @@ def _verify_import_batch_integrity(batch: LaboratoryOptocouplerImportBatch) -> N
     ):
         raise HTTPException(409, "导入批次文件大小或格式元数据与原始文件不一致，已阻止提交")
     rows = batch.parsed_rows
-    if not isinstance(rows, list) or batch.row_count != len(rows):
-        raise HTTPException(409, "导入批次解析行数与原始预览记录不一致，已阻止提交")
+    if not isinstance(rows, list) or not rows or batch.row_count != len(rows):
+        raise HTTPException(409, "导入批次必须包含至少一条检测数据行，且解析行数必须与原始预览记录一致")
     if any(not isinstance(row, dict) or not isinstance(row.get("valid"), bool) for row in rows):
         raise HTTPException(409, "导入批次解析记录结构异常，已阻止提交")
     valid_count = sum(1 for row in rows if row["valid"])
@@ -980,6 +980,8 @@ async def preview_test_system_export(
     )) is None:
         raise HTTPException(404, "指定产品规格版本不存在")
     rows = _map_export_rows(headers, source_rows, effective_mapping)
+    if not rows:
+        raise HTTPException(422, "导入文件必须至少包含一条检测数据行")
     retest_target = None
     if retest_of_record_id is not None:
         retest_target = await db.scalar(select(LaboratoryOptocouplerTestRecord).where(
