@@ -37,7 +37,7 @@ export default function AuditLogWorkspace({token}:{token:string}){
  },[token,filters.entity_type,filters.entity_id,filters.action,filters.actor_user_id,filters.since,filters.until]);
  const fields:[keyof typeof filters,string][]=[['entity_type','对象类型'],['entity_id','对象 ID'],['action','操作'],['actor_user_id','操作人 ID'],['since','开始时间'],['until','结束时间']];
  return <section className="workspace">
-  <div className="section-heading"><div><p className="eyebrow">TRACEABILITY & ACCOUNTABILITY</p><h2>系统审计日志</h2><p className="muted">只读查询；按时间倒序展示，保留原始审计事件。</p></div><button onClick={load} disabled={busy}>刷新</button></div>
+  <div className="section-heading"><div><p className="eyebrow">追溯与责任</p><h2>系统审计日志</h2><p className="muted">只读查询；按时间倒序展示，保留原始审计事件。</p></div><button onClick={load} disabled={busy}>刷新</button></div>
   <div className="form-grid">{fields.map(([key,title])=><label key={key}>{title}<input value={filters[key]} type={key==='since'||key==='until'?'datetime-local':'text'} onChange={e=>setFilters(current=>({...current,[key]:e.target.value}))}/></label>)}</div>
   {error&&<p className="error" role="alert">{error}</p>}
   <p className="muted small">已加载 {items.length} / {total} 条审计记录</p>
