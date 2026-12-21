@@ -9,6 +9,7 @@ type Provider = {
   suspended_by:number|null; suspended_at:string|null; suspension_reason:string|null; created_at:string;
 };
 type ProviderRecurrence = { provider_id:number; provider_code:string; provider_name:string; provider_status:string; recurrence_pattern:string; occurrences:number; classification:string; first_seen:string|null; last_seen:string|null; management_action:string; };
+type ProviderTask = { id:number; task_code:string; sample_id:number; template_id:number; external_provider_id:number; external_due_at:string|null; status:string; assigned_to:number|null; created_at:string; };
 type ProviderPerformance = { provider_id:number; provider_code:string; provider_name:string; provider_status:string; outsourced_tasks:number; overdue_deliveries:number; rejected_reports:number; linked_nonconformities:number; overdue_capa_actions:number; failed_capa_verifications:number; score:number; risk_grade:string; recommendation:string; is_advisory:boolean; };
 type Page<T> = {items:T[];total:number;limit:number;offset:number;has_more:boolean};
 type ProviderEvaluationAlert = { provider_id:number; provider_code:string; provider_name:string; service_category:string; provider_status:string; alert:string; next_review_date:string|null; latest_evaluation_result:string|null; latest_evaluation_date:string|null; evaluated_by:number|null; days_until_review:number|null; };
@@ -20,6 +21,10 @@ type Evaluation = {
 export default function ExternalProvidersWorkspace({token,canManage,canApprove,canEvaluate}:{token:string;canManage:boolean;canApprove:boolean;canEvaluate:boolean}) {
   const [providers,setProviders]=useState<Provider[]>([]);
   const [performance,setPerformance]=useState<ProviderPerformance[]>([]);
+  const [providerTasks,setProviderTasks]=useState<ProviderTask[]>([]);
+  const [providerTasksTotal,setProviderTasksTotal]=useState(0);
+  const [providerTasksHasMore,setProviderTasksHasMore]=useState(false);
+  const [providerTasksLoadingMore,setProviderTasksLoadingMore]=useState(false);
   const [recurrences,setRecurrences]=useState<ProviderRecurrence[]>([]);
   const [evaluationAlerts,setEvaluationAlerts]=useState<ProviderEvaluationAlert[]>([]);
   const [evaluationAlertsTotal,setEvaluationAlertsTotal]=useState(0);
@@ -46,6 +51,9 @@ export default function ExternalProvidersWorkspace({token,canManage,canApprove,c
   }
   useEffect(()=>{let live=true;Promise.all([api<Provider[]>('/api/laboratory/external-providers',token),api<{items:ProviderPerformance[]}>('/api/laboratory/external-providers/quality-performance',token),api<{items:ProviderRecurrence[]}>('/api/laboratory/external-providers/recurrence-analysis',token),api<Page<ProviderEvaluationAlert>>('/api/laboratory/external-providers/evaluation-alerts/paged?days_ahead=30&limit=100&offset=0',token)]).then(([rows,scores,repeat,alerts])=>{if(live){setProviders(rows);setPerformance(scores.items);setRecurrences(repeat.items);setEvaluationAlerts(alerts.items);setEvaluationAlertsTotal(alerts.total);setEvaluationAlertsHasMore(alerts.has_more);if(rows.length)setSelected(String(rows[0].id));}}).catch(e=>{if(live)setError(e instanceof Error?e.message:'外部服务商加载失败');});return()=>{live=false;};},[token]);
   useEffect(()=>{if(!selected){setEvaluations([]);return;}let live=true;api<Evaluation[]>(`/api/laboratory/external-providers/${selected}/evaluations`,token).then(rows=>{if(live)setEvaluations(rows);}).catch(e=>{if(live)setError(e instanceof Error?e.message:'评价记录加载失败');});return()=>{live=false;};},[token,selected]);
+  useEffect(()=>{if(!selected){setProviderTasks([]);setProviderTasksTotal(0);setProviderTasksHasMore(false);return;}let live=true;api<Page<ProviderTask>>(`/api/laboratory/external-providers/${selected}/tasks/paged?limit=100&offset=0`,token).then(page=>{if(live){setProviderTasks(page.items);setProviderTasksTotal(page.total);setProviderTasksHasMore(page.has_more);}}).catch(e=>{if(live)setError(e instanceof Error?e.message:'委外任务加载失败');});return()=>{live=false;};},[token,selected]);
+  async function loadMoreProviderTasks(){if(!selected||providerTasksLoadingMore||!providerTasksHasMore)return;setProviderTasksLoadingMore(true);setError('');try{const page=await api<Page<ProviderTask>>(`/api/laboratory/external-providers/${selected}/tasks/paged?limit=100&offset=${providerTasks.length}`,token);setProviderTasks(current=>[...current,...page.items]);setProviderTasksTotal(page.total);setProviderTasksHasMore(page.has_more);}catch(e){setError(e instanceof Error?e.message:'加载更多委外任务失败');}finally{setProviderTasksLoadingMore(false);}}
+
   async function loadMoreEvaluationAlerts(){if(evaluationAlertsLoadingMore||!evaluationAlertsHasMore)return;setEvaluationAlertsLoadingMore(true);setError('');try{const page=await api<Page<ProviderEvaluationAlert>>(`/api/laboratory/external-providers/evaluation-alerts/paged?days_ahead=30&limit=100&offset=${evaluationAlerts.length}`,token);setEvaluationAlerts(current=>[...current,...page.items]);setEvaluationAlertsTotal(page.total);setEvaluationAlertsHasMore(page.has_more);}catch(e){setError(e instanceof Error?e.message:'复评预警加载失败');}finally{setEvaluationAlertsLoadingMore(false);}}
   async function run(fn:()=>Promise<unknown>,message:string){setBusy(true);setError('');try{await fn();await load();if(selected)setEvaluations(await api<Evaluation[]>(`/api/laboratory/external-providers/${selected}/evaluations`,token));setError(message);}catch(e){setError(e instanceof Error?e.message:'操作失败');}finally{setBusy(false);}}
   const current=providers.find(x=>String(x.id)===selected);
@@ -86,6 +94,11 @@ export default function ExternalProvidersWorkspace({token,canManage,canApprove,c
       </form>}
       {canApprove&&(current.status==='pending'||current.status==='suspended')&&<button className="primary" disabled={busy} onClick={()=>void run(()=>api<Provider>(`/api/laboratory/external-providers/${current.id}/approve`,token,{method:'POST'}),current.status==='suspended'?'服务商已根据暂停后的新合格评价恢复批准。':'服务商已批准。')}>{current.status==='suspended'?'重新评价后恢复资格':'批准服务商'}</button>}
       {canManage&&current.status!=='suspended'&&<div className="form-grid"><label className="wide">暂停原因<textarea required minLength={5} rows={2} value={suspensionReason} onChange={e=>setSuspensionReason(e.target.value)}/></label><button className="secondary" disabled={busy||suspensionReason.trim().length<5} onClick={()=>void run(()=>api<Provider>(`/api/laboratory/external-providers/${current.id}/suspend`,token,{method:'POST',body:JSON.stringify({reason:suspensionReason})}),'服务商已暂停使用。')}>暂停服务商</button></div>}
+      <h3>关联委外任务</h3>
+      <p>仅显示明确分配给当前服务商的任务；委外结果仍须通过外部报告提交、文件完整性核验和独立审核后才能完成任务。</p>
+      <table><thead><tr>{['任务编号','样品 ID','模板 ID','任务状态','外部截止时间','创建时间'].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{providerTasks.map(task=><tr key={task.id}><td>{task.task_code}</td><td>#{task.sample_id}</td><td>#{task.template_id}</td><td>{task.status}</td><td>{task.external_due_at?new Date(task.external_due_at).toLocaleString():'—'}</td><td>{new Date(task.created_at).toLocaleString()}</td></tr>)}</tbody></table>
+      <p>已加载 {providerTasks.length} / {providerTasksTotal} 条委外任务。</p>
+      {providerTasksHasMore&&<button type="button" className="secondary" disabled={providerTasksLoadingMore} onClick={()=>void loadMoreProviderTasks()}>{providerTasksLoadingMore?'加载中…':'加载更多委外任务'}</button>}
       <h3>评价历史（只追加，不覆盖）</h3>
       <table><thead><tr>{['评价时间','结论','评价摘要','证据引用','下次评价','评价人'].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{evaluations.map(x=><tr key={x.id}><td>{new Date(x.evaluation_date).toLocaleString()}</td><td>{x.result}</td><td>{x.criteria_summary}</td><td>{x.evidence_reference??'—'}</td><td>{x.next_review_date??'—'}</td><td>{x.evaluated_by}</td></tr>)}</tbody></table>
     </article>}

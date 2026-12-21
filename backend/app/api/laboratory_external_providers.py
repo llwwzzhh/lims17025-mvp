@@ -160,6 +160,45 @@ class ExternalProviderEvaluationView(BaseModel):
     created_at: datetime
 
 
+@router.get("/external-providers/{provider_id}/tasks/paged")
+async def list_external_provider_tasks_paged(
+    provider_id: int,
+    _: Annotated[User, Depends(require_permission("laboratory.providers.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    limit: int = 100,
+    offset: int = 0,
+):
+    """Expose the exact outsourced task register linked to one external provider."""
+    if limit < 1 or limit > 500 or offset < 0:
+        raise HTTPException(422, "limit must be between 1 and 500 and offset must be non-negative")
+    provider = await db.get(LaboratoryExternalProvider, provider_id)
+    if provider is None:
+        raise HTTPException(404, "External provider not found")
+    filtered = select(TestTask).where(TestTask.external_provider_id == provider_id)
+    total = int(await db.scalar(select(func.count()).select_from(filtered.subquery())) or 0)
+    rows = list((await db.scalars(
+        filtered.order_by(TestTask.created_at.desc(), TestTask.id.desc())
+        .offset(offset).limit(limit)
+    )).all())
+    return {
+        "items": [{
+            "id": row.id,
+            "task_code": row.task_code,
+            "sample_id": row.sample_id,
+            "template_id": row.template_id,
+            "external_provider_id": row.external_provider_id,
+            "external_due_at": row.external_due_at,
+            "status": row.status,
+            "assigned_to": row.assigned_to,
+            "created_at": row.created_at,
+        } for row in rows],
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "has_more": offset + len(rows) < total,
+    }
+
+
 @router.post("/external-providers", response_model=ExternalProviderView, status_code=201)
 async def create_external_provider(
     payload: ExternalProviderCreate,
