@@ -6,6 +6,7 @@ from fastapi import FastAPI, HTTPException
 from sqlalchemy import select, text
 
 from app.core.config import settings
+from app.version import __version__
 from app.db import SessionLocal, engine
 from app.models.identity import Role
 from app.api.personnel import router as personnel_router
@@ -53,7 +54,7 @@ async def lifespan(_: FastAPI):
     await engine.dispose()
 
 
-app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)
+app = FastAPI(title=settings.app_name, version=__version__, lifespan=lifespan)
 
 from app.api.identity import router as identity_router
 from app.api.core import router as core_router

@@ -1,3 +1,7 @@
+# LIMS 17025 — v1.0.0
+
+> 首个正式软件版本。正式版本发布不代表生产部署或 ISO/IEC 17025 预期用途验证已经完成；实际实验室方法确认、校准、人员能力授权、培训、质量批准及现场验收仍须由实验室执行并留存证据。
+
 # Repository development
 
 ## Intended laboratory operating model
@@ -154,3 +158,8 @@ The runner checks the initial-admin bootstrap and full API workflow, then backs 
 - Generate Excel templates: `python scripts/generate-master-data-templates.py --output-dir templates/master-data`
 - Run a synthetic CI-only performance benchmark only against a disposable loopback database; see the performance guide before enabling `LIMS_PERF_ALLOW_DB_WRITE=1`.
 
+
+
+## Release version
+
+The canonical software release version is recorded in `VERSION`. This repository release is `1.0.0` (Git tag `v1.0.0`). See [CHANGELOG](CHANGELOG.md) and [v1.0.0 release preparation and evidence](docs/phase3-release-preparation.md). A software release is not production deployment approval, ISO/IEC 17025 intended-use validation, or CNAS accreditation.

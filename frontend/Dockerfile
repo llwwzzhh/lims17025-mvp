@@ -1,4 +1,5 @@
 FROM node:22-alpine AS build
+LABEL org.opencontainers.image.version="1.0.0" org.opencontainers.image.title="LIMS 17025 Frontend"
 
 WORKDIR /app
 

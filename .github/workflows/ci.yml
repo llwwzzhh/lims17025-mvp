@@ -29,6 +29,21 @@ jobs:
           --health-retries 10
     steps:
       - uses: actions/checkout@v4
+      - name: Verify canonical release version metadata
+        run: |
+          set -Eeuo pipefail
+          test "$(cat VERSION)" = "1.0.0"
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          assert json.loads(Path("frontend/package.json").read_text())["version"] == "1.0.0"
+          lock = json.loads(Path("frontend/package-lock.json").read_text())
+          assert lock["version"] == "1.0.0"
+          assert lock["packages"][""]["version"] == "1.0.0"
+          assert '__version__ = "1.0.0"' in Path("backend/app/version.py").read_text()
+          assert "version=__version__" in Path("backend/app/main.py").read_text()
+          assert "API v1.0.0" in Path("frontend/src/App.tsx").read_text()
+          PY
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

@@ -1,94 +1,59 @@
-# 第三阶段·合并与发布准备核验（合并已完成）
+# LIMS 17025 v1.0.0 — 正式发布说明与验收记录
 
-## 当前基线
-- 已合并来源分支：`feature/enterprise-lims-iso17025`
-- 合并前 feature HEAD：`e095672815f9fa5164934c4d1739b40bec10eddf`
-- 合并前 main HEAD：`2edc1237cd5a78ff61d0373a5a7ba987fa85ce90`；merge commit：`3a9fead26fa7f74e4db179de61987c32ab203123`
-- 合并前 merge base：`7cc71524f894cf49c010bb8f48f0ce830409f6ea`；当前 main 已包含 feature 历史。
-- 用户已批准合并；使用双父 merge commit，未 force push、未 rebase、未改写历史。四个冲突均保留 feature 版本。
+**发布版本：** `v1.0.0`（首个正式软件版本）  
+**发布日期：** 2026-12-21  
+**主分支：** `main`  
+**版本定位：** 独立半导体检测实验室 LIMS 软件正式版本
 
-## 决策建议（非最终发布授权）
-- 建议候选版本：`0.2.0-rc.1`。当前前端 package manifest 仍为 `0.1.0`；候选版本只用于发布准备记录，不在本次改变运行时版本，待组织批准发布编号及版本策略后再统一打 tag。
-- 发布状态：Release Candidate / internal pilot only；不是 CNAS 认可声明，也不是 ISO/IEC 17025 符合性认证。
-- 适用范围：独立半导体检测实验室，光电耦合器终检、可靠性、FA、电性、封装及相关质量流程；不假设存在 ATE 或自动化设备。
+## 1. 交付范围
 
-## PR 标题建议
-feat(lims): deliver independent semiconductor laboratory LIMS and ISO/IEC 17025 workflows
+本版本面向独立检测实验室，不是工厂 MES/ERP 或生产线控制系统。主要业务对象为集成电路/光电耦合器检测样品，覆盖终检、可靠性、电性、封装检查、失效分析（FA）及相关质量管理流程；不假设存在 ATE 或自动化检测设备。
 
-## PR 描述（复制使用）
-### Summary
-- Deliver an independent semiconductor laboratory LIMS and ISO/IEC 17025 quality workflow foundation, with optocoupler final/reliability/FA/electrical/package coverage.
-- Add traceable Excel/XLS/XLSX/CSV test-result ingestion, reviewable calculations, controlled report lifecycle, quality events, equipment/personnel and audit workflows.
-- Add operating, deployment, backup, security, training, method-validation, field-acceptance and release-approval documentation.
-- Lock frontend dependencies with committed package-lock.json; CI and frontend container use npm ci.
+交付内容包括：
+- 客户、合同评审、样品接收/流转/留样、检测任务及原始记录；
+- 受控方法、产品规格、设备台账/校准状态、人员能力与授权；
+- CSV、XLS、XLSX 测试系统导出文件导入、解析、校验、记录关联及原始文件追溯；
+- 光电耦合器及半导体终检、电性、可靠性、封装检查和 FA 工作流；
+- 不符合工作、遏制、CAPA、复测、投诉/申诉及质量事件处理；
+- 报告编制、技术审核、批准、交付、修订、更正、撤回/召回及通知；
+- ISO/IEC 17025 导向的受控文件、公正性、保密、能力范围、方法确认/验证、不确定度、环境条件、内审、管理评审、能力验证/实验室间比对和质量目标等模块；
+- Docker Compose 部署、数据库迁移、初始化、备份/恢复脚本和运维文档。
 
-### Validation
-- Latest complete CI at evidence baseline: run `50719594395`, Backend / Frontend / Containers all success on `f0d20a2f80de0dcb20e9f1694c5f94895c27f7f5`.
-- Frontend npm ci, npm audit (0 vulnerabilities), tests and production build passed.
-- Container build, isolated Windows one-click startup, initialization wizard and template copy passed. Synthetic full business acceptance passed: 13 tests, 0 failures, 0 errors, 0 skipped; all 8 business workflow groups PASS. Database/attachment restore passed with 132 tables and 5 files SHA-256 verified. Final evidence artifact `17403048555` from run `50719594395` is tied to the exact head SHA `f0d20a2f80de0dcb20e9f1694c5f94895c27f7f5`.
-- Real production host/TLS/firewall, off-site provider and witnessed restore, real method-validation data, equipment certificates, field acceptance, training/authorization and quality approval remain organization-owned gates.
+## 2. 合并与源代码基线
 
-### Merge safety
-- 合并已完成，详见双父 merge commit `3a9fead26fa7f74e4db179de61987c32ab203123`。
-- 四个 add/add 冲突保留 feature 版本；main CI 已增加 push 触发并在合并后的 main 上通过。
+- 正式合并提交：`3a9fead26fa7f74e4db179de61987c32ab203123`。
+- 合并来源：`feature/enterprise-lims-iso17025`；采用双父 merge commit，未 force push、未 rebase、未改写历史。
+- main 独有提交及四个 add/add 冲突的审查与解决结论见 `docs/phase3-main-only-commit-merge-audit.md`。
+- 本版本号及元数据统一由根目录 `VERSION`、前端 package/lock、后端 API 版本、容器镜像标签及界面版本标识共同表达。
 
-## 合并后核对清单
+## 3. 自动化验证与验收证据
 
-- [x] 用户明确批准合并。
-- [x] 核对 main/feature HEAD、六个 main 独有提交及四个冲突路径。
-- [x] 以非 force 双父 merge commit 合并；保留 feature 版本解决四个 add/add 冲突。
-- [x] main push 触发完整 CI；Backend / Frontend / Containers 全部 success。
-- [x] 合并后完整合成试用验收 13/13、8/8 PASS；132 张表、5 个附件 SHA-256 比较通过。
-- [x] 合并及证据映射写入 `docs/phase3-main-only-commit-merge-audit.md`。
-- [ ] 真实生产主机/TLS/防火墙/密钥、真实实验室数据/方法确认/人员授权、现场恢复演练及质量批准仍需线下完成。
+- 合并后的 main 基线提交 `3126124de95786f91abaa628f130e0207afc6946` 对应 CI run `50722693881`：Backend、Frontend、Containers 均为 success。
+- 合成试用验收：13/13 测试通过，0 failures、0 errors、0 skipped；8/8 业务阶段 PASS。
+- 数据库与附件恢复验证：132 张数据库表核对通过；5 个附件文件 SHA-256 一致。
+- 验收数据类型：合成试用数据（`SYNTHETIC_TRIAL_ACCEPTANCE_NOT_REAL_LAB_VALIDATION`），不是实际客户样品或真实实验室运行数据。
+- 证据 ZIP SHA-256：`dd1b872505f6aa971e2d4b57d3e2b846453120dbc3d81a0d6ca0b00d81bef419`。
 
-## 合并冲突结论
+CI 通过证明所列自动化任务在该代码基线上成功，不替代现场测试、真实用途确认、质量批准或合规评审。
 
-四个 add/add 冲突均已解决，最终树采用 feature 版本：
-- `backend/app/api/semiconductor_quality.py`
-- `backend/tests/test_semiconductor_quality_validation.py`
-- `frontend/src/ExternalProvidersWorkspace.tsx`
-- `backend/migrations/versions/0234_quality_objective_approval_lifecycle.py`
+## 4. 已知限制及不得夸大的声明
 
-main 独有的 `external_test_results.py` 添加/撤销成对提交最终净变化为无，feature 原有文件保留。完整逐项审查见 `docs/phase3-main-only-commit-merge-audit.md`。
-## 变更日志（候选）
-- Added independent laboratory workflows for sample intake, optocoupler test lifecycle, reliability/FA/electrical/package evidence, report revision/delivery/appeals, equipment/personnel, nonconformity/CAPA and management review.
-- Added import validation and original-file traceability for test-system exports.
-- Added security hardening, dependency audit and deterministic frontend dependency installation.
-- Added operating manuals, production/backup runbooks, method-validation/training/approval templates and field-acceptance protocol.
-- Validation is automated where indicated by CI; real laboratory and production acceptance remains outstanding.
+**软件正式版不等于生产部署已完成，也不等于 ISO/IEC 17025 预期用途验证已完成。** 本发布不是 ISO/IEC 17025 符合性认证，也不构成 CNAS 认可声明。
 
-## 2026-12-21 第三阶段续推核对补充
+下列工作仍须由实验室/组织在真实环境中执行、审核、批准并留存记录：
+1. 依据实际产品、客户要求和预期用途建立/确认受控检测方法、规格、限值、判定规则及测量不确定度；
+2. 录入真实设备台账、校准证书/状态、期间核查和校准影响评估；
+3. 完成人员能力评价、授权范围、岗位分离、培训及文件阅读确认；
+4. 使用真实代表性样品和数据执行系统预期用途验证、现场验收、偏差关闭和报告输出确认；
+5. 配置生产主机、TLS、反向代理、防火墙、密钥、访问控制、监控、加密备份、异地保留并实施见证恢复演练；
+6. 完成真实客户/主数据迁移核对、质量负责人批准、管理层授权及适用的认可/法规评审。
 
-- 试用部署补缺：Windows 启动器普通试用/演示配置隔离、回环绑定、强随机独立密钥和真实 Compose 启动由 CI 覆盖；初始化向导在同一 Compose 生命周期中完成 API readiness、管理员创建路径的后端测试、四类模板生成/复制。
-- 初始化收口：新增 PowerShell 首次初始化向导；管理员密码策略为至少 12 位、至少三类字符且不得包含用户名；没有默认弱口令；四类主数据 Excel 模板不自动写入数据库。
-- 合成数据隔离：演示数据使用 DEMO- 标识、单独 demo 数据库/项目/卷；试用验收只允许 loopback 且数据库名明确为 trial/e2e/test。
-- 验收证据：runner 在成功或失败退出时均生成机器可读 summary；CI 上传步骤使用 always()，失败时保留 JUnit、业务步骤 JSON 和 summary。
-- 业务全流程证据：13 tests passed；8 个端到端业务阶段全部 PASS；数据库 132 张表及附件 5 个文件 SHA-256 对照恢复成功。所有记录均为合成试用数据，不能替代真实实验室方法验证、人员授权、现场验收或 CNAS 认可。
-- （历史记录，已由 2026-12-21 合并记录取代）当时 main 未合并；随后经只读模拟识别四个 add/add 冲突。
+当前自动化验收数据全部为合成数据；不得将其表述为真实实验室验证、真实校准、真实人员授权或真实客户检测记录。当前没有 ATE/自动化仪器接口交付承诺；后续集成须先确认实际设备厂商、文件格式和测量流程。
 
+## 5. 变更日志
 
-## 2026-12-21 最终 main 独有提交审查与只读模拟
+详见根目录 `CHANGELOG.md` 的 `1.0.0` 条目。
 
-- 已逐个审查 main 独有的六个完整提交哈希、标题、文件及发布影响，详见 `docs/phase3-main-only-commit-merge-audit.md`。
-- GitHub Draft PR #3 是合并前只读冲突模拟，返回 `mergeable=false` / `dirty` 并关闭未合并；用户随后明确批准正式合并，见下方合并结果。
-- 四个 add/add 冲突已按用户批准全部保留 feature 版本，并通过 main 合并后完整 CI。
-- 最终验收证据已从最终 CI run 50719594395 重新下载：artifact 17403048555，head SHA 与最终审查基线一致；13/13、8/8 阶段 PASS、132 张表和 5 个附件 SHA-256 比较通过。下载包 SHA-256：`8eebd1b1d3038af22dbdd2ef15357e2b079ab1c4d529f5847fe854839c530779`。
-- 所有试用数据均标记为合成数据，不代表真实实验室记录。
+## 6. 发布后门槛
 
-
-## 2026-12-21 合并完成与 main 验证结果
-
-- 正式 merge commit：`3a9fead26fa7f74e4db179de61987c32ab203123`，双父节点为原 main `2edc1237cd5a78ff61d0373a5a7ba987fa85ce90` 和 feature `e095672815f9fa5164934c4d1739b40bec10eddf`。没有 force push 或历史改写。
-- 四个 add/add 冲突全部保留 feature 版本；其他 main 独有改动经六项提交逐个核查，无额外净改动文件被丢弃。
-- CI 工作流增加 main push 触发后，提交 `0aa9feb66ccf09277de159ffe7e0aa430e43ec04` 触发 CI run `50722192056`：Backend / Frontend / Containers 全部 success。
-- 合并后完整试用验收：13/13 tests PASS、8/8 业务阶段 PASS、132 张表恢复比较 PASS、5 个附件 SHA-256 一致；Artifact `17405460800`，证据 ZIP SHA-256 `dd1b872505f6aa971e2d4b57d3e2b846453120dbc3d81a0d6ca0b00d81bef419`。
-- Frontend 当前 package version 为 `0.1.0`。未发现统一发布标签/变更日志策略，故本轮不擅自改版本号或创建 release tag；本文件和 main-only audit 已记录合并与验证说明。
-- 真实生产主机/TLS/防火墙/密钥、真实实验室主数据/方法确认/设备校准/人员能力授权、现场见证恢复和质量负责人批准仍需线下完成。
-
-## 发布版本与说明
-
-- 当前 frontend package manifest 版本：`0.1.0`。
-- 候选版本建议仍为 `0.2.0-rc.1`（内部试用候选），但本轮未擅自修改运行时版本或创建 release tag；仓库尚无统一版本策略/正式 CHANGELOG 约定。
-- 本次合并说明：合并独立半导体实验室 LIMS 与 ISO/IEC 17025 工作流；纳入 main 的封装检验安全约束、对应测试、外部服务商控制工作区及质量目标数据库批准生命周期，冲突处保留 feature 更完整版本。
-- 验证说明：main CI run `50722192056` 全绿；13 项自动化验收测试、8 个业务阶段、数据库 132 张表及附件 5 项 SHA-256 比较通过。所有 E2E 记录均为合成数据，不是实际实验室验证记录。
+在完成上述线下事项并由授权人员批准前，应将本软件视为可供受控部署准备和实验室验证的正式软件版本，不应宣称已获准承担全部正式检测业务或已完成 ISO/IEC 17025 预期用途验证。
