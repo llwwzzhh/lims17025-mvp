@@ -2268,6 +2268,145 @@ async def _validate_reliability_report_predecessor_snapshot(
     _validate_reliability_revision_link(report, predecessor)
 
 
+
+def _reliability_report_lineage_integrity(reports: list[Any]) -> dict[str, Any]:
+    """Audit the full predecessor graph and immutable snapshot digests for a report series."""
+    by_id = {row.id: row for row in reports}
+    warnings: list[dict[str, Any]] = []
+    children: dict[int, list[int]] = {}
+
+    for row in reports:
+        canonical = json.dumps(
+            row.content or {}, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
+        actual_digest = hashlib.sha256(canonical).hexdigest()
+        if actual_digest != row.snapshot_sha256:
+            warnings.append({
+                "code": "snapshot_digest_mismatch",
+                "report_id": row.id,
+                "expected_sha256": row.snapshot_sha256,
+                "actual_sha256": actual_digest,
+            })
+
+        predecessor_id = row.supersedes_report_id
+        if predecessor_id is None:
+            continue
+        predecessor = by_id.get(predecessor_id)
+        if predecessor is None:
+            warnings.append({
+                "code": "missing_predecessor",
+                "report_id": row.id,
+                "related_report_id": predecessor_id,
+            })
+            continue
+        if predecessor.report_code != row.report_code:
+            warnings.append({
+                "code": "cross_series_predecessor",
+                "report_id": row.id,
+                "related_report_id": predecessor_id,
+            })
+        if predecessor.study_id != row.study_id:
+            warnings.append({
+                "code": "cross_study_predecessor",
+                "report_id": row.id,
+                "related_report_id": predecessor_id,
+            })
+        if predecessor.version >= row.version:
+            warnings.append({
+                "code": "non_increasing_version",
+                "report_id": row.id,
+                "related_report_id": predecessor_id,
+            })
+        elif row.version != predecessor.version + 1:
+            warnings.append({
+                "code": "non_consecutive_version",
+                "report_id": row.id,
+                "related_report_id": predecessor_id,
+                "predecessor_version": predecessor.version,
+                "report_version": row.version,
+            })
+        if predecessor.status != "superseded":
+            warnings.append({
+                "code": "predecessor_not_superseded",
+                "report_id": row.id,
+                "related_report_id": predecessor_id,
+                "predecessor_status": predecessor.status,
+            })
+        children.setdefault(predecessor_id, []).append(row.id)
+
+    for predecessor_id, child_ids in children.items():
+        if len(child_ids) > 1:
+            warnings.append({
+                "code": "branching_replacement_lineage",
+                "report_id": predecessor_id,
+                "related_report_ids": sorted(child_ids),
+            })
+
+    for row in reports:
+        seen: set[int] = set()
+        current = row
+        while current.supersedes_report_id is not None:
+            if current.id in seen:
+                warnings.append({"code": "replacement_cycle", "report_id": row.id})
+                break
+            seen.add(current.id)
+            current = by_id.get(current.supersedes_report_id)
+            if current is None:
+                break
+
+    ordered = sorted(reports, key=lambda item: (item.version, item.id))
+    return {
+        "reports": [{
+            "report_id": row.id,
+            "report_code": row.report_code,
+            "version": row.version,
+            "study_id": row.study_id,
+            "status": row.status,
+            "supersedes_report_id": row.supersedes_report_id,
+            "snapshot_sha256": row.snapshot_sha256,
+            "created_at": row.created_at,
+        } for row in ordered],
+        "warnings": warnings,
+        "integrity_status": "consistent" if not warnings else "attention_required",
+    }
+
+
+@router.get("/reports/{report_id}/lineage-integrity")
+async def get_reliability_report_lineage_integrity(
+    report_id: int,
+    _: Annotated[User, Depends(require_permission("reports.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    report = await db.get(LaboratoryReliabilityReport, report_id)
+    if report is None:
+        raise HTTPException(404, "可靠性报告不存在")
+
+    series = list((await db.scalars(
+        select(LaboratoryReliabilityReport)
+        .where(LaboratoryReliabilityReport.report_code == report.report_code)
+        .order_by(LaboratoryReliabilityReport.version, LaboratoryReliabilityReport.id)
+    )).all())
+    lineage_rows = {item.id: item for item in series}
+    pending_ids = {
+        item.supersedes_report_id for item in series
+        if item.supersedes_report_id is not None
+    }
+    while pending_ids - lineage_rows.keys():
+        batch_ids = pending_ids - lineage_rows.keys()
+        parents = list((await db.scalars(
+            select(LaboratoryReliabilityReport)
+            .where(LaboratoryReliabilityReport.id.in_(batch_ids))
+            .order_by(LaboratoryReliabilityReport.id)
+        )).all())
+        for parent in parents:
+            lineage_rows[parent.id] = parent
+        pending_ids = {
+            parent.supersedes_report_id for parent in parents
+            if parent.supersedes_report_id is not None
+        }
+    return _reliability_report_lineage_integrity(list(lineage_rows.values()))
+
+
 def _build_reliability_report_pdf(report: LaboratoryReliabilityReport) -> bytes:
     if report.status not in {"approved", "superseded"}:
         raise HTTPException(409, "只有已批准的可靠性报告可以导出正式 PDF")
