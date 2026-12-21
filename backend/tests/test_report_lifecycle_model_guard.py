@@ -27,7 +27,7 @@ def _report_with_committed_state(status):
 
 
 def test_report_technical_review_model_guard_requires_chronological_aware_time():
-    report, now = _report_with_committed_state("draft")
+    report, now = _report_with_committed_state("technical_review")
     report.status = "technically_reviewed"
     report.technical_reviewed_by = 12
     report.technical_reviewed_at = now - timedelta(hours=1)
@@ -39,7 +39,7 @@ def test_report_technical_review_model_guard_requires_chronological_aware_time()
         now - timedelta(hours=4),
     )
     for reviewed_at in invalid_times:
-        report, _ = _report_with_committed_state("draft")
+        report, _ = _report_with_committed_state("technical_review")
         report.status = "technically_reviewed"
         report.technical_reviewed_by = 12
         report.technical_reviewed_at = reviewed_at
