@@ -2291,6 +2291,7 @@ async def activate_report_template(
         active.status = "retired"
         active.retired_by = actor.id
         active.retired_at = now
+        await db.flush()
     item.status = "active"
     item.activated_by = actor.id
     item.activated_at = now
