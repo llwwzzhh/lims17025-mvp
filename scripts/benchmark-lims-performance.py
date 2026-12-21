@@ -26,7 +26,7 @@ from app.core.config import settings
 from app.core.security import create_access_token, hash_password
 from app.db import SessionLocal, engine
 from app.main import app
-from app.models.core import Contract, Customer, Equipment, Sample, TestTask, TestTemplate
+from app.models.core import Contract, Customer, Equipment, Sample, TestTemplate
 from app.models.identity import Role, User
 
 
@@ -119,21 +119,10 @@ async def seed_synthetic_data(row_count: int) -> tuple[str, dict[str, int]]:
         )
         session.add_all(samples + equipment + [template])
         await session.flush()
-        tasks = [
-            TestTask(
-                task_code=f"{prefix}-TASK-{i:05d}",
-                sample_id=samples[i].id,
-                template_id=template.id,
-                status="planned",
-                created_by=user.id,
-            )
-            for i in range(row_count)
-        ]
-        session.add_all(tasks)
         await session.commit()
         return create_access_token(user.id), {
             "customers": len(customers), "contracts": len(contracts), "samples": len(samples),
-            "equipment": len(equipment), "test_templates": 1, "tasks": len(tasks),
+            "equipment": len(equipment), "test_templates": 1, "tasks": 0,
         }
 
 
@@ -202,7 +191,7 @@ async def benchmark(row_count: int, requests: int, concurrency: int, output: Pat
         "concurrency_per_endpoint": concurrency,
         "total_measured_requests": requests * len(ENDPOINTS),
         "results": results,
-        "interpretation": "CI runner baseline only. Do not extrapolate directly to a production host; repeat on the target host with representative data, storage and network.",
+        "interpretation": "CI runner baseline only. Task list is intentionally empty because task creation requires an active template linked to an independently approved controlled method; the benchmark does not bypass that gate. Do not extrapolate directly to a production host; repeat on the target host with representative data, storage and network.",
     }
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
