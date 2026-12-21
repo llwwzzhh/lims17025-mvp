@@ -1274,4 +1274,91 @@ def _run_customer_contract_sample_receipt_workflow(tracker: _AcceptanceStepRecor
         )
         assert impact_audit.status_code == 200, impact_audit.text
         assert {"equipment.calibration_impact.assessment.create", "equipment.calibration_impact.assessment.review"} <= {item["action"] for item in impact_audit.json()}
-        tracker.passed(["投诉跨客户关联拒绝并完成调查/响应/关闭", "源数据修正独立批准", "报告版本 2 保留 supersedes 关系", "替代交付与客户通知/确认留痕", "报告撤回与重复通知防护", "报告/投诉/校准影响审计事件可查询", "不合格校准识别历史影响候选并由第三人独立审核"])
+        # Independent trial-feedback lifecycle: intake -> triage -> defect fix -> failed verification -> rework -> passed verification -> closure.
+        trial_feedback = client.post(
+            "/api/laboratory/trial-feedback",
+            headers={"Authorization": f"Bearer {tokens['technician']}"},
+            json={
+                "feedback_code": f"TF-E2E-{suffix}",
+                "source": "user_acceptance",
+                "trial_reference": f"TRIAL-{suffix}",
+                "module": "optocoupler_reports",
+                "category": "bug",
+                "title": "Synthetic trial feedback: report filter loses selected status",
+                "description": "Synthetic-only reproduction of a report list filter regression during user acceptance.",
+                "reproduction_steps": "Open report list; select approved status; refresh the list.",
+                "expected_result": "Approved reports remain filtered.",
+                "actual_result": "Filter selection is lost.",
+                "severity": "medium",
+            },
+        )
+        assert trial_feedback.status_code == 201, trial_feedback.text
+        trial_feedback_id = trial_feedback.json()["id"]
+        denied_feedback_read = client.get(
+            "/api/laboratory/trial-feedback",
+            headers={"Authorization": f"Bearer {tokens['report_approver']}"},
+        )
+        assert denied_feedback_read.status_code == 403, denied_feedback_read.text
+        triage_feedback = client.post(
+            f"/api/laboratory/trial-feedback/{trial_feedback_id}/triage",
+            headers=reviewer,
+            json={"decision": "defect", "assigned_to": user_ids["technician"], "defect_reference": f"DEFECT-{suffix}", "notes": "Reproduced in trial; classify as a software defect and assign remediation."},
+        )
+        assert triage_feedback.status_code == 200, triage_feedback.text
+        assert triage_feedback.json()["status"] == "defect_open"
+        start_feedback = client.post(
+            f"/api/laboratory/trial-feedback/{trial_feedback_id}/start",
+            headers={"Authorization": f"Bearer {tokens['technician']}"},
+        )
+        assert start_feedback.status_code == 200, start_feedback.text
+        resolve_feedback = client.post(
+            f"/api/laboratory/trial-feedback/{trial_feedback_id}/resolve",
+            headers={"Authorization": f"Bearer {tokens['technician']}"},
+            json={"fix_commit_sha": "0123456789abcdef0123456789abcdef01234567", "fix_version": "trial-fix-1", "resolution_notes": "Synthetic remediation prepared; ready for independent verification."},
+        )
+        assert resolve_feedback.status_code == 200, resolve_feedback.text
+        self_verify_feedback = client.post(
+            f"/api/laboratory/trial-feedback/{trial_feedback_id}/verify",
+            headers={"Authorization": f"Bearer {tokens['technician']}"},
+            json={"result": "passed", "evidence": "The implementer must not verify their own remediation."},
+        )
+        assert self_verify_feedback.status_code == 403, self_verify_feedback.text
+        failed_verify_feedback = client.post(
+            f"/api/laboratory/trial-feedback/{trial_feedback_id}/verify",
+            headers=reviewer,
+            json={"result": "failed", "evidence": "First independent verification failed; filter selection still resets after refresh."},
+        )
+        assert failed_verify_feedback.status_code == 200, failed_verify_feedback.text
+        assert failed_verify_feedback.json()["status"] == "reopened"
+        restart_feedback = client.post(
+            f"/api/laboratory/trial-feedback/{trial_feedback_id}/start",
+            headers={"Authorization": f"Bearer {tokens['technician']}"},
+        )
+        assert restart_feedback.status_code == 200, restart_feedback.text
+        resolve_again = client.post(
+            f"/api/laboratory/trial-feedback/{trial_feedback_id}/resolve",
+            headers={"Authorization": f"Bearer {tokens['technician']}"},
+            json={"fix_commit_sha": "abcdef0123456789abcdef0123456789abcdef01", "fix_version": "trial-fix-2", "resolution_notes": "Second correction prepared after failed verification; ready for retest."},
+        )
+        assert resolve_again.status_code == 200, resolve_again.text
+        passed_verify_feedback = client.post(
+            f"/api/laboratory/trial-feedback/{trial_feedback_id}/verify",
+            headers=reviewer,
+            json={"result": "passed", "evidence": "Independent retest passed; status filter persists after reload."},
+        )
+        assert passed_verify_feedback.status_code == 200, passed_verify_feedback.text
+        assert passed_verify_feedback.json()["status"] == "verified"
+        close_feedback = client.post(
+            f"/api/laboratory/trial-feedback/{trial_feedback_id}/close",
+            headers=admin,
+        )
+        assert close_feedback.status_code == 200, close_feedback.text
+        assert close_feedback.json()["status"] == "closed"
+        feedback_audit = client.get(
+            "/api/audit-logs",
+            headers=admin,
+            params={"entity_type": "laboratory_trial_feedback", "entity_id": str(trial_feedback_id), "limit": 100},
+        )
+        assert feedback_audit.status_code == 200, feedback_audit.text
+        assert {"laboratory.trial_feedback.submit", "laboratory.trial_feedback.triage", "laboratory.trial_feedback.defect_opened", "laboratory.trial_feedback.verified", "laboratory.trial_feedback.closed"} <= {entry["action"] for entry in feedback_audit.json()}
+        tracker.passed(["投诉跨客户关联拒绝并完成调查/响应/关闭", "源数据修正独立批准", "报告版本 2 保留 supersedes 关系", "替代交付与客户通知/确认留痕", "报告撤回与重复通知防护", "报告/投诉/校准影响审计事件可查询", "不合格校准识别历史影响候选并由第三人独立审核", "试用反馈独立登记、越权读取拒绝、缺陷分派、修复、失败复验、返工、通过复验及独立关闭全链路通过"])
