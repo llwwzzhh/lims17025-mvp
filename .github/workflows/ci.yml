@@ -1,8 +1,5 @@
 name: CI
 
-permissions:
-  contents: write
-
 on:
   workflow_dispatch:
   push:
@@ -224,22 +221,7 @@ jobs:
           node-version: "22"
       - name: Install frontend dependencies
         working-directory: frontend
-        run: npm install
-      - name: Commit generated frontend lockfile to the feature branch (bootstrap only)
-        if: github.ref == 'refs/heads/feature/enterprise-lims-iso17025'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -Eeuo pipefail
-          test "${GITHUB_REF_NAME}" = "feature/enterprise-lims-iso17025"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if ! git ls-files --error-unmatch frontend/package-lock.json >/dev/null 2>&1; then
-            test -s frontend/package-lock.json
-            git add frontend/package-lock.json
-            git commit -m "build(frontend): add generated npm lockfile"
-            git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" push origin "HEAD:refs/heads/feature/enterprise-lims-iso17025"
-          fi
+        run: npm ci
       - name: Capture resolved frontend lockfile for reproducible dependency review
         uses: actions/upload-artifact@v4
         with:
