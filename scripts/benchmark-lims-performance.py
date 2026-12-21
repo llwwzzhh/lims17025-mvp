@@ -191,7 +191,7 @@ async def benchmark(row_count: int, requests: int, concurrency: int, output: Pat
         "concurrency_per_endpoint": concurrency,
         "total_measured_requests": requests * len(ENDPOINTS),
         "results": results,
-        "interpretation": "CI runner baseline only. Task list is intentionally empty because task creation requires an active template linked to an independently approved controlled method; the benchmark does not bypass that gate. Do not extrapolate directly to a production host; repeat on the target host with representative data, storage and network.",
+        "interpretation": "CI runner baseline only. No synthetic tasks were created because task creation requires an active template linked to an independently approved controlled method; the task endpoint returned one pre-existing CI fixture row, not a benchmark-created task. Do not extrapolate directly to a production host; repeat on the target host with representative data, storage and network.",
     }
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
