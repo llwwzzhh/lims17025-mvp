@@ -840,8 +840,8 @@ def _validate_reliability_import_preview_integrity(batch: LaboratoryReliabilityI
         reparsed = _parse_reliability_rows(headers, source_rows, batch.column_mapping)
     except Exception as exc:
         raise HTTPException(409, "可靠性导入原始文件无法按预览配置重新解析，请重新预览") from exc
-    if headers != batch.source_headers or len(reparsed) != batch.row_count or len(batch.parsed_rows) != batch.row_count:
-        raise HTTPException(409, "可靠性导入预览结构与原始文件不一致，请重新预览")
+    if not reparsed or not batch.parsed_rows or headers != batch.source_headers or len(reparsed) != batch.row_count or len(batch.parsed_rows) != batch.row_count:
+        raise HTTPException(409, "可靠性导入批次必须包含至少一条观察数据行，且预览结构必须与原始文件一致")
     invalid_rows = 0
     for stored in batch.parsed_rows:
         if not isinstance(stored, dict) or not isinstance(stored.get("errors"), list):
@@ -1427,6 +1427,8 @@ async def preview_laboratory_reliability_export(
     filename = PurePosixPath((file.filename or "").replace("\\", "/")).name[:255].replace(chr(13), "").replace(chr(10), "").replace('"', "_")
     headers, source_rows = _read_export_file(filename, data)
     parsed = _parse_reliability_rows(headers, source_rows, mapping)
+    if not parsed:
+        raise HTTPException(422, "可靠性导入文件必须至少包含一条观察数据行")
     seen = set()
     existing_observations = list((await db.scalars(select(LaboratoryReliabilityObservation).where(LaboratoryReliabilityObservation.study_id == study.id))).all())
     existing_units = {item.unit_identifier for item in existing_observations}
