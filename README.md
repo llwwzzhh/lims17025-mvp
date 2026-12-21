@@ -40,7 +40,7 @@ The frontend is a React/TypeScript single-page application built into static ass
 ## Checks
 
 ```bash
-cd frontend && npm install && npm test && npm run build
+cd frontend && npm ci && npm test && npm run build
 cd ../backend && pip install -r requirements-dev.txt && python -m compileall -q app migrations && pytest -q
 ```
 
