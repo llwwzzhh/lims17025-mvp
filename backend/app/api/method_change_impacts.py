@@ -254,6 +254,41 @@ async def apply_change_impact(assessment_id:int,actor:Annotated[User,Depends(req
  await db.commit();await db.refresh(item);return item
 
 
+@router.get("/{assessment_id}/events/paged")
+async def list_change_impact_events_paged(
+    assessment_id: int,
+    _: Annotated[User, Depends(require_permission("laboratory.methods.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    limit: int = 100,
+    offset: int = 0,
+):
+    if limit < 1 or limit > 500 or offset < 0:
+        raise HTTPException(422, "limit must be between 1 and 500 and offset must be non-negative")
+    if await db.get(MethodChangeImpactAssessment, assessment_id) is None:
+        raise HTTPException(404, "Method change impact assessment not found")
+    filtered = select(MethodChangeImpactEvent).where(
+        MethodChangeImpactEvent.assessment_id == assessment_id
+    )
+    total = int(await db.scalar(select(func.count()).select_from(filtered.subquery())) or 0)
+    rows = list((await db.scalars(
+        filtered.order_by(MethodChangeImpactEvent.created_at, MethodChangeImpactEvent.id)
+        .offset(offset).limit(limit)
+    )).all())
+    return {
+        "items": [{
+            "id": event.id,
+            "event_type": event.event_type,
+            "details": event.details,
+            "actor_id": event.actor_id,
+            "created_at": event.created_at,
+        } for event in rows],
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "has_more": offset + len(rows) < total,
+    }
+
+
 @router.get("/{assessment_id}/events")
 async def list_change_impact_events(assessment_id:int,_:Annotated[User,Depends(require_permission("laboratory.methods.read"))],db:Annotated[AsyncSession,Depends(get_db)]):
  if await db.get(MethodChangeImpactAssessment,assessment_id) is None:raise HTTPException(404,"Method change impact assessment not found")
