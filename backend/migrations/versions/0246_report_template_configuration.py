@@ -52,7 +52,7 @@ def upgrade() -> None:
         unique=True,
         postgresql_where=sa.text("status = 'active'"),
     )
-    op.execute("""
+    op.get_bind().exec_driver_sql("""
         INSERT INTO laboratory_optocoupler_report_templates (
             template_code, version, name, status, config,
             include_accreditation_mark_placeholder, created_by, created_at
