@@ -2045,6 +2045,43 @@ def test_dispute_quality_link_locks_ncr_before_capa_in_stable_id_order():
 
 
 class ReportQualityChecklistTests(unittest.TestCase):
+    def test_final_report_checklist_flags_missing_required_package_inspection_and_links_it(self):
+        from app.api.laboratory_opto_reports import _build_report_quality_checklist
+
+        base = {
+            "record_id": 301, "parameter_code": "VCE", "test_stage": "electrical",
+            "verdict": "pass", "method_document_id": 8, "method_code": "WI-ELEC",
+            "method_version": "A", "equipment_id": 9, "equipment_code": "EQ-009",
+            "import_batch_id": None, "raw_readings": [], "data_quality_warnings": [],
+        }
+        checklist = _build_report_quality_checklist(
+            sample={"id": 7, "code": "S-007", "model": "OPTO-X"},
+            specification_revision="R2",
+            observations=[base],
+            technical_scope_assessment=None,
+            required_test_parameters=["VCE", "PACKAGE_DIMENSION"],
+        )
+        by_code = {item["code"]: item for item in checklist["checks"]}
+        self.assertEqual(by_code["required_test_parameter_coverage"]["status"], "warning")
+        self.assertEqual(by_code["package_inspection_coverage"]["status"], "warning")
+        self.assertIn("PACKAGE_DIMENSION", by_code["package_inspection_coverage"]["message"])
+
+        package_record = {
+            **base, "record_id": 302, "parameter_code": "PACKAGE_DIMENSION",
+            "test_stage": "package",
+        }
+        complete = _build_report_quality_checklist(
+            sample={"id": 7, "code": "S-007", "model": "OPTO-X"},
+            specification_revision="R2",
+            observations=[base, package_record],
+            technical_scope_assessment=None,
+            required_test_parameters=["VCE", "PACKAGE_DIMENSION"],
+        )
+        complete_checks = {item["code"]: item for item in complete["checks"]}
+        self.assertEqual(complete_checks["required_test_parameter_coverage"]["status"], "pass")
+        self.assertEqual(complete_checks["package_inspection_coverage"]["status"], "pass")
+        self.assertEqual(complete_checks["package_inspection_coverage"]["source_record_ids"], [302])
+
     def test_quality_checklist_reports_traceability_gaps_without_changing_verdicts(self):
         from app.api.laboratory_opto_reports import _build_report_quality_checklist
 
