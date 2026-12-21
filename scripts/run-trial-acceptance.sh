@@ -4,6 +4,23 @@ export PYTHONPATH="${PYTHONPATH:-}:backend"
 
 # Non-destructive acceptance runner for a disposable PostgreSQL test database.
 # It never creates or drops a database and refuses production/remote DB targets.
+ARTIFACT_DIR="$PWD/artifacts/trial-acceptance"
+JUNIT_PATH="$ARTIFACT_DIR/junit.xml"
+SUMMARY_PATH="$ARTIFACT_DIR/summary.json"
+STEPS_PATH="$ARTIFACT_DIR/business-steps.json"
+mkdir -p "$ARTIFACT_DIR"
+export LIMS_TRIAL_ACCEPTANCE_STEPS_PATH="$STEPS_PATH"
+
+finalize() {
+  local runner_exit_code=$?
+  trap - EXIT
+  python scripts/summarize-trial-acceptance.py \
+    "$JUNIT_PATH" "$SUMMARY_PATH" "$STEPS_PATH" "$runner_exit_code" || true
+  echo "Acceptance evidence: $ARTIFACT_DIR/"
+  exit "$runner_exit_code"
+}
+trap finalize EXIT
+
 : "${DATABASE_URL:?Set DATABASE_URL to a disposable local PostgreSQL database}"
 : "${LIMS_TRIAL_ACCEPTANCE_ALLOW_DB_WRITE:?Set LIMS_TRIAL_ACCEPTANCE_ALLOW_DB_WRITE=1 explicitly}"
 
@@ -19,10 +36,7 @@ url = validate_disposable_database_url(os.environ["DATABASE_URL"])
 print(f"Accepted disposable target: {url.host}/{url.database}")
 PY
 
-mkdir -p artifacts/trial-acceptance
 export LIMS_RUN_E2E=1
-export LIMS_TRIAL_ACCEPTANCE_STEPS_PATH="$PWD/artifacts/trial-acceptance/business-steps.json"
-export PYTHONPATH="${PYTHONPATH:-}:backend"
 (
   cd backend
   alembic upgrade head
@@ -30,5 +44,3 @@ export PYTHONPATH="${PYTHONPATH:-}:backend"
     --junitxml=../artifacts/trial-acceptance/junit.xml
 )
 bash scripts/verify-trial-acceptance-backup-restore.sh
-python scripts/summarize-trial-acceptance.py artifacts/trial-acceptance/junit.xml artifacts/trial-acceptance/summary.json
-echo "Acceptance evidence: artifacts/trial-acceptance/"
