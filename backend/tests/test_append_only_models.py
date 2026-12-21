@@ -1306,9 +1306,10 @@ class SampleAndCalibrationWorkflowProtectionTests(unittest.TestCase):
         from app.models.core import SampleAliquot, _guard_sample_aliquot_update
         item = SampleAliquot()
         set_committed_value(item, "status", "draft")
+        set_committed_value(item, "prepared_by", 7)
         item.status = "available"
         item.approved_by = 8
-        item.approved_at = None
+        item.approved_at = datetime.now(timezone.utc)
         _guard_sample_aliquot_update(None, None, item)
 
         returned = SampleAliquot()
