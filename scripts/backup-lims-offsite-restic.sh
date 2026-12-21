@@ -17,7 +17,7 @@ done
 mode="$(stat -c '%a' "$RESTIC_PASSWORD_FILE")"
 (( (8#$mode & 077) == 0 )) || { echo "RESTIC_PASSWORD_FILE permissions must not grant group/other access (use chmod 600)." >&2; exit 1; }
 VERIFY_SCRIPT="$ROOT_DIR/scripts/verify-lims-backup.sh"
-[[ -f "$VERIFY_SCRIPT" && ! -L "$VERIFY_SCRIPT" ]] || { echo "Local LIMS backup verifier is missing or is not a regular file." >&2; exit 1; }
+[[ -f "$VERIFY_SCRIPT" && -r "$VERIFY_SCRIPT" && ! -L "$VERIFY_SCRIPT" ]] || { echo "Local LIMS backup verifier is missing, unreadable, or a symlink." >&2; exit 1; }
 bash "$VERIFY_SCRIPT" "$MANIFEST"
 read_value() { awk -F= -v key="$1" '$1 == key {sub(/^[^=]*=/, ""); print; exit}' "$MANIFEST"; }
 DB_NAME="$(read_value database_file)"
