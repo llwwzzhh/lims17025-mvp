@@ -4,7 +4,8 @@
 
 - Branch: feature/enterprise-lims-iso17025
 - Release status: candidate documentation and security hardening; not approved for production by this document.
-- Exact release SHA: complete from the final reviewed release commit at approval time.
+- Reviewed software baseline: `ddb6592e9961943e92020f9c131d9c822affceba`.
+- Lockfile-backed frontend build verification: CI run `50702594532` passed Backend, Frontend and Containers (job IDs: `156454688858`, `156454688661`, `156454688835`). The final documentation commit receives its own CI run; use that exact HEAD/run as the final branch evidence.
 - Main branch: unchanged by this phase.
 
 ## Delivered in this phase
@@ -58,4 +59,5 @@
 
 ## CI evidence
 
-At release approval, record the exact commit SHA and the corresponding GitHub Actions run URL with Backend, Frontend and Containers all completed success. Do not reuse CI evidence from a different commit.
+- Lockfile reproducibility baseline `ddb6592e9961943e92020f9c131d9c822affceba`: run `50702594532`, Backend/Frontend/Containers all success; Frontend job `156454688661` executed `npm ci`, `npm audit --audit-level=high`, tests and build; Containers job `156454688835` built the frontend image with `npm ci`.
+- At final approval, record the exact final feature-branch HEAD and its own corresponding GitHub Actions run. Do not reuse CI evidence from a different commit.
