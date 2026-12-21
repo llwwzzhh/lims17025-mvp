@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+export PYTHONPATH="${PYTHONPATH:-}:backend"
 
 [[ -v DATABASE_URL && -n "$DATABASE_URL" ]] || { echo "Set DATABASE_URL to the disposable trial acceptance PostgreSQL database." >&2; exit 2; }
 [[ -v LIMS_TRIAL_ACCEPTANCE_ALLOW_DB_WRITE && "$LIMS_TRIAL_ACCEPTANCE_ALLOW_DB_WRITE" == "1" ]] || { echo "Refusing backup/restore without explicit disposable-database opt-in." >&2; exit 2; }
@@ -8,12 +9,8 @@ DB_CONFIG="$(mktemp)"
 trap 'rm -f "$DB_CONFIG"' EXIT
 python - <<'PY' > "$DB_CONFIG"
 import base64, os
-from sqlalchemy.engine import make_url
-url = make_url(os.environ["DATABASE_URL"])
-if url.host not in {"localhost", "127.0.0.1", "::1"}:
-    raise SystemExit("Refusing backup/restore: database must be loopback.")
-if not url.database or not any(token in url.database.lower() for token in ("trial", "e2e", "test")):
-    raise SystemExit("Refusing backup/restore: database name must contain trial, e2e or test.")
+from app.trial_acceptance_safety import validate_disposable_database_url
+url = validate_disposable_database_url(os.environ["DATABASE_URL"])
 for value in (url.host, str(url.port or 5432), url.username or "", url.password or "", url.database):
     print(base64.b64encode(value.encode()).decode())
 PY
