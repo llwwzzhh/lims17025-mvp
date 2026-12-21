@@ -41,12 +41,22 @@ async def main() -> None:
     except RuntimeError as exc:
         raise SystemExit(str(exc)) from exc
 
-    username = input("Admin username: ").strip()
-    full_name = input("Admin full name: ").strip()
-    password = getpass.getpass("Admin password (12+ characters): ")
-    if len(password) < 12:
-        raise SystemExit("Password must be at least 12 characters")
     async with SessionLocal() as session:
+        existing_admin = await session.scalar(
+            select(User.username).join(User.roles).where(Role.key == "admin").limit(1)
+        )
+        if existing_admin is not None:
+            raise SystemExit(
+                "An administrator already exists. Create additional accounts through the authenticated user-management API."
+            )
+
+        username = input("Admin username: ").strip()
+        full_name = input("Admin full name: ").strip()
+        password = getpass.getpass("Admin password (12+ characters): ")
+        if not username or not full_name:
+            raise SystemExit("Admin username and full name are required")
+        if len(password) < 12:
+            raise SystemExit("Password must be at least 12 characters")
         if await session.scalar(select(User).where(User.username == username)):
             raise SystemExit("Username already exists")
         role = await session.scalar(select(Role).where(Role.key == "admin"))
