@@ -276,6 +276,9 @@ jobs:
           [[ "$acquired" -eq 1 ]] || { echo "Second backup process unexpectedly acquired the active lock." >&2; kill "$holder_pid" 2>/dev/null || true; exit 1; }
           wait "$holder_pid"
           flock -n "$lock_file" -c true
+      - name: Validate Windows trial launcher and demo isolation
+        shell: pwsh
+        run: ./scripts/test-windows-trial-launcher.ps1
       - name: Validate Compose configuration
         run: |
           cp .env.example .env
