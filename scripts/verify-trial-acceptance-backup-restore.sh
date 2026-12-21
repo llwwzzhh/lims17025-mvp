@@ -73,6 +73,7 @@ cleanup() {
   if [[ "$RESTORE_CREATED" == "1" ]]; then
     dropdb --if-exists -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" "$RESTORE_DB" >/dev/null 2>&1 || true
   fi
+  rm -f "$DB_CONFIG"
 }
 trap cleanup EXIT
 
@@ -115,7 +116,12 @@ SOURCE_FILE_COUNT="$(find "$ATTACH_ROOT" -type f | wc -l | tr -d ' ')"
 CURRENT_STEP="恢复数据库到隔离的新数据库"
 createdb -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" "$RESTORE_DB"
 RESTORE_CREATED=1
-pg_restore --exit-on-error --no-owner --no-acl -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$RESTORE_DB" "$DUMP_FILE"
+RESTORE_SQL="$ARTIFACT_DIR/full-trial-database.sql"
+pg_restore --no-owner --no-acl --file "$RESTORE_SQL" "$DUMP_FILE"
+# Newer pg_dump clients may emit a PostgreSQL 17-only session setting.
+# Remove only that unsupported SET command before applying the unchanged DDL/data.
+sed -i '/transaction_timeout/d' "$RESTORE_SQL"
+psql -v ON_ERROR_STOP=1 -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$RESTORE_DB" -f "$RESTORE_SQL"
 
 CURRENT_STEP="逐表核对恢复前后数据库记录数量"
 TABLE_COUNT=0
