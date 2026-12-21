@@ -132,3 +132,13 @@ The manifest records SHA-256 digests for both datasets and the Git revision. Ver
 ## PostgreSQL backup and recovery
 
 Create a restricted custom-format database backup and SHA-256 manifest with `bash scripts/backup-postgres.sh`; verify it with `bash scripts/verify-postgres-backup.sh <backup-file>`. Database backups do not include the separate attachment volume. Review [the backup and recovery procedure](docs/backup-restore.md) for attachment protection, isolated restore drills, and destructive-operation safeguards. No automatic production restore command is provided.
+
+## Phase 3 trial and migration tools
+
+- [Windows Docker Desktop trial deployment and isolated demo data](docs/windows-trial-deployment.md)
+- [Master-data Excel templates and migration guide](docs/master-data-migration-guide.md)
+- [Usability and accessibility audit](docs/phase3-usability-audit.md)
+- [Measured API performance baseline and capacity guidance](docs/phase3-performance-baseline.md)
+- Generate Excel templates: `python scripts/generate-master-data-templates.py --output-dir templates/master-data`
+- Run a synthetic CI-only performance benchmark only against a disposable loopback database; see the performance guide before enabling `LIMS_PERF_ALLOW_DB_WRITE=1`.
+
