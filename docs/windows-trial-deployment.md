@@ -34,7 +34,7 @@
 4. Populate the templates only from approved existing laboratory registers. Run the import preview first; resolve every validation error and duplicate; then submit the import. Import is all-or-nothing and does not overwrite existing records. Imported personnel are inactive, imported equipment is out of service, and imported test templates are inactive until separately reviewed/approved.
 5. Re-running the first-admin command after an administrator exists is refused; it does not create a second bootstrap administrator. Use authenticated user administration for later accounts.
 
-The guarded acceptance runner also executes the PostgreSQL-backed bootstrap test, including first-admin creation and a second-run refusal, before the end-to-end workflow. Its JUnit/JSON artifacts are labelled synthetic trial evidence.
+The guarded acceptance runner executes the PostgreSQL-backed bootstrap test (first-admin creation and second-run refusal), then the full independent-laboratory workflow. It writes JUnit, summary JSON and phase-by-phase PASS/FAIL evidence; it then dumps the same synthetic workflow database, restores it to a separate database, compares every public table row count, restores the attachment archive and compares every file SHA-256. All evidence is labelled synthetic and is not real laboratory validation.
 
 ## Stop and restart
 
