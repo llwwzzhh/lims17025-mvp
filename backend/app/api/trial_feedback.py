@@ -1,7 +1,7 @@
 """Independent trial feedback intake and defect lifecycle API."""
 from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
@@ -44,6 +44,7 @@ class Verification(BaseModel):
     result:str=Field(pattern="^(passed|failed)$")
     evidence:str=Field(min_length=5,max_length=4000)
 class FeedbackView(BaseModel):
+    model_config=ConfigDict(from_attributes=True)
     id:int; feedback_code:str; source:str; trial_reference:str|None; module:str; category:str
     title:str; description:str; reproduction_steps:str|None; expected_result:str|None; actual_result:str|None
     severity:str; status:str; created_by:int; assigned_to:int|None; defect_reference:str|None
@@ -119,6 +120,7 @@ async def verify(feedback_id:int,payload:Verification,actor:Annotated[User,Depen
 @router.post("/{feedback_id}/close",response_model=FeedbackView)
 async def close_feedback(feedback_id:int,actor:Annotated[User,Depends(require_permission("laboratory.trial_feedback.verify"))],db:Annotated[AsyncSession,Depends(get_db)]):
     item=await _get(db,feedback_id)
-    if item.status!="verified" or item.verified_by==actor.id: raise HTTPException(403,"Closure requires a separate quality verifier after passed verification")
+    if item.status!="verified": raise HTTPException(409,"Only independently verified feedback can be closed")
+    if actor.id in {item.created_by,item.assigned_to,item.verified_by}: raise HTTPException(403,"Closure must be performed by an independent quality authority")
     await _event(db,item,actor,"closed","closed","Closed after independent successful verification")
     await db.commit(); await db.refresh(item); return item
