@@ -39,6 +39,8 @@ if (-not $SkipBuild) { $composeArgs += "--build" }
 & docker @composeArgs
 if ($LASTEXITCODE -ne 0) { throw "Docker Compose 启动失败，检查上方日志。" }
 
+$api = $null
+$web = $null
 $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
 do {
     try {
