@@ -28,7 +28,7 @@ export PYTHONPATH="${PYTHONPATH:-}:backend"
 (
   cd backend
   alembic upgrade head
-  pytest -q tests/test_independent_laboratory_e2e.py \
+  pytest -q tests/test_bootstrap_admin.py tests/test_independent_laboratory_e2e.py \
     --junitxml=../artifacts/trial-acceptance/junit.xml
 )
 python scripts/summarize-trial-acceptance.py artifacts/trial-acceptance/junit.xml artifacts/trial-acceptance/summary.json
