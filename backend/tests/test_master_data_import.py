@@ -94,7 +94,7 @@ def test_imported_personnel_is_inactive_and_has_no_roles():
         "source_row": 2,
     }, actor_id=7)
     assert values["is_active"] is False
-    assert values["roles"] if "roles" in values else True
+    assert "roles" not in values
     assert values["password_hash"]
 
 
@@ -110,3 +110,24 @@ def test_imported_test_template_is_inactive_and_keeps_json_objects():
     assert values["is_active"] is False
     assert values["parameters"] == {"demo_only": True}
     assert values["acceptance_criteria"] == {"limits_configured": False}
+
+def test_legacy_xls_dates_are_parsed_as_timezone_aware(tmp_path):
+    import datetime
+    import xlwt
+
+    path = tmp_path / "equipment.xls"
+    workbook = xlwt.Workbook()
+    sheet = workbook.add_sheet("Equipment")
+    headers = ["equipment_code", "name", "calibration_due_at"]
+    for col, header in enumerate(headers):
+        sheet.write(0, col, header)
+    date_style = xlwt.easyxf(num_format_str="YYYY-MM-DD")
+    sheet.write(1, 0, "DEMO-EQ-XLS-001")
+    sheet.write(1, 1, "【演示】XLS 设备")
+    sheet.write(1, 2, datetime.datetime(2027, 1, 31), date_style)
+    workbook.save(str(path))
+
+    rows = read_source(path)
+    valid, errors = validate_rows("equipment", rows)
+    assert errors == []
+    assert valid[0]["calibration_due_at"].tzinfo is not None
