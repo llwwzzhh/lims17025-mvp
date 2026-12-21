@@ -24,6 +24,18 @@
    Enter a unique username, full name and password (12+ characters) interactively. Password input is hidden. Store the credential in the laboratory's approved password manager.
 7. Sign in to the web UI using that administrator. Create a second appropriately authorized account for independent contract review; the contract creator cannot review their own contract.
 
+## First-run initialization and baseline master data
+
+1. After the launcher reports API and Web healthy, run the printed `app.bootstrap_admin` command once. It requires the database to be at the current Alembic head, prompts for username/full name/password without echoing the password, and rejects passwords shorter than 12 characters. It does not create a default account or print the password.
+2. The API startup initializes the built-in role catalogue (administrator, quality manager, technical reviewer, report approver, technician and sample manager). Review role assignments and create separate named accounts through the authenticated user-management screen; do not share the initial administrator.
+3. Generate empty, clearly labelled migration workbooks on the host:
+   `python scripts/generate-master-data-templates.py --output-dir ./templates/master-data`
+   The workbooks cover customers, equipment, personnel and test templates. They contain field guidance and explicitly synthetic examples, not real laboratory records.
+4. Populate the templates only from approved existing laboratory registers. Run the import preview first; resolve every validation error and duplicate; then submit the import. Import is all-or-nothing and does not overwrite existing records. Imported personnel are inactive, imported equipment is out of service, and imported test templates are inactive until separately reviewed/approved.
+5. Re-running the first-admin command after an administrator exists is refused; it does not create a second bootstrap administrator. Use authenticated user administration for later accounts.
+
+The guarded acceptance runner also executes the PostgreSQL-backed bootstrap test, including first-admin creation and a second-run refusal, before the end-to-end workflow. Its JUnit/JSON artifacts are labelled synthetic trial evidence.
+
 ## Stop and restart
 
 - Stop: `docker compose --project-name lims-trial --env-file .env down`
