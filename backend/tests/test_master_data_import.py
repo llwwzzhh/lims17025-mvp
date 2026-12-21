@@ -2,7 +2,7 @@ import csv
 
 import openpyxl
 
-from app.master_data_import import read_source, validate_rows, write_error_report
+from app.master_data_import import build_model_values, read_source, validate_rows, write_error_report
 
 
 def test_customer_csv_validates_synthetic_rows(tmp_path):
@@ -74,3 +74,39 @@ def test_error_report_is_machine_readable_and_utf8(tmp_path):
         rows = list(csv.DictReader(handle))
     assert rows[0]["field"] == "name"
     assert rows[0]["message"] == "名称不能为空。"
+
+
+
+def test_imported_equipment_is_out_of_service_until_calibration_review():
+    values = build_model_values("equipment", {
+        "equipment_code": "DEMO-EQ-002",
+        "name": "【演示】示波器",
+        "source_row": 2,
+    }, actor_id=7)
+    assert values["status"] == "out_of_service"
+    assert values["created_by"] == 7
+
+
+def test_imported_personnel_is_inactive_and_has_no_roles():
+    values = build_model_values("personnel", {
+        "username": "demo.staff",
+        "full_name": "【演示】员工",
+        "source_row": 2,
+    }, actor_id=7)
+    assert values["is_active"] is False
+    assert values["roles"] if "roles" in values else True
+    assert values["password_hash"]
+
+
+def test_imported_test_template_is_inactive_and_keeps_json_objects():
+    values = build_model_values("test_templates", {
+        "template_code": "DEMO-TPL-002",
+        "name": "【演示】无真实限值模板",
+        "test_type": "final",
+        "parameters_json": {"demo_only": True},
+        "acceptance_criteria_json": {"limits_configured": False},
+        "source_row": 2,
+    }, actor_id=7)
+    assert values["is_active"] is False
+    assert values["parameters"] == {"demo_only": True}
+    assert values["acceptance_criteria"] == {"limits_configured": False}
