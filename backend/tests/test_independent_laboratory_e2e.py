@@ -1141,3 +1141,60 @@ def test_customer_contract_sample_receipt_workflow_through_authenticated_api():
 
         assert client.get("/api/contracts", headers=admin).status_code == 200
         assert client.get("/api/samples", headers={"Authorization": f"Bearer {tokens['reviewer']}"}).status_code == 200
+        # Adverse calibration: assess the prior measurement window and require independent review.
+        impact_calibrated_at = datetime.now(timezone.utc) + timedelta(seconds=1)
+        adverse_calibration = client.post(
+            f"/api/equipment/{equipment_id}/calibrations",
+            headers=admin,
+            json={
+                "certificate_number": f"CAL-FAIL-E2E-{suffix}",
+                "calibrated_at": impact_calibrated_at.isoformat(),
+                "valid_until": (impact_calibrated_at + timedelta(days=30)).isoformat(),
+                "result": "fail",
+                "certificate_reference": f"CAL-FAIL-E2E-{suffix}",
+            },
+        )
+        assert adverse_calibration.status_code == 201, adverse_calibration.text
+        adverse_calibration_id = adverse_calibration.json()["id"]
+        adverse_certificate = client.post(
+            f"/api/equipment/{equipment_id}/calibrations/{adverse_calibration_id}/certificate",
+            headers=admin,
+            files={"file": (f"CAL-FAIL-E2E-{suffix}.pdf", b"%PDF-1.4\\n% synthetic adverse calibration evidence\\n%%EOF\\n", "application/pdf")},
+        )
+        assert adverse_certificate.status_code == 201, adverse_certificate.text
+        impact_candidates = client.get(
+            f"/api/equipment/{equipment_id}/calibration-impact/{adverse_calibration_id}",
+            headers=admin,
+        )
+        assert impact_candidates.status_code == 200, impact_candidates.text
+        assert impact_candidates.json()["candidate_count"] >= 1, impact_candidates.json()
+        impact_create = client.post(
+            f"/api/equipment/{equipment_id}/calibrations/{adverse_calibration_id}/impact-assessments",
+            headers=admin,
+            json={
+                "assessment_rationale": "Synthetic acceptance exercise: review the interval between the last passing calibration and the adverse calibration, including linked results and reports.",
+                "evidence_reference": f"DEMO-CAL-IMPACT-{suffix}",
+            },
+        )
+        assert impact_create.status_code == 201, impact_create.text
+        impact_assessment_id = impact_create.json()["id"]
+        assert impact_create.json()["candidate_test_record_ids"]
+        impact_review = client.post(
+            f"/api/equipment/calibration-impact-assessments/{impact_assessment_id}/review",
+            headers=reviewer,
+            json={
+                "disposition": "no_impact",
+                "review_notes": "Synthetic-only exercise: source records and calibration evidence reviewed; no adverse measurement impact is concluded for this test fixture.",
+            },
+        )
+        assert impact_review.status_code == 200, impact_review.text
+        assert impact_review.json()["status"] == "reviewed"
+        assert impact_review.json()["reviewed_by"] == user_ids["reviewer"]
+        assert impact_review.json()["reviewed_by"] != impact_review.json()["created_by"]
+        impact_audit = client.get(
+            "/api/audit-logs",
+            headers=admin,
+            params={"entity_type": "equipment_calibration_impact_assessment", "entity_id": str(impact_assessment_id), "limit": 100},
+        )
+        assert impact_audit.status_code == 200, impact_audit.text
+        assert {"equipment.calibration_impact.assessment.create", "equipment.calibration_impact.assessment.review"} <= {item["action"] for item in impact_audit.json()}
