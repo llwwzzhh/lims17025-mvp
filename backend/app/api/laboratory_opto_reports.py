@@ -32,7 +32,7 @@ from app.core.security import require_permission
 from app.db import get_db
 from app.models.core import Contract, Customer, Equipment, EquipmentCalibration, EquipmentCalibrationCertificateFile, EquipmentCalibrationImpactAssessment, Sample, SampleDisposition, ControlledDocument, DocumentVersion, EquipmentCalibrationReportRestriction, TestTask, TestTemplate
 from app.models.identity import AuditLog, User
-from app.models.optocoupler import ICOptocouplerSpecification, LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportArtifact, LaboratoryOptocouplerLegacyDeliveryArtifact, LaboratoryOptocouplerLegacySnapshotVerification, LaboratoryOptocouplerDataCorrection, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerReportNoticeFollowUpEvent, LaboratoryOptocouplerReportDisputeQualityLink, LaboratoryOptocouplerImportBatch, LaboratoryOptocouplerRetest
+from app.models.optocoupler import ICOptocouplerSpecification, LaboratoryOptocouplerReport, LaboratoryOptocouplerTestRecord, LaboratoryOptocouplerReportDelivery, LaboratoryOptocouplerReportArtifact, LaboratoryOptocouplerLegacyDeliveryArtifact, LaboratoryOptocouplerLegacySnapshotVerification, LaboratoryOptocouplerDataCorrection, LaboratoryOptocouplerReportTemplate, LaboratoryOptocouplerReportNotice, LaboratoryOptocouplerReportNoticeFollowUpEvent, LaboratoryOptocouplerReportDisputeQualityLink, LaboratoryOptocouplerImportBatch, LaboratoryOptocouplerRetest
 from app.models.laboratory_complaints import LaboratoryComplaint, LaboratoryComplaintEvent, LaboratoryComplaintNonconformity
 from app.models.quality import CAPAAction, Nonconformity
 from app.models.method_change_impact import MethodChangeImpactAssessment, MethodChangeImpactEvent
@@ -78,6 +78,16 @@ class ReportCreate(BaseModel):
 
     report_code: str = Field(min_length=3, max_length=80)
     sample_id: int = Field(gt=0)
+    template_code: str = Field(default="DEFAULT", min_length=2, max_length=80)
+    template_version: int | None = Field(default=None, gt=0)
+
+    @field_validator("template_code")
+    @classmethod
+    def normalize_template_code(cls, value: str) -> str:
+        value = value.strip().upper()
+        if not value or any(char not in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for char in value):
+            raise ValueError("Template code must be a bounded uppercase identifier")
+        return value
 
     @field_validator("report_code")
     @classmethod
@@ -85,6 +95,36 @@ class ReportCreate(BaseModel):
         value = value.strip().upper()
         if not value:
             raise ValueError("Report code cannot be blank")
+        return value
+
+
+class ReportTemplateCreate(BaseModel):
+    template_code: str = Field(min_length=2, max_length=80)
+    name: str = Field(min_length=1, max_length=120)
+    config: dict[str, Any] = Field(default_factory=lambda: {
+        "title": "光电耦合器客户样品检测报告",
+        "page_size": "A4",
+        "orientation": "landscape",
+        "show_scope_assessment": True,
+        "show_quality_checklist": True,
+        "show_import_traceability": True,
+    })
+    include_accreditation_mark_placeholder: bool = False
+
+    @field_validator("template_code")
+    @classmethod
+    def normalize_template_code(cls, value: str) -> str:
+        value = value.strip().upper()
+        if not value or any(char not in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for char in value):
+            raise ValueError("Template code must be a bounded uppercase identifier")
+        return value
+
+    @field_validator("name")
+    @classmethod
+    def normalize_template_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Template name cannot be blank")
         return value
 
 
