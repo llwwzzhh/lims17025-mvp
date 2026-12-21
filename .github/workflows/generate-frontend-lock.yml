@@ -34,3 +34,5 @@ jobs:
           fi
           git commit -m "chore: commit generated frontend dependency lockfile"
           git push origin HEAD:refs/heads/feature/enterprise-lims-iso17025
+
+# Re-run the one-time generator when the explicit trigger commit is pushed.
