@@ -62,6 +62,10 @@ async def _get(db,id):
     if item is None: raise HTTPException(404,"Trial feedback not found")
     return item
 
+def _require_verification_ready(item:TrialFeedback)->None:
+    if item.status!="ready_for_verification":
+        raise HTTPException(409,"Feedback is not awaiting verification; reopened defects must be reassigned to remediation before verification")
+
 @router.post("",response_model=FeedbackView,status_code=201)
 async def create_feedback(payload:FeedbackCreate,actor:Annotated[User,Depends(require_permission("laboratory.trial_feedback.submit"))],db:Annotated[AsyncSession,Depends(get_db)]):
     if await db.scalar(select(TrialFeedback.id).where(TrialFeedback.feedback_code==payload.feedback_code)): raise HTTPException(409,"Feedback code already exists")
@@ -108,7 +112,7 @@ async def resolve(feedback_id:int,payload:Resolution,actor:Annotated[User,Depend
 @router.post("/{feedback_id}/verify",response_model=FeedbackView)
 async def verify(feedback_id:int,payload:Verification,actor:Annotated[User,Depends(require_permission("laboratory.trial_feedback.verify"))],db:Annotated[AsyncSession,Depends(get_db)]):
     item=await _get(db,feedback_id)
-    if item.status!="ready_for_verification": raise HTTPException(409,"Feedback is not awaiting verification; reopened defects must be reassigned to remediation before verification")
+    _require_verification_ready(item)
     if actor.id in {item.created_by,item.assigned_to}: raise HTTPException(403,"Verification must be independent of submitter and implementer")
     item.verified_by=actor.id; item.verified_at=__import__("datetime").datetime.now(__import__("datetime").timezone.utc); item.verification_result=payload.result; item.verification_evidence=payload.evidence
     if payload.result=="passed":
